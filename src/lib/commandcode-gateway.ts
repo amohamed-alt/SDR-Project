@@ -2,6 +2,7 @@ import { commandCodeModelOptions } from "./commandcode-model-options.ts";
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { commandCodeCredential, commandCodeFailureHealth, commandCodeHealthCooldown, commandCodeHttpError, CommandCodeProviderError, safeCommandCodeError, type StoredCommandCodeHealth } from "./commandcode-provider.ts";
 
 export type CommandCodeMode = "fast" | "deep";
 
@@ -44,6 +45,7 @@ type CostState = {
   estimatedCostUsd: number;
   reportedCostUsd: number;
   cache: Record<string, CacheEntry>;
+  providerHealth?: StoredCommandCodeHealth;
 };
 
 export type CommandCodeCompletionInput = {
@@ -57,11 +59,14 @@ export type CommandCodeCompletionInput = {
   maxToolCalls?: number;
   forceServerTool?: boolean;
   estimatedServerToolCostUsdPerUse?: number;
+  /** Only the explicit synthetic connection check bypasses a cached failure. */
+  diagnostic?: boolean;
+  timeoutMs?: number;
 };
 
 type CommandCodePayload = {
   model?: string;
-  choices?: Array<{ message?: { content?: string } }>;
+  choices?: Array<{ message?: { content?: string }; finish_reason?: string }>;
   usage?: {
     prompt_tokens?: number;
     completion_tokens?: number;
@@ -76,9 +81,7 @@ type CommandCodePayload = {
 };
 
 const DEFAULT_CACHE_TTL_SECONDS = 7 * 24 * 60 * 60;
-const STATE_PATH = process.env.COMMANDCODE_GATEWAY_STATE_PATH || "/app/data/commandcode-gateway-state.json";
-const FAST_MODEL = process.env.COMMANDCODE_MODEL || "deepseek/deepseek-v4-flash";
-const DEEP_MODEL = process.env.COMMANDCODE_DEEP_MODEL || FAST_MODEL;
+const statePath = () => process.env.COMMANDCODE_GATEWAY_STATE_PATH || "/app/data/commandcode-gateway-state.json";
 
 let stateQueue = Promise.resolve();
 
@@ -95,9 +98,10 @@ function decimalEnv(name: string, fallback: number, min: number, max: number) {
 }
 
 function config() {
+  const fastModel = String(process.env.COMMANDCODE_MODEL || "deepseek/deepseek-v4-flash").trim();
   return {
-    fastModel: FAST_MODEL,
-    deepModel: DEEP_MODEL,
+    fastModel,
+    deepModel: String(process.env.COMMANDCODE_DEEP_MODEL || fastModel).trim(),
     fastDailyLimit: numberEnv("COMMANDCODE_FAST_DAILY_LIMIT", 150, 1, 10_000),
     deepDailyLimit: numberEnv("COMMANDCODE_DEEP_DAILY_LIMIT", 10, 0, 1_000),
     webSearchDailyLimit: 0,
@@ -176,19 +180,20 @@ function normalizeState(input: Partial<CostState> | null | undefined): CostState
 
 async function readState() {
   try {
-    const raw = await fs.readFile(/* turbopackIgnore: true */ STATE_PATH, "utf8");
+    const raw = await fs.readFile(/* turbopackIgnore: true */ statePath(), "utf8");
     return normalizeState(JSON.parse(raw) as Partial<CostState>);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return emptyState();
-    throw new Error("CommandCode usage storage is unavailable.");
+    throw new CommandCodeProviderError("storage_unavailable");
   }
 }
 
 async function writeState(state: CostState) {
-  await fs.mkdir(/* turbopackIgnore: true */ path.dirname(STATE_PATH), { recursive: true });
-  const tempPath = `${STATE_PATH}.tmp-${process.pid}`;
+  const target = statePath();
+  await fs.mkdir(/* turbopackIgnore: true */ path.dirname(target), { recursive: true });
+  const tempPath = `${target}.tmp-${process.pid}`;
   await fs.writeFile(/* turbopackIgnore: true */ tempPath, JSON.stringify(state), { encoding: "utf8", mode: 0o600 });
-  await fs.rename(/* turbopackIgnore: true */ tempPath, /* turbopackIgnore: true */ STATE_PATH);
+  await fs.rename(/* turbopackIgnore: true */ tempPath, /* turbopackIgnore: true */ target);
 }
 
 async function withStateLock<T>(callback: () => Promise<T>) {
@@ -246,8 +251,16 @@ function trimCache(state: CostState, maxEntries: number) {
 export async function getCommandCodeStatus() {
   const state = normalizeState(await readState());
   const cfg = config();
+  const credential = commandCodeCredential();
+  const matchingHealth = state.providerHealth?.credentialFingerprint === credential.fingerprint && state.providerHealth?.model === cfg.fastModel ? state.providerHealth : undefined;
+  const health = matchingHealth ? {
+    state: matchingHealth.state, category: matchingHealth.category, httpStatus: matchingHealth.httpStatus,
+    message: matchingHealth.message, checkedAt: matchingHealth.checkedAt, retryAfterSeconds: matchingHealth.retryAfterSeconds,
+  } : null;
   return {
-    configured: Boolean(String(process.env.COMMANDCODE_API || process.env.COMMANDCODE_API_KEY || "").trim()),
+    configured: Boolean(credential.apiKey),
+    credentialSource: credential.source,
+    health,
     fastModel: cfg.fastModel,
     deepModel: cfg.deepModel,
     provider: "commandcode",
@@ -278,8 +291,9 @@ export async function getCommandCodeStatus() {
 }
 
 export async function commandCodeCompletion(input: CommandCodeCompletionInput): Promise<CommandCodeResult> {
-  const apiKey = String(process.env.COMMANDCODE_API || process.env.COMMANDCODE_API_KEY || "").trim();
-  if (!apiKey) throw new Error("COMMANDCODE_API_KEY is not configured.");
+  const credential = commandCodeCredential();
+  const apiKey = credential.apiKey;
+  if (!apiKey) throw new CommandCodeProviderError("missing_credential");
 
   const cfg = config();
   const mode: CommandCodeMode = input.mode === "deep" ? "deep" : "fast";
@@ -299,14 +313,19 @@ export async function commandCodeCompletion(input: CommandCodeCompletionInput): 
     if (!hit) return null;
     return { ...normalizeResult(hit.result), cached: true } satisfies CommandCodeResult;
   });
-  if (cached) return cached;
+  if (cached && !input.diagnostic) return cached;
 
   await withStateLock(async () => {
     const state = normalizeState(await readState());
+    const health = state.providerHealth;
+    if (!input.diagnostic && health?.credentialFingerprint === credential.fingerprint && health.model === model
+      && Date.now() - Date.parse(health.checkedAt || "") < commandCodeHealthCooldown(health) && health.category) {
+      throw new CommandCodeProviderError(health.category, health.httpStatus, health.retryAfterSeconds);
+    }
     const current = mode === "deep" ? state.deepRequests : state.fastRequests;
     const limit = mode === "deep" ? cfg.deepDailyLimit : cfg.fastDailyLimit;
     if (current >= limit) {
-      throw new Error(`CommandCode ${mode} daily safety limit reached (${limit}).`);
+      throw new CommandCodeProviderError("daily_limit");
     }
     if (usesWebSearch && state.webSearchRequests >= cfg.webSearchDailyLimit) {
       throw new Error(`CommandCode web-search daily safety limit reached (${cfg.webSearchDailyLimit}).`);
@@ -318,7 +337,10 @@ export async function commandCodeCompletion(input: CommandCodeCompletionInput): 
     await writeState(state);
   });
 
-  const response = await fetch("https://api.commandcode.ai/provider/v1/chat/completions", {
+  let response: Response;
+  let payload: CommandCodePayload;
+  try {
+  response = await fetch("https://api.commandcode.ai/provider/v1/chat/completions", {
     method: "POST",
     headers: {
       Authorization: `Bearer ${apiKey}`,
@@ -340,16 +362,33 @@ export async function commandCodeCompletion(input: CommandCodeCompletionInput): 
       ...(serverTools.length ? { max_tool_calls: Math.min(5, Math.max(1, Math.round(input.maxToolCalls || 1))) } : {}),
     }),
     cache: "no-store",
-    signal: AbortSignal.timeout(cfg.timeoutMs),
+    signal: AbortSignal.timeout(Math.min(cfg.timeoutMs, Math.max(3_000, input.timeoutMs ?? cfg.timeoutMs))),
   });
 
-  const payload = await response.json().catch(() => ({})) as CommandCodePayload;
+  payload = await response.json().catch(() => ({})) as CommandCodePayload;
   if (!response.ok) {
-    throw new Error(`CommandCode request failed (HTTP ${response.status}).`);
+    throw commandCodeHttpError(response.status, payload, response.headers.get("retry-after"));
+  }
+  } catch (error) {
+    const failure = safeCommandCodeError(error);
+    await withStateLock(async () => {
+      const state = normalizeState(await readState());
+      state.providerHealth = { ...commandCodeFailureHealth(failure), credentialFingerprint: credential.fingerprint, model };
+      await writeState(state);
+    });
+    throw failure;
   }
 
   const content = String(payload.choices?.[0]?.message?.content || "").trim();
-  if (!content) throw new Error("CommandCode returned an empty completion.");
+  if (!content || payload.choices?.[0]?.finish_reason === "length") {
+    const failure = new CommandCodeProviderError("invalid_response", response.status);
+    await withStateLock(async () => {
+      const state = normalizeState(await readState());
+      state.providerHealth = { ...commandCodeFailureHealth(failure), credentialFingerprint: credential.fingerprint, model };
+      await writeState(state);
+    });
+    throw failure;
+  }
 
   const promptTokens = Math.max(0, Number(payload.usage?.prompt_tokens || 0));
   const completionTokens = Math.max(0, Number(payload.usage?.completion_tokens || 0));
@@ -372,6 +411,11 @@ export async function commandCodeCompletion(input: CommandCodeCompletionInput): 
 
   await withStateLock(async () => {
     const state = normalizeState(await readState());
+    state.providerHealth = {
+      credentialFingerprint: credential.fingerprint, model, state: "ready", category: null,
+      httpStatus: 200, message: "CommandCode authenticated and completed a request successfully.",
+      checkedAt: new Date().toISOString(), retryAfterSeconds: null,
+    };
     state.promptTokens += promptTokens;
     state.completionTokens += completionTokens;
     if (usesWebSearch) {

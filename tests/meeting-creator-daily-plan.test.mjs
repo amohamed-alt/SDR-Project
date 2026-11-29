@@ -18,29 +18,31 @@ function lead(i,owner, motion="new_contact",status="call_ready") {
   };
 }
 
-test("a 100-account SDR plan allows at most 25 reactivations",()=>{
+test("legacy new-contact preview reserves follow-up quota instead of filling it with new accounts",()=>{
   const ready=[
     ...Array.from({length:95},(_,i)=>lead(i,MEETING_CREATOR_MARITA_OWNER)),
     ...Array.from({length:60},(_,i)=>lead(100+i,MEETING_CREATOR_MARITA_OWNER,"reactivation")),
   ];
   const [marita,daniel]=planCreatorDay(ready);
-  assert.equal(marita.total,100);
-  assert.equal(marita.newAccounts,95);
-  assert.equal(marita.reactivationAccounts,5);
+  assert.equal(marita.total,75);
+  assert.equal(marita.newAccounts,75);
+  assert.equal(marita.reactivationAccounts,0);
+  assert.equal(marita.followUpShortfall,25);
   assert.equal(daniel.total,0);
   assert.equal(daniel.shortfall,100);
 });
 
-test("reactivation count is never padded beyond capped share",()=>{
+test("alternate-person reactivation is not counted as genuine follow-up",()=>{
   const ready=[
     ...Array.from({length:10},(_,i)=>lead(i,MEETING_CREATOR_DANIEL_OWNER)),
     ...Array.from({length:70},(_,i)=>lead(100+i,MEETING_CREATOR_DANIEL_OWNER,"reactivation")),
   ];
   const plan=planCreatorDay(ready)[1];
-  assert.equal(plan.total,35);
+  assert.equal(plan.total,10);
   assert.equal(plan.newAccounts,10);
-  assert.equal(plan.reactivationAccounts,25);
-  assert.equal(plan.shortfall,65);
+  assert.equal(plan.reactivationAccounts,0);
+  assert.equal(plan.shortfall,90);
+  assert.equal(plan.followUpShortfall,25);
 });
 
 test("duplicated company and protected rows never enter SDR action queue",()=>{

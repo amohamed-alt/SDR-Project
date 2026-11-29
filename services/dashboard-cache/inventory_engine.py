@@ -29,7 +29,7 @@ class CoverageWrite(BaseModel):
 class Reservation(BaseModel):
     model_config = ConfigDict(extra="forbid")
     key: str = Field(min_length=3, max_length=500)
-    kind: Literal["enrichment", "person_identity", "company_enrichment", "pipeline", "push"]
+    kind: Literal["enrichment", "person_identity", "company_enrichment", "pipeline", "push", "ats_research"]
     dailyLimit: int = Field(default=10, ge=1, le=100)
 
 
@@ -69,6 +69,85 @@ def operation_result(body: OperationResult):
         if not row:
             raise HTTPException(409, "Operation was not reserved")
     return {"saved": True}
+
+
+class AtsResearchEvidence(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    status: Literal["detected", "no_ats_observed", "unknown"]
+    vendor: str = Field(max_length=200)
+    careerUrl: str = Field(max_length=2000)
+    evidenceUrl: str = Field(max_length=2000)
+    reason: str = Field(max_length=2500)
+    checkedAt: str = Field(max_length=40)
+
+
+class AtsResearchAttempt(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    version: Literal[1]
+    lastCheckedAt: str = Field(max_length=40)
+    state: Literal["verified", "unknown"]
+    description: str = Field(max_length=2500)
+    checkedUrls: list[str] = Field(max_length=4)
+    fetchedPages: int = Field(ge=0, le=4)
+    aiUsed: bool
+    aiCached: bool
+    model: str = Field(max_length=200)
+    observation: AtsResearchEvidence
+
+
+class AtsResearchWrite(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    domain: str = Field(min_length=3, max_length=255)
+    operationKey: str = Field(min_length=3, max_length=500)
+    ats: AtsResearchEvidence
+    research: AtsResearchAttempt
+
+
+@app.get("/v2/inventory/ats-research/budget")
+def ats_research_budget():
+    with usage_db() as connection:
+        initialize_engine(connection)
+        count = connection.execute("""SELECT COUNT(*) AS n FROM inventory_operations
+            WHERE kind='ats_research'
+            AND (created_at AT TIME ZONE 'Asia/Riyadh')::date=(NOW() AT TIME ZONE 'Asia/Riyadh')::date""").fetchone()
+    return {"dailyLimit": 100, "used": int(count["n"])}
+
+
+@app.patch("/v2/inventory/ats-research")
+def save_ats_research(body: AtsResearchWrite):
+    # Internal data API only: the authenticated Next route supplies crawled
+    # evidence. Patch just these evidence keys under a row lock, preserving
+    # concurrent people, owner, CRM, exclusion and other research changes.
+    domain = body.domain.lower().strip()
+    if not body.operationKey.endswith(":" + domain):
+        raise HTTPException(409, "Research reservation does not match the account")
+    with usage_db() as connection:
+        initialize_engine(connection)
+        with connection.transaction():
+            operation = connection.execute("SELECT state FROM inventory_operations WHERE operation_key=%s AND kind='ats_research' FOR UPDATE", (body.operationKey,)).fetchone()
+            if not operation or operation["state"] != "reserved":
+                raise HTTPException(409, "An active research reservation is required")
+            row = connection.execute("SELECT evidence, exclusion_status FROM acquisition_accounts WHERE domain=%s FOR UPDATE", (domain,)).fetchone()
+            if not row:
+                raise HTTPException(404, "Account no longer exists")
+            if row["exclusion_status"] == "excluded":
+                raise HTTPException(409, "Account was excluded during research")
+            previous = (row["evidence"] or {}).get("inventoryAts", {})
+            ats = body.ats.model_dump()
+            if ats["status"] == "unknown" and previous.get("status") in ("detected", "no_ats_observed"):
+                ats = previous
+            evidence = {"inventoryAts": ats, "atsDiscovery": body.research.model_dump(), "atsVerified": body.ats.status != "unknown"}
+            connection.execute("""UPDATE acquisition_accounts SET
+                evidence=evidence || %s,
+                career_page_url=CASE WHEN %s <> '' THEN %s ELSE career_page_url END,
+                detected_ats=CASE WHEN %s='detected' THEN %s WHEN %s='no_ats_observed' THEN '' ELSE detected_ats END,
+                updated_at=NOW()
+                WHERE domain=%s""", (Jsonb(evidence), body.ats.careerUrl, body.ats.careerUrl,
+                                      body.ats.status, body.ats.vendor, body.ats.status, domain))
+            connection.execute("UPDATE inventory_operations SET state='completed', result=%s WHERE operation_key=%s",
+                               (Jsonb({"domain": domain, "atsStatus": body.ats.status, "checkedAt": body.research.lastCheckedAt}), body.operationKey))
+            verified = connection.execute("SELECT evidence->'inventoryAts' AS ats, evidence->'atsDiscovery' AS research FROM acquisition_accounts WHERE domain=%s", (domain,)).fetchone()
+    return {"saved": True, "ats": verified["ats"], "research": verified["research"]}
 
 
 class PreRevealRecovery(BaseModel):
