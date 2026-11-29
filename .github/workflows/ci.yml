@@ -71,20 +71,6 @@ jobs:
             echo 'run=true' >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Verify live CommandCode provider contract
-        if: steps.commandcode_contract.outputs.run == 'true'
-        timeout-minutes: 3
-        env:
-          COMMANDCODE_API: ${{ secrets.COMMANDCODE_API || secrets.COMMANDCODE_API_KEY }}
-          COMMANDCODE_MODEL: ${{ vars.COMMANDCODE_MODEL || 'deepseek/deepseek-v4-flash' }}
-          COMMANDCODE_PROVIDER_ONLY: 'true'
-        run: |
-          if [ -z "$COMMANDCODE_API" ]; then
-            echo '::warning::CommandCode provider contract skipped: API key is not configured.'
-            exit 0
-          fi
-          node --experimental-strip-types scripts/commandcode-live-smoke.mjs
-
       - name: Production build
         run: npm run build
 
@@ -126,6 +112,7 @@ jobs:
         run: |
           set -euo pipefail
           docker build -t sdr-dashboard-cache-ci ./services/dashboard-cache
+          docker run --rm -v "$PWD/services/dashboard-cache/test_ats_research.py:/app/test_ats_research.py:ro" sdr-dashboard-cache-ci python /app/test_ats_research.py
           CID=$(docker run -d --rm -p 127.0.0.1:18000:8000 sdr-dashboard-cache-ci)
           trap 'docker rm -f "$CID" >/dev/null 2>&1 || true' EXIT
           for I in $(seq 1 20); do
@@ -154,3 +141,30 @@ jobs:
             -e USAGE_DATABASE_URL=postgresql://postgres:inventory_ci@inventory-postgres:5432/inventory_ci \
             -v "$PWD/tests/inventory-engine-db.py:/tmp/inventory-engine-db.py:ro" \
             sdr-dashboard-cache-ci python /tmp/inventory-engine-db.py
+
+      - name: Upload Lead Operations visual checks
+        if: always() && github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: lead-operations-preview
+          path: |
+            test-results/lead-operations-desktop.png
+            test-results/lead-operations-mobile.png
+          if-no-files-found: ignore
+          retention-days: 5
+
+      # Keep the provider contract blocking, after offline checks so a rejected
+      # credential does not hide build, browser or database verification results.
+      - name: Verify live CommandCode provider contract
+        if: steps.commandcode_contract.outputs.run == 'true'
+        timeout-minutes: 3
+        env:
+          COMMANDCODE_API: ${{ secrets.COMMANDCODE_API || secrets.COMMANDCODE_API_KEY }}
+          COMMANDCODE_MODEL: ${{ vars.COMMANDCODE_MODEL || 'deepseek/deepseek-v4-flash' }}
+          COMMANDCODE_PROVIDER_ONLY: 'true'
+        run: |
+          if [ -z "$COMMANDCODE_API" ]; then
+            echo '::warning::CommandCode provider contract skipped: API key is not configured.'
+            exit 0
+          fi
+          node --experimental-strip-types scripts/commandcode-live-smoke.mjs

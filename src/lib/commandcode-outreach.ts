@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { TASK_OUTREACH_SYSTEM, parseOutreachDraft, type OutreachEvidence, type OutreachDraft } from "./task-outreach.ts";
+import { commandCodeCredential, commandCodeHttpError } from "./commandcode-provider.ts";
 
 type Result = { draft: OutreachDraft; model: string; cached: boolean };
 type State = { day: string; requests: number; cache: Record<string, { at: number; result: Result }> };
@@ -19,7 +20,7 @@ async function locked<T>(run: () => Promise<T>): Promise<T> {
 
 export function commandCodeConfig() {
   return {
-    apiKey: (process.env.COMMANDCODE_API || process.env.COMMANDCODE_API_KEY || "").trim(),
+    apiKey: commandCodeCredential().apiKey,
     model: (process.env.COMMANDCODE_MODEL || "deepseek/deepseek-v4-flash").trim(),
     statePath: process.env.COMMANDCODE_STATE_PATH || "/app/data/commandcode-outreach.json",
     dailyLimit: Math.min(1000, Math.max(1, Number(process.env.COMMANDCODE_DAILY_LIMIT) || 200)),
@@ -72,7 +73,7 @@ export async function commandCodeOutreach(evidence: OutreachEvidence): Promise<R
       signal: AbortSignal.timeout(20_000), cache: "no-store",
     });
     // Do not echo vendor bodies: they can contain submitted business data.
-    if (!response.ok) throw new Error(`CommandCode unavailable (HTTP ${response.status}). Check model access and API credit.`);
+    if (!response.ok) throw commandCodeHttpError(response.status, await response.json().catch(() => ({})), response.headers.get("retry-after"));
     const body = await response.json();
     const content = body?.choices?.[0]?.message?.content;
     if (typeof content !== "string" || body?.choices?.[0]?.finish_reason === "length") throw new Error("CommandCode returned an incomplete message. Please retry.");

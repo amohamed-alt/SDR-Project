@@ -3,6 +3,7 @@ import os
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from psycopg.types.json import Jsonb
 
 if os.getenv("INVENTORY_TEST_DATABASE") != "true":
     raise RuntimeError("Set INVENTORY_TEST_DATABASE=true for an isolated database")
@@ -85,3 +86,47 @@ assert engine.reserve_operation(engine.Reservation(key="pipeline:ats-v2:ats-reco
 engine.operation_result(engine.OperationResult(key="pipeline:ats-v2:ats-recover.example",state="review",result={"error":ats_error}))
 assert not engine.recover_verified_ats(engine.PreRevealRecovery(domain="ats-recover.example"))["recovered"]
 print("PASS: ATS evidence recovery only once, no pending CRM write, same company slot")
+
+# Execute the ATS evidence PATCH against PostgreSQL itself: evidence must merge,
+# legacy vendor state must agree, and unrelated CRM/ownership state must survive.
+research_domain = "ats-research-save.example"
+research_key = f"ats-research-v1:2026-11-29:{research_domain}"
+prior_evidence = {
+    "inventoryAts": {"status": "detected", "vendor": "Workday", "checkedAt": "2026-09-01T00:00:00Z"},
+    "businessLine": "Talentera",
+    "unrelatedEvidence": {"verifiedPerson": "person-fixture", "source": "preserve"},
+}
+with usage_db() as connection:
+    connection.execute("""INSERT INTO acquisition_accounts
+        (domain,name,detected_ats,career_page_url,assigned_owner_id,hubspot_company_id,status,evidence)
+        VALUES (%s,'ATS research fixture','Workday','https://old.example/careers',
+                'owner-fixture','company-fixture','qualified',%s)""", (research_domain, Jsonb(prior_evidence)))
+assert engine.reserve_operation(engine.Reservation(key=research_key, kind="ats_research", dailyLimit=100))["reserved"]
+ats_evidence = {
+    "status": "no_ats_observed", "vendor": "",
+    "careerUrl": f"https://{research_domain}/careers",
+    "evidenceUrl": f"https://{research_domain}/careers",
+    "reason": "Fetched official career page accepts a direct CV application.",
+    "checkedAt": "2026-11-29T10:00:00Z",
+}
+research_attempt = {
+    "version": 1, "lastCheckedAt": ats_evidence["checkedAt"], "state": "verified",
+    "description": ats_evidence["reason"], "checkedUrls": [ats_evidence["careerUrl"]],
+    "fetchedPages": 1, "aiUsed": False, "aiCached": False, "model": "",
+    "observation": ats_evidence,
+}
+saved_research = engine.save_ats_research(engine.AtsResearchWrite(
+    domain=research_domain, operationKey=research_key, ats=ats_evidence, research=research_attempt))
+assert saved_research == {"saved": True, "ats": ats_evidence, "research": research_attempt}, saved_research
+with usage_db() as connection:
+    account = connection.execute("""SELECT evidence, detected_ats, career_page_url,
+        assigned_owner_id, hubspot_company_id, status FROM acquisition_accounts WHERE domain=%s""",
+        (research_domain,)).fetchone()
+    operation = connection.execute("SELECT state, result FROM inventory_operations WHERE operation_key=%s", (research_key,)).fetchone()
+assert account["evidence"] == {**prior_evidence, "inventoryAts": ats_evidence, "atsDiscovery": research_attempt, "atsVerified": True}, account
+assert account["detected_ats"] == "" and account["career_page_url"] == ats_evidence["careerUrl"], account
+assert (account["assigned_owner_id"], account["hubspot_company_id"], account["status"]) == ("owner-fixture", "company-fixture", "qualified"), account
+assert operation["state"] == "completed" and operation["result"] == {
+    "domain": research_domain, "atsStatus": "no_ats_observed", "checkedAt": research_attempt["lastCheckedAt"],
+}, operation
+print("PASS: atomic ATS save/readback, unrelated evidence and CRM state preserved, stale vendor cleared")
