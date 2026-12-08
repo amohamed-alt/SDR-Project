@@ -11,7 +11,7 @@ jobs:
       - name: Verify exact release, private access, and read-only HubSpot data
         env:
           OWNER_TOKEN: ${{ secrets.ACQUISITION_OWNER_TOKEN || secrets.SDR_ADMIN_PASSWORD || secrets.DASHBOARD_PASSWORD }}
-          EXPECTED_SHA: 10febc20b09b2c74e24a2add47497fab3a2dea6a
+          EXPECTED_SHA: 1dd413dd068576b6265a065a3d65e47d1abfa0f3
         run: |
           set -euo pipefail
           umask 077
