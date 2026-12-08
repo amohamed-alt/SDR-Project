@@ -102,7 +102,10 @@ jobs:
           HUBSPOT_PRIVATE_APP_TOKEN: ${{ secrets.HUBSPOT_PRIVATE_APP_TOKEN }}
         run: |
           set -euo pipefail
-          docker compose -f docker-compose.yml config >/tmp/sdr-compose.txt
+          [[ "$SDR_BUILD_REF" =~ ^[0-9a-f]{40}$ ]]
+          # Pin the image tags and build contexts before Hostinger loads the project.
+          sed 's/\${SDR_BUILD_REF:?SDR_BUILD_REF is required}/'"$SDR_BUILD_REF"'/g' docker-compose.yml >/tmp/sdr-compose-pinned.yml
+          docker compose --project-directory "$GITHUB_WORKSPACE" -f /tmp/sdr-compose-pinned.yml config --quiet
           test -n "$HOSTINGER_API_KEY" || { echo "::error::Hostinger API token is missing."; exit 1; }
           test -n "$SDR_ADMIN_PASSWORD" || { echo "::error::SDR admin password is missing."; exit 1; }
 
@@ -119,7 +122,6 @@ jobs:
 
           VM='https://developers.hostinger.com/api/vps/v1/virtual-machines/1604210'
           PROJECT='sdr-project'
-          CONTENT_URL="https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/${DEPLOY_SHA}/docker-compose.yml"
 
           api_get() {
             local url="$1" out="$2" tries="${3:-3}" max_time="${4:-15}"
@@ -237,7 +239,7 @@ jobs:
 
           BODY=$(jq -n \
             --arg project_name "$PROJECT" \
-            --arg content "$CONTENT_URL" \
+            --rawfile content /tmp/sdr-compose-pinned.yml \
             --arg environment "$ENVIRONMENT" \
             '{project_name:$project_name,content:$content,environment:$environment}')
 

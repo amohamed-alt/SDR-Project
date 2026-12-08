@@ -58,6 +58,15 @@ test("Hostinger builds application and cache service from the exact GitHub revis
   assert.doesNotMatch(compose, /build:\s*\n\s+context: \.\/services\/dashboard-cache/);
 });
 
+test("Hostinger receives the validated compose file with the release pinned before deployment", async () => {
+  const workflow = await read(".github/workflows/deploy-hostinger.yml");
+  assert.match(workflow, /ref: \$\{\{ env\.DEPLOY_SHA \}\}/);
+  assert.ok(workflow.includes('sed \'s/\\${SDR_BUILD_REF:?SDR_BUILD_REF is required}/\'"$SDR_BUILD_REF"\'/g\' docker-compose.yml'));
+  assert.match(workflow, /-f \/tmp\/sdr-compose-pinned\.yml config --quiet/);
+  assert.match(workflow, /--rawfile content \/tmp\/sdr-compose-pinned\.yml/);
+  assert.doesNotMatch(workflow, /--arg content "\$CONTENT_URL"/);
+});
+
 test("Docker build persists npm and Next compilation caches", async () => {
   const dockerfile = await read("Dockerfile");
   assert.match(dockerfile, /# syntax=docker\/dockerfile:1\.7/);
