@@ -138,28 +138,32 @@ async function readCalls(companyIds: string[], contactIds: string[]) {
   return { direct, throughContact, records, complete: records.size === ids.length };
 }
 
-async function readTasks(companyIds: string[], companyContacts: Map<string, string[]>, ownerIds: string[]) {
-  const contactIds = uniqueIds(companyContacts);
+async function readTasks(companyIds: string[], primaryContacts: Map<string, string[]>, ownerIds: string[]) {
+  const linkedContactTasks = readAssociations("companies", "contacts", companyIds, COMPLETE_ASSOCIATIONS)
+    .then(async (companyContacts) => ({
+      companyContacts,
+      tasks: await readAssociations("contacts", "tasks", uniqueIds(companyContacts), COMPLETE_ASSOCIATIONS),
+    }));
   const [directResult, contactResult, repResult] = await Promise.allSettled([
     readAssociations("companies", "tasks", companyIds, COMPLETE_ASSOCIATIONS),
-    readAssociations("contacts", "tasks", contactIds, COMPLETE_ASSOCIATIONS),
+    linkedContactTasks,
     searchAll("tasks", TASK_PROPERTIES, [
       { propertyName: "hubspot_owner_id", operator: "IN", values: ownerIds },
       { propertyName: "hs_task_status", operator: "IN", values: OPEN_TASK_STATUSES },
     ], ["hs_object_id"]),
   ]);
   const direct = directResult.status === "fulfilled" ? directResult.value : new Map<string, string[]>();
-  const throughContact = contactResult.status === "fulfilled" ? contactResult.value : new Map<string, string[]>();
+  const throughContact = contactResult.status === "fulfilled" ? contactResult.value : null;
   const repTasks = repResult.status === "fulfilled" ? repResult.value : [];
   const taskCompanies = new Map<string, Set<string>>();
   const taskContactsByCompany = new Map<string, Map<string, string>>();
   for (const companyId of companyIds) {
     for (const taskId of direct.get(companyId) ?? []) addLink(taskCompanies, taskId, companyId);
-    for (const contactId of companyContacts.get(companyId) ?? []) {
-      for (const taskId of throughContact.get(contactId) ?? []) {
+    for (const contactId of throughContact?.companyContacts.get(companyId) ?? []) {
+      for (const taskId of throughContact?.tasks.get(contactId) ?? []) {
         addLink(taskCompanies, taskId, companyId);
         const contacts = taskContactsByCompany.get(taskId) ?? new Map();
-        if (!contacts.has(companyId)) contacts.set(companyId, contactId);
+        if (!contacts.has(companyId) || primaryContacts.get(companyId)?.includes(contactId)) contacts.set(companyId, contactId);
         taskContactsByCompany.set(taskId, contacts);
       }
     }
@@ -173,7 +177,9 @@ async function readTasks(companyIds: string[], companyContacts: Map<string, stri
     const status = value(record, "hs_task_status");
     if (status === "COMPLETED") continue;
     const accountIds = [...(taskCompanies.get(id) ?? [])].sort();
-    const preferredCompany = taskContactsByCompany.get(id)?.keys().next().value;
+    const contactLinks = taskContactsByCompany.get(id);
+    const primaryCompany = [...(contactLinks ?? [])].find(([companyId, contactId]) => primaryContacts.get(companyId)?.includes(contactId));
+    const preferredCompany = primaryCompany?.[0] ?? contactLinks?.keys().next().value;
     const accountId = preferredCompany ?? accountIds[0] ?? "";
     tasks.push({
       id,
