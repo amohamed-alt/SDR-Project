@@ -16,11 +16,13 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
+          AUTH="$HOSTINGER_TOKEN"
+          case "$AUTH" in Bearer\ *) ;; *) AUTH="Bearer $AUTH" ;; esac
           project='https://developers.hostinger.com/api/vps/v1/virtual-machines/1604210/docker/sdr-project'
           for section in project containers; do
             target="$project"
             if [ "$section" = containers ]; then target="$project/containers"; fi
-            result=$(curl -sS --connect-timeout 5 --max-time 20 -H "Authorization: $HOSTINGER_TOKEN" -o "/tmp/$section.json" -w '%{http_code}' "$target" || true)
+            result=$(curl -sS --connect-timeout 5 --max-time 20 -H "Authorization: $AUTH" -H 'Accept: application/json' -o "/tmp/$section.json" -w '%{http_code}' "$target" || true)
             printf '%s read: HTTP %s\n' "$section" "$result"
           done
           python3 - <<'PY'
