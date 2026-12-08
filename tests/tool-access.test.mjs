@@ -53,6 +53,21 @@ test("Maqsam call reads and pages open without unlocking; ingestion remains prot
   assert.equal(toolAccessResponse(request("/?view=team-activity"))?.status, 307);
 });
 
+test("account coverage and its live HubSpot snapshot are protected", () => {
+  assert.equal(toolAccessResponse(request("/account-coverage"))?.status, 307);
+  assert.equal(toolAccessResponse(request("/account-coverage-assets/coverage.html"))?.status, 307);
+  assert.equal(toolAccessResponse(request("/api/coverage/snapshot"))?.status, 401);
+  assert.equal(toolAccessResponse(request("/api/coverage/snapshot", "GET", { authorization: "Bearer fake" }))?.status, 401);
+  process.env.SDR_ADMIN_PASSWORD = "test-only-coverage";
+  try {
+    const cookie = sdrAdminCookieToken();
+    assert.equal(toolAccessResponse(request("/account-coverage", "GET", {}, cookie)), null);
+    assert.equal(toolAccessResponse(request("/api/coverage/snapshot", "GET", {}, cookie)), null);
+  } finally {
+    delete process.env.SDR_ADMIN_PASSWORD;
+  }
+});
+
  test("RM workspace reads are passwordless and CRM writes stay protected", () => {
    for (const path of ["/rm", "/rm/zein", "/rm/jehad", "/rm/fadi", "/rm/faizan", "/rm/ursula", "/rm/bassam", "/api/rm-journey", "/api/rm-journey/detail", "/api/rm-journey/trackers", "/api/rm-journey/lookup"]) assert.equal(toolAccessResponse(request(path)), null, path);
    for (const path of ["/api/rm-journey/contact", "/api/rm-journey/task", "/api/meeting-followup", "/api/rm-journey/unknown"]) assert.equal(toolAccessResponse(request(path,"POST"))?.status,401,path);

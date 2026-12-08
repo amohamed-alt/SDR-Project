@@ -43,8 +43,15 @@ interface BatchResponse {
 interface AssociationResponse {
   results: Array<{
     from: { id: string };
-    to: Array<{ toObjectId?: string; id?: string }>;
+    to: Array<{
+      toObjectId?: string | number;
+      id?: string;
+      associationTypes?: Array<{ category: string; typeId: number }>;
+    }>;
+    paging?: { next?: { after?: string } };
   }>;
+  numErrors?: number;
+  status?: string;
 }
 
 interface OwnersResponse {
@@ -285,9 +292,47 @@ export async function readAssociations(
   fromObjectType: string,
   toObjectType: string,
   fromIds: string[],
+  options?: { complete: true; hubspotDefinedTypeId?: number },
 ): Promise<Map<string, string[]>> {
   const associationMap = new Map<string, string[]>();
   if (!fromIds.length) return associationMap;
+
+  if (options?.complete) {
+    const path = `/crm/v4/associations/${fromObjectType}/${toObjectType}/batch/read`;
+    const visited = new Set<string>();
+    let inputs: Array<{ id: string; after?: string }> = [...new Set(fromIds)].map((id) => ({ id }));
+    while (inputs.length) {
+      const responses = await mapConcurrent(chunks(inputs, 300), BATCH_CONCURRENCY, (batch) =>
+        hubspotRequest<AssociationResponse>(path, {
+          method: "POST",
+          body: JSON.stringify({ inputs: batch }),
+        }),
+      );
+      inputs = [];
+      for (const response of responses) {
+        if (response.numErrors || (response.status && response.status !== "COMPLETE")) {
+          throw new HubSpotApiError("Incomplete HubSpot association batch", 502, path);
+        }
+        for (const { from, to, paging } of response.results) {
+          const id = String(from.id);
+          const targets = (to ?? []).filter((target) =>
+            options.hubspotDefinedTypeId === undefined || target.associationTypes?.some((type) =>
+              type.category === "HUBSPOT_DEFINED" && type.typeId === options.hubspotDefinedTypeId),
+          );
+          const values = targets.map((target) => String(target.toObjectId ?? target.id ?? "")).filter(Boolean);
+          associationMap.set(id, [...new Set([...(associationMap.get(id) ?? []), ...values])]);
+          const after = paging?.next?.after;
+          if (after) {
+            const cursor = `${id}:${after}`;
+            if (visited.has(cursor)) throw new HubSpotApiError("Repeated HubSpot association cursor", 502, path);
+            visited.add(cursor);
+            inputs.push({ id, after });
+          }
+        }
+      }
+    }
+    return associationMap;
+  }
 
   const readBatch = async (batch: string[]) => {
   const body = JSON.stringify({ inputs: batch.map((id) => ({ id })) });

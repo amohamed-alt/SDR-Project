@@ -211,6 +211,10 @@ export function Dashboard({
               <span className={`${styles.toolIcon} ${styles.companyIcon}`}><Target size={17}/></span>
               <span className={styles.toolCopy}><strong>Prospecting</strong><small>Persistent market coverage · Apollo universe · HubSpot dedupe</small></span>
             </button>
+            <Link href="/account-coverage" prefetch={false} className={styles.toolItem} onClick={() => trackFeature("account-coverage")}>
+              <span className={`${styles.toolIcon} ${styles.priorityIcon}`}><ListTodo size={17}/></span>
+              <span className={styles.toolCopy}><strong>Account Coverage {!adminUnlocked ? <LockKeyhole size={12}/> : null}</strong><small>Call outcomes · contact sourcing · daily queues</small></span>
+            </Link>
 
             <button className={`${styles.toolItem} ${view === "team-activity" ? styles.activeTool : ""}`} type="button" aria-current={view === "team-activity" ? "page" : undefined} onClick={() => changeView("team-activity")}>
               <span className={`${styles.toolIcon} ${styles.gtmIcon}`}><Activity size={17}/></span>

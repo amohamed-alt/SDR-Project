@@ -4,11 +4,13 @@ import { sdrAdminAuthorized } from "./sdr-admin-auth.ts";
 
 const API_PREFIXES = ["/api/rm-journey", "/api/meeting-followup", "/api/usage", "/api/acquisition", "/api/prospecting", "/api/lead-inventory", "/api/account-intelligence", "/api/best-accounts", "/api/target-account-pool", "/api/company-enrichment", "/api/maqsam", "/api/marita-priority", "/api/daniel-evalufy", "/api/daniel-transfer-plan", "/api/system-health", "/api/hubspot", "/api/ai", "/api/dashboard/sales-handoff"];
 const PAGES = new Set(["/meeting-followup", "/best-accounts", "/ai-sdr-agent", "/salesnav-prospecting", "/salesnav-full-run", "/signalhire-companion", "/signalhire-queue", "/lead-import", "/prospecting", "/system-health", "/marita-calls", "/account-intelligence", "/net-new-accounts", "/lead-inventory", "/company-enrichment"]);
+const COVERAGE_ROUTE = "/account-coverage";
 export function normalizedToolPath(path: string) {
   try { return decodeURIComponent(path).replace(/\/$/, "") || "/"; } catch { return path; }
 }
 export function isProtectedToolApi(path: string, method: string) {
   path = normalizedToolPath(path);
+  if (path === "/api/coverage" || path.startsWith("/api/coverage/")) return true;
   if (method === "GET" && ["/api/rm-journey", "/api/rm-journey/detail", "/api/rm-journey/trackers", "/api/rm-journey/lookup"].includes(path)) return false;
   // Presence/event ingestion remains public; the user-level usage report does not.
   if (path === "/api/hubspot/task-countries" || (path === "/api/maqsam/calls" && method === "GET")) return false;
@@ -18,7 +20,7 @@ export function isProtectedToolApi(path: string, method: string) {
 export function isProtectedToolPage(path: string, params: URLSearchParams) {
   path = normalizedToolPath(path);
   if (path === "/marita-calls" || (path === "/" && params.get("view") === "maqsam" && params.get("studio") !== "tools")) return false;
-  return PAGES.has(path) || (path === "/" && (Boolean(params.get("view") && params.get("view") !== "core") || params.get("studio") === "tools"));
+  return path === COVERAGE_ROUTE || path === "/account-coverage-assets/coverage.html" || PAGES.has(path) || (path === "/" && (Boolean(params.get("view") && params.get("view") !== "core") || params.get("studio") === "tools"));
 }
 function equalSecret(value: string | null, expected: string | undefined) {
   if (!value || !expected?.trim()) return false;
