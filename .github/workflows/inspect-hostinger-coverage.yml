@@ -1,41 +1,63 @@
-name: Verify deployed Account Coverage
+name: Read current Hostinger release
 on:
   push:
     branches: [codex/inspect-hostinger-coverage]
 permissions: {}
 jobs:
-  smoke:
+  readback:
     runs-on: ubuntu-latest
-    timeout-minutes: 14
+    timeout-minutes: 3
     steps:
-      - name: Verify exact release, private access, and read-only HubSpot data
+      - name: Compare saved and running revision with the requested release
         env:
-          OWNER_TOKEN: ${{ secrets.ACQUISITION_OWNER_TOKEN || secrets.SDR_ADMIN_PASSWORD || secrets.DASHBOARD_PASSWORD }}
+          HOSTINGER_TOKEN: ${{ secrets.HOSTINGER_API_KEY || secrets.HOSTINGER_API_TOKEN }}
           EXPECTED_SHA: 1dd413dd068576b6265a065a3d65e47d1abfa0f3
+          PREVIOUS_SHA: adeda7726bdf98ba5f4664b967cf9514b9f48031
         run: |
           set -euo pipefail
           umask 077
-          origin='https://sdr.dashboardtalentera.tech'
-          deployed=false
-          for attempt in $(seq 1 84); do
-            curl -4 -sS --connect-timeout 3 --max-time 5 "$origin/api/health?verification=$EXPECTED_SHA" -o /tmp/coverage-health.json || true
-            if jq -e --arg expected "$EXPECTED_SHA" '.buildRef == $expected' /tmp/coverage-health.json >/dev/null 2>&1; then
-              deployed=true
-              break
-            fi
-            sleep 6
+          AUTH="$HOSTINGER_TOKEN"
+          case "$AUTH" in Bearer\ *) ;; *) AUTH="Bearer $AUTH" ;; esac
+          project='https://developers.hostinger.com/api/vps/v1/virtual-machines/1604210/docker/sdr-project'
+          for section in project containers; do
+            target="$project"
+            if [ "$section" = containers ]; then target="$project/containers"; fi
+            result=$(curl -sS --connect-timeout 5 --max-time 20 -H "Authorization: $AUTH" -H 'Accept: application/json' -o "/tmp/$section.json" -w '%{http_code}' "$target" || true)
+            printf '%s read: HTTP %s\n' "$section" "$result"
           done
-          test "$deployed" = true || { echo "The exact public release did not appear during verification."; exit 1; }
-          endpoint="$origin/api/coverage/snapshot"
-          denied=$(curl -4 -sS --connect-timeout 5 --max-time 15 "$endpoint" -o /tmp/coverage-anonymous.json -w '%{http_code}')
-          echo "Anonymous snapshot: HTTP $denied"
-          test "$denied" = 401
-          page_status=$(curl -4 -sS --connect-timeout 5 --max-time 15 "$origin/account-coverage" -o /dev/null -w '%{http_code}')
-          echo "Anonymous workspace: HTTP $page_status"
-          test "$page_status" = 307
-          result=$(curl -4 --compressed -sS --connect-timeout 8 --max-time 105 -H "x-acquisition-owner-token: $OWNER_TOKEN" "$endpoint" -o /tmp/coverage-authorized.json -w '%{http_code}')
-          echo "Authorized snapshot: HTTP $result"
-          test "$result" = 200 || exit 1
-          jq -e '{sourceSchema: .schemaVersion, liveCompanies: (.accounts | length), openTasksRead: (.tasks | length), reps: (.reps | length), coverageComplete: .coverageComplete, tasksComplete: .tasksComplete, stale: .stale, warningCount: (.warnings | length)}' /tmp/coverage-authorized.json
-          jq -e '.schemaVersion == 1 and .portalId == "145742477" and (.accounts | length) > 0 and (.tasks | length) > 0 and .tasksComplete == true and .stale == false' /tmp/coverage-authorized.json >/dev/null
-          rm -f -- /tmp/coverage-authorized.json /tmp/coverage-anonymous.json /tmp/coverage-health.json
+          python3 - <<'PY'
+          import json, os, re
+          expected, previous = os.environ['EXPECTED_SHA'], os.environ['PREVIOUS_SHA']
+          def read(name):
+              try:
+                  with open('/tmp/' + name + '.json') as stdin:
+                      return json.load(stdin)
+              except (OSError, ValueError):
+                  return {}
+          def describe(blob):
+              if expected in blob:
+                  return 'requested'
+              if previous in blob:
+                  return 'previous'
+              if re.search(r'\b[0-9a-f]{40}\b', blob):
+                  return 'other'
+              return 'not present'
+          project, containers = read('project'), read('containers')
+          if isinstance(project, dict):
+              project = project.get('data', project)
+          if not isinstance(project, dict):
+              project = {}
+          for key in ('environment', 'content'):
+              value = str(project.get(key, ''))
+              if key == 'environment':
+                  match = re.search(r'SDR_BUILD_REF[^0-9a-fA-F]*([0-9a-f]{40})', value)
+                  value = match.group(1) if match else ''
+              print(f'Saved {key} release: {describe(value)}')
+          if isinstance(containers, dict):
+              containers = containers.get('data', [])
+          if not isinstance(containers, list):
+              containers = []
+          selected = [str(item.get('image', '')) for item in containers if isinstance(item, dict) and item.get('name') in ('sdr-project-dashboard-cache-api-1', 'sdr-project-sdr-dashboard-1', 'sdr-project-maqsam-sync-1')]
+          print(f'Running images classified: {len(selected)}, requested: {sum(describe(v) == "requested" for v in selected)}, previous: {sum(describe(v) == "previous" for v in selected)}')
+          PY
+          rm -f -- /tmp/project.json /tmp/containers.json
