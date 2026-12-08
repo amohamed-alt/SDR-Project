@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>مدار | تغطية الحسابات</title>
+  <link rel="stylesheet" href="/account-coverage-assets/coverage.css">
+</head>
+<body>
+  <a class="skip-link" href="#content">انتقل للمحتوى</a>
+  <aside class="sidebar">
+    <a class="brand" href="/"><span aria-hidden="true">◈</span><span><b>مدار</b><small>SDR OPERATIONS</small></span></a>
+    <div class="workspace"><b>TALENTERA × EVALUFY</b><span>مساحة عمليات المبيعات</span></div>
+    <nav aria-label="مساحة العمل">
+      <a href="/">الرجوع إلى SDR Command Center</a>
+      <a href="#content" aria-current="page"><span class="nav-icon" aria-hidden="true">◉</span>تغطية الحسابات</a>
+    </nav>
+    <div class="sidebar-note"><span class="signal" aria-hidden="true"></span> معاينة بيانات HubSpot</div>
+  </aside>
+  <main id="content" class="main">
+    <header class="topline"><span>مساحة العمل <span aria-hidden="true">/</span> <b>تغطية الحسابات</b></span><span class="portal" dir="ltr">HubSpot · 145742477</span></header>
+    <section class="hero" aria-labelledby="page-title">
+      <div><h1 id="page-title">تغطية الحسابات</h1><p>اعرف مين محتاج مكالمة، ومين محتاج كونتاكت تاني، وإيه اللي داخل قائمة كل SDR النهارده.</p></div>
+      <div class="hero-actions">
+        <button type="button" id="settings-button">إعدادات التوزيع</button>
+        <button type="button" class="primary" id="refresh-button">تحديث من HubSpot</button>
+        <button type="button" id="import-button">استيراد لقطة JSON</button>
+      </div>
+    </section>
+    <div class="data-note" id="data-note" role="status"><span class="signal" aria-hidden="true"></span><span id="data-status">جاري تحميل بيانات التغطية…</span></div>
+    <input type="file" id="snapshot-file" accept="application/json,.json" hidden>
+    <section id="overview" aria-label="مؤشرات التغطية" class="kpis"></section>
+    <section class="surface" aria-label="عرض التغطية وقوائم العمل">
+      <div class="tabbar" role="tablist" aria-label="طرق العرض">
+        <button id="accounts-tab" role="tab" aria-controls="accounts-panel" aria-selected="true" type="button">الحسابات</button>
+        <button id="queue-tab" role="tab" aria-controls="queue-panel" aria-selected="false" tabindex="-1" type="button">قوائم العمل اليومية</button>
+      </div>
+      <section id="accounts-panel" class="view" role="tabpanel" aria-labelledby="accounts-tab">
+        <div class="toolbar">
+          <label class="grow" for="search">بحث<input id="search" type="search" placeholder="اسم الشركة أو الدومين"></label>
+          <label for="status-filter">الحالة<select id="status-filter"></select></label>
+          <label for="rep-filter">SDR<select id="rep-filter"><option value="">كل الفريق</option></select></label>
+          <button type="button" id="reset-filters" class="quiet">مسح الفلاتر</button>
+        </div>
+        <div id="account-list"></div>
+      </section>
+      <section id="queue-panel" class="view" role="tabpanel" aria-labelledby="queue-tab" hidden>
+        <div class="queue-heading"><div><h2>قائمة كل SDR</h2><p>الفولو أب المستحق والمتأخر بيظهر الأول. الحسابات الجديدة بتدخل في حدود السعة المتاحة.</p></div><label for="queue-date">يوم العمل<input type="date" id="queue-date"></label></div>
+        <div id="rep-cards" class="rep-cards"></div>
+        <div id="queue-list"></div>
+      </section>
+    </section>
+    <details id="data-quality" class="quality" hidden><summary>ملاحظات على اكتمال البيانات</summary><ul id="quality-issues"></ul></details>
+    <details class="quality"><summary>نطاق البيانات وتعريف المؤشرات</summary>
+      <p id="data-scope"></p>
+      <ul><li><b>جديد:</b> سجل التواصل كامل في اللقطة ومفيش تواصل مسجّل على الحساب أو الكونتاكتس.</li><li><b>لا توجد مكالمة متصلة:</b> مفيش مكالمة موثّقة بنتيجة اتصال في التاريخ المتاح. ممكن يكون فيه رد من قناة تانية.</li><li><b>لم يرد:</b> فيه مكالمة صادرة مسجّلة بنتيجة «لم يرد».</li><li><b>المحاولات:</b> الحد بيتقاس لكل كونتاكت. الأعمدة في الجدول بتجمع المكالمات على مستوى الشركة.</li><li><b>مغطّى:</b> فيه تواصل فعلي ومعاه نتيجة أو خطوة متابَعة مسجلة، أو الحساب متقفل أو رافض على مستوى الشركة.</li><li>الحساب ممكن يظهر في أكتر من مؤشر.</li></ul>
+    </details>
+    <footer>الحسابات حسب رقم الشركة في HubSpot · يوم العمل بتوقيت الرياض · التوزيع هنا مقترح ولا يغيّر التاسكات في HubSpot</footer>
+  </main>
+  <dialog id="account-dialog" class="dialog" aria-labelledby="account-dialog-title">
+    <div id="account-detail"></div>
+    <form method="dialog" class="dialog-actions"><button type="submit">إغلاق</button></form>
+  </dialog>
+  <dialog id="settings-dialog" class="dialog" aria-labelledby="settings-title">
+    <form id="settings-form">
+      <h2 id="settings-title">إعدادات التوزيع</h2>
+      <p>السعة اليومية تشمل الفولو أب المستحق والمتأخر. أي موعد مسجّل بيظهر كما هو، حتى لو عدى السعة.</p>
+      <label class="threshold" for="attempt-threshold">عدد المحاولات للمراجعة<input id="attempt-threshold" type="number" min="1" max="20" required></label>
+      <div id="rep-settings" class="rep-settings"></div>
+      <p class="field-hint">أحمد يدخل في التوزيع بعد ربط حسابه بـHubSpot وإدراج الـOwner ID المؤكد في مصدر البيانات. القيم دي بتتحفظ في المتصفح.</p>
+      <div id="settings-error" class="error" role="alert"></div>
+      <div class="dialog-actions"><button type="button" id="close-settings">إلغاء</button><button type="submit" class="primary">حفظ الإعدادات</button></div>
+    </form>
+  </dialog>
+  <div class="toast" id="toast" role="status" hidden></div>
+  <script type="module" src="/account-coverage-assets/coverage-ui.mjs"></script>
+</body>
+</html>
