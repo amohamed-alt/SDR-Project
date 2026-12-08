@@ -105,7 +105,11 @@ jobs:
           [[ "$SDR_BUILD_REF" =~ ^[0-9a-f]{40}$ ]]
           # Pin the image tags and build contexts before Hostinger loads the project.
           sed 's/\${SDR_BUILD_REF:?SDR_BUILD_REF is required}/'"$SDR_BUILD_REF"'/g' docker-compose.yml >/tmp/sdr-compose-pinned.yml
-          docker compose --project-directory "$GITHUB_WORKSPACE" -f /tmp/sdr-compose-pinned.yml config --quiet
+          # Compact JSON is valid Compose YAML and fits Hostinger's inline size cap.
+          ruby -ryaml -rjson -e 'print JSON.generate(YAML.safe_load_file(ARGV.fetch(0), aliases: true))' \
+            /tmp/sdr-compose-pinned.yml >/tmp/sdr-compose-hostinger.json
+          [ "$(wc -c </tmp/sdr-compose-hostinger.json)" -le 8192 ]
+          docker compose --project-directory "$GITHUB_WORKSPACE" -f /tmp/sdr-compose-hostinger.json config --quiet
           test -n "$HOSTINGER_API_KEY" || { echo "::error::Hostinger API token is missing."; exit 1; }
           test -n "$SDR_ADMIN_PASSWORD" || { echo "::error::SDR admin password is missing."; exit 1; }
 
@@ -239,7 +243,7 @@ jobs:
 
           BODY=$(jq -n \
             --arg project_name "$PROJECT" \
-            --rawfile content /tmp/sdr-compose-pinned.yml \
+            --rawfile content /tmp/sdr-compose-hostinger.json \
             --arg environment "$ENVIRONMENT" \
             '{project_name:$project_name,content:$content,environment:$environment}')
 

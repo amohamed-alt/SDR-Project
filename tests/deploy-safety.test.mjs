@@ -62,8 +62,10 @@ test("Hostinger receives the validated compose file with the release pinned befo
   const workflow = await read(".github/workflows/deploy-hostinger.yml");
   assert.match(workflow, /ref: \$\{\{ env\.DEPLOY_SHA \}\}/);
   assert.ok(workflow.includes('sed \'s/\\${SDR_BUILD_REF:?SDR_BUILD_REF is required}/\'"$SDR_BUILD_REF"\'/g\' docker-compose.yml'));
-  assert.match(workflow, /-f \/tmp\/sdr-compose-pinned\.yml config --quiet/);
-  assert.match(workflow, /--rawfile content \/tmp\/sdr-compose-pinned\.yml/);
+  assert.match(workflow, /JSON\.generate\(YAML\.safe_load_file\(ARGV\.fetch\(0\), aliases: true\)\)/);
+  assert.match(workflow, /wc -c <\/tmp\/sdr-compose-hostinger\.json\)" -le 8192/);
+  assert.match(workflow, /-f \/tmp\/sdr-compose-hostinger\.json config --quiet/);
+  assert.match(workflow, /--rawfile content \/tmp\/sdr-compose-hostinger\.json/);
   assert.doesNotMatch(workflow, /--arg content "\$CONTENT_URL"/);
 });
 
