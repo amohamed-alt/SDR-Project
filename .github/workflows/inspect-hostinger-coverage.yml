@@ -1,0 +1,61 @@
+name: Read current Hostinger release
+on:
+  push:
+    branches: [codex/inspect-hostinger-coverage]
+permissions: {}
+jobs:
+  readback:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Compare saved and running revision with the requested release
+        env:
+          HOSTINGER_TOKEN: ${{ secrets.HOSTINGER_API_KEY || secrets.HOSTINGER_API_TOKEN }}
+          EXPECTED_SHA: 05630584b90724d822434da32b5f9dbffe6ec251
+          PREVIOUS_SHA: adeda7726bdf98ba5f4664b967cf9514b9f48031
+        run: |
+          set -euo pipefail
+          umask 077
+          project='https://developers.hostinger.com/api/vps/v1/virtual-machines/1604210/docker/sdr-project'
+          for section in project containers; do
+            target="$project"
+            if [ "$section" = containers ]; then target="$project/containers"; fi
+            result=$(curl -sS --connect-timeout 5 --max-time 20 -H "Authorization: $HOSTINGER_TOKEN" -o "/tmp/$section.json" -w '%{http_code}' "$target" || true)
+            printf '%s read: HTTP %s\n' "$section" "$result"
+          done
+          python3 - <<'PY'
+          import json, os, re
+          expected, previous = os.environ['EXPECTED_SHA'], os.environ['PREVIOUS_SHA']
+          def read(name):
+              try:
+                  with open('/tmp/' + name + '.json') as stdin:
+                      return json.load(stdin)
+              except (OSError, ValueError):
+                  return {}
+          def describe(blob):
+              if expected in blob:
+                  return 'requested'
+              if previous in blob:
+                  return 'previous'
+              if re.search(r'\b[0-9a-f]{40}\b', blob):
+                  return 'other'
+              return 'not present'
+          project, containers = read('project'), read('containers')
+          if isinstance(project, dict):
+              project = project.get('data', project)
+          if not isinstance(project, dict):
+              project = {}
+          for key in ('environment', 'content'):
+              value = str(project.get(key, ''))
+              if key == 'environment':
+                  match = re.search(r'SDR_BUILD_REF[^0-9a-fA-F]*([0-9a-f]{40})', value)
+                  value = match.group(1) if match else ''
+              print(f'Saved {key} release: {describe(value)}')
+          if isinstance(containers, dict):
+              containers = containers.get('data', [])
+          if not isinstance(containers, list):
+              containers = []
+          selected = [str(item.get('image', '')) for item in containers if isinstance(item, dict) and item.get('name') in ('sdr-project-dashboard-cache-api-1', 'sdr-project-sdr-dashboard-1', 'sdr-project-maqsam-sync-1')]
+          print(f'Running images classified: {len(selected)}, requested: {sum(describe(v) == "requested" for v in selected)}, previous: {sum(describe(v) == "previous" for v in selected)}')
+          PY
+          rm -f -- /tmp/project.json /tmp/containers.json
