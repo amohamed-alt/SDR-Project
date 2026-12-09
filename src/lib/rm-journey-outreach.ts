@@ -7,7 +7,7 @@ const definitions = [
   { type: 'communications', title: 'Communication', fields: ['hs_timestamp', 'hubspot_owner_id'] },
   { type: 'meetings', title: 'Completed meeting', fields: ['hs_timestamp', 'hs_meeting_start_time', 'hs_meeting_outcome', 'hubspot_owner_id', 'hs_attendee_owner_ids'] },
 ];
-const associationRead = { complete: true, allowLegacyFallback: true } as const;
+const associationRead = { complete: true, allowLegacyFallback: true, allowMissingSources: true } as const;
 const HISTORY_LIMIT = 5_000;
 
 function sourcesByActivity(sourceIds: string[], associations: Map<string, string[]>, activityIds: ReadonlySet<string>) {

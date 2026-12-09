@@ -91,3 +91,37 @@ test('unsupported routes fall back once to smaller legacy batches while permissi
   assert.equal(emailRequests.length, 1);
   assert.deepEqual(result, { events: [], warnings: ['Email history unavailable; absence of follow-up cannot be confirmed.'] });
 });
+
+const missingSource = id => ({
+  status: 'error', category: 'OBJECT_NOT_FOUND', context: { fromObjectId: [id], fromObjectType: ['0-1'], toObjectType: ['0-48'] },
+});
+const mixedAssociationRead = { status: 'COMPLETE', numErrors: 1, errors: [missingSource('202')], results: [link('101', ['call1'])] };
+
+test('outreach keeps successful associations from a mixed 207 when missing sources are fully accounted for', async t => {
+  mockHubSpot(t, (path, inputs) => {
+    if (path.endsWith('/contacts/calls/batch/read')) return Response.json(mixedAssociationRead, { status: 207 });
+    if (path.endsWith('/objects/calls/batch/read')) {
+      return Response.json({ results: inputs.map(({ id }) => ({ id, properties: { hubspot_owner_id: 'owner' } })) });
+    }
+    return empty();
+  });
+
+  const result = await outreach.journeyOutreach(['101', '202'], []);
+  assert.deepEqual(result.warnings, []);
+  assert.deepEqual(result.events.map(event => [event.id, event.contactIds]), [['call1', ['101']]]);
+  await assert.rejects(hubspot.readAssociations('contacts', 'calls', ['101', '202'], { complete: true }), /Incomplete HubSpot association batch/);
+});
+
+test('outreach surfaces missing or mismatched batch error details instead of treating them as no activity', async t => {
+  let response;
+  mockHubSpot(t, path => path.endsWith('/contacts/calls/batch/read') ? Response.json(response, { status: 207 }) : empty());
+
+  for (const overrides of [
+    { errors: undefined }, { numErrors: 2 }, { numErrors: undefined }, { errors: [missingSource('303')] },
+    { errors: [{ ...missingSource('202'), category: 'MISSING_SCOPES' }] }, { status: 'PROCESSING' },
+  ]) {
+    response = { ...mixedAssociationRead, ...overrides };
+    const result = await outreach.journeyOutreach(['101', '202'], []);
+    assert.deepEqual(result, { events: [], warnings: ['Call attempt history unavailable; absence of follow-up cannot be confirmed.'] });
+  }
+});
