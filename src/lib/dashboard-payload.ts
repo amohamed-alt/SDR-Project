@@ -31,6 +31,28 @@ export function projectDashboardSummary(data: DashboardData): DashboardData {
   };
 }
 
+/** The execution workspace shows short queues and opens full records on demand. */
+export function projectDashboardWorkspace(data: DashboardData): DashboardData {
+  const onlineLeads = selectDashboardRecords(data, { kind: "contacts", scope: "workspace-online" }) as ContactRow[];
+  const untouchedOnlineLeads = selectDashboardRecords(data, { kind: "contacts", scope: "workspace-untouched-online" }).length;
+  const meetingsToday = selectDashboardRecords(data, { kind: "activities", scope: "workspace-meetings-today" }).length;
+  const upcomingMeetings = selectDashboardRecords(data, { kind: "activities", scope: "workspace-upcoming-meetings" }) as ActivityRow[];
+  const dueTodayTasks = selectDashboardRecords(data, { kind: "activities", alert: "due-today" }) as ActivityRow[];
+
+  return {
+    ...projectDashboardSummary(data),
+    meetingSheet: data.meetingSheet && { ...data.meetingSheet, rows: [] },
+    workspaceSummary: { onlineLeads: onlineLeads.length, untouchedOnlineLeads, meetingsToday, upcomingMeetings: upcomingMeetings.length },
+    priorityContacts: onlineLeads
+      .sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt))
+      .slice(0, 8),
+    recentActivities: [
+      ...dueTodayTasks.slice(0, 7),
+      ...upcomingMeetings.sort((left, right) => Date.parse(left.occurredAt) - Date.parse(right.occurredAt)).slice(0, 7),
+    ],
+  };
+}
+
 const PRIORITY_CONTACT_LIMIT = 60;
 const NEWEST_ONLINE_CONTACT_LIMIT = 60;
 const RECENT_ACTIVITY_LIMIT = 80;

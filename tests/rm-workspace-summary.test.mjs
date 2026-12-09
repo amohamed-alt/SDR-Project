@@ -1,7 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { isOpenDeal, latestAccountUpdate, followupHealth } from '../src/lib/rm-workspace-summary.ts';
+import { isOpenDeal, latestAccountUpdate, followupHealth, projectRmWorkspace } from '../src/lib/rm-workspace-summary.ts';
 const row = { followups: [], deals: [], notes: '', summary: '', version: '' };
+test('workspace responses bound long note previews and leave the full snapshot intact', () => {
+  const notes = 'Discovery notes. '.repeat(300) + 'Full notes end.';
+  const snapshot = { rows: [{ ...row, notes, version: '2026-11-06T08:00:00Z' }, { ...row, notes: 'Short note' }, row] };
+  const projected = projectRmWorkspace(snapshot);
+  assert.equal(projected.rows[0].notesTruncated, true);
+  assert.ok(projected.rows[0].notes.length <= 500);
+  assert.match(projected.rows[0].notes, /^Discovery notes/);
+  assert.ok(!projected.rows[0].notes.includes('Full notes end.'));
+  assert.equal(projected.rows[1].notes, 'Short note');
+  assert.equal(projected.rows[2].notes, '');
+  assert.equal(snapshot.rows[0].notes, notes);
+  assert.equal(latestAccountUpdate(projected.rows, '', '2026-11-07T08:00:00Z').title, 'Meeting record updated');
+});
 test('open deal totals require a confirmed open flag and exclude closed stages', () => {
   assert.equal(isOpenDeal({properties:{hs_is_closed:'false',dealstage:'qualifiedtobuy'}}),true);
   for(const properties of [{}, {hs_is_closed:'true'}, {hs_is_closed:'false',dealstage:'closedlost'}, {hs_is_closed:'false',dealstage:'closedwon'}]) assert.equal(isOpenDeal({properties}),false);

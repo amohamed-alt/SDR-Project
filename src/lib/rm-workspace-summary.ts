@@ -1,5 +1,18 @@
-import type { JourneyRow } from './rm-journey.ts';
+import type { JourneyRow, RmJourneyData } from './rm-journey.ts';
 import type { journeyStatus } from './rm-journey-status.ts';
+
+const MEETING_NOTE_PREVIEW_LENGTH = 480;
+
+export function projectRmWorkspace(snapshot: RmJourneyData) {
+  return {
+    ...snapshot,
+    rows: snapshot.rows.map(row => {
+      const notesTruncated = row.notes.length > MEETING_NOTE_PREVIEW_LENGTH;
+      const notes = notesTruncated ? `${row.notes.slice(0, MEETING_NOTE_PREVIEW_LENGTH).toWellFormed().trimEnd()}…` : row.notes;
+      return { ...row, notes, notesTruncated };
+    }),
+  };
+}
 
 export function isOpenDeal(deal: JourneyRow['deals'][number]) {
   const p = deal.properties;

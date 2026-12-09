@@ -84,7 +84,7 @@ export function Dashboard({
 }) {
   const owner = SDR_OWNERS[sdr];
   const today = dashboardToday();
-  const defaultStart = process.env.NEXT_PUBLIC_DEFAULT_START_DATE ?? today.slice(0, 7) + "-01";
+  const defaultStart = today.slice(0, 7) + "-01";
   const defaults: DashboardFilters = { from: defaultStart, to: today, ownerId: owner.ownerId };
   const initialView = readDashboardView(initialSearch, defaults);
   const [activeTab, setActiveTab] = useState<Tab>(initialView.tab);
@@ -111,7 +111,7 @@ export function Dashboard({
     syncDashboardView(view.filters, view.mode, view.tab);
   }, [owner.ownerId, today, defaultStart]);
 
-  const { data, loading, error, requesting, refreshing } = useDashboard(applied, refreshKey, active, pageMode === "workspace" ? "instant" : "summary");
+  const { data, loading, error, requesting, refreshing } = useDashboard(applied, refreshKey, active, pageMode === "workspace" ? "workspace" : "summary");
   const refreshBusy = requesting || refreshing;
   const responseTiming = data?.quality.find(metric => metric.key === "hs_time_to_first_engagement");
   const responseEligible = responseTiming?.total ?? 0;

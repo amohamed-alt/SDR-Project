@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { preload } from "react-dom";
 import type { DashboardData, DashboardFilters } from "@/lib/types";
 
 type Result = { data: DashboardData; refreshing: boolean; etag?: string };
@@ -16,12 +17,16 @@ export function dashboardQuery(filters: DashboardFilters) {
   return query.toString();
 }
 
+function dashboardUrl(key: string, force = false) {
+  return `/api/dashboard?${key}${force ? "&refresh=1" : ""}`;
+}
+
 async function readDashboard(key: string, force: boolean): Promise<Result> {
   const requestKey = `${key}:${force}`;
   const existing = pending.get(requestKey);
   if (existing) return existing;
   const promise = (async () => {
-    const response = await fetch(`/api/dashboard?${key}${force ? "&refresh=1" : ""}`, {
+    const response = await fetch(dashboardUrl(key, force), {
       headers: cache.get(key)?.etag ? { "If-None-Match": cache.get(key)!.etag! } : {},
       // Normal reads may use the browser's short private cache so a reload or
       // revisit can paint from an already-downloaded compact snapshot. Manual
@@ -55,8 +60,12 @@ async function readDashboard(key: string, force: boolean): Promise<Result> {
   return promise;
 }
 
-export function useDashboard(filters: DashboardFilters, refreshKey: number, active = true, profile: "summary" | "instant" = "instant") {
+export function useDashboard(filters: DashboardFilters, refreshKey: number, active = true, profile: "summary" | "instant" | "workspace" = "instant") {
   const key = `${dashboardQuery(filters)}&profile=${profile}`;
+  // Start the initial read while the browser is still downloading the dashboard scripts.
+  if (active && typeof window === "undefined") {
+    preload(dashboardUrl(key), { as: "fetch", crossOrigin: "anonymous" });
+  }
   const consumedRefresh = useRef(0);
   const [state, setState] = useState<{ key: string; result?: Result; error: string; requesting: boolean }>(() => ({
     key, result: cache.get(key), error: "", requesting: !cache.has(key),
