@@ -42,6 +42,11 @@ export async function loadRmWorkspace(from: string, to: string, refresh = false)
   return store.workspace.load(from, to, refresh);
 }
 
+export function peekRmWorkspace(from: string, to: string) {
+  if (process.env.DEMO_MODE === 'true') return Promise.resolve(null);
+  return store.workspace.peek(from, to);
+}
+
 export function invalidateRmJourney() {
   store.generation++;
   store.full.clear();

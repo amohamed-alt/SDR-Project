@@ -23,7 +23,7 @@ export function MonthlyMission({ sdr, data, refreshKey = 0, compact = false }: {
   if (!supported) return null;
   const missions = sdr === "marita" ? [{ label:"Inbound", target:20, actual:performance?.inbound, color:"#35d6a0" }, { label:"Outbound", target:20, actual:performance?.outbound, color:"#ba9aff" }] : [{label:"Outbound", target:50, actual:performance?.outbound, color:"#ba9aff"}];
   return <section className={`${styles.mission} ${compact ? styles.compact : ""}`} aria-label={`${SDR_OWNERS[sdr].shortName} monthly meeting targets`}>
-    <header className={styles.intro}><span><Target size={16}/> Monthly goals</span><p>{new Date(`${month}-01T12:00:00Z`).toLocaleDateString("en-GB", {month:"long",year:"numeric"})} · {SDR_OWNERS[sdr].shortName}</p></header>
+    <header className={styles.intro}><span><Target size={16}/> Monthly goals</span><p>{new Date(`${month}-01T12:00:00Z`).toLocaleDateString("en-GB", {month:"long",year:"numeric",timeZone:"UTC"})} · {SDR_OWNERS[sdr].shortName}</p></header>
     <div className={styles.goals}>{missions.map(goal => {
       const actual = goal.actual;
       const expected = Math.ceil(goal.target*pacing.fraction);

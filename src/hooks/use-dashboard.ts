@@ -2,20 +2,13 @@
 
 import { useEffect, useRef, useState } from "react";
 import { preload } from "react-dom";
+import { dashboardRequestKey, type DashboardBrowserProfile, type InitialDashboardSnapshot } from "@/lib/dashboard-request";
 import type { DashboardData, DashboardFilters } from "@/lib/types";
 
 type Result = { data: DashboardData; refreshing: boolean; etag?: string };
 const cache = new Map<string, Result>();
 const pending = new Map<string, Promise<Result>>();
 const MAX_REFRESH_WAIT_MS = 90_000;
-
-export function dashboardQuery(filters: DashboardFilters) {
-  const query = new URLSearchParams();
-  Object.entries(filters).sort(([a], [b]) => a.localeCompare(b)).forEach(([key, value]) => {
-    if (value) query.set(key, value);
-  });
-  return query.toString();
-}
 
 function dashboardUrl(key: string, force = false) {
   return `/api/dashboard?${key}${force ? "&refresh=1" : ""}`;
@@ -60,16 +53,19 @@ async function readDashboard(key: string, force: boolean): Promise<Result> {
   return promise;
 }
 
-export function useDashboard(filters: DashboardFilters, refreshKey: number, active = true, profile: "summary" | "instant" | "workspace" = "instant") {
-  const key = `${dashboardQuery(filters)}&profile=${profile}`;
-  // Start the initial read while the browser is still downloading the dashboard scripts.
-  if (active && typeof window === "undefined") {
+export function useDashboard(filters: DashboardFilters, refreshKey: number, active = true, profile: DashboardBrowserProfile = "instant", initialSnapshot?: InitialDashboardSnapshot) {
+  const key = dashboardRequestKey(filters, profile);
+  const seed = initialSnapshot?.key === key ? initialSnapshot : undefined;
+  const initialKey = useRef(seed?.key);
+  // A cold view can start its read while the browser downloads the scripts.
+  if (active && !seed && typeof window === "undefined") {
     preload(dashboardUrl(key), { as: "fetch", crossOrigin: "anonymous" });
   }
   const consumedRefresh = useRef(0);
-  const [state, setState] = useState<{ key: string; result?: Result; error: string; requesting: boolean }>(() => ({
-    key, result: cache.get(key), error: "", requesting: !cache.has(key),
-  }));
+  const [state, setState] = useState<{ key: string; result?: Result; error: string; requesting: boolean }>(() => {
+    const result = seed ?? cache.get(key);
+    return { key, result, error: "", requesting: !result };
+  });
   useEffect(() => {
     if (!active) return;
     let alive = true;
@@ -106,11 +102,17 @@ export function useDashboard(filters: DashboardFilters, refreshKey: number, acti
     }
     const force = refreshKey > consumedRefresh.current;
     consumedRefresh.current = refreshKey;
-    void update(force);
+    if (initialKey.current !== key || force) initialKey.current = undefined;
+    if (seed && initialKey.current === key) {
+      const interval = seed.refreshing ? 3_000 : 30_000;
+      timer = setTimeout(() => { initialKey.current = undefined; void update(); }, Math.max(0, interval - (Date.now() - seed.servedAt)));
+    } else {
+      void update(force);
+    }
     const onVisible = () => { if (!document.hidden) void update(); };
     document.addEventListener("visibilitychange", onVisible);
     return () => { alive = false; clearTimeout(timer); document.removeEventListener("visibilitychange", onVisible); };
-  }, [key, refreshKey, active]);
+  }, [key, refreshKey, active, seed]);
   const result = state.key === key ? state.result : cache.get(key);
   const requesting = state.key === key ? state.requesting : false;
   return {

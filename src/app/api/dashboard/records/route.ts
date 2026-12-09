@@ -5,7 +5,7 @@ import { getDashboardRecordSnapshot } from "@/lib/dashboard-snapshot";
 import { parseDashboardFilters, dashboardDate } from "@/lib/dashboard-query";
 import { createMockDashboard } from "@/lib/mock-data";
 import { compressedJsonResponse } from "@/lib/compressed-json";
-import { dashboardRecordsCsv, queryDashboardRecords } from "@/lib/dashboard-records";
+import { DASHBOARD_DAILY_ACTIVITIES, dashboardRecordsCsv, queryDashboardRecords } from "@/lib/dashboard-records";
 
 export const runtime = "nodejs";
 
@@ -18,9 +18,10 @@ const selectionSchema = z.object({
   where: z.array(z.object({ field, op: z.enum(["eq", "contains", "missing", "present", "pretty"]).optional(), value: z.union([z.string().max(200), z.number(), z.boolean()]).optional() })).max(10).optional(),
   signal: z.enum(["staleDeals", "dealsWithoutFutureActivity", "dealsWithOverdueCloseDate", "meetingsWithoutFollowUp", "completedMeetingsWithoutProgression", "noShowMeetings", "highEngagementAccountsWithoutMeeting", "contactsWithConnectedCallsWithoutMeeting", "response-overdue", "missing-contact-info"]).optional(),
   alert: z.enum(["meeting-outcomes", "outcomes", "due-today", "due-tomorrow", "due", "overdue", "high-priority-tasks", "untouched-24h", "no-next-activity", "response-time-missing", "response-time-known", "high-icp", "tier-a", "high-priority-untouched", "wrong-phone", "phones", "missing-source"]).optional(),
-  day: dashboardDate.optional(), funnel: z.enum(["Portfolio", "Contacted", "Connected", "Meeting", "Deal", "Open Deal"]).optional(),
+  day: dashboardDate.optional(), dailyActivity: z.enum(DASHBOARD_DAILY_ACTIVITIES).optional(),
+  funnel: z.enum(["Portfolio", "Contacted", "Connected", "Meeting", "Deal", "Open Deal"]).optional(),
   emailEngagement: z.enum(["Sent", "Opened", "Clicked", "Replied"]).optional(), outcome: z.string().max(200).optional(),
-}).strict();
+}).strict().refine(selection => !selection.dailyActivity || (selection.kind === "activities" && Boolean(selection.day)));
 
 export async function GET(request: NextRequest) {
   const started = performance.now();

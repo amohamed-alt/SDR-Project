@@ -37,6 +37,8 @@ const DecisionStudio = dynamic(() => import("./DecisionStudio").then(module => m
 const SalesHandoffDashboard = dynamic(() => import("./SalesHandoffDashboard").then(module => module.SalesHandoffDashboard));
 import { AcquisitionDailyPulse } from "@/components/AcquisitionDailyPulse";
 import { Dashboard as ExistingDashboard } from "@/components/DashboardShell";
+import { DailyChannelLog } from "@/components/dashboard/DailyChannelLog";
+import type { InitialDashboardSnapshot } from "@/lib/dashboard-request";
 import type { Drilldown } from "@/components/DrilldownDrawer";
 const DrilldownDrawer = dynamic(() => import("@/components/DrilldownDrawer").then(module => module.DrilldownDrawer));
 import { useDashboard } from "@/hooks/use-dashboard";
@@ -86,7 +88,7 @@ function formatNumber(value: number) {
 
 function shortDate(value: string) {
   if (!value) return "—";
-  return new Intl.DateTimeFormat("en-GB", { day: "2-digit", month: "short", year: "numeric" }).format(new Date(`${value}T12:00:00Z`));
+  return new Intl.DateTimeFormat("en-GB", { day: "2-digit", month: "short", year: "numeric", timeZone: "UTC" }).format(new Date(`${value}T12:00:00Z`));
 }
 
 function AcquisitionNav({
@@ -195,17 +197,19 @@ function KpiSkeleton({ count = 17 }: { count?: number }) {
 function RepKpiDashboard({
   ownerKey,
   initialSearch,
+  initialSnapshot,
   onSelectOwner,
 }: {
   ownerKey: RepOwnerKey;
   initialSearch: string;
+  initialSnapshot?: InitialDashboardSnapshot;
   onSelectOwner: (owner: AcquisitionOwnerKey) => void;
 }) {
   const owner = ACQUISITION_OWNERS[ownerKey];
   const [repView, setRepView] = useState<"performance" | "handoff">("performance");
   const filters = readDashboardView(initialSearch, { ...dashboardMonthRange(), ownerId: owner.ownerId }).filters;
   const [refreshKey, setRefreshKey] = useState(0);
-  const { data, loading, refreshing, requesting, error } = useDashboard(filters, refreshKey, repView === "performance", "summary");
+  const { data, loading, refreshing, requesting, error } = useDashboard(filters, refreshKey, repView === "performance", "summary", initialSnapshot);
   const [drilldown, setDrilldown] = useState<Drilldown | null>(null);
   function activities(type: ActivityRow["type"], where: RecordCondition[] = [], extra: Omit<RecordSelection, "kind" | "where"> = {}): Omit<RecordSelection, "kind"> {
     return { where: [{ field: "type", value: type }, ...where], ...extra };
@@ -419,7 +423,7 @@ function RepKpiDashboard({
           <div><span>Reporting for</span><strong>{data?.meta.ownerName || owner.name}</strong></div>
           <BadgeCheck size={17}/>
         </div>
-        <div className="sync-card"><Database size={18}/><div><strong>Last sync</strong><span>{data ? new Date(data.meta.generatedAt).toLocaleString("en-GB") : "Loading…"}</span></div></div>
+        <div className="sync-card"><Database size={18}/><div><strong>Last sync</strong><span>{data ? new Date(data.meta.generatedAt).toLocaleString("en-GB", { timeZone: data.meta.timezone }) : "Loading…"}</span></div></div>
       </DashboardSidebar>
 
       <div className="content">
@@ -439,7 +443,7 @@ function RepKpiDashboard({
         {error ? <div className="error-banner"><AlertTriangle size={20}/><div><strong>{data ? "Refresh failed — showing the last loaded data" : "KPI dashboard failed to load"}</strong><span>{error}</span></div><button type="button" onClick={() => setRefreshKey(value => value + 1)}>Try again</button></div> : null}
 
         {data
-          ? <><div className="kpi-grid">{cards.slice(0, 4).map((card) => <MetricButton key={card.label} {...card}/>)}</div><PerformanceCharts data={data} onInspect={(title, selection) => { setDrilldown({ kind: selection.kind, title, description: "Records from the selected owner snapshot.", rows: [], source: recordSource(selection), hubspotUrl: data.meta.hubspotUrls[selection.kind === "activities" ? "calls" : selection.kind] } as Drilldown); }}/><details className={studioStyles.evidence}><summary>More workload, risk & data-quality metrics</summary><div className="kpi-grid">{cards.slice(4).map(card => <MetricButton key={card.label} {...card}/>)}</div></details></>
+          ? <><div className="kpi-grid">{cards.slice(0, 4).map((card) => <MetricButton key={card.label} {...card}/>)}</div><DailyChannelLog data={data} onOpen={showActivities}/><PerformanceCharts data={data} onInspect={(title, selection) => { setDrilldown({ kind: selection.kind, title, description: "Records from the selected owner snapshot.", rows: [], source: recordSource(selection), hubspotUrl: data.meta.hubspotUrls[selection.kind === "activities" ? "calls" : selection.kind] } as Drilldown); }}/><details className={studioStyles.evidence}><summary>More workload, risk & data-quality metrics</summary><div className="kpi-grid">{cards.slice(4).map(card => <MetricButton key={card.label} {...card}/>)}</div></details></>
           : (loading ? <KpiSkeleton count={4}/> : null)}
         {data ? <DashboardDisclosure title="Daily activity pulse · last 7 days"><AcquisitionDailyPulse filters={filters} data={data} ownerName={owner.name} onOpen={setDrilldown}/></DashboardDisclosure> : null}
         </>}
@@ -452,9 +456,10 @@ function RepKpiDashboard({
   </main>;
 }
 
-export function AcquisitionDashboard({ initialOwner, initialSearch }: { initialOwner: AcquisitionOwnerKey; initialSearch: string }) {
+export function AcquisitionDashboard({ initialOwner, initialSearch, initialSnapshot }: { initialOwner: AcquisitionOwnerKey; initialSearch: string; initialSnapshot?: InitialDashboardSnapshot }) {
   const [activeOwner, setActiveOwner] = useState<AcquisitionOwnerKey>(initialOwner);
   const [activeSearch, setActiveSearch] = useState(initialSearch);
+  const [landingSnapshot, setLandingSnapshot] = useState(initialSnapshot);
 
   useLayoutEffect(() => {
     const resetScroll = () => window.scrollTo({ top: 0, left: 0, behavior: "auto" });
@@ -477,11 +482,12 @@ export function AcquisitionDashboard({ initialOwner, initialSearch }: { initialO
       const owner = acquisitionOwnerFromUrl();
       setActiveOwner(owner);
       setActiveSearch(window.location.search);
+      if (owner !== initialOwner) setLandingSnapshot(undefined);
     };
     syncFromUrl();
     window.addEventListener("popstate", syncFromUrl);
     return () => window.removeEventListener("popstate", syncFromUrl);
-  }, []);
+  }, [initialOwner]);
 
   function selectOwner(owner: AcquisitionOwnerKey) {
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
@@ -493,17 +499,18 @@ export function AcquisitionDashboard({ initialOwner, initialSearch }: { initialO
       url.searchParams.delete(parameter);
     }
     window.history.pushState({}, "", url);
+    if (owner !== activeOwner) setLandingSnapshot(undefined);
     setActiveOwner(owner);
     setActiveSearch(url.search);
     window.scrollTo({ top: 0, behavior: "auto" });
   }
 
   if (activeOwner === "marita") return <div className="sdr-tab-panel" data-sdr-host="marita">
-      <ExistingDashboard key="marita" active={activeOwner === "marita"} initialSearch={activeSearch} workspaceNavigation={<AcquisitionNav activeOwner="marita" onSelect={selectOwner}/>}/>
+      <ExistingDashboard key="marita" active={activeOwner === "marita"} initialSearch={activeSearch} initialSnapshot={landingSnapshot} workspaceNavigation={<AcquisitionNav activeOwner="marita" onSelect={selectOwner}/>}/>
     </div>;
 
   if (activeOwner === "daniel") return <div className="sdr-tab-panel" data-sdr-host="daniel" data-brand="evalufy">
-      <ExistingDashboard key="daniel" sdr="daniel" active initialSearch={activeSearch} workspaceNavigation={<AcquisitionNav activeOwner="daniel" onSelect={selectOwner}/>}/>
+      <ExistingDashboard key="daniel" sdr="daniel" active initialSearch={activeSearch} initialSnapshot={landingSnapshot} workspaceNavigation={<AcquisitionNav activeOwner="daniel" onSelect={selectOwner}/>}/>
     </div>;
 
   if (activeOwner === "intelligence") return <main className="app-shell intelligence-shell"><header className="topbar"><div className="top-title"><strong>SDR Command Center</strong><span>Intelligence & decision workspace</span></div></header><div className="workspace"><DashboardSidebar><div className="brand"><div className="brand-logo" role="img" aria-label="Talentera ATS"/><span className="brand-subtitle">SDR Intelligence</span></div><AcquisitionNav activeOwner="intelligence" onSelect={selectOwner}/></DashboardSidebar><div className="content"><DecisionStudio initialSearch={activeSearch}/></div></div></main>;
@@ -511,10 +518,10 @@ export function AcquisitionDashboard({ initialOwner, initialSearch }: { initialO
   if (activeOwner === "comparison") return <div className="sdr-tab-panel"><ComparisonWorkspace onSelect={selectOwner} initialSearch={activeSearch}/></div>;
 
   if (activeOwner === "ursula") return <div className="sdr-tab-panel">
-      <RepKpiDashboard key="ursula" ownerKey="ursula" initialSearch={activeSearch} onSelectOwner={selectOwner}/>
+      <RepKpiDashboard key="ursula" ownerKey="ursula" initialSearch={activeSearch} initialSnapshot={landingSnapshot} onSelectOwner={selectOwner}/>
     </div>;
 
   return <div className="sdr-tab-panel">
-      <RepKpiDashboard key="zein" ownerKey="zein" initialSearch={activeSearch} onSelectOwner={selectOwner}/>
+      <RepKpiDashboard key="zein" ownerKey="zein" initialSearch={activeSearch} initialSnapshot={landingSnapshot} onSelectOwner={selectOwner}/>
     </div>;
 }

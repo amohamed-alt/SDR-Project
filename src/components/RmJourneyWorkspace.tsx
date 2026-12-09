@@ -7,6 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { preload } from 'react-dom';
 import { ArrowLeft, ArrowUpRight, CalendarDays, CheckCircle2, Clock3, FileText, RefreshCw, Search, ShieldCheck, Users, X } from 'lucide-react';
 import { RM_PROFILES } from '@/lib/rm-journey-core';
+import { groupRmProspects, rmOwnerFor, summarizeRmMetrics, type RmFirstView } from '@/lib/rm-first-view';
 import { latestAccountUpdate, isOpenDeal, followupHealth } from '@/lib/rm-workspace-summary';
 import { journeyStatus } from '@/lib/rm-journey-status';
 import type { JourneyRow, RmJourneyData } from '@/lib/rm-journey';
@@ -17,10 +18,21 @@ const date=(s:string)=>s?new Date(s).toLocaleString('en-GB',{timeZone:'Asia/Riya
 import { RM_REPORTING_START, rmReportingToday } from '@/lib/rm-reporting-period';
 type WorkspaceRow = JourneyRow & { notesTruncated?: boolean };
 type WorkspaceData = RmJourneyData & { cache?: { stale: boolean; refreshing: boolean } };
-type WorkspaceRead = { url: string; data: WorkspaceData; receivedAt: number };
+type WorkspaceRead = { url: string; data: WorkspaceData; receivedAt: number; etag: string | null };
 let recentWorkspace: WorkspaceRead | undefined;
 
-export function RmJourneyWorkspace({slug, initialTo}:{slug?:string; initialTo:string}){
+function RmPreviewAccount({ account }: { account: RmFirstView['accounts'][number] }) {
+ return <tr>
+  <td><strong>{account.name}</strong><small>{account.meetingCount} meeting{account.meetingCount === 1 ? '' : 's'}</small></td>
+  <td data-label="Latest update"><span className={styles.updateType}>{account.latestType || 'No update recorded'}</span>{account.latestAt && <small>{date(account.latestAt)}</small>}</td>
+  <td data-label="Follow-up"><span className={styles.pill}>{account.followup}</span></td>
+  <td data-label="Next action">{account.nextAction}{account.nextActionAt && <small>{date(account.nextActionAt)}</small>}</td>
+  <td data-label="Open deal / stage">{account.openDeals ? `${account.openDeals} open deal${account.openDeals === 1 ? '' : 's'}` : 'No confirmed open deal'}</td>
+  <td/>
+ </tr>;
+}
+
+export function RmJourneyWorkspace({slug, initialTo, firstView}:{slug?:string; initialTo:string; firstView?:RmFirstView}){
  const profile=RM_PROFILES.find(p=>p.slug===slug);
  const from=RM_REPORTING_START; const [to,setTo]=useState(initialTo);
  const workspaceUrl = `/api/rm-journey?${new URLSearchParams({ from, to, view: 'workspace' })}`;
@@ -31,6 +43,7 @@ export function RmJourneyWorkspace({slug, initialTo}:{slug?:string; initialTo:st
   return recent?.url === workspaceUrl && Date.now() - recent.receivedAt < 120_000 ? recent : undefined;
  });
  const data = workspace?.url === workspaceUrl ? workspace.data : null;
+ const preview = !data && to === initialTo ? firstView : undefined;
  const [loading,setLoading]=useState(!data),[error,setError]=useState('');
  const [refreshKey,setRefreshKey]=useState(0);
  const [canEdit,setCanEdit]=useState(false);
@@ -44,20 +57,32 @@ export function RmJourneyWorkspace({slug, initialTo}:{slug?:string; initialTo:st
  const load = useCallback(async (refresh = false) => {
   if (!refresh && request.current) return;
   request.current?.abort();
+  const previous = recentWorkspace?.url === workspaceUrl ? recentWorkspace : undefined;
   if (refresh) recentWorkspace = undefined;
   const controller = new AbortController();
   request.current = controller;
-  setLoading(true);
+  if (refresh || !previous) setLoading(true);
   setError('');
   try {
    const response = await fetch(refresh ? `${workspaceUrl}&refresh=1` : workspaceUrl, {
     cache: refresh ? 'no-store' : 'default',
+    headers: !refresh && previous?.etag ? { 'If-None-Match': previous.etag } : undefined,
     signal: controller.signal,
    });
+   if (response.status === 304 && previous && !controller.signal.aborted) {
+    const stale = response.headers.get('X-RM-Stale') === '1';
+    const refreshing = response.headers.get('X-RM-Refreshing') === '1';
+    const previousCache = previous.data.cache;
+    const data = previousCache?.stale === stale && previousCache.refreshing === refreshing
+     ? previous.data : { ...previous.data, cache: { ...previousCache, stale, refreshing } };
+    recentWorkspace = { ...previous, data, receivedAt: Date.now() };
+    if (data !== previous.data) setWorkspace(recentWorkspace);
+    return;
+   }
    const snapshot = await response.json();
    if (!response.ok) throw new Error(snapshot.error);
    if (!controller.signal.aborted) {
-    recentWorkspace = { url: workspaceUrl, data: snapshot, receivedAt: Date.now() };
+    recentWorkspace = { url: workspaceUrl, data: snapshot, receivedAt: Date.now(), etag: response.headers.get('ETag') };
     setWorkspace(recentWorkspace);
    }
   } catch (error) {
@@ -90,19 +115,23 @@ export function RmJourneyWorkspace({slug, initialTo}:{slug?:string; initialTo:st
  }, [load, selected, saving, updating]);
  const snapshotStatus = data
   ? `${data.cache?.stale ? 'Last saved' : 'Updated'} ${date(data.updatedAt)} · Riyadh${updating ? ' · Updating from HubSpot' : ''}`
+  : preview ? `${preview.stale ? 'Last saved' : 'Updated'} ${date(preview.updatedAt)} · Riyadh`
   : loading ? 'Reading HubSpot' : 'Connecting';
  const close=useCallback(()=>{detailRequest.current?.abort();setSelected(null);setDetail(null);setSaveMessage('');returnFocus.current?.focus();},[]);
  useEffect(()=>{if(!selected)return;closeRef.current?.focus();const handler=(e:KeyboardEvent)=>{if(e.key==='Escape'&&!saving)close();};document.addEventListener('keydown',handler);return()=>document.removeEventListener('keydown',handler);},[selected,close,saving]);
  const rows=useMemo(()=>(data?.rows||[]).filter(r=>(!profile||r.people.rms.some(p=>p.id===profile.id))&&(!sdr||r.people.sdrs.some(p=>p.id===sdr))&&(!query||`${r.title} ${r.company?.name||''} ${r.contacts.map(c=>c.name).join(' ')}`.toLowerCase().includes(query.toLowerCase()))&&(!attention||r.people.rms.filter(p=>!profile||p.id===profile.id).some(p=>journeyStatus(r,p.id,data!.updatedAt).slaBreached))),[data,profile,sdr,query,attention]);
- const prospects=useMemo(()=>{const groups=new Map<string,JourneyRow[]>();for(const row of rows)groups.set(row.prospectKey,[...(groups.get(row.prospectKey)||[]),row]);return [...groups.values()];},[rows]);
- const ownerFor=(r:JourneyRow)=>profile||r.people.rms.find(p=>r.responsibleRmIds?.includes(p.id))||r.people.rms[0];
+ const prospects = useMemo(() => groupRmProspects(rows), [rows]);
+ const ownerFor = (row: JourneyRow) => profile || rmOwnerFor(row);
+ const updatedAt = data?.updatedAt;
+ const computedMetrics = useMemo(() => updatedAt ? summarizeRmMetrics(rows, prospects, updatedAt, profile?.id) : null, [rows, prospects, updatedAt, profile?.id]);
+ const metrics = computedMetrics ?? preview?.metrics;
  const visibleProspects=prospects.filter(g=>{const st=journeyStatus(g[0],ownerFor(g[0]).id,data!.updatedAt);return queue==='all'||(queue==='idle'&&st.slaBreached)||(queue==='no-task'&&st.followupRequired&&st.responsible&&!st.future.length)||(queue==='overdue'&&st.overdue.length>0)||(queue==='open-deals'&&g.some(r=>r.deals.some(d=>(!profile||d.ownerId===profile.id)&&isOpenDeal(d))))||(queue==='stopped'&&!st.followupRequired);});
+ const displayedCount = data ? visibleProspects.length : preview?.totalGroups;
  const pageKey=JSON.stringify([slug,query,sdr,attention,queue]);
  const pageCount=Math.max(1,Math.ceil(visibleProspects.length/20));
  const page=Math.min(paging.key===pageKey?paging.page:0,pageCount-1);
  const pageProspects=visibleProspects.slice(page*20,(page+1)*20);
  function changePage(next:number){setPaging({key:pageKey,page:next});listRef.current?.scrollIntoView({block:'start'});}
- const openDeals=new Map(rows.flatMap(r=>r.deals.filter(d=>(!profile||d.ownerId===profile.id)&&isOpenDeal(d))).map(d=>[d.id,d]));
  const activeRm=profile||(selected?ownerFor(selected):undefined);
  const state=selected&&activeRm&&data?journeyStatus(selected,activeRm.id,data.updatedAt):null;
  const latest=selected&&activeRm&&data?latestAccountUpdate(data.rows.filter(r=>r.prospectKey===selected.prospectKey),activeRm.id,data.updatedAt):undefined;
@@ -152,16 +181,16 @@ export function RmJourneyWorkspace({slug, initialTo}:{slug?:string; initialTo:st
  return <div className={styles.shell}>
  <aside className={styles.sidebar}><Link className={styles.brand} href="/"><div><Image src="/talentera-logo-light.svg" alt="Talentera" width={170} height={46} priority/><small>REVENUE WORKSPACE</small></div></Link><Link className={styles.back} href="/"><ArrowLeft size={15}/>SDR command center</Link><div className={styles.navLabel}>SALES FOLLOW-UP</div><Link className={!profile?styles.active:''} href="/rm"><Users size={17}/>Team overview</Link><div className={styles.navLabel}>RELATIONSHIP MANAGERS</div><nav aria-label="Relationship managers">{RM_PROFILES.map(p=><Link aria-current={profile?.id===p.id?'page':undefined} className={profile?.id===p.id?styles.active:''} key={p.id} href={`/rm/${p.slug}`}><span className={styles.avatar}>{p.initials}</span><span>{p.short}</span><ArrowUpRight size={13}/></Link>)}</nav><div className={styles.sidebarFoot}><ShieldCheck size={18}/><span>Connected to HubSpot<small>Live account updates</small></span></div></aside>
  <main className={styles.main}><header className={styles.header}><div><div className={styles.eyebrow}>REVENUE OPERATIONS / {profile?'RM WORKSPACE':'TEAM OVERVIEW'}</div><h1>{profile?`${profile.short}’s workspace`:'Relationships, moving forward.'}</h1><p>{profile?'Accounts, follow-up and CRM updates in one place.':'Latest updates, open opportunities and the next follow-up. All in one place.'}</p></div><button aria-label="Refresh HubSpot" className={styles.primary} onClick={()=>{setRefreshKey(k=>k+1);void load(true);}} disabled={loading}><RefreshCw size={16} className={loading?styles.spin:''}/>{loading?'Refreshing…':'Refresh HubSpot'}</button></header>
- <div className={styles.periodBar}><div><CalendarDays size={20}/><span>REPORTING PERIOD<strong>13 July 2026 <span>→</span> {new Date(to+'T12:00:00Z').toLocaleDateString('en-GB',{day:'numeric',month:'long',year:'numeric'})}</strong></span></div><span className={styles.periodNote}>Fixed start · updates through today · Riyadh</span></div>
- <section className={styles.filterBar} aria-label="Journey filters"><label><span>SDR involvement</span><select aria-label="SDR involvement" value={sdr} onChange={e=>{setSdr(e.target.value);setPaging({key:"",page:0});}}><option value="">Marita + Daniel</option><option value="31644369">Marita</option><option value="37624223">Daniel</option></select></label><label className={styles.search}><Search size={15}/><input aria-label="Search prospects" placeholder="Search company, contact or meeting" value={query} onChange={e=>{setQuery(e.target.value);setPaging({key:"",page:0});}}/></label><label className={styles.check}><input type="checkbox" checked={attention} onChange={e=>{setAttention(e.target.checked);setPaging({key:"",page:0});}}/>SLA overdue</label></section>
- {error&&<div role="alert" className={styles.alert}>{error}{data?' Previously loaded data remains visible.':''}</div>}
+ <div className={styles.periodBar}><div><CalendarDays size={20}/><span>REPORTING PERIOD<strong>13 July 2026 <span>→</span> {new Date(to+'T12:00:00Z').toLocaleDateString('en-GB',{day:'numeric',month:'long',year:'numeric',timeZone:'UTC'})}</strong></span></div><span className={styles.periodNote}>Fixed start · updates through today · Riyadh</span></div>
+ <section className={styles.filterBar} aria-label="Journey filters"><label><span>SDR involvement</span><select aria-label="SDR involvement" disabled={Boolean(preview)} value={sdr} onChange={e=>{setSdr(e.target.value);setPaging({key:"",page:0});}}><option value="">Marita + Daniel</option><option value="31644369">Marita</option><option value="37624223">Daniel</option></select></label><label className={styles.search}><Search size={15}/><input aria-label="Search prospects" disabled={Boolean(preview)} placeholder="Search company, contact or meeting" value={query} onChange={e=>{setQuery(e.target.value);setPaging({key:"",page:0});}}/></label><label className={styles.check}><input type="checkbox" disabled={Boolean(preview)} checked={attention} onChange={e=>{setAttention(e.target.checked);setPaging({key:"",page:0});}}/>SLA overdue</label></section>
+ {error&&<div role="alert" className={styles.alert}>{error}{data?' Previously loaded data remains visible.':preview?' The saved preview remains visible.':''}</div>}
  {data?.warnings.map(w=><div key={w} role="status" className={styles.warning}>{w}</div>)}
- <section className={styles.metrics}><article><span>Linked CRM prospects</span><strong>{data?prospects.filter(g=>g.some(r=>r.contacts.length||r.company||r.deals.length)).length:'—'}</strong><small>Unique company / contact groups</small></article><article><span>Open deals</span><strong>{data?openDeals.size:'—'}</strong><small>Unique linked acquisition deals</small></article><article className={styles.actionMetric}><span>Overdue RM tasks</span><strong>{data?new Set(rows.flatMap(r=>r.people.rms.filter(p=>!profile||p.id===profile.id).flatMap(p=>journeyStatus(r,p.id,data.updatedAt).overdue.map(t=>t.id)))).size:'—'}</strong><small>Open tasks past their due date</small></article><article className={styles.actionMetric}><span>21-day SLA overdue</span><strong>{data?prospects.filter(g=>journeyStatus(g[0],ownerFor(g[0]).id,data.updatedAt).slaBreached).length:'—'}</strong><small>Accounts without recent RM outreach</small></article></section>
+ <section className={styles.metrics}><article><span>Linked CRM prospects</span><strong>{metrics?.linkedProspects ?? '—'}</strong><small>Unique company / contact groups</small></article><article><span>Open deals</span><strong>{metrics?.openDeals ?? '—'}</strong><small>Unique linked acquisition deals</small></article><article className={styles.actionMetric}><span>Overdue RM tasks</span><strong>{metrics?.overdueTasks ?? '—'}</strong><small>Open tasks past their due date</small></article><article className={styles.actionMetric}><span>21-day SLA overdue</span><strong>{metrics?.slaOverdue ?? '—'}</strong><small>Accounts without recent RM outreach</small></article></section>
  {!profile&&<section className={styles.teamGrid} aria-label="RM workspaces">{RM_PROFILES.map(p=>{const rs=rows.filter(r=>r.people.rms.some(rm=>rm.id===p.id));const accounts=new Set(rs.map(r=>r.prospectKey));const needs=new Set(rs.filter(r=>data&&journeyStatus(r,p.id,data.updatedAt).slaBreached).map(r=>r.prospectKey)).size;const deals=new Set(rs.flatMap(r=>r.deals.filter(d=>d.ownerId===p.id&&isOpenDeal(d)).map(d=>d.id))).size;return <Link href={`/rm/${p.slug}`} className={styles.rmCard} key={p.id}><div><span className={styles.largeAvatar}>{p.initials}</span><div><h2>{p.short}</h2><p>{data?accounts.size:'—'} accounts</p></div><ArrowUpRight size={18}/></div><footer><span>{data?deals:'—'} open deals</span><span className={needs?styles.danger:''}>{data?needs:'—'} overdue accounts</span></footer></Link>;})}</section>}
 
- <div className={styles.queueFilters} role="group" aria-label="Follow-up queues">{[["all","All CRM prospects"],["idle","21-day SLA overdue"],["overdue","Overdue tasks"],["no-task","No upcoming task"],["open-deals","Open deals"],["stopped","No follow-up required"]].map(([value,label])=><button key={value} aria-pressed={queue===value} onClick={()=>{setQueue(value);setPaging({key:"",page:0});}}>{label}</button>)}</div>
- <section ref={listRef} className={styles.prospects}><div className={styles.sectionHead}><div><h2>{profile?'Prospect follow-up':'Team prospect journeys'}</h2><p>{data?`${visibleProspects.length} company / contact groups in this queue`:'Loading accounts'}. Open an account for its meetings and evidence.</p></div><span className={styles.live}><i/>{snapshotStatus}</span></div>
- {loading&&!data?<div className={styles.empty}>Loading meeting participants, opportunities and follow-up evidence…</div>:!visibleProspects.length?<div className={styles.empty}><Users size={28}/><h3>{error?'Data unavailable':'No matching prospect meetings'}</h3><p>{error?'Retry the live read.':'Remove search or queue filters. A zero here does not prove no meetings were booked.'}</p></div>:<div className={`${styles.tableWrap} ${styles.accountTable}`}><table><thead><tr><th>Account</th><th>Latest update</th><th>Follow-up</th><th>Next action</th><th>Open deal / stage</th><th>Actions</th></tr></thead><tbody>{pageProspects.map(group=><RmAccountRow key={group[0].prospectKey} group={group} teamView={!profile} partial={Boolean(data?.warnings.length)} canEdit={canEdit} rmId={ownerFor(group[0]).id} now={data!.updatedAt} onOpen={(r,b,t)=>void open(r,b,t)}/>)}</tbody></table></div>}
+ <div className={styles.queueFilters} role="group" aria-label="Follow-up queues">{[["all","All CRM prospects"],["idle","21-day SLA overdue"],["overdue","Overdue tasks"],["no-task","No upcoming task"],["open-deals","Open deals"],["stopped","No follow-up required"]].map(([value,label])=><button key={value} disabled={Boolean(preview)} aria-pressed={queue===value} onClick={()=>{setQueue(value);setPaging({key:"",page:0});}}>{label}</button>)}</div>
+ <section ref={listRef} className={styles.prospects}><div className={styles.sectionHead}><div><h2>{profile?'Prospect follow-up':'Team prospect journeys'}</h2><p>{displayedCount == null ? 'Loading accounts' : `${displayedCount} company / contact groups in this queue`}. {preview ? (error ? 'Refresh HubSpot to retry account details.' : 'Account details are loading.') : 'Open an account for its meetings and evidence.'}</p></div><span className={styles.live}><i/>{snapshotStatus}</span></div>
+ {loading&&!data&&!preview?<div className={styles.empty}>Loading meeting participants, opportunities and follow-up evidence…</div>:!displayedCount?<div className={styles.empty}><Users size={28}/><h3>{error?'Data unavailable':'No matching prospect meetings'}</h3><p>{error?'Retry the live read.':'Remove search or queue filters. A zero here does not prove no meetings were booked.'}</p></div>:<div className={`${styles.tableWrap} ${styles.accountTable}`}><table><thead><tr><th>Account</th><th>Latest update</th><th>Follow-up</th><th>Next action</th><th>Open deal / stage</th><th>Actions</th></tr></thead><tbody>{preview ? preview.accounts.map((account, index) => <RmPreviewAccount key={index} account={account}/>) : pageProspects.map(group=><RmAccountRow key={group[0].prospectKey} group={group} teamView={!profile} partial={Boolean(data?.warnings.length)} canEdit={canEdit} rmId={ownerFor(group[0]).id} now={data!.updatedAt} onOpen={(r,b,t)=>void open(r,b,t)}/>)}</tbody></table></div>}
  {visibleProspects.length>20&&<nav className={styles.pagination} aria-label="Account pages"><span>Showing {page*20+1}–{Math.min((page+1)*20,visibleProspects.length)} of {visibleProspects.length} groups</span><div><button disabled={page===0} onClick={()=>changePage(page-1)}>Previous</button><span>Page {page+1} of {pageCount}</span><button disabled={page>=pageCount-1} onClick={()=>changePage(page+1)}>Next</button></div></nav>}
  </section>
  <RmMeetingTrackers from={from} to={to} rmId={profile?.id} sdr={sdr} query={query} crmRows={data?.rows||[]} refreshKey={refreshKey} onOpen={(r,b)=>void open(r,b)}/>

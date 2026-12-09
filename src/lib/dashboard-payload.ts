@@ -1,4 +1,4 @@
-import { selectDashboardRecords } from "./dashboard-records.ts";
+import { projectDailyDashboardActivity, selectDashboardRecords } from "./dashboard-records.ts";
 import type { ActivityRow, CompanyRow, ContactRow, DashboardData } from "./types.ts";
 
 /** Aggregates only. Record evidence is queried separately against this version. */
@@ -7,6 +7,7 @@ export function projectDashboardSummary(data: DashboardData): DashboardData {
   const signals = data.intelligence;
   return {
     ...data,
+    dailyActivities: projectDailyDashboardActivity(data),
     hubspotMeetingEvidence: [],
     priorityContacts: [], recentActivities: [], companies: [], deals: [],
     intelligence: {
@@ -131,6 +132,7 @@ export function projectDashboardPayload(data: DashboardData): DashboardData {
 
   return {
     ...data,
+    dailyActivities: projectDailyDashboardActivity(data),
     hubspotMeetingEvidence: [],
     priorityContacts: data.priorityContacts.filter((contact) => contactIds.has(contact.id)),
     workspaceSummary,

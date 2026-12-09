@@ -180,6 +180,17 @@ function ensureRefreshScheduler() {
 
 ensureRefreshScheduler();
 
+/** The initial page can reuse a warmed snapshot without making any upstream request. */
+export function peekDashboardSnapshot(filters: DashboardFilters) {
+  const key = snapshotKey(filters);
+  const snapshot = snapshots.get(key);
+  if (!snapshot || Date.now() - snapshot.refreshedAt > ACTIVE_FILTER_TTL_MS || !dashboardSnapshotIsTrustworthy(snapshot.data)) return null;
+  return {
+    data: snapshot.data,
+    refreshing: inflightRefreshes.has(key) || Date.now() - snapshot.refreshedAt >= SNAPSHOT_FRESH_MS,
+  };
+}
+
 export async function getDashboardSnapshot(
   filters: DashboardFilters,
   forceRefresh = false,

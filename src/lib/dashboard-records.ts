@@ -1,12 +1,14 @@
 import { contactMotion, isMotionActivity, motionActivityClassifier, type Motion } from "./dashboard-motion.ts";
 import { acquisitionMotion } from "./meeting-performance.ts";
-import type { ActivityRow, CompanyRow, ContactRow, DashboardData, DashboardFilters, DealRow } from "./types.ts";
+import type { ActivityRow, CompanyRow, ContactRow, DailyActivityDatum, DashboardData, DashboardFilters, DealRow } from "./types.ts";
 
 import { callSegmentValue, type CallSegment } from "./call-segment-values.ts";
 
 export type RecordKind = "contacts" | "activities" | "companies" | "deals";
 export type DashboardRecord = ContactRow | ActivityRow | CompanyRow | DealRow;
 export type RecordCondition = { field: string; op?: "eq" | "contains" | "missing" | "present" | "pretty"; value?: string | number | boolean };
+export const DASHBOARD_DAILY_ACTIVITIES = ["meetingsBookedInHubSpot", "meetingsHeld", "outgoingEmailsLogged", "whatsAppMessages"] as const;
+export type DashboardDailyActivity = typeof DASHBOARD_DAILY_ACTIVITIES[number];
 export type RecordSelection = {
   kind: RecordKind;
   motion?: Motion;
@@ -16,6 +18,7 @@ export type RecordSelection = {
   signal?: string;
   alert?: string;
   day?: string;
+  dailyActivity?: DashboardDailyActivity;
   funnel?: string;
   emailEngagement?: string;
   outcome?: string;
@@ -31,6 +34,43 @@ export function dayInZone(value: string, timezone: string) {
   if (!formatter) { formatter = new Intl.DateTimeFormat("en-CA", { timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit" }); dayFormatters.set(timezone, formatter); }
   return formatter.format(date);
 }
+
+const unsentEmailStatuses = new Set(["draft", "failed", "failed to send", "scheduled", "sending"]);
+const projectedDailyActivities = new WeakMap<DashboardData, DailyActivityDatum[]>();
+
+function dailyActivityEvidence(data: DashboardData, activity: DashboardDailyActivity) {
+  // Tracker rows have a meeting date but no HubSpot booking timestamp. The
+  // original CRM evidence is retained on snapshots with a tracker overlay.
+  const meetings = data.hubspotMeetingEvidence ?? data.recentActivities;
+  switch (activity) {
+    case "meetingsBookedInHubSpot": return meetings.filter(row => row.type === "Meeting" && row.bookedInPeriod === true);
+    case "meetingsHeld": return meetings.filter(row => row.type === "Meeting" && row.heldInPeriod === true);
+    case "outgoingEmailsLogged": return data.recentActivities.filter(row => row.type === "Email" && !unsentEmailStatuses.has(row.status?.trim().toLowerCase() ?? ""));
+    case "whatsAppMessages": return data.recentActivities.filter(row => row.type === "WhatsApp");
+  }
+}
+
+function dailyActivityDate(row: ActivityRow, activity: DashboardDailyActivity | undefined, timezone: string) {
+  return dayInZone(activity === "meetingsHeld" ? row.occurredAt : row.metricAt, timezone || "Asia/Riyadh");
+}
+
+export function projectDailyDashboardActivity(data: DashboardData): DailyActivityDatum[] {
+  const cached = projectedDailyActivities.get(data);
+  if (cached) return cached;
+  const daily = data.dailyActivities.map(day => ({
+    ...day, meetingsBookedInHubSpot: 0, meetingsHeld: 0, outgoingEmailsLogged: 0, whatsAppMessages: 0,
+  }));
+  const byDate = new Map(daily.map(day => [day.date, day]));
+  for (const activity of DASHBOARD_DAILY_ACTIVITIES) {
+    for (const row of dailyActivityEvidence(data, activity)) {
+      const day = byDate.get(dailyActivityDate(row, activity, data.meta.timezone));
+      if (day) day[activity]++;
+    }
+  }
+  projectedDailyActivities.set(data, daily);
+  return daily;
+}
+
 function inPeriod(value: string, data: DashboardData) {
   const day = dayInZone(value, data.meta.timezone);
   return Boolean(day) && day >= data.meta.from && day <= data.meta.to;
@@ -53,6 +93,7 @@ export function selectDashboardRecords(data: DashboardData, selection: RecordSel
     : selection.kind === "activities" ? data.recentActivities
       : selection.kind === "companies" ? data.companies : data.deals;
   if (selection.kind === "activities" && selection.signal && ["meetingsWithoutFollowUp", "completedMeetingsWithoutProgression", "noShowMeetings"].includes(selection.signal) && data.hubspotMeetingEvidence) rows = data.hubspotMeetingEvidence;
+  if (selection.kind === "activities" && selection.dailyActivity) rows = dailyActivityEvidence(data, selection.dailyActivity);
   if (selection.motion) {
     if (selection.kind === "contacts") rows = rows.filter(row => "originalSource" in row && contactMotion(row) === selection.motion);
     else if (selection.kind === "activities") {
@@ -85,7 +126,7 @@ export function selectDashboardRecords(data: DashboardData, selection: RecordSel
     const field = { Contacted: "lastContacted", Connected: "hasConnectedCall", Meeting: "hasMeeting", Deal: "hasDeal", "Open Deal": "hasOpenDeal" }[selection.funnel];
     if (field) rows = rows.filter(row => Boolean((row as unknown as Record<string, unknown>)[field]));
   }
-  if (selection.day) rows = rows.filter(row => "metricAt" in row && dayInZone(row.metricAt, data.meta.timezone) === selection.day);
+  if (selection.day) rows = rows.filter(row => "metricAt" in row && dailyActivityDate(row, selection.dailyActivity, data.meta.timezone) === selection.day);
   if (selection.emailEngagement) {
     const field = { Opened: "opened", Clicked: "clicked", Replied: "replied" }[selection.emailEngagement];
     if (field) rows = rows.filter(row => Boolean((row as unknown as Record<string, unknown>)[field]));

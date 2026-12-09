@@ -2,6 +2,7 @@
 import { DashboardSidebar } from "./DashboardSidebar";
 
 import { SDR_OWNERS, type SdrDashboardProps } from "@/lib/sdr-owners";
+import type { InitialDashboardSnapshot } from "@/lib/dashboard-request";
 
 import dynamic from "next/dynamic";
 import Image from "next/image";
@@ -91,8 +92,9 @@ export function Dashboard({
   sdr = "marita",
   active = true,
   initialSearch = "",
+  initialSnapshot,
   workspaceNavigation,
-}: SdrDashboardProps & { initialSearch?: string; workspaceNavigation?: ReactNode }) {
+}: SdrDashboardProps & { initialSearch?: string; initialSnapshot?: InitialDashboardSnapshot; workspaceNavigation?: ReactNode }) {
   const [view, setView] = useState<ShellView>(() => viewFromSearch(initialSearch));
   const [viewSearch, setViewSearch] = useState(initialSearch);
   const [adminUnlocked, setAdminUnlocked] = useState(false);
@@ -279,6 +281,7 @@ export function Dashboard({
       sdr={sdr}
       active={active}
       initialSearch={viewSearch}
+      initialSnapshot={initialSnapshot}
       workspaceNavigation={revenueNavigation}
       onOpenMotion={() => changeView("motion")}
       onOpenMaqsam={() => changeView("maqsam")}

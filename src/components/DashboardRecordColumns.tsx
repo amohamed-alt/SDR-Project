@@ -5,7 +5,7 @@ import { LinkedInQuickAction } from "@/components/LinkedInQuickAction";
 import { WhatsAppQuickAction } from "@/components/WhatsAppQuickAction";
 import type { GtmColumn } from "@/components/GtmTable";
 import type { ActivityRow, CompanyRow, ContactRow, DealRow } from "@/lib/types";
-import type { DashboardRecord, RecordKind } from "@/lib/dashboard-records";
+import type { DashboardDailyActivity, DashboardRecord, RecordKind } from "@/lib/dashboard-records";
 function shortDate(value: string) {
   if (!value) return "—";
   return new Intl.DateTimeFormat("en-GB", { day: "2-digit", month: "short", year: "numeric" }).format(new Date(value));
@@ -48,6 +48,21 @@ export const activityColumns: GtmColumn<ActivityRow>[] = [
   { id: "actions", header: "Actions", accessor: () => "", width: 340, sortable: false, render: (row) => <div className="cell-actions">{row.type === "Task" && row.relatedContactId && row.relatedContactHasPhone && <WhatsAppQuickAction contactId={row.relatedContactId}/>} {row.type === "Task" && row.relatedContactId && <TaskAiMessage contactId={row.relatedContactId} contactName={row.relatedContactName}/>} {row.type === "Task" && <LinkedInQuickAction url={row.relatedContactLinkedinUrl} contactName={row.relatedContactName}/>} {externalLink(row.url)}</div> },
 ];
 
+const activityLogDate = new Intl.DateTimeFormat("en-GB", {
+  timeZone: "Asia/Riyadh", dateStyle: "medium", timeStyle: "short",
+});
+
+function dailyActivityColumns(channel: DashboardDailyActivity): GtmColumn<ActivityRow>[] {
+  const field = channel === "meetingsHeld" ? "occurredAt" : "metricAt";
+  const header = channel === "meetingsBookedInHubSpot" ? "Booking date" : channel === "meetingsHeld" ? "Meeting start" : "Logged at";
+  const dateColumn: GtmColumn<ActivityRow> = {
+    id: field, header, accessor: row => row[field], width: 166,
+    render: row => row[field] ? activityLogDate.format(new Date(row[field])) : "—",
+  };
+  return activityColumns.filter(column => column.id !== "dueBucket")
+    .map(column => column.id === "metricAt" ? dateColumn : column);
+}
+
 export const companyColumns: GtmColumn<CompanyRow>[] = [
   { id: "name", header: "Company", accessor: (row) => row.name, width: 220, render: (row) => <div className="cell-main"><a href={row.url} target="_blank" rel="noreferrer"><strong>{row.name}</strong></a><span>{row.domain || "No domain"}</span></div> },
   { id: "country", header: "Country", accessor: (row) => row.country, width: 120 },
@@ -72,8 +87,8 @@ export const dealColumns: GtmColumn<DealRow>[] = [
 ];
 
 
-export function dashboardRecordColumns(kind: RecordKind, variant?: "priority" | "attribution" | "accounts"): GtmColumn<DashboardRecord>[] {
-  return (variant === "priority" ? priorityLeadColumns : variant === "attribution" ? attributionColumns : variant === "accounts" ? accountColumns : { contacts: contactColumns, activities: activityColumns, companies: companyColumns, deals: dealColumns }[kind]) as unknown as GtmColumn<DashboardRecord>[];
+export function dashboardRecordColumns(kind: RecordKind, variant?: "priority" | "attribution" | "accounts", dailyActivity?: DashboardDailyActivity): GtmColumn<DashboardRecord>[] {
+  return (variant === "priority" ? priorityLeadColumns : variant === "attribution" ? attributionColumns : variant === "accounts" ? accountColumns : { contacts: contactColumns, activities: dailyActivity ? dailyActivityColumns(dailyActivity) : activityColumns, companies: companyColumns, deals: dealColumns }[kind]) as unknown as GtmColumn<DashboardRecord>[];
 }
 
 function prettyRecordValue(value: string) { return value.replace(/[_-]+/g, " ").toLowerCase().replace(/\b\w/g, letter => letter.toUpperCase()); }

@@ -34,7 +34,10 @@ export interface DailyActivityDatum {
   tasksCompleted: number;
   tasksDue: number;
   meetingsBooked: number;
+  meetingsBookedInHubSpot?: number;
+  meetingsHeld?: number;
   emailsSent: number;
+  outgoingEmailsLogged?: number;
   whatsAppMessages: number;
 }
 

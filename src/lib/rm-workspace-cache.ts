@@ -84,6 +84,22 @@ export class RmWorkspaceCache {
     this.now = options.now ?? Date.now;
   }
 
+  async peek(from: string, to: string): Promise<WorkspaceResult | null> {
+    const key = `${from}:${to}`;
+    const entry = this.entries.get(key);
+    if (entry && this.canServe(entry)) return this.result(entry, 'memory', key);
+
+    const storage = this.options.storage;
+    const generation = this.generation;
+    if (!storage || generation !== 0 || !this.isDefaultRange(from, to)) return null;
+
+    const data = await this.readDisk(key, storage);
+    if (generation !== this.generation) return null;
+    const current = this.entries.get(key);
+    if (current && this.canServe(current)) return this.result(current, 'memory', key);
+    return data?.from === from && data.to === to && this.canServe(data) ? this.result(data, 'disk', key) : null;
+  }
+
   async load(from: string, to: string, force = false): Promise<WorkspaceResult> {
     const key = `${from}:${to}`;
     const generation = this.generation;
@@ -91,8 +107,7 @@ export class RmWorkspaceCache {
     let entry = this.entries.get(key);
 
     if (!force && !entry && generation === 0 && this.isDefaultRange(from, to) && this.options.storage) {
-      if (this.diskRead?.key !== key) this.diskRead = { key, pending: this.options.storage.read() };
-      const data = await this.diskRead.pending;
+      const data = await this.readDisk(key, this.options.storage);
       if (generation !== this.generation) return this.load(from, to, force);
       entry = this.entries.get(key);
       if (!entry && data?.from === from && data.to === to && this.canServe(data)) {
@@ -131,6 +146,11 @@ export class RmWorkspaceCache {
 
   private isDefaultRange(from: string, to: string) {
     return from === RM_REPORTING_START && to === rmReportingToday(this.now());
+  }
+
+  private readDisk(key: string, storage: Storage) {
+    if (this.diskRead?.key !== key) this.diskRead = { key, pending: storage.read() };
+    return this.diskRead.pending;
   }
 
   private canServe(data: WorkspaceData) {

@@ -19,7 +19,7 @@ export function DashboardRecordsTable({ source, lazy = false, variant }: { sourc
   const [retry, setRetry] = useState(0);
   const [exporting, setExporting] = useState(false);
   const [state, setState] = useState<{ key: string; page?: DashboardRecordPage; error?: string; expired?: boolean }>({ key: "" });
-  const columns = dashboardRecordColumns(source.selection.kind, variant);
+  const columns = dashboardRecordColumns(source.selection.kind, variant, source.selection.dailyActivity);
   const params = new URLSearchParams(Object.entries(source.filters).filter((entry): entry is [string, string] => Boolean(entry[1])));
   params.set("version", source.version);
   params.set("selection", JSON.stringify(source.selection));
