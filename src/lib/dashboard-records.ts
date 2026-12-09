@@ -7,7 +7,7 @@ import { callSegmentValue, type CallSegment } from "./call-segment-values.ts";
 export type RecordKind = "contacts" | "activities" | "companies" | "deals";
 export type DashboardRecord = ContactRow | ActivityRow | CompanyRow | DealRow;
 export type RecordCondition = { field: string; op?: "eq" | "contains" | "missing" | "present" | "pretty"; value?: string | number | boolean };
-export const DASHBOARD_DAILY_ACTIVITIES = ["meetingsBookedInHubSpot", "meetingsHeld", "outgoingEmailsLogged", "whatsAppMessages"] as const;
+export const DASHBOARD_DAILY_ACTIVITIES = ["meetingsBookedInHubSpot", "meetingsHeld", "outgoingEmailsLogged", "whatsAppMessages", "linkedinMessages"] as const;
 export type DashboardDailyActivity = typeof DASHBOARD_DAILY_ACTIVITIES[number];
 export type RecordSelection = {
   kind: RecordKind;
@@ -47,6 +47,7 @@ function dailyActivityEvidence(data: DashboardData, activity: DashboardDailyActi
     case "meetingsHeld": return meetings.filter(row => row.type === "Meeting" && row.heldInPeriod === true);
     case "outgoingEmailsLogged": return data.recentActivities.filter(row => row.type === "Email" && !unsentEmailStatuses.has(row.status?.trim().toLowerCase() ?? ""));
     case "whatsAppMessages": return data.recentActivities.filter(row => row.type === "WhatsApp");
+    case "linkedinMessages": return data.recentActivities.filter(row => row.type === "LinkedIn");
   }
 }
 
@@ -59,12 +60,14 @@ export function projectDailyDashboardActivity(data: DashboardData): DailyActivit
   if (cached) return cached;
   const daily = data.dailyActivities.map(day => ({
     ...day, meetingsBookedInHubSpot: 0, meetingsHeld: 0, outgoingEmailsLogged: 0, whatsAppMessages: 0,
+    linkedinMessages: day.linkedinMessages === undefined ? undefined : 0,
   }));
   const byDate = new Map(daily.map(day => [day.date, day]));
   for (const activity of DASHBOARD_DAILY_ACTIVITIES) {
     for (const row of dailyActivityEvidence(data, activity)) {
       const day = byDate.get(dailyActivityDate(row, activity, data.meta.timezone));
-      if (day) day[activity]++;
+      const count = day?.[activity];
+      if (day && count !== undefined) day[activity] = count + 1;
     }
   }
   projectedDailyActivities.set(data, daily);

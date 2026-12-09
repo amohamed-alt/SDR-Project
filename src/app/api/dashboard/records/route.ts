@@ -48,6 +48,10 @@ export async function GET(request: NextRequest) {
       ? demo
       : await getDashboardRecordSnapshot(filters.data, version.data);
     if (!data) return NextResponse.json({ error: "This snapshot has expired. Reload the dashboard to use the latest matching records.", code: "SNAPSHOT_EXPIRED" }, { status: 409 });
+    if (selection.data.dailyActivity === "linkedinMessages"
+      && !data.dailyActivities.some(day => day.date === selection.data.day && day.linkedinMessages !== undefined)) {
+      return NextResponse.json({ error: "LinkedIn activity is unavailable in this snapshot.", code: "ACTIVITY_UNAVAILABLE" }, { status: 409 });
+    }
     const snapshotMs = performance.now() - started;
     const page = queryDashboardRecords(data, selection.data, { ...options.data, ...(options.data.format === "csv" ? { offset: 0, limit: Number.MAX_SAFE_INTEGER } : {}) });
     const headers = { "Cache-Control": "private, no-store", "Server-Timing": `snapshot;dur=${snapshotMs.toFixed(1)}, query;dur=${(performance.now() - started - snapshotMs).toFixed(1)}`, "X-Dashboard-Records-Total": String(page.total) };

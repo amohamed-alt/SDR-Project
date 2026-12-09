@@ -52,6 +52,7 @@ import { calculateGtmIntelligenceSignals } from "@/lib/gtm-intelligence-signals"
 const OPEN_TASK_STATUSES = ["NOT_STARTED", "IN_PROGRESS", "WAITING", "DEFERRED"];
 const OUTCOME_PRIORITY = ["COMPLETED", "NO_SHOW", "CANCELED", "RESCHEDULED", "SCHEDULED"];
 const OUTGOING_EMAIL_DIRECTIONS = new Set(["EMAIL", "OUTGOING", "OUTGOING_EMAIL"]);
+const REPORTED_COMMUNICATION_CHANNELS = ["WHATS_APP", "LINKEDIN_MESSAGE"];
 const activityDateTimeFormatter = new Intl.DateTimeFormat("en-CA", {
   timeZone: HUBSPOT_TIMEZONE,
   year: "numeric",
@@ -269,7 +270,7 @@ export async function buildDashboard(filters: DashboardFilters): Promise<Dashboa
     tasksDueRaw,
     tasksCompletedRaw,
     emailsRaw,
-    whatsAppRaw,
+    fetchedCommunications,
     owners,
     stageLabels,
     contactDefinitions,
@@ -287,10 +288,10 @@ export async function buildDashboard(filters: DashboardFilters): Promise<Dashboa
     optional("Tasks due", warnings, () => searchAll("tasks", TASK_PROPERTIES, activityFilters(filters.ownerId, "hs_timestamp", filters.from, filters.to), ["hs_timestamp"]), []),
     optional("Tasks completed", warnings, () => searchAll("tasks", TASK_PROPERTIES, activityFilters(filters.ownerId, "hs_task_completion_date", filters.from, filters.to), ["hs_task_completion_date"]), []),
     optional("Emails", warnings, () => searchAll("emails", EMAIL_PROPERTIES, activityFilters(filters.ownerId, "hs_timestamp", filters.from, filters.to), ["hs_timestamp"]), []),
-    optional("WhatsApp messages", warnings, () => searchAll("communications", COMMUNICATION_PROPERTIES, [
+    optional("Communications", warnings, () => searchAll("communications", COMMUNICATION_PROPERTIES, [
       ...activityFilters(filters.ownerId, "hs_timestamp", filters.from, filters.to),
-      { propertyName: "hs_communication_channel_type", operator: "EQ", value: "WHATS_APP" },
-    ], ["hs_timestamp"]), []),
+      { propertyName: "hs_communication_channel_type", operator: "IN", values: REPORTED_COMMUNICATION_CHANNELS },
+    ], ["hs_timestamp"]), null),
     Promise.resolve(reportingOwners),
     optional("Deal stages", warnings, () => listDealStages(), new Map<string, string>()),
     optional("Contact property labels", warnings, () => getPropertyDefinitions("contacts", [
@@ -335,13 +336,18 @@ export async function buildDashboard(filters: DashboardFilters): Promise<Dashboa
     return true;
   });
   const selectedIds = new Set(selectedContacts.map((contact) => contact.id));
+  const communicationRecords = [...new Map((fetchedCommunications ?? []).filter(record =>
+    !record.archived && REPORTED_COMMUNICATION_CHANNELS.includes(value(record, "hs_communication_channel_type"))
+      && value(record, "hubspot_owner_id") === filters.ownerId
+      && isBetween(value(record, "hs_timestamp"), filters.from, filters.to),
+  ).map(record => [record.id, record])).values()];
 
-  const [callContacts, meetingContacts, taskContacts, emailContacts, communicationContacts, contactDeals] = await Promise.all([
+  const [callContacts, meetingContacts, taskContacts, emailContacts, fetchedCommunicationContacts, contactDeals] = await Promise.all([
     optional("Call associations", warnings, () => readAssociations("calls", "contacts", callsRaw.map((record) => record.id)), new Map<string, string[]>()),
     optional("Meeting associations", warnings, () => readAssociations("meetings", "contacts", meetingsRaw.map((record) => record.id)), new Map<string, string[]>()),
     optional("Task associations", warnings, () => readAssociations("tasks", "contacts", [...tasksDueRaw, ...tasksCompletedRaw, ...openTaskGroups.flat()].map((record) => record.id)), new Map<string, string[]>()),
     optional("Email associations", warnings, () => readAssociations("emails", "contacts", emailsRaw.map((record) => record.id)), new Map<string, string[]>()),
-    optional("WhatsApp associations", warnings, () => readAssociations("communications", "contacts", whatsAppRaw.map((record) => record.id)), new Map<string, string[]>()),
+    optional("Communication associations", warnings, () => readAssociations("communications", "contacts", communicationRecords.map(record => record.id)), null),
     optional("Deal associations", warnings, () => readAssociations("contacts", "deals", selectedContacts.map((record) => record.id)), new Map<string, string[]>()),
   ]);
 
@@ -351,7 +357,11 @@ export async function buildDashboard(filters: DashboardFilters): Promise<Dashboa
   const tasksCompleted = filterAssociated(tasksCompletedRaw, taskContacts, selectedIds, cohortFilterEnabled).filter((task) => value(task, "hs_task_status") === "COMPLETED");
   const openTasks = filterAssociated(openTaskGroups.flat(), taskContacts, selectedIds, cohortFilterEnabled);
   const emails = filterAssociated(emailsRaw, emailContacts, selectedIds, cohortFilterEnabled);
-  const whatsAppMessages = filterAssociated(whatsAppRaw, communicationContacts, selectedIds, cohortFilterEnabled);
+  const communicationContacts = fetchedCommunicationContacts ?? new Map<string, string[]>();
+  const communicationCoverage = fetchedCommunications !== null && fetchedCommunicationContacts !== null;
+  const communications = filterAssociated(communicationRecords, communicationContacts, selectedIds, cohortFilterEnabled);
+  const whatsAppMessages = communications.filter(message => value(message, "hs_communication_channel_type") === "WHATS_APP");
+  const linkedinMessages = communications.filter(message => value(message, "hs_communication_channel_type") === "LINKEDIN_MESSAGE");
 
   const companyContactCounts = new Map<string, number>();
   for (const contact of selectedContacts) {
@@ -474,6 +484,7 @@ export async function buildDashboard(filters: DashboardFilters): Promise<Dashboa
 
   const dailyMap = new Map<string, DailyActivityDatum>(eachDay(filters.from, filters.to).map((date) => [date, {
     date, calls: 0, connected: 0, tasksCompleted: 0, tasksDue: 0, meetingsBooked: 0, emailsSent: 0, whatsAppMessages: 0,
+    ...(communicationCoverage ? { linkedinMessages: 0 } : {}),
   }]));
   for (const call of calls) {
     const day = localDay(value(call, "hs_timestamp"));
@@ -485,6 +496,10 @@ export async function buildDashboard(filters: DashboardFilters): Promise<Dashboa
   for (const meeting of meetingGroups) { const datum = dailyMap.get(localDay(meeting.createdAt)); if (datum) datum.meetingsBooked += 1; }
   for (const email of outgoingEmails) { const datum = dailyMap.get(localDay(value(email, "hs_timestamp"))); if (datum) datum.emailsSent += 1; }
   for (const message of whatsAppMessages) { const datum = dailyMap.get(localDay(value(message, "hs_timestamp"))); if (datum) datum.whatsAppMessages += 1; }
+  for (const message of linkedinMessages) {
+    const datum = dailyMap.get(localDay(value(message, "hs_timestamp")));
+    if (datum?.linkedinMessages !== undefined) datum.linkedinMessages++;
+  }
 
   const quality: QualityMetric[] = [
     completeness("email", "Email coverage", selectedContacts),
@@ -658,6 +673,19 @@ export async function buildDashboard(filters: DashboardFilters): Promise<Dashboa
   const taskRecords = [...new Map(
     [...tasksDue, ...tasksCompleted, ...openTasks].map((task) => [task.id, task]),
   ).values()];
+  const communicationRow = (message: HubSpotRecord, type: "LinkedIn" | "WhatsApp"): ActivityRow => ({
+    id: message.id,
+    type,
+    subject: `${type} message`,
+    status: "Logged",
+    detail: type === "WhatsApp" ? compactText(value(message, "hs_communication_body")) : "",
+    assignedTo: ownerMap.get(value(message, "hubspot_owner_id")) ?? ownerName,
+    occurredAt: value(message, "hs_timestamp"),
+    metricAt: value(message, "hs_timestamp"),
+    dueAt: "", dueBucket: "", isOpen: false, isHighPriority: false,
+    opened: false, clicked: false, replied: false,
+    ...activityContact(communicationContacts.get(message.id) ?? [], "communication"),
+  });
   const recentActivities: ActivityRow[] = [
     ...calls.map((call): ActivityRow => ({
       id: call.id,
@@ -711,19 +739,8 @@ export async function buildDashboard(filters: DashboardFilters): Promise<Dashboa
       replied: number(value(email, "hs_email_reply_count")) > 0,
       ...activityContact(emailContacts.get(email.id) ?? [], "email"),
     })),
-    ...whatsAppMessages.map((message): ActivityRow => ({
-      id: message.id,
-      type: "WhatsApp",
-      subject: "WhatsApp message",
-      status: "Logged",
-      detail: compactText(value(message, "hs_communication_body")),
-      assignedTo: ownerMap.get(value(message, "hubspot_owner_id")) ?? ownerName,
-      occurredAt: value(message, "hs_timestamp") || value(message, "hs_createdate"),
-      metricAt: value(message, "hs_timestamp") || value(message, "hs_createdate"),
-      dueAt: "", dueBucket: "", isOpen: false, isHighPriority: false,
-      opened: false, clicked: false, replied: false,
-      ...activityContact(communicationContacts.get(message.id) ?? [], "communication"),
-    })),
+    ...whatsAppMessages.map(message => communicationRow(message, "WhatsApp")),
+    ...linkedinMessages.map(message => communicationRow(message, "LinkedIn")),
   ].sort((a, b) => new Date(b.occurredAt).getTime() - new Date(a.occurredAt).getTime());
 
   const highIcpUntouched = selectedContacts.filter((contact) => /^a$|tier a|tier_1|tier 1|high/i.test(value(contact, "gtm_icp_tier")) && !value(contact, "notes_last_contacted")).length;

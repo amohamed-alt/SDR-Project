@@ -10,7 +10,6 @@
   pointer-events: none;
 }
 
-.line,
 .bars {
   inset: 18px 14px 39px 36px;
   background: repeating-linear-gradient(to bottom, #edf3ef 0 1px, transparent 1px 25%);
@@ -18,16 +17,11 @@
   border-left: 1px solid #e6efe9;
 }
 
-.line::after,
 .bars::after {
   content: "";
   position: absolute;
   inset: 14% 4% 0;
   background: currentColor;
-}
-
-.line::after {
-  clip-path: polygon(0 72%, 14% 56%, 28% 63%, 43% 24%, 57% 33%, 73% 11%, 88% 29%, 100% 0, 100% 100%, 0 100%);
 }
 
 .bars::after {

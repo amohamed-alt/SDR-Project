@@ -14,7 +14,7 @@ import {
   MousePointerClick,
   type LucideIcon,
 } from "lucide-react";
-import type { DailyActivityDatum, LabelOption } from "@/lib/types";
+import type { LabelOption } from "@/lib/types";
 import styles from "./DashboardPrimitives.module.css";
 
 type Tone = "neutral" | "success" | "warning" | "danger" | "info";
@@ -89,10 +89,6 @@ export function Section({ title, description, children, action }: { title: strin
 
 export function EmptyChart() {
   return <div className="empty-state"><BarChart3 size={28}/><span>No data for the selected filters</span></div>;
-}
-
-export function selectedPoint(entry: unknown) {
-  return (entry as { payload?: DailyActivityDatum }).payload;
 }
 
 export function DrilldownHint() {

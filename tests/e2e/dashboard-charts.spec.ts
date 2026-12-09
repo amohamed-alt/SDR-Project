@@ -1,9 +1,10 @@
 import { expect, test } from "@playwright/test";
 
 const reportingUrl = "/?from=2026-07-01&to=2026-07-19";
-const channels = ["Meetings booked", "Meetings held", "Outgoing email", "WhatsApp logged"];
-const newestDates = ["2026-07-13", "2026-07-14", "2026-07-15", "2026-07-16", "2026-07-17", "2026-07-18", "2026-07-19"];
-const olderDates = ["2026-07-06", "2026-07-07", "2026-07-08", "2026-07-09", "2026-07-10", "2026-07-11", "2026-07-12"];
+const series = [
+  "Calls", "Connected calls", "Completed tasks", "Meetings booked", "Meetings held",
+  "Outgoing email", "WhatsApp logged", "LinkedIn logged",
+];
 
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => {
@@ -14,52 +15,36 @@ test.beforeEach(async ({ page }) => {
 });
 
 for (const [device, width] of [["desktop", 1440], ["mobile", 390]] as const) {
-  test(`daily activity shows all four labeled metrics and their values on ${device}`, async ({ page }) => {
+  test(`Daily SDR execution shows the activity legend and visible point values on ${device}`, async ({ page }) => {
     await page.setViewportSize({ width, height: 844 });
     await page.goto(reportingUrl);
-    const chart = page.getByRole("region", { name: "Daily activity", exact: true });
+    const chart = page.getByRole("region", { name: "Daily SDR execution", exact: true });
     await expect(chart).toHaveCount(1);
-    for (const channel of channels) await expect(chart.getByText(channel, { exact: true })).toBeVisible();
-    for (const channel of ["Meetings booked", "Meetings held", "WhatsApp logged"]) {
-      const bar = chart.getByRole("button", { name: `${channel} on Jul 19, 2026`, exact: true });
-      await expect(bar).toBeVisible();
-      await expect(bar).toHaveText("1");
+    await expect(chart.getByRole("heading", { name: "Daily SDR execution", exact: true })).toBeVisible();
+    const legend = chart.getByRole("group", { name: "Activity series", exact: true });
+    for (const label of series) await expect(legend.getByText(label, { exact: true })).toBeVisible();
+    for (const [label, value] of [["Calls", "39"], ["Meetings booked", "1"], ["Meetings held", "1"], ["Outgoing email", "1"], ["WhatsApp logged", "1"], ["LinkedIn logged", "1"]]) {
+      const point = chart.getByRole("button", { name: `${label} on Jul 19, 2026`, exact: true });
+      await point.scrollIntoViewIfNeeded();
+      await expect(point).toBeInViewport();
+      await expect(point).toHaveText(value);
     }
-    await expect(chart.getByRole("button", { name: "Outgoing email on Jul 19, 2026", exact: true })).toHaveCount(0);
     await expect(chart.getByRole("table")).toHaveCount(0);
-    await expect(page.getByRole("region", { name: "Daily activity log", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: /^(Daily activity|Daily activity log)$/ })).toHaveCount(0);
     expect(await chart.evaluate(region => region.scrollWidth <= region.clientWidth + 1)).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
   });
 }
 
-test("daily activity dates progress oldest to newest in each seven-day page", async ({ page }) => {
-  await page.goto(reportingUrl);
-  const chart = page.getByRole("region", { name: "Daily activity", exact: true });
-  const displayedDates = () => chart.locator("time[datetime]").evaluateAll(ticks => (
-    Array.from(new Set(ticks.map(tick => tick.getAttribute("datetime"))))
-  ));
-  const older = chart.getByRole("button", { name: "Older", exact: true });
-  const newer = chart.getByRole("button", { name: "Newer", exact: true });
-  await expect.poll(displayedDates).toEqual(newestDates);
-  await expect(newer).toBeDisabled();
-  await older.click();
-  await expect.poll(displayedDates).toEqual(olderDates);
-  await newer.click();
-  await expect.poll(displayedDates).toEqual(newestDates);
-});
-
-test("a below-fold dashboard chart reserves its space and renders near the viewport", async ({ page }) => {
+test("the separate portfolio coverage chart still reserves room and renders on scroll", async ({ page }) => {
   await page.setViewportSize({ width: 1120, height: 420 });
   await page.goto(reportingUrl);
-  const dailyChart = page.getByRole("region", { name: "Daily activity", exact: true });
-  await expect(dailyChart.getByRole("button", { name: "Meetings booked on Jul 19, 2026", exact: true })).toBeVisible();
-  await expect(dailyChart.locator(".recharts-wrapper")).toHaveCount(0);
-  const section = page.locator("section.panel").filter({ has: page.getByRole("heading", { name: "Daily SDR execution", exact: true }) });
-  const plot = section.locator(".recharts-wrapper");
+  const section = page.locator("section.panel").filter({ has: page.getByRole("heading", { name: "Portfolio & activity coverage", exact: true }) });
+  const category = section.getByText("Portfolio", { exact: true });
   await expect(section).toBeAttached();
-  await expect(plot).toHaveCount(0);
+  await expect(category).toHaveCount(0);
   const before = await section.boundingBox();
   await section.scrollIntoViewIfNeeded();
-  await expect(plot).toBeVisible();
+  await expect(category).toBeVisible();
   expect((await section.boundingBox())?.height).toBeCloseTo(before!.height, 0);
 });
