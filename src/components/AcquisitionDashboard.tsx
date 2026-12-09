@@ -423,7 +423,7 @@ function RepKpiDashboard({
           <div><span>Reporting for</span><strong>{data?.meta.ownerName || owner.name}</strong></div>
           <BadgeCheck size={17}/>
         </div>
-        <div className="sync-card"><Database size={18}/><div><strong>Last sync</strong><span>{data ? new Date(data.meta.generatedAt).toLocaleString("en-GB") : "Loading…"}</span></div></div>
+        <div className="sync-card"><Database size={18}/><div><strong>Last sync</strong><span>{data ? new Date(data.meta.generatedAt).toLocaleString("en-GB", { timeZone: data.meta.timezone }) : "Loading…"}</span></div></div>
       </DashboardSidebar>
 
       <div className="content">
@@ -459,6 +459,7 @@ function RepKpiDashboard({
 export function AcquisitionDashboard({ initialOwner, initialSearch, initialSnapshot }: { initialOwner: AcquisitionOwnerKey; initialSearch: string; initialSnapshot?: InitialDashboardSnapshot }) {
   const [activeOwner, setActiveOwner] = useState<AcquisitionOwnerKey>(initialOwner);
   const [activeSearch, setActiveSearch] = useState(initialSearch);
+  const [landingSnapshot, setLandingSnapshot] = useState(initialSnapshot);
 
   useLayoutEffect(() => {
     const resetScroll = () => window.scrollTo({ top: 0, left: 0, behavior: "auto" });
@@ -481,11 +482,12 @@ export function AcquisitionDashboard({ initialOwner, initialSearch, initialSnaps
       const owner = acquisitionOwnerFromUrl();
       setActiveOwner(owner);
       setActiveSearch(window.location.search);
+      if (owner !== initialOwner) setLandingSnapshot(undefined);
     };
     syncFromUrl();
     window.addEventListener("popstate", syncFromUrl);
     return () => window.removeEventListener("popstate", syncFromUrl);
-  }, []);
+  }, [initialOwner]);
 
   function selectOwner(owner: AcquisitionOwnerKey) {
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
@@ -497,17 +499,18 @@ export function AcquisitionDashboard({ initialOwner, initialSearch, initialSnaps
       url.searchParams.delete(parameter);
     }
     window.history.pushState({}, "", url);
+    if (owner !== activeOwner) setLandingSnapshot(undefined);
     setActiveOwner(owner);
     setActiveSearch(url.search);
     window.scrollTo({ top: 0, behavior: "auto" });
   }
 
   if (activeOwner === "marita") return <div className="sdr-tab-panel" data-sdr-host="marita">
-      <ExistingDashboard key="marita" active={activeOwner === "marita"} initialSearch={activeSearch} initialSnapshot={initialSnapshot} workspaceNavigation={<AcquisitionNav activeOwner="marita" onSelect={selectOwner}/>}/>
+      <ExistingDashboard key="marita" active={activeOwner === "marita"} initialSearch={activeSearch} initialSnapshot={landingSnapshot} workspaceNavigation={<AcquisitionNav activeOwner="marita" onSelect={selectOwner}/>}/>
     </div>;
 
   if (activeOwner === "daniel") return <div className="sdr-tab-panel" data-sdr-host="daniel" data-brand="evalufy">
-      <ExistingDashboard key="daniel" sdr="daniel" active initialSearch={activeSearch} initialSnapshot={initialSnapshot} workspaceNavigation={<AcquisitionNav activeOwner="daniel" onSelect={selectOwner}/>}/>
+      <ExistingDashboard key="daniel" sdr="daniel" active initialSearch={activeSearch} initialSnapshot={landingSnapshot} workspaceNavigation={<AcquisitionNav activeOwner="daniel" onSelect={selectOwner}/>}/>
     </div>;
 
   if (activeOwner === "intelligence") return <main className="app-shell intelligence-shell"><header className="topbar"><div className="top-title"><strong>SDR Command Center</strong><span>Intelligence & decision workspace</span></div></header><div className="workspace"><DashboardSidebar><div className="brand"><div className="brand-logo" role="img" aria-label="Talentera ATS"/><span className="brand-subtitle">SDR Intelligence</span></div><AcquisitionNav activeOwner="intelligence" onSelect={selectOwner}/></DashboardSidebar><div className="content"><DecisionStudio initialSearch={activeSearch}/></div></div></main>;
@@ -515,10 +518,10 @@ export function AcquisitionDashboard({ initialOwner, initialSearch, initialSnaps
   if (activeOwner === "comparison") return <div className="sdr-tab-panel"><ComparisonWorkspace onSelect={selectOwner} initialSearch={activeSearch}/></div>;
 
   if (activeOwner === "ursula") return <div className="sdr-tab-panel">
-      <RepKpiDashboard key="ursula" ownerKey="ursula" initialSearch={activeSearch} initialSnapshot={initialSnapshot} onSelectOwner={selectOwner}/>
+      <RepKpiDashboard key="ursula" ownerKey="ursula" initialSearch={activeSearch} initialSnapshot={landingSnapshot} onSelectOwner={selectOwner}/>
     </div>;
 
   return <div className="sdr-tab-panel">
-      <RepKpiDashboard key="zein" ownerKey="zein" initialSearch={activeSearch} initialSnapshot={initialSnapshot} onSelectOwner={selectOwner}/>
+      <RepKpiDashboard key="zein" ownerKey="zein" initialSearch={activeSearch} initialSnapshot={landingSnapshot} onSelectOwner={selectOwner}/>
     </div>;
 }

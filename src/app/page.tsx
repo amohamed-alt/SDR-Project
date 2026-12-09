@@ -43,15 +43,17 @@ function firstSnapshot(owner: AcquisitionOwnerKey, search: string) {
   if (owner === "comparison" || owner === "intelligence") return;
   const params = new URLSearchParams(search);
   const core = owner === "marita" || owner === "daniel";
-  if (core && params.get("view")) return;
+  const requestedView = params.get("view");
+  if (core && requestedView && requestedView !== "core") return;
 
   const view = readDashboardView(search, { ...dashboardMonthRange(), ownerId: SDR_OWNERS[owner].ownerId });
   const parsed = dashboardFilterSchema.safeParse(view.filters);
   if (!parsed.success) return;
   const filters = parsed.data;
   const profile = core && view.mode === "workspace" ? "workspace" : "summary";
+  const demoLanding = !params.size || (params.size === 1 && params.has("acq"));
   const snapshot = process.env.DEMO_MODE === "true"
-    ? profile === "summary" && !params.size
+    ? profile === "summary" && demoLanding
       ? { data: createMockDashboard(filters.from, filters.to, filters.ownerId), refreshing: false }
       : null
     : peekDashboardSnapshot(filters);

@@ -49,6 +49,26 @@ test("hydration reuses the current-month HTML snapshot without a second download
   await expect(page.getByLabel("To", { exact: true })).toHaveValue(today);
 });
 
+test("the owner snapshot hydrates across reporting and browser time zones", async ({ browser, baseURL }) => {
+  const page = await browser.newPage({ baseURL, timezoneId: "Pacific/Kiritimati" });
+  await page.addInitScript(() => {
+    localStorage.setItem("sdr_v2_visitor_id", "visitor_layout_ci");
+    localStorage.setItem("sdr_v2_visitor_name", "Layout review");
+    sessionStorage.setItem("sdr_v2_session_id", "session_layout_ci");
+  });
+  const pageErrors: string[] = [];
+  page.on("pageerror", error => pageErrors.push(error.message));
+  try {
+    await page.goto("/?acq=ursula");
+    await expect(page.getByRole("region", { name: "Daily activity log" })).toBeVisible();
+    await page.locator(".sidebar").getByRole("button", { name: /Zein/i }).click();
+    await expect(page.getByRole("heading", { name: "Zein KPIs", exact: true })).toBeVisible();
+    expect(pageErrors).toEqual([]);
+  } finally {
+    await page.close();
+  }
+});
+
 test("daily logged counts open the records for the same channel, rep and day", async ({ page }) => {
   await page.goto("/?from=2026-07-01&to=2026-07-19");
   const log = page.getByRole("region", { name: "Daily activity log" });
