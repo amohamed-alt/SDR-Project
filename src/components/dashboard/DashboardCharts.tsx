@@ -1,17 +1,15 @@
 "use client";
 
-import { lazy, Suspense, useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import type { ChartDatum } from "@/lib/types";
 import { EmptyChart, formatNumber } from "./DashboardPrimitives";
 import styles from "./DashboardCharts.module.css";
 
-const ExecutionPlot = lazy(() => import("./DashboardChartPlots").then(module => ({ default: module.DailyExecutionPlot })));
-const VolumePlot = lazy(() => import("./DashboardChartPlots").then(module => ({ default: module.DailyVolumePlot })));
 const DonutPlot = lazy(() => import("./DashboardChartPlots").then(module => ({ default: module.DonutPlot })));
 const BarPlot = lazy(() => import("./DashboardChartPlots").then(module => ({ default: module.HorizontalBarsPlot })));
 const colors = ["var(--green)", "#f1bd28", "var(--blue)", "var(--purple)", "#e85d4a", "var(--teal)", "#d98d25", "#6a7d75"];
 
-function ChartFrame({ children, height, shape }: { children: ReactNode; height: number; shape: "line" | "bars" | "donut" }) {
+function ChartFrame({ children, height, shape }: { children: ReactNode; height: number; shape: "bars" | "donut" }) {
   const frame = useRef<HTMLDivElement>(null);
   const [nearViewport, setNearViewport] = useState(false);
 
@@ -35,16 +33,6 @@ function ChartFrame({ children, height, shape }: { children: ReactNode; height: 
   return <div ref={frame} className={styles.frame} style={{ minHeight: height }}>
     {nearViewport ? <Suspense fallback={silhouette}>{children}</Suspense> : silhouette}
   </div>;
-}
-
-export function DailyExecutionChart(props: Omit<ComponentProps<typeof ExecutionPlot>, "height">) {
-  const height = 330;
-  return <ChartFrame height={height} shape="line"><ExecutionPlot {...props} height={height}/></ChartFrame>;
-}
-
-export function DailyVolumeChart(props: Omit<ComponentProps<typeof VolumePlot>, "height">) {
-  const height = 340;
-  return <ChartFrame height={height} shape="bars"><VolumePlot {...props} height={height}/></ChartFrame>;
 }
 
 export function DonutChart({ data, centerLabel, onSelect, label = name => name }: {

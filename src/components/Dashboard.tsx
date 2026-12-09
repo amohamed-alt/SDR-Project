@@ -11,7 +11,7 @@ import type { RecordSelection, DashboardRecordSource, RecordCondition } from "@/
 import { AnimatePresence } from "motion/react";
 import { SDR_OWNERS, type SdrDashboardProps } from "@/lib/sdr-owners";
 import { useDashboard } from "@/hooks/use-dashboard";
-import { DailyActivityChart } from "@/components/dashboard/DailyActivityChart";
+import { DailyExecutionChart } from "@/components/dashboard/DailyExecutionChart";
 import type { InitialDashboardSnapshot } from "@/lib/dashboard-request";
 
 import { useEffect, useState, type ReactNode } from "react";
@@ -25,7 +25,7 @@ import type { Drilldown } from "@/components/DrilldownDrawer";
 const DrilldownDrawer = dynamic(() => import("@/components/DrilldownDrawer").then(module => module.DrilldownDrawer));
 const DashboardRecordsTable = dynamic(() => import("@/components/DashboardRecordsTable").then(module => module.DashboardRecordsTable));
 const MaritaWorkspace = dynamic(() => import("@/components/MaritaWorkspace").then(module => module.MaritaWorkspace));
-import { DailyExecutionChart, DailyVolumeChart, DonutChart, HorizontalBars } from "@/components/dashboard/DashboardCharts";
+import { DonutChart, HorizontalBars } from "@/components/dashboard/DashboardCharts";
 import {
   DrilldownHint,
   FilterSelect,
@@ -34,7 +34,6 @@ import {
   Section,
   formatCurrency,
   formatNumber,
-  selectedPoint,
   shortDate,
 } from "@/components/dashboard/DashboardPrimitives";
 import { ShareViewButton } from "@/components/ShareViewButton";
@@ -143,22 +142,6 @@ export function Dashboard({
     return { where: [{ field: "type", value: type }, ...where], ...extra };
   }
 
-  function activityHubSpotUrl(type: ActivityRow["type"]) {
-    if (!data) return "#";
-    if (type === "Task") return data.meta.hubspotUrls.tasks;
-    if (type === "Meeting") return data.meta.hubspotUrls.meetings;
-    if (type === "Email") return data.meta.hubspotUrls.emails;
-    if (type === "WhatsApp") return data.meta.hubspotUrls.communications;
-    return data.meta.hubspotUrls.calls;
-  }
-
-  function openDailyActivity(type: ActivityRow["type"], entry: unknown, label: string, where: RecordCondition[] = []) {
-    if (!data) return;
-    const point = selectedPoint(entry);
-    if (!point) return;
-    showActivities(label + " · " + shortDate(point.date), "Records behind the selected chart point.", activitiesOf(type, where, { day: point.date }), activityHubSpotUrl(type));
-  }
-
   function openAlert(alert: DashboardData["alerts"][number]) {
     if (!data) return;
     if (["due-today", "due-tomorrow", "due", "overdue", "high-priority-tasks"].includes(alert.id)) return showActivities(alert.title, alert.detail, { alert: alert.id }, data.meta.hubspotUrls.tasks);
@@ -245,13 +228,13 @@ export function Dashboard({
         {error && <div className="error-banner"><AlertTriangle size={20}/><div><strong>Dashboard failed to load</strong><span>{error}</span></div><button onClick={() => setRefreshKey(key => key + 1)}>Try again</button></div>}
 
         {data && pageMode === "workspace" && <>
-          <DailyActivityChart data={data} onOpen={showActivities}/>
+          <DailyExecutionChart data={data} onOpen={showActivities}/>
           <MaritaWorkspace data={data} filters={applied} onOpen={setDrilldown} organizerId={organizerId}/>
         </>}
         {data && pageMode === "analytics" && <>
           {activeTab === "overview" && <>
             <div className="kpi-grid">{[2,3,4,0].map(index => <KpiCard key={kpis[index].label} {...kpis[index]}/>)}</div>
-            <DailyActivityChart data={data} onOpen={showActivities}/>
+            <DailyExecutionChart data={data} onOpen={showActivities}/>
             <MonthlyMission sdr={sdr} data={data} refreshKey={refreshKey}/>
             {data.meetingSheet && <DashboardDisclosure title="Meeting tracker · rows & source links"><MeetingSheetEvidence source={data.meetingSheet} from={data.meta.from} to={data.meta.to}/></DashboardDisclosure>}
             <DashboardDisclosure title="More portfolio, email & pipeline metrics"><div className="kpi-grid">{[1,5,6,7].map(index => <KpiCard key={kpis[index].label} {...kpis[index]}/>)}</div></DashboardDisclosure>
@@ -264,12 +247,7 @@ export function Dashboard({
               <FocusMetric label="Median response time" value={responseKnown > 0 ? data.kpis.medianLeadResponseHours + "h" : "—"} helper={responseKnown > 0 ? "New inbound · recorded timing" : "No recorded inbound response times"} icon={Gauge} tone="teal" onClick={responseKnown > 0 ? () => showResponseTiming(true) : undefined}/>
             </div></section>
             <DashboardDisclosure title="GTM intelligence · risks & data quality"><Section title="GTM intelligence signals" description="Risk, conversion, engagement, response SLA, and data-completeness signals calculated from the current HubSpot snapshot."><div className="focus-grid">{intelligenceMetrics.map((metric) => <FocusMetric key={metric.label} {...metric}/>)}</div></Section></DashboardDisclosure>
-            <div className="two-column wide-left">
-              <Section title="Daily SDR execution" description="Click any series point to inspect its records." action={<DrilldownHint/>}>
-                <DailyExecutionChart data={data.dailyActivities} gradientId={`calls-${sdr}`} onSelect={openDailyActivity}/>
-              </Section>
-              <Section title="Portfolio & activity coverage" description="Distinct contacts. Portfolio/deals are current; connected/booked are in the selected period. These are coverage counts, not sequential conversion." action={<DrilldownHint/>}><HorizontalBars data={data.funnel} onSelect={(item) => showContacts(item.name + " contacts", "Distinct contacts contributing to this coverage stage.", { funnel: item.name })}/></Section>
-            </div>
+            <Section title="Portfolio & activity coverage" description="Distinct contacts. Portfolio/deals are current; connected/booked are in the selected period. These are coverage counts, not sequential conversion." action={<DrilldownHint/>}><HorizontalBars data={data.funnel} onSelect={(item) => showContacts(item.name + " contacts", "Distinct contacts contributing to this coverage stage.", { funnel: item.name })}/></Section>
             <DashboardDisclosure title={`Operational alerts & lead status · ${openAlerts.length} alerts`}><div className="two-column alerts-layout">
               <Section title="Operational alerts" description="Click an alert to inspect the affected records."><div className="alert-list">{openAlerts.map((alert) => <button key={alert.id} className={"alert-item " + alert.severity} onClick={() => openAlert(alert)}><span className="alert-icon">{alert.severity === "critical" ? <AlertTriangle size={17}/> : <Activity size={17}/>}</span><div><strong>{alert.title}</strong><p>{alert.detail}</p><small>{alert.action}<ListFilter size={12}/></small></div><b>{alert.count}</b></button>)}</div></Section>
               <Section title="Lead Status" description="HubSpot display labels across the SDR portfolio." action={<DrilldownHint/>}><HorizontalBars data={data.leadStatuses} onSelect={(item) => showContacts("Lead Status · " + item.name, "Contacts with the selected HubSpot Lead Status.", { where: [{ field: "leadStatus", value: item.name }] })}/></Section>
@@ -298,16 +276,13 @@ export function Dashboard({
           </>}
 
           {activeTab === "activities" && <>
-            <DailyActivityChart data={data} onOpen={showActivities}/>
+            <DailyExecutionChart data={data} onOpen={showActivities}/>
             <div className="activity-kpis">
               <MiniMetric label="Connected calls" value={data.kpis.connectedCalls} rate={data.kpis.connectionRate + "%"} icon={Phone} onClick={() => showActivities("Connected calls", "Calls with the Connected disposition.", activitiesOf("Call", [{ field: "status", value: "Connected" }]), data.meta.hubspotUrls.calls)}/>
               <MiniMetric label="Completed tasks" value={data.kpis.completedTasks} rate={data.kpis.openTasks + " open"} icon={CheckCircle2} onClick={() => showActivities("Completed tasks", "Tasks completed during the selected period.", activitiesOf("Task", [{ field: "isOpen", value: false }], { scope: "activity-period" }), data.meta.hubspotUrls.tasks)}/>
               <MiniMetric label="Completed meetings" value={data.kpis.completedMeetings} rate={data.kpis.meetingCompletionRate + "%"} icon={CalendarDays} onClick={() => showActivities("Completed meetings", "Meetings with the Completed outcome.", activitiesOf("Meeting", [{ field: "heldInPeriod", value: true }]), data.meta.hubspotUrls.meetings)}/>
               <MiniMetric label="Email replies" value={data.kpis.emailReplies} rate={data.kpis.emailReplyRate + "%"} icon={Mail} onClick={() => showActivities("Replied emails", "Outgoing emails with at least one reply.", activitiesOf("Email", [{ field: "replied", value: true }]), data.meta.hubspotUrls.emails)}/>
             </div>
-            <Section title="Daily calls & tasks" description="Click a bar to inspect the records for that date." action={<DrilldownHint/>}>
-              <DailyVolumeChart data={data.dailyActivities} onSelect={openDailyActivity}/>
-            </Section>
             <Section title="Open task workload by due date" description="Click a due-date bucket to inspect its open tasks." action={<DrilldownHint/>}><HorizontalBars data={data.taskDueBuckets} color="#d98d25" onSelect={(item) => showActivities("Task workload · " + item.name, "Open tasks in the selected due-date bucket.", activitiesOf("Task", [{ field: "isOpen", value: true }, { field: "dueBucket", value: item.name }]), data.meta.hubspotUrls.tasks)}/></Section>
             <div className="three-column">
               <Section title="Call outcomes" action={<DrilldownHint/>}><DonutChart data={data.callOutcomes} centerLabel="calls" label={outcomeDisplayLabel} onSelect={(item) => showActivities("Call outcome · " + outcomeDisplayLabel(item.name), "Calls with the selected disposition.", activitiesOf("Call", [], { outcome: item.name }), data.meta.hubspotUrls.calls)}/></Section>

@@ -60,6 +60,7 @@ export function motionDay(value: string, timezone: string) {
 
 /** Current work queues are not period execution. Keep the summary and evidence identical. */
 export function isMotionActivity(row: ActivityRow, data: DashboardData) {
+  if (row.type === "LinkedIn") return false;
   if (row.type === "Task" && row.isOpen) return false;
   if (row.type === "Meeting" && row.bookedInPeriod === false) return false;
   const day = motionDay(row.metricAt, data.meta.timezone);

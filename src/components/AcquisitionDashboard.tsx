@@ -37,7 +37,7 @@ const DecisionStudio = dynamic(() => import("./DecisionStudio").then(module => m
 const SalesHandoffDashboard = dynamic(() => import("./SalesHandoffDashboard").then(module => module.SalesHandoffDashboard));
 import { AcquisitionDailyPulse } from "@/components/AcquisitionDailyPulse";
 import { Dashboard as ExistingDashboard } from "@/components/DashboardShell";
-import { DailyActivityChart } from "@/components/dashboard/DailyActivityChart";
+import { DailyExecutionChart } from "@/components/dashboard/DailyExecutionChart";
 import type { InitialDashboardSnapshot } from "@/lib/dashboard-request";
 import type { Drilldown } from "@/components/DrilldownDrawer";
 const DrilldownDrawer = dynamic(() => import("@/components/DrilldownDrawer").then(module => module.DrilldownDrawer));
@@ -443,7 +443,7 @@ function RepKpiDashboard({
         {error ? <div className="error-banner"><AlertTriangle size={20}/><div><strong>{data ? "Refresh failed — showing the last loaded data" : "KPI dashboard failed to load"}</strong><span>{error}</span></div><button type="button" onClick={() => setRefreshKey(value => value + 1)}>Try again</button></div> : null}
 
         {data
-          ? <><div className="kpi-grid">{cards.slice(0, 4).map((card) => <MetricButton key={card.label} {...card}/>)}</div><DailyActivityChart data={data} onOpen={showActivities}/><PerformanceCharts data={data} onInspect={(title, selection) => { setDrilldown({ kind: selection.kind, title, description: "Records from the selected owner snapshot.", rows: [], source: recordSource(selection), hubspotUrl: data.meta.hubspotUrls[selection.kind === "activities" ? "calls" : selection.kind] } as Drilldown); }}/><details className={studioStyles.evidence}><summary>More workload, risk & data-quality metrics</summary><div className="kpi-grid">{cards.slice(4).map(card => <MetricButton key={card.label} {...card}/>)}</div></details></>
+          ? <><div className="kpi-grid">{cards.slice(0, 4).map((card) => <MetricButton key={card.label} {...card}/>)}</div><DailyExecutionChart data={data} onOpen={showActivities}/><PerformanceCharts data={data} onInspect={(title, selection) => { setDrilldown({ kind: selection.kind, title, description: "Records from the selected owner snapshot.", rows: [], source: recordSource(selection), hubspotUrl: data.meta.hubspotUrls[selection.kind === "activities" ? "calls" : selection.kind] } as Drilldown); }}/><details className={studioStyles.evidence}><summary>More workload, risk & data-quality metrics</summary><div className="kpi-grid">{cards.slice(4).map(card => <MetricButton key={card.label} {...card}/>)}</div></details></>
           : (loading ? <KpiSkeleton count={4}/> : null)}
         {data ? <DashboardDisclosure title="Daily activity pulse · last 7 days"><AcquisitionDailyPulse filters={filters} data={data} ownerName={owner.name} onOpen={setDrilldown}/></DashboardDisclosure> : null}
         </>}

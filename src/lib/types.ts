@@ -39,6 +39,7 @@ export interface DailyActivityDatum {
   emailsSent: number;
   outgoingEmailsLogged?: number;
   whatsAppMessages: number;
+  linkedinMessages?: number;
 }
 
 export interface KpiMetric {
@@ -171,7 +172,7 @@ export interface ActivityRow {
   bookedInPeriod?: boolean;
   heldInPeriod?: boolean;
   id: string;
-  type: "Call" | "Meeting" | "Task" | "Email" | "WhatsApp";
+  type: "Call" | "Meeting" | "Task" | "Email" | "WhatsApp" | "LinkedIn";
   subject: string;
   status: string;
   detail: string;
