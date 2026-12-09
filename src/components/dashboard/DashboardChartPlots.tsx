@@ -60,8 +60,6 @@ export function DailyExecutionPlot({ data, height, onSelect, gradientId }: Daily
       <Area type="monotone" dataKey="calls" name="Calls" stroke="var(--green)" fill={`url(#${gradientId})`} strokeWidth={2.5} cursor="pointer" onClick={entry => onSelect("Call", entry, "Calls")}/>
       <Line type="monotone" dataKey="connected" name="Connected calls" stroke="var(--blue)" strokeWidth={2} cursor="pointer" onClick={entry => onSelect("Call", entry, "Connected calls", [{ field: "status", value: "Connected" }])}/>
       <Line type="monotone" dataKey="tasksCompleted" name="Completed tasks" stroke="#d98d25" strokeWidth={2} cursor="pointer" onClick={entry => onSelect("Task", entry, "Completed tasks", [{ field: "isOpen", value: false }])}/>
-      <Line type="monotone" dataKey="meetingsBooked" name="Meetings" stroke="var(--purple)" strokeWidth={2} cursor="pointer" onClick={entry => onSelect("Meeting", entry, "Meetings")}/>
-      <Line type="monotone" dataKey="whatsAppMessages" name="WhatsApp messages" stroke="var(--chart-whatsapp, #25D366)" strokeWidth={2.5} cursor="pointer" onClick={entry => onSelect("WhatsApp", entry, "WhatsApp messages")}/>
     </AreaChart>
   </ResponsiveContainer>;
 }
@@ -76,9 +74,6 @@ export function DailyVolumePlot({ data, height, onSelect }: DailyPlotProps) {
       <Legend/>
       <Bar dataKey="calls" name="Calls" fill="var(--green)" radius={[5, 5, 0, 0]} cursor="pointer" onClick={entry => onSelect("Call", entry, "Calls")}/>
       <Bar dataKey="tasksCompleted" name="Completed tasks" fill="#f1bd28" radius={[5, 5, 0, 0]} cursor="pointer" onClick={entry => onSelect("Task", entry, "Completed tasks", [{ field: "isOpen", value: false }])}/>
-      <Bar dataKey="emailsSent" name="Emails sent" fill="var(--blue)" radius={[5, 5, 0, 0]} cursor="pointer" onClick={entry => onSelect("Email", entry, "Emails sent")}/>
-      <Bar dataKey="meetingsBooked" name="Meetings" fill="var(--purple)" radius={[5, 5, 0, 0]} cursor="pointer" onClick={entry => onSelect("Meeting", entry, "Meetings")}/>
-      <Bar dataKey="whatsAppMessages" name="WhatsApp messages" fill="var(--chart-whatsapp, #25D366)" radius={[5, 5, 0, 0]} cursor="pointer" onClick={entry => onSelect("WhatsApp", entry, "WhatsApp messages")}/>
     </BarChart>
   </ResponsiveContainer>;
 }

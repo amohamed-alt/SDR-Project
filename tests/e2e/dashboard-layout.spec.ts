@@ -30,7 +30,10 @@ test("the current-month counts appear in the first HTML without JavaScript", asy
   try {
     await page.goto("/");
     await expect(page.getByRole("button", { name: /^Calls.*connected/i }).first()).toBeVisible();
-    await expect(page.getByRole("region", { name: "Daily activity log" })).toBeVisible();
+    const chart = page.getByRole("region", { name: "Daily activity", exact: true });
+    await expect(chart).toBeVisible();
+    await expect(chart.getByRole("table")).toHaveCount(0);
+    await expect(page.getByRole("region", { name: "Daily activity log", exact: true })).toHaveCount(0);
   } finally {
     await page.close();
   }
@@ -60,7 +63,7 @@ test("the owner snapshot hydrates across reporting and browser time zones", asyn
   page.on("pageerror", error => pageErrors.push(error.message));
   try {
     await page.goto("/?acq=ursula");
-    await expect(page.getByRole("region", { name: "Daily activity log" })).toBeVisible();
+    await expect(page.getByRole("region", { name: "Daily activity", exact: true })).toBeVisible();
     await page.locator(".sidebar").getByRole("button", { name: /Zein/i }).click();
     await expect(page.getByRole("heading", { name: "Zein KPIs", exact: true })).toBeVisible();
     expect(pageErrors).toEqual([]);
@@ -69,19 +72,30 @@ test("the owner snapshot hydrates across reporting and browser time zones", asyn
   }
 });
 
-test("daily logged counts open the records for the same channel, rep and day", async ({ page }) => {
+test("a daily activity bar opens the exact booking records for the same rep and day", async ({ page }) => {
   await page.goto("/?from=2026-07-01&to=2026-07-19");
-  const log = page.getByRole("region", { name: "Daily activity log" });
-  const response = page.waitForResponse(item => new URL(item.url()).searchParams.get("selection")?.includes("meetingsBookedInHubSpot") ?? false);
-  const count = log.getByRole("button", { name: "Meetings booked in HubSpot on Jul 19, 2026" });
+  const chart = page.getByRole("region", { name: "Daily activity", exact: true });
+  const count = chart.getByRole("button", { name: "Meetings booked on Jul 19, 2026", exact: true });
   await expect(count).toHaveText("1");
-  await count.click();
-  const records = await response;
+  const [records] = await Promise.all([
+    page.waitForResponse(item => {
+      const url = new URL(item.url());
+      return url.pathname === "/api/dashboard/records" && (url.searchParams.get("selection")?.includes("meetingsBookedInHubSpot") ?? false);
+    }),
+    count.click(),
+  ]);
+  expect(records.ok()).toBe(true);
   const params = new URL(records.url()).searchParams;
   expect(params.get("ownerId")).toBe("31644369");
+  expect(params.get("from")).toBe("2026-07-01");
+  expect(params.get("to")).toBe("2026-07-19");
   expect(JSON.parse(params.get("selection") || "{}")).toMatchObject({ kind: "activities", dailyActivity: "meetingsBookedInHubSpot", day: "2026-07-19" });
-  expect((await records.json()).total).toBe(1);
-  await expect(page.getByRole("dialog").getByText("Booking date", { exact: true })).toBeVisible();
+  const { total, rows } = await records.json();
+  expect(total).toBe(1);
+  expect(rows).toEqual([expect.objectContaining({ id: "meeting-1", type: "Meeting", subject: "Talentera demo" })]);
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByText("Booking date", { exact: true })).toBeVisible();
+  await expect(dialog.getByText("Talentera demo", { exact: true })).toBeVisible();
 });
 
 for (const owner of ["marita", "daniel"]) {
