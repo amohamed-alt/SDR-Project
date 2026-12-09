@@ -2,16 +2,31 @@ import type { JourneyRow, RmJourneyData } from './rm-journey.ts';
 import type { journeyStatus } from './rm-journey-status.ts';
 
 const MEETING_NOTE_PREVIEW_LENGTH = 480;
+const CONTACT_DISPOSITION_FIELDS = ['hs_lead_status', 'unqualified_sub_reason', 'rm_meeting_outcome', 'rm_validation_reason'];
+const UNUSED_WORKSPACE_DEAL_FIELDS = new Set(['dealname', 'hubspot_owner_id', 'sdr_owner', 'pipeline', 'product']);
 
 export function projectRmWorkspace(snapshot: RmJourneyData) {
-  return {
-    ...snapshot,
-    rows: snapshot.rows.map(row => {
-      const notesTruncated = row.notes.length > MEETING_NOTE_PREVIEW_LENGTH;
-      const notes = notesTruncated ? `${row.notes.slice(0, MEETING_NOTE_PREVIEW_LENGTH).toWellFormed().trimEnd()}…` : row.notes;
-      return { ...row, notes, notesTruncated };
-    }),
-  };
+  const rows: Array<JourneyRow & { notesTruncated: boolean }> = snapshot.rows.map(row => {
+    const notesTruncated = row.notes.length > MEETING_NOTE_PREVIEW_LENGTH;
+    const notes = notesTruncated ? `${row.notes.slice(0, MEETING_NOTE_PREVIEW_LENGTH).toWellFormed().trimEnd()}…` : row.notes;
+    return {
+      ...row,
+      notes,
+      notesTruncated,
+      description: '',
+      contacts: row.contacts.map(contact => ({
+        ...contact,
+        properties: Object.fromEntries(CONTACT_DISPOSITION_FIELDS.map(field => [field, contact.properties[field]])),
+      })),
+      deals: row.deals.map(deal => ({
+        ...deal,
+        properties: Object.fromEntries(Object.entries(deal.properties).filter(([field]) => !UNUSED_WORKSPACE_DEAL_FIELDS.has(field))),
+      })),
+      tasks: row.tasks.filter(task => task.status !== 'COMPLETED'),
+      followups: row.followups.map(event => ({ ...event, id: '', contactIds: [], dealIds: [] })),
+    };
+  });
+  return { ...snapshot, rows };
 }
 
 export function isOpenDeal(deal: JourneyRow['deals'][number]) {

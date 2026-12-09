@@ -64,7 +64,7 @@ export async function POST(req: NextRequest) {
         for (const [name, value] of [['hs_task_type', input.type], ['hs_task_status', 'NOT_STARTED']]) if (!fields.find(f => f.name === name)?.options?.some(o => o.value === value && !o.hidden)) throw new FollowupTaskError('HubSpot task options are unavailable. No task was created.', 502);
       }, create: () => createFollowupTaskOnce(payload),
     });
-    invalidateRmJourney();
+    await invalidateRmJourney();
     return NextResponse.json({ confirmed: true, taskId: result.task.id, reused: result.reused, task: result.task }, { headers });
   } catch (error) {
     return NextResponse.json({ error: error instanceof FollowupTaskError ? error.message : 'Task creation could not be confirmed. Review HubSpot before retrying; a task may already exist.' }, { status: error instanceof FollowupTaskError ? error.status : 502, headers });

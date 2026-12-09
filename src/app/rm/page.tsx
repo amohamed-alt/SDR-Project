@@ -1,2 +1,8 @@
+import { connection } from 'next/server';
 import { RmJourneyWorkspace } from '@/components/RmJourneyWorkspace';
-export default function Page(){return <RmJourneyWorkspace/>;}
+import { rmReportingToday } from '@/lib/rm-reporting-period';
+
+export default async function Page() {
+ await connection();
+ return <RmJourneyWorkspace initialTo={rmReportingToday()}/>;
+}

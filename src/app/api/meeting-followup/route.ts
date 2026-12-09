@@ -42,7 +42,7 @@ export async function POST(req:NextRequest) {
       const [field]=await getPropertyDefinitions('meetings',['hs_meeting_outcome']);
       if(!field.options?.some(o=>o.value===properties.hs_meeting_outcome&&!o.hidden)) return NextResponse.json({error:'Invalid meeting outcome'},{status:400,headers});
       const confirmed=await updateRecordVerified('meetings',id,properties);
-      invalidateRmJourney();
+      await invalidateRmJourney();
       return NextResponse.json({confirmed:true,record:confirmed},{headers});
     }
     if(!Object.keys(properties).length||Object.keys(properties).some(k=>!EDIT_FIELDS.includes(k))) return NextResponse.json({error:'Unsupported field'},{status:400,headers});
@@ -69,7 +69,7 @@ export async function POST(req:NextRequest) {
       if(!field||(field.type==='enumeration'&&value&&!field.options?.some(o=>o.value===value&&!o.hidden))||(field.type==='date'&&value&&(!/^\d{4}-\d{2}-\d{2}$/.test(value)||!Number.isFinite(Date.parse(value))))) return NextResponse.json({error:'Invalid HubSpot property value'},{status:400,headers});
     }
     const confirmed=await updateRecordVerified('deals',id,properties);
-    invalidateRmJourney();
+    await invalidateRmJourney();
       return NextResponse.json({confirmed:true,record:confirmed},{headers});
   } catch { return NextResponse.json({error:'Save could not be confirmed. Reload HubSpot before retrying; some values may already have been saved.'},{status:502,headers}); }
 }

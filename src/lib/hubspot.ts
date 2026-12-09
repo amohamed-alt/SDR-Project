@@ -9,6 +9,7 @@ const SEARCH_PAGE_SIZE = 200;
 const SEARCH_INTERVAL_MS = 250;
 const BATCH_SIZE = 100;
 const BATCH_CONCURRENCY = 6;
+const COMPLETE_ASSOCIATION_BATCH_SIZE = 300;
 const REFERENCE_CACHE_TTL_MS = 12 * 60 * 60 * 1000;
 
 let searchQueue: Promise<void> = Promise.resolve();
@@ -288,70 +289,84 @@ export async function batchRead(
   return responses.flatMap((response) => response.results);
 }
 
+async function readCompleteAssociationPath(path: string, fromIds: string[], batchSize: number, hubspotDefinedTypeId?: number) {
+  const associationMap = new Map<string, string[]>();
+  const visited = new Set<string>();
+  let inputs: Array<{ id: string; after?: string }> = [...new Set(fromIds)].map((id) => ({ id }));
+  while (inputs.length) {
+    const responses = await mapConcurrent(chunks(inputs, batchSize), BATCH_CONCURRENCY, (batch) =>
+      hubspotRequest<AssociationResponse>(path, {
+        method: "POST",
+        body: JSON.stringify({ inputs: batch }),
+      }),
+    );
+    inputs = [];
+    for (const response of responses) {
+      if (response.numErrors || (response.status && response.status !== "COMPLETE")) {
+        throw new HubSpotApiError("Incomplete HubSpot association batch", 502, path);
+      }
+      for (const { from, to, paging } of response.results) {
+        const id = String(from.id);
+        const targets = (to ?? []).filter((target) =>
+          hubspotDefinedTypeId === undefined || target.associationTypes?.some((type) =>
+            type.category === "HUBSPOT_DEFINED" && type.typeId === hubspotDefinedTypeId),
+        );
+        const values = targets.map((target) => String(target.toObjectId ?? target.id ?? "")).filter(Boolean);
+        associationMap.set(id, [...new Set([...(associationMap.get(id) ?? []), ...values])]);
+        const after = paging?.next?.after;
+        if (after) {
+          const cursor = `${id}:${after}`;
+          if (visited.has(cursor)) throw new HubSpotApiError("Repeated HubSpot association cursor", 502, path);
+          visited.add(cursor);
+          inputs.push({ id, after });
+        }
+      }
+    }
+  }
+  return associationMap;
+}
+
 export async function readAssociations(
   fromObjectType: string,
   toObjectType: string,
   fromIds: string[],
-  options?: { complete: true; hubspotDefinedTypeId?: number },
+  options?: { complete: true; hubspotDefinedTypeId?: number; allowLegacyFallback?: boolean },
 ): Promise<Map<string, string[]>> {
   const associationMap = new Map<string, string[]>();
   if (!fromIds.length) return associationMap;
-
-  if (options?.complete) {
-    const path = `/crm/v4/associations/${fromObjectType}/${toObjectType}/batch/read`;
-    const visited = new Set<string>();
-    let inputs: Array<{ id: string; after?: string }> = [...new Set(fromIds)].map((id) => ({ id }));
-    while (inputs.length) {
-      const responses = await mapConcurrent(chunks(inputs, 300), BATCH_CONCURRENCY, (batch) =>
-        hubspotRequest<AssociationResponse>(path, {
-          method: "POST",
-          body: JSON.stringify({ inputs: batch }),
-        }),
-      );
-      inputs = [];
-      for (const response of responses) {
-        if (response.numErrors || (response.status && response.status !== "COMPLETE")) {
-          throw new HubSpotApiError("Incomplete HubSpot association batch", 502, path);
-        }
-        for (const { from, to, paging } of response.results) {
-          const id = String(from.id);
-          const targets = (to ?? []).filter((target) =>
-            options.hubspotDefinedTypeId === undefined || target.associationTypes?.some((type) =>
-              type.category === "HUBSPOT_DEFINED" && type.typeId === options.hubspotDefinedTypeId),
-          );
-          const values = targets.map((target) => String(target.toObjectId ?? target.id ?? "")).filter(Boolean);
-          associationMap.set(id, [...new Set([...(associationMap.get(id) ?? []), ...values])]);
-          const after = paging?.next?.after;
-          if (after) {
-            const cursor = `${id}:${after}`;
-            if (visited.has(cursor)) throw new HubSpotApiError("Repeated HubSpot association cursor", 502, path);
-            visited.add(cursor);
-            inputs.push({ id, after });
-          }
-        }
-      }
-    }
-    return associationMap;
-  }
-
-  const readBatch = async (batch: string[]) => {
-  const body = JSON.stringify({ inputs: batch.map((id) => ({ id })) });
   const paths = [
     `/crm/v4/associations/${fromObjectType}/${toObjectType}/batch/read`,
     `/crm/associations/2026-03/${fromObjectType}/${toObjectType}/batch/read`,
     `/crm/v3/associations/${fromObjectType}/${toObjectType}/batch/read`,
   ];
-  let lastError: unknown;
-  for (const path of paths) {
-    try {
-      return await hubspotRequest<AssociationResponse>(path, { method: "POST", body });
-    } catch (error) {
-      lastError = error;
-      if (!(error instanceof HubSpotApiError)) throw error;
+  if (options?.complete) {
+    if (!options.allowLegacyFallback) {
+      return readCompleteAssociationPath(paths[0], fromIds, COMPLETE_ASSOCIATION_BATCH_SIZE, options.hubspotDefinedTypeId);
     }
+    for (const path of paths.slice(0, -1)) {
+      try {
+        return await readCompleteAssociationPath(path, fromIds, COMPLETE_ASSOCIATION_BATCH_SIZE, options.hubspotDefinedTypeId);
+      } catch (error) {
+        // Incomplete data, missing permissions, and exhausted rate-limit retries must remain visible.
+        if (!(error instanceof HubSpotApiError) || ![400, 404, 405].includes(error.status)) throw error;
+      }
+    }
+    return readCompleteAssociationPath(paths[2], fromIds, BATCH_SIZE, options.hubspotDefinedTypeId);
   }
-  throw lastError instanceof Error ? lastError : new Error("Unable to read HubSpot associations");
-};
+
+  const readBatch = async (batch: string[]) => {
+    const body = JSON.stringify({ inputs: batch.map((id) => ({ id })) });
+    let lastError: unknown;
+    for (const path of paths) {
+      try {
+        return await hubspotRequest<AssociationResponse>(path, { method: "POST", body });
+      } catch (error) {
+        lastError = error;
+        if (!(error instanceof HubSpotApiError)) throw error;
+      }
+    }
+    throw lastError instanceof Error ? lastError : new Error("Unable to read HubSpot associations");
+  };
 
   const responses = await mapConcurrent(
     chunks([...new Set(fromIds)]),
