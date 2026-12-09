@@ -71,7 +71,13 @@ test("the owner snapshot hydrates across reporting and browser time zones", asyn
 });
 
 for (const example of [
-  { label: "Meetings booked", key: "meetingsBookedInHubSpot", column: "Booking date", record: { id: "meeting-1", type: "Meeting", subject: "Talentera demo" } },
+  {
+    label: "Meetings created", key: "meetingsCreated", column: "Created at",
+    record: {
+      id: "meeting-created-1", type: "Meeting", subject: "Meeting entered after it took place",
+      metricAt: "2026-07-19T09:00:00Z", occurredAt: "2026-07-17T09:00:00Z",
+    },
+  },
   { label: "LinkedIn logged", key: "linkedinMessages", column: "Logged at", record: { id: "linkedin-1", type: "LinkedIn", subject: "LinkedIn message", detail: "" } },
 ]) {
   test(`the ${example.label} point opens the exact records for the same rep and day`, async ({ page }) => {
@@ -98,6 +104,10 @@ for (const example of [
     const dialog = page.getByRole("dialog");
     await expect(dialog.getByText(example.column, { exact: true })).toBeVisible();
     await expect(dialog.getByText(example.record.subject, { exact: true })).toBeVisible();
+    if (example.key === "meetingsCreated") {
+      await expect(dialog.getByText("19 Jul 2026, 12:00", { exact: true })).toBeVisible();
+      await expect(dialog.getByRole("columnheader", { name: "Status", exact: true })).toHaveCount(0);
+    }
   });
 }
 

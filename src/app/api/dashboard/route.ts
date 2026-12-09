@@ -55,7 +55,7 @@ export async function GET(request: NextRequest) {
       generatedAt: payload.meta.generatedAt,
       warnings: payload.meta.warnings,
       payloadProfile: profile,
-      dailyActivityVersion: 2,
+      dailyActivityVersion: 3,
     });
     const etag = `W/"${createHash("sha256").update(etagSeed).digest("hex").slice(0, 32)}"`;
     const headers = {

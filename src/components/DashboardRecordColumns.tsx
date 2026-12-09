@@ -51,15 +51,19 @@ export const activityColumns: GtmColumn<ActivityRow>[] = [
 const activityLogDate = new Intl.DateTimeFormat("en-GB", {
   timeZone: "Asia/Riyadh", dateStyle: "medium", timeStyle: "short",
 });
+const meetingActivityDateHeaders: Partial<Record<DashboardDailyActivity, string>> = {
+  meetingsCreated: "Created at",
+  meetingsBookedInHubSpot: "Booking date",
+  meetingsHeld: "Meeting start",
+};
 
 function dailyActivityColumns(channel: DashboardDailyActivity): GtmColumn<ActivityRow>[] {
   const field = channel === "meetingsHeld" ? "occurredAt" : "metricAt";
-  const header = channel === "meetingsBookedInHubSpot" ? "Booking date" : channel === "meetingsHeld" ? "Meeting start" : "Logged at";
   const dateColumn: GtmColumn<ActivityRow> = {
-    id: field, header, accessor: row => row[field], width: 166,
+    id: field, header: meetingActivityDateHeaders[channel] ?? "Logged at", accessor: row => row[field], width: 166,
     render: row => row[field] ? activityLogDate.format(new Date(row[field])) : "—",
   };
-  return activityColumns.filter(column => column.id !== "dueBucket")
+  return activityColumns.filter(column => column.id !== "dueBucket" && (channel !== "meetingsCreated" || column.id !== "status"))
     .map(column => column.id === "metricAt" ? dateColumn : column);
 }
 

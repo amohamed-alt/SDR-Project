@@ -7,7 +7,7 @@ import { callSegmentValue, type CallSegment } from "./call-segment-values.ts";
 export type RecordKind = "contacts" | "activities" | "companies" | "deals";
 export type DashboardRecord = ContactRow | ActivityRow | CompanyRow | DealRow;
 export type RecordCondition = { field: string; op?: "eq" | "contains" | "missing" | "present" | "pretty"; value?: string | number | boolean };
-export const DASHBOARD_DAILY_ACTIVITIES = ["meetingsBookedInHubSpot", "meetingsHeld", "outgoingEmailsLogged", "whatsAppMessages", "linkedinMessages"] as const;
+export const DASHBOARD_DAILY_ACTIVITIES = ["meetingsCreated", "meetingsBookedInHubSpot", "meetingsHeld", "outgoingEmailsLogged", "whatsAppMessages", "linkedinMessages"] as const;
 export type DashboardDailyActivity = typeof DASHBOARD_DAILY_ACTIVITIES[number];
 export type RecordSelection = {
   kind: RecordKind;
@@ -43,6 +43,7 @@ function dailyActivityEvidence(data: DashboardData, activity: DashboardDailyActi
   // original CRM evidence is retained on snapshots with a tracker overlay.
   const meetings = data.hubspotMeetingEvidence ?? data.recentActivities;
   switch (activity) {
+    case "meetingsCreated": return data.hubspotMeetingCreatedEvidence ?? [];
     case "meetingsBookedInHubSpot": return meetings.filter(row => row.type === "Meeting" && row.bookedInPeriod === true);
     case "meetingsHeld": return meetings.filter(row => row.type === "Meeting" && row.heldInPeriod === true);
     case "outgoingEmailsLogged": return data.recentActivities.filter(row => row.type === "Email" && !unsentEmailStatuses.has(row.status?.trim().toLowerCase() ?? ""));
@@ -60,6 +61,7 @@ export function projectDailyDashboardActivity(data: DashboardData): DailyActivit
   if (cached) return cached;
   const daily = data.dailyActivities.map(day => ({
     ...day, meetingsBookedInHubSpot: 0, meetingsHeld: 0, outgoingEmailsLogged: 0, whatsAppMessages: 0,
+    meetingsCreated: data.hubspotMeetingCreatedEvidence === undefined ? undefined : 0,
     linkedinMessages: day.linkedinMessages === undefined ? undefined : 0,
   }));
   const byDate = new Map(daily.map(day => [day.date, day]));

@@ -95,6 +95,9 @@ export function createMockDashboard(from: string, to: string, ownerId: string): 
       hasConnectedCall: Number(score) >= 93, hasMeeting: Number(score) >= 91, hasDeal: Number(score) >= 93,
       hasOpenDeal: Number(score) >= 93, qualityIssues: ["hs_time_to_first_engagement"], priorityScore: Number(score), url: "#",
     })),
+    hubspotMeetingCreatedEvidence: [
+      { id: "meeting-created-1", type: "Meeting", subject: "Meeting entered after it took place", status: "Created", detail: "", assignedTo: ownerName, occurredAt: "2026-07-17T09:00:00Z", metricAt: "2026-07-19T09:00:00Z", dueAt: "", dueBucket: "", isOpen: false, isHighPriority: false, opened: false, clicked: false, replied: false, url: "#" },
+    ],
     recentActivities: [
       { id: "linkedin-1", type: "LinkedIn", subject: "LinkedIn message", status: "Logged", detail: "", assignedTo: ownerName, occurredAt: "2026-07-19T12:00:00Z", metricAt: "2026-07-19T12:00:00Z", dueAt: "", dueBucket: "", isOpen: false, isHighPriority: false, opened: false, clicked: false, replied: false, url: "#" },
       { id: "email-1", type: "Email", subject: "Demo follow-up", status: "Sent", detail: "", assignedTo: ownerName, occurredAt: "2026-07-19T11:30:00Z", metricAt: "2026-07-19T11:30:00Z", dueAt: "", dueBucket: "", isOpen: false, isHighPriority: false, opened: false, clicked: false, replied: false, url: "#" },

@@ -266,7 +266,7 @@ export async function buildDashboard(filters: DashboardFilters): Promise<Dashboa
   const [
     allContacts,
     callsRaw,
-    meetingsRaw,
+    fetchedMeetings,
     tasksDueRaw,
     tasksCompletedRaw,
     emailsRaw,
@@ -281,10 +281,10 @@ export async function buildDashboard(filters: DashboardFilters): Promise<Dashboa
     searchAll("contacts", contactProperties, [{ propertyName: ownerScope.contactProperty, operator: "EQ", value: filters.ownerId }], ["createdate"]),
     optional("Calls", warnings, () => searchAll("calls", CALL_PROPERTIES, activityFilters(filters.ownerId, "hs_timestamp", filters.from, filters.to), ["hs_timestamp"]), []),
     optional("Meetings", warnings, async () => {
-      if (!ownerScope.meetingOwner) return [];
+      if (!ownerScope.meetingOwner) return null;
       const groups = await Promise.all(["hs_createdate", "hs_meeting_start_time"].map(dateProperty => searchAll("meetings", MEETING_PROPERTIES, activityFilters(ownerScope.meetingOwner!, dateProperty, filters.from, filters.to, ownerScope.meetingProperty), [dateProperty])));
       return [...new Map(groups.flat().map(record => [record.id, record])).values()];
-    }, []),
+    }, null),
     optional("Tasks due", warnings, () => searchAll("tasks", TASK_PROPERTIES, activityFilters(filters.ownerId, "hs_timestamp", filters.from, filters.to), ["hs_timestamp"]), []),
     optional("Tasks completed", warnings, () => searchAll("tasks", TASK_PROPERTIES, activityFilters(filters.ownerId, "hs_task_completion_date", filters.from, filters.to), ["hs_task_completion_date"]), []),
     optional("Emails", warnings, () => searchAll("emails", EMAIL_PROPERTIES, activityFilters(filters.ownerId, "hs_timestamp", filters.from, filters.to), ["hs_timestamp"]), []),
@@ -342,9 +342,10 @@ export async function buildDashboard(filters: DashboardFilters): Promise<Dashboa
       && isBetween(value(record, "hs_timestamp"), filters.from, filters.to),
   ).map(record => [record.id, record])).values()];
 
-  const [callContacts, meetingContacts, taskContacts, emailContacts, fetchedCommunicationContacts, contactDeals] = await Promise.all([
+  const meetingsRaw = fetchedMeetings ?? [];
+  const [callContacts, fetchedMeetingContacts, taskContacts, emailContacts, fetchedCommunicationContacts, contactDeals] = await Promise.all([
     optional("Call associations", warnings, () => readAssociations("calls", "contacts", callsRaw.map((record) => record.id)), new Map<string, string[]>()),
-    optional("Meeting associations", warnings, () => readAssociations("meetings", "contacts", meetingsRaw.map((record) => record.id)), new Map<string, string[]>()),
+    optional("Meeting associations", warnings, () => readAssociations("meetings", "contacts", meetingsRaw.map((record) => record.id)), null),
     optional("Task associations", warnings, () => readAssociations("tasks", "contacts", [...tasksDueRaw, ...tasksCompletedRaw, ...openTaskGroups.flat()].map((record) => record.id)), new Map<string, string[]>()),
     optional("Email associations", warnings, () => readAssociations("emails", "contacts", emailsRaw.map((record) => record.id)), new Map<string, string[]>()),
     optional("Communication associations", warnings, () => readAssociations("communications", "contacts", communicationRecords.map(record => record.id)), null),
@@ -352,6 +353,7 @@ export async function buildDashboard(filters: DashboardFilters): Promise<Dashboa
   ]);
 
   const calls = filterAssociated(callsRaw, callContacts, selectedIds, cohortFilterEnabled);
+  const meetingContacts = fetchedMeetingContacts ?? new Map<string, string[]>();
   const meetings = filterAssociated(meetingsRaw, meetingContacts, selectedIds, cohortFilterEnabled);
   const tasksDue = filterAssociated(tasksDueRaw, taskContacts, selectedIds, cohortFilterEnabled);
   const tasksCompleted = filterAssociated(tasksCompletedRaw, taskContacts, selectedIds, cohortFilterEnabled).filter((task) => value(task, "hs_task_status") === "COMPLETED");
@@ -673,6 +675,26 @@ export async function buildDashboard(filters: DashboardFilters): Promise<Dashboa
   const taskRecords = [...new Map(
     [...tasksDue, ...tasksCompleted, ...openTasks].map((task) => [task.id, task]),
   ).values()];
+  // Use each CRM record's own creation timestamp and identity before legacy booking/outcome grouping.
+  const hubspotMeetingCreatedEvidence = fetchedMeetings !== null && fetchedMeetingContacts !== null
+    ? meetings.flatMap<ActivityRow>(meeting => {
+      const createdAt = value(meeting, "hs_createdate");
+      if (meeting.archived || value(meeting, ownerScope.meetingProperty) !== ownerScope.meetingOwner
+        || !isBetween(createdAt, filters.from, filters.to)) return [];
+      return [{
+        id: meeting.id,
+        type: "Meeting",
+        subject: value(meeting, "hs_meeting_title") || "Meeting",
+        status: "Created",
+        detail: "",
+        assignedTo: ownerMap.get(value(meeting, "hubspot_owner_id")) ?? ownerName,
+        occurredAt: value(meeting, "hs_meeting_start_time") || value(meeting, "hs_timestamp") || createdAt,
+        metricAt: createdAt,
+        dueAt: "", dueBucket: "", isOpen: false, isHighPriority: false,
+        opened: false, clicked: false, replied: false,
+        ...activityContact(meetingContacts.get(meeting.id) ?? [], "meeting"),
+      }];
+    }) : undefined;
   const communicationRow = (message: HubSpotRecord, type: "LinkedIn" | "WhatsApp"): ActivityRow => ({
     id: message.id,
     type,
@@ -799,6 +821,7 @@ export async function buildDashboard(filters: DashboardFilters): Promise<Dashboa
       leadResponseCoverage, medianLeadResponseHours,
     },
     dailyActivities: [...dailyMap.values()],
+    hubspotMeetingCreatedEvidence,
     funnel: [
       { name: "Portfolio", value: selectedContacts.length }, { name: "Contacted", value: contactedCount },
       { name: "Connected", value: connectedContactIds.size }, { name: "Meeting", value: meetingContactIds.size },

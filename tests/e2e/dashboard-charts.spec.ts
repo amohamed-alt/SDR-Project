@@ -2,8 +2,8 @@ import { expect, test } from "@playwright/test";
 
 const reportingUrl = "/?from=2026-07-01&to=2026-07-19";
 const series = [
-  "Calls", "Connected calls", "Completed tasks", "Meetings booked", "Meetings held",
-  "Outgoing email", "WhatsApp logged", "LinkedIn logged",
+  ["Calls", "39"], ["Connected calls", "10"], ["Meetings created", "1"],
+  ["Outgoing email", "1"], ["WhatsApp logged", "1"], ["LinkedIn logged", "1"],
 ];
 
 test.beforeEach(async ({ page }) => {
@@ -15,15 +15,16 @@ test.beforeEach(async ({ page }) => {
 });
 
 for (const [device, width] of [["desktop", 1440], ["mobile", 390]] as const) {
-  test(`Daily SDR execution shows the activity legend and visible point values on ${device}`, async ({ page }) => {
+  test(`Daily SDR execution shows exactly the six activity series and their point values on ${device}`, async ({ page }) => {
     await page.setViewportSize({ width, height: 844 });
     await page.goto(reportingUrl);
     const chart = page.getByRole("region", { name: "Daily SDR execution", exact: true });
     await expect(chart).toHaveCount(1);
     await expect(chart.getByRole("heading", { name: "Daily SDR execution", exact: true })).toBeVisible();
     const legend = chart.getByRole("group", { name: "Activity series", exact: true });
-    for (const label of series) await expect(legend.getByText(label, { exact: true })).toBeVisible();
-    for (const [label, value] of [["Calls", "39"], ["Meetings booked", "1"], ["Meetings held", "1"], ["Outgoing email", "1"], ["WhatsApp logged", "1"], ["LinkedIn logged", "1"]]) {
+    await expect(legend.getByRole("button")).toHaveCount(series.length);
+    for (const [label, value] of series) {
+      await expect(legend.getByText(label, { exact: true })).toBeVisible();
       const point = chart.getByRole("button", { name: `${label} on Jul 19, 2026`, exact: true });
       await point.scrollIntoViewIfNeeded();
       await expect(point).toBeInViewport();
