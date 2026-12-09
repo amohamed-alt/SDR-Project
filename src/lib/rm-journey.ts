@@ -1,24 +1,71 @@
 import { batchRead, getPropertyDefinitions, listDealStages, listOwners, readAssociations, searchAll } from './hubspot';
 import { DEAL_FIELDS, EDIT_FIELDS } from './meeting-followup';
-import { hubspotRecordUrl } from './config';
+import { HUBSPOT_PORTAL_ID, hubspotRecordUrl } from './config';
 import { CONTACT_REVIEW_FIELDS } from './rm-review-core';
 import { withResponsibleOwners } from './rm-journey-core';
 import { journeyOutreach } from './rm-journey-outreach';
 import { participation, RM_PROFILES, plainText, afterMeeting } from './rm-journey-core';
+import { RM_REPORTING_START, rmReportingToday } from './rm-reporting-period';
+import { projectRmWorkspace } from './rm-workspace-summary';
+import { RmWorkspaceCache, rmWorkspaceFile } from './rm-workspace-cache';
 export const JOURNEY_MEETING_FIELDS=['hs_meeting_title','hs_meeting_start_time','hs_meeting_end_time','hs_meeting_outcome','hs_created_by_user_id','hs_attendee_owner_ids','hubspot_owner_id','hs_internal_meeting_notes','hs_meeting_body','hs_meeting_summary','hs_has_meeting_transcript','hs_lastmodifieddate'];
 export const JOURNEY_TASK_FIELDS=['hs_task_subject','hs_task_status','hs_timestamp','hs_task_completion_date','hubspot_owner_id'];
-const snapshotCache=new Map<string,{expires:number;value:Awaited<ReturnType<typeof buildRmJourney>>}>();
-let snapshotGeneration=0;
-const inflight=new Map<string,Promise<Awaited<ReturnType<typeof buildRmJourney>>>>();
-export async function loadRmJourney(from:string,to:string,refresh=false){
- const key=from+':'+to; const cached=snapshotCache.get(key);
+type JourneyStore = {
+  full: Map<string, { expires: number; value: RmJourneyData }>;
+  inflight: Map<string, Promise<RmJourneyData>>;
+  generation: number;
+  workspace: RmWorkspaceCache;
+  warmupStarted: boolean;
+};
+
+const processState = globalThis as typeof globalThis & { __sdrRmJourneyStoreV1?: JourneyStore };
+const store: JourneyStore = processState.__sdrRmJourneyStoreV1 ??= {
+  full: new Map(), inflight: new Map(), generation: 0, warmupStarted: false,
+  workspace: new RmWorkspaceCache({
+    build: async (from, to) => projectRmWorkspace(await loadRmJourney(from, to, true)),
+    storage: rmWorkspaceFile(process.env.RM_WORKSPACE_SNAPSHOT_PATH || '/app/data/rm-workspace-snapshot-v1.json', HUBSPOT_PORTAL_ID),
+  }),
+};
+
+export async function loadRmJourney(from:string,to:string,refresh=false): Promise<RmJourneyData> {
+ const { full, inflight } = store;
+ const key=from+':'+to; const cached=full.get(key);
  if(!refresh&&cached&&cached.expires>Date.now())return cached.value;
  const running=inflight.get(key);if(running)return running;
- const generation=snapshotGeneration;
- const promise=buildRmJourney(from,to).then(value=>{if(generation===snapshotGeneration){if(snapshotCache.size>=8)snapshotCache.delete(snapshotCache.keys().next().value!);snapshotCache.set(key,{expires:Date.now()+120000,value});}return value;}).finally(()=>{if(inflight.get(key)===promise)inflight.delete(key);});
+ const generation=store.generation;
+ const promise=buildRmJourney(from,to).then(value=>{if(generation===store.generation){full.delete(key);if(full.size>=8)full.delete(full.keys().next().value!);full.set(key,{expires:Date.now()+120000,value});}return value;}).finally(()=>{if(inflight.get(key)===promise)inflight.delete(key);});
  inflight.set(key,promise);return promise;
 }
-export function invalidateRmJourney(){snapshotGeneration+=1;snapshotCache.clear();inflight.clear();}
+
+export async function loadRmWorkspace(from: string, to: string, refresh = false) {
+  if (process.env.DEMO_MODE === 'true' || !process.env.HUBSPOT_PRIVATE_APP_TOKEN) throw new Error('Live HubSpot required');
+  return store.workspace.load(from, to, refresh);
+}
+
+export function invalidateRmJourney() {
+  store.generation++;
+  store.full.clear();
+  store.inflight.clear();
+  return store.workspace.invalidate();
+}
+
+export function startRmWorkspaceWarmup() {
+  if (store.warmupStarted || process.env.DEMO_MODE === 'true' || !process.env.HUBSPOT_PRIVATE_APP_TOKEN) return;
+  store.warmupStarted = true;
+  let nextRefresh = 0;
+  let warmedDay = '';
+
+  const warm = () => {
+    const day = rmReportingToday();
+    const now = Date.now();
+    if (warmedDay === day && now < nextRefresh) return;
+    warmedDay = day;
+    nextRefresh = now + 10 * 60_000;
+    void loadRmWorkspace(RM_REPORTING_START, day).catch(() => console.warn('RM workspace warmup unavailable'));
+  };
+  setTimeout(warm, 15_000).unref();
+  setInterval(warm, 60_000).unref();
+}
 
 async function loadJourneyTasks(dealIds: string[], contactIds: string[]) {
  const [dealTasks, contactTasks] = await Promise.all([

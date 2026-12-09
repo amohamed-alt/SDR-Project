@@ -31,7 +31,7 @@ export async function POST(req:NextRequest){
  const definitions=await getPropertyDefinitions('contacts',keys);
  if(keys.some(k=>!definitions.find(f=>f.name===k)||!validReviewValue(definitions.find(f=>f.name===k)!,input.properties[k])))return NextResponse.json({error:'Invalid HubSpot property value'},{status:400,headers});
  const record=await updateRecordVerified('contacts',input.id,input.properties);
- invalidateRmJourney();
+ await invalidateRmJourney();
  return NextResponse.json({confirmed:true,record},{headers});
  }catch{return NextResponse.json({error:'Save could not be confirmed. Reload HubSpot before retrying; some values may already have been saved.'},{status:502,headers});}
 }

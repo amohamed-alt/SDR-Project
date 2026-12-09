@@ -4,6 +4,7 @@ import Image from 'next/image';
 import { RmAccountRow } from './RmAccountRow';
 import { RmMeetingTrackers } from './RmMeetingTrackers';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { preload } from 'react-dom';
 import { ArrowLeft, ArrowUpRight, CalendarDays, CheckCircle2, Clock3, FileText, RefreshCw, Search, ShieldCheck, Users, X } from 'lucide-react';
 import { RM_PROFILES } from '@/lib/rm-journey-core';
 import { latestAccountUpdate, isOpenDeal, followupHealth } from '@/lib/rm-workspace-summary';
@@ -15,11 +16,22 @@ import { RmFollowupTaskForm } from './RmFollowupTaskForm';
 const date=(s:string)=>s?new Date(s).toLocaleString('en-GB',{timeZone:'Asia/Riyadh',day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'}):'Not recorded';
 import { RM_REPORTING_START, rmReportingToday } from '@/lib/rm-reporting-period';
 type WorkspaceRow = JourneyRow & { notesTruncated?: boolean };
-export function RmJourneyWorkspace({slug}:{slug?:string}){
+type WorkspaceData = RmJourneyData & { cache?: { stale: boolean; refreshing: boolean } };
+type WorkspaceRead = { url: string; data: WorkspaceData; receivedAt: number };
+let recentWorkspace: WorkspaceRead | undefined;
+
+export function RmJourneyWorkspace({slug, initialTo}:{slug?:string; initialTo:string}){
  const profile=RM_PROFILES.find(p=>p.slug===slug);
- const from=RM_REPORTING_START; const [to,setTo]=useState(rmReportingToday);
- useEffect(()=>{const tick=()=>setTo(rmReportingToday());const timer=setInterval(tick,60000);window.addEventListener('focus',tick);return()=>{clearInterval(timer);window.removeEventListener('focus',tick);};},[]);
- const [data,setData]=useState<RmJourneyData|null>(null),[loading,setLoading]=useState(false),[error,setError]=useState('');
+ const from=RM_REPORTING_START; const [to,setTo]=useState(initialTo);
+ const workspaceUrl = `/api/rm-journey?${new URLSearchParams({ from, to, view: 'workspace' })}`;
+ if (typeof window === 'undefined') preload(workspaceUrl, { as: 'fetch', crossOrigin: 'anonymous' });
+ useEffect(()=>{const tick=()=>setTo(rmReportingToday());tick();const timer=setInterval(tick,60000);window.addEventListener('focus',tick);return()=>{clearInterval(timer);window.removeEventListener('focus',tick);};},[]);
+ const [workspace,setWorkspace]=useState<WorkspaceRead | undefined>(() => {
+  const recent = recentWorkspace;
+  return recent?.url === workspaceUrl && Date.now() - recent.receivedAt < 120_000 ? recent : undefined;
+ });
+ const data = workspace?.url === workspaceUrl ? workspace.data : null;
+ const [loading,setLoading]=useState(!data),[error,setError]=useState('');
  const [refreshKey,setRefreshKey]=useState(0);
  const [canEdit,setCanEdit]=useState(false);
  useEffect(()=>{const controller=new AbortController();void fetch('/api/sdr-admin',{signal:controller.signal,cache:'no-store'}).then(r=>r.json()).then(j=>setCanEdit(j.unlocked===true)).catch(()=>{});return()=>controller.abort();},[]);
@@ -29,9 +41,56 @@ export function RmJourneyWorkspace({slug}:{slug?:string}){
  const [selected,setSelected]=useState<WorkspaceRow|null>(null),[detail,setDetail]=useState<JourneyDetail|null>(null),[detailError,setDetailError]=useState(''),[detailLoading,setDetailLoading]=useState(false);
  const [draft,setDraft]=useState<Record<string,string>>({}),[outcome,setOutcome]=useState(''),[saving,setSaving]=useState(false),[saveMessage,setSaveMessage]=useState('');
  const request=useRef<AbortController|null>(null),detailRequest=useRef<AbortController|null>(null);const returnFocus=useRef<HTMLButtonElement|null>(null);const closeRef=useRef<HTMLButtonElement|null>(null);
- const load=useCallback(async(refresh=false)=>{request.current?.abort();const controller=new AbortController();request.current=controller;setLoading(true);setError('');try{const r=await fetch(`/api/rm-journey?from=${from}&to=${to}&view=workspace${refresh?'&refresh=1':''}`,{cache:'no-store',signal:controller.signal});const j=await r.json();if(!r.ok)throw new Error(j.error);if(!controller.signal.aborted)setData(j);}catch(e){if(!controller.signal.aborted)setError(e instanceof Error?e.message:'Load failed');}finally{if(!controller.signal.aborted)setLoading(false);}},[from,to]);
- useEffect(()=>{const timer=setTimeout(()=>void load(),0);return()=>{clearTimeout(timer);request.current?.abort();detailRequest.current?.abort();};},[load]);
- useEffect(()=>{if(selected||saving)return;const timer=setInterval(()=>void load(),120000);return()=>clearInterval(timer);},[load,selected,saving]);
+ const load = useCallback(async (refresh = false) => {
+  if (!refresh && request.current) return;
+  request.current?.abort();
+  if (refresh) recentWorkspace = undefined;
+  const controller = new AbortController();
+  request.current = controller;
+  setLoading(true);
+  setError('');
+  try {
+   const response = await fetch(refresh ? `${workspaceUrl}&refresh=1` : workspaceUrl, {
+    cache: refresh ? 'no-store' : 'default',
+    signal: controller.signal,
+   });
+   const snapshot = await response.json();
+   if (!response.ok) throw new Error(snapshot.error);
+   if (!controller.signal.aborted) {
+    recentWorkspace = { url: workspaceUrl, data: snapshot, receivedAt: Date.now() };
+    setWorkspace(recentWorkspace);
+   }
+  } catch (error) {
+   if (!controller.signal.aborted) setError(error instanceof Error ? error.message : 'Load failed');
+  } finally {
+   if (request.current === controller) {
+    request.current = null;
+    setLoading(false);
+   }
+  }
+ }, [workspaceUrl]);
+ useEffect(() => {
+  const timer = setTimeout(() => {
+   const recent = recentWorkspace;
+   if (recent?.url === workspaceUrl && !recent.data.cache?.stale && Date.now() - recent.receivedAt < 15_000) return;
+   void load();
+  }, 0);
+  return () => {
+   clearTimeout(timer);
+   request.current?.abort();
+   request.current = null;
+   detailRequest.current?.abort();
+  };
+ }, [load, workspaceUrl]);
+ const updating = Boolean(data?.cache?.refreshing);
+ useEffect(() => {
+  if (selected || saving) return;
+  const timer = setInterval(() => { if (!document.hidden) void load(); }, updating ? 3_000 : 120_000);
+  return () => clearInterval(timer);
+ }, [load, selected, saving, updating]);
+ const snapshotStatus = data
+  ? `${data.cache?.stale ? 'Last saved' : 'Updated'} ${date(data.updatedAt)} · Riyadh${updating ? ' · Updating from HubSpot' : ''}`
+  : loading ? 'Reading HubSpot' : 'Connecting';
  const close=useCallback(()=>{detailRequest.current?.abort();setSelected(null);setDetail(null);setSaveMessage('');returnFocus.current?.focus();},[]);
  useEffect(()=>{if(!selected)return;closeRef.current?.focus();const handler=(e:KeyboardEvent)=>{if(e.key==='Escape'&&!saving)close();};document.addEventListener('keydown',handler);return()=>document.removeEventListener('keydown',handler);},[selected,close,saving]);
  const rows=useMemo(()=>(data?.rows||[]).filter(r=>(!profile||r.people.rms.some(p=>p.id===profile.id))&&(!sdr||r.people.sdrs.some(p=>p.id===sdr))&&(!query||`${r.title} ${r.company?.name||''} ${r.contacts.map(c=>c.name).join(' ')}`.toLowerCase().includes(query.toLowerCase()))&&(!attention||r.people.rms.filter(p=>!profile||p.id===profile.id).some(p=>journeyStatus(r,p.id,data!.updatedAt).slaBreached))),[data,profile,sdr,query,attention]);
@@ -47,7 +106,43 @@ export function RmJourneyWorkspace({slug}:{slug?:string}){
  const activeRm=profile||(selected?ownerFor(selected):undefined);
  const state=selected&&activeRm&&data?journeyStatus(selected,activeRm.id,data.updatedAt):null;
  const latest=selected&&activeRm&&data?latestAccountUpdate(data.rows.filter(r=>r.prospectKey===selected.prospectKey),activeRm.id,data.updatedAt):undefined;
- async function open(row:WorkspaceRow,button:HTMLButtonElement,initialTab:'overview'|'update'='overview'){detailRequest.current?.abort();if(!selected)returnFocus.current=button;setSelected(row);setDetail(null);setDetailError('');setSaveMessage('');setTab(initialTab);setOutcome(row.outcome);const rm=ownerFor(row);const st=journeyStatus(row,rm.id,data!.updatedAt);setDraft(Object.fromEntries((data?.fields||[]).map(f=>[f.name,String(st.deal?.properties[f.name]||'').slice(0,f.type==='date'?10:10000)])));setDetailLoading(true);const controller=new AbortController();detailRequest.current=controller;try{const r=await fetch(`/api/rm-journey/detail?meetingId=${row.id}&rmId=${rm.id}`,{signal:controller.signal,cache:'no-store'});const j=await r.json();if(!r.ok)throw new Error(j.error);if(!controller.signal.aborted)setDetail(j);}catch(e){if(!controller.signal.aborted)setDetailError(e instanceof Error?e.message:'History failed');}finally{if(!controller.signal.aborted)setDetailLoading(false);}}
+ function open(row: WorkspaceRow, button: HTMLButtonElement, initialTab: 'overview' | 'update' = 'overview') {
+  detailRequest.current?.abort();
+  detailRequest.current = null;
+  if (!selected) returnFocus.current = button;
+  setSelected(row);
+  setDetail(null);
+  setDetailError('');
+  setDetailLoading(false);
+  setSaveMessage('');
+  setTab(initialTab);
+  setOutcome(row.outcome);
+  const rm = ownerFor(row);
+  const status = journeyStatus(row, rm.id, data!.updatedAt);
+  setDraft(Object.fromEntries((data?.fields || []).map(field => [field.name, String(status.deal?.properties[field.name] || '').slice(0, field.type === 'date' ? 10 : 10000)])));
+ }
+ async function selectTab(next: typeof tab) {
+  setTab(next);
+  if ((next !== 'history' && next !== 'evidence') || !selected || !activeRm || detail || detailRequest.current) return;
+  const controller = new AbortController();
+  detailRequest.current = controller;
+  setDetailError('');
+  setDetailLoading(true);
+  try {
+   const query = new URLSearchParams({ meetingId: selected.id, rmId: activeRm.id });
+   const response = await fetch(`/api/rm-journey/detail?${query}`, { signal: controller.signal, cache: 'no-store' });
+   const result = await response.json();
+   if (!response.ok) throw new Error(result.error);
+   if (!controller.signal.aborted) setDetail(result);
+  } catch (error) {
+   if (!controller.signal.aborted) setDetailError(error instanceof Error ? error.message : 'History failed');
+  } finally {
+   if (detailRequest.current === controller) {
+    detailRequest.current = null;
+    setDetailLoading(false);
+   }
+  }
+ }
  async function save(target:'meetings'|'deals'){
  if(!selected||!activeRm||!data)return;const deal=state?.deal;if(target==='deals'&&!deal)return;
  const properties=target==='meetings'?{hs_meeting_outcome:outcome}:Object.fromEntries(Object.entries(draft).filter(([k,v])=>v!==String(deal!.properties[k]||'').slice(0,k==='next_step_due_date'?10:10000)));
@@ -65,7 +160,7 @@ export function RmJourneyWorkspace({slug}:{slug?:string}){
  {!profile&&<section className={styles.teamGrid} aria-label="RM workspaces">{RM_PROFILES.map(p=>{const rs=rows.filter(r=>r.people.rms.some(rm=>rm.id===p.id));const accounts=new Set(rs.map(r=>r.prospectKey));const needs=new Set(rs.filter(r=>data&&journeyStatus(r,p.id,data.updatedAt).slaBreached).map(r=>r.prospectKey)).size;const deals=new Set(rs.flatMap(r=>r.deals.filter(d=>d.ownerId===p.id&&isOpenDeal(d)).map(d=>d.id))).size;return <Link href={`/rm/${p.slug}`} className={styles.rmCard} key={p.id}><div><span className={styles.largeAvatar}>{p.initials}</span><div><h2>{p.short}</h2><p>{data?accounts.size:'—'} accounts</p></div><ArrowUpRight size={18}/></div><footer><span>{data?deals:'—'} open deals</span><span className={needs?styles.danger:''}>{data?needs:'—'} overdue accounts</span></footer></Link>;})}</section>}
 
  <div className={styles.queueFilters} role="group" aria-label="Follow-up queues">{[["all","All CRM prospects"],["idle","21-day SLA overdue"],["overdue","Overdue tasks"],["no-task","No upcoming task"],["open-deals","Open deals"],["stopped","No follow-up required"]].map(([value,label])=><button key={value} aria-pressed={queue===value} onClick={()=>{setQueue(value);setPaging({key:"",page:0});}}>{label}</button>)}</div>
- <section ref={listRef} className={styles.prospects}><div className={styles.sectionHead}><div><h2>{profile?'Prospect follow-up':'Team prospect journeys'}</h2><p>{data?`${visibleProspects.length} company / contact groups in this queue`:'Loading accounts'}. Open an account for its meetings and evidence.</p></div><span className={styles.live}><i/>{loading?'Reading HubSpot':data?`Updated ${date(data.updatedAt)} · Riyadh`:'Connecting'}</span></div>
+ <section ref={listRef} className={styles.prospects}><div className={styles.sectionHead}><div><h2>{profile?'Prospect follow-up':'Team prospect journeys'}</h2><p>{data?`${visibleProspects.length} company / contact groups in this queue`:'Loading accounts'}. Open an account for its meetings and evidence.</p></div><span className={styles.live}><i/>{snapshotStatus}</span></div>
  {loading&&!data?<div className={styles.empty}>Loading meeting participants, opportunities and follow-up evidence…</div>:!visibleProspects.length?<div className={styles.empty}><Users size={28}/><h3>{error?'Data unavailable':'No matching prospect meetings'}</h3><p>{error?'Retry the live read.':'Remove search or queue filters. A zero here does not prove no meetings were booked.'}</p></div>:<div className={`${styles.tableWrap} ${styles.accountTable}`}><table><thead><tr><th>Account</th><th>Latest update</th><th>Follow-up</th><th>Next action</th><th>Open deal / stage</th><th>Actions</th></tr></thead><tbody>{pageProspects.map(group=><RmAccountRow key={group[0].prospectKey} group={group} teamView={!profile} partial={Boolean(data?.warnings.length)} canEdit={canEdit} rmId={ownerFor(group[0]).id} now={data!.updatedAt} onOpen={(r,b,t)=>void open(r,b,t)}/>)}</tbody></table></div>}
  {visibleProspects.length>20&&<nav className={styles.pagination} aria-label="Account pages"><span>Showing {page*20+1}–{Math.min((page+1)*20,visibleProspects.length)} of {visibleProspects.length} groups</span><div><button disabled={page===0} onClick={()=>changePage(page-1)}>Previous</button><span>Page {page+1} of {pageCount}</span><button disabled={page>=pageCount-1} onClick={()=>changePage(page+1)}>Next</button></div></nav>}
  </section>
@@ -74,7 +169,7 @@ export function RmJourneyWorkspace({slug}:{slug?:string}){
  </main>
  {selected&&activeRm&&state&&<div className={styles.backdrop} onClick={e=>{if(e.target===e.currentTarget&&!saving)close();}}><section className={styles.drawer} role="dialog" aria-modal="true" aria-labelledby="journey-title" onKeyDown={e=>{if(e.key!=='Tab')return;const nodes=Array.from(e.currentTarget.querySelectorAll<HTMLElement>('button:not([disabled]),a[href],input,select,textarea,[tabindex="0"]')).filter(el=>el.getClientRects().length);const first=nodes[0],last=nodes[nodes.length-1];if(e.shiftKey&&document.activeElement===first){e.preventDefault();last?.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first?.focus();}}}>
  <header className={styles.drawerHeader}><div><div className={styles.eyebrow}>{activeRm.short.toUpperCase()} / PROSPECT JOURNEY</div><h2 id="journey-title">{selected.company?.name||selected.contacts[0]?.name||selected.title}</h2><p>{selected.title} · {date(selected.start)}</p></div><button ref={closeRef} aria-label="Close prospect journey" disabled={saving} onClick={close}><X size={20}/></button></header>
- <div className={styles.drawerTabs} role="tablist" aria-label="Prospect details">{(['overview','history','evidence','update'] as const).map(t=><button role="tab" disabled={saving} aria-selected={tab===t} key={t} onClick={()=>setTab(t)}>{({overview:'Overview',history:'Activity timeline',evidence:'Notes & transcript',update:'Update HubSpot'})[t]}</button>)}</div>
+ <div className={styles.drawerTabs} role="tablist" aria-label="Prospect details">{(['overview','history','evidence','update'] as const).map(t=><button role="tab" disabled={saving} aria-selected={tab===t} key={t} onClick={()=>void selectTab(t)}>{({overview:'Overview',history:'Activity timeline',evidence:'Notes & transcript',update:'Update HubSpot'})[t]}</button>)}</div>
  <div className={styles.drawerBody}>{saveMessage&&<p role="status" className={styles.warning}>{saveMessage}</p>}
  {tab==='overview'&&<><div className={styles.journeySteps}>{['Meeting','Follow-up','Proposal','Contract','Cashing'].map((label,i)=>{const stage=String(state.deal?.properties.dealstage||'');const complete=[true,state.followups.length>0,['4571370698','decisionmakerboughtin','contractsent','closedwon'].includes(stage),['contractsent','closedwon'].includes(stage),stage==='closedwon'][i];return <div key={label} className={complete?styles.reached:''}><span>{complete?<CheckCircle2 size={16}/>:i+1}</span>{label}</div>;})}</div><p className={styles.muted}>Progress indicators reflect currently recorded evidence, not a reconstructed stage history.</p>
  <div className={styles.drawerActions}><button className={styles.primary} onClick={()=>setTab('update')}>Update HubSpot</button>{!state.followupRequired&&<span className={styles.good}>No follow-up required · {state.stopReason}</span>}</div><section className={styles.latestPanel}><span>Latest account update</span><h3>{latest?.title||'No recent update recorded'}</h3><p>{latest?.text||'Open the activity timeline to review the available history.'}</p><small>{date(latest?.at||'')}</small></section><div className={styles.detailCards}><article><span>Follow-up status</span><strong>{followupHealth(state,Boolean(data?.warnings.length))}</strong><p>{state.lastFollowupAt?'Last recorded outreach '+date(state.lastFollowupAt):'No RM outreach recorded after this meeting.'}</p></article><article><span>Opportunity</span><strong>{state.deal?(state.closed?'Closed deal':isOpenDeal(state.deal)?'Open deal':'Deal status unconfirmed'):'No single deal selected'}</strong><p>{state.deal?state.deal.name+' · '+state.stage:state.linkReview}</p></article></div><div className={styles.detailCards}><article><span>RM follow-up evidence</span><strong>{state.followups.length?'Recorded':'Not found in loaded history'}</strong><p>{state.followups.at(-1)?`Latest recorded action: ${date(state.followups.at(-1)!.at)} · ${state.followups.at(-1)!.type}`:'Check the timeline and coverage notes before concluding no outreach happened.'}</p></article><article><span>{state.overdue.length?`${state.overdue.length} overdue RM task(s)`:"Next RM task"}</span><strong>{state.overdue[0]?.title||state.future[0]?.title||'Not recorded'}</strong><p>{state.overdue[0]?`Overdue · ${date(state.overdue[0].due)}`:state.future[0]?date(state.future[0].due):'A next-step field does not create a task.'}</p></article></div>

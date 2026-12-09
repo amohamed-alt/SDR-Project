@@ -9,6 +9,38 @@ async function setup(page:import('@playwright/test').Page){
  await page.route('**/api/rm-journey?**',r=>r.fulfill({json:fixture}));
  await page.route('**/api/rm-journey/detail?**',r=>r.fulfill({json:{events:[{id:'call1',type:'Call',title:'Follow-up attempt',body:'Customer asked for pricing',at:'2026-10-21T08:00:00Z',ownerId:'31558980',owner:'Zein',status:'COMPLETED',followup:true,scope:'Contact-linked'}],warnings:[],coverage:'Contact-linked events may relate to another opportunity.',generatedAt:'2026-10-23T10:00:00Z'}}));
 }
+test('starts loading the RM snapshot before JavaScript runs', async ({ browser, baseURL }) => {
+ const page = await browser.newPage({ baseURL, javaScriptEnabled: false });
+ try {
+  await page.route('**/api/rm-journey?**', route => route.fulfill({ json: fixture }));
+  const [snapshot] = await Promise.all([
+   page.waitForRequest(request => new URL(request.url()).pathname === '/api/rm-journey', { timeout: 5_000 }),
+   page.goto('/rm'),
+  ]);
+  expect(new URL(snapshot.url()).searchParams.get('view')).toBe('workspace');
+ } finally {
+  await page.close();
+ }
+});
+
+test('shows the last saved RM snapshot while live data updates', async ({ page }) => {
+ await setup(page);
+ let calls = 0;
+ await page.route('**/api/rm-journey?**', route => {
+  calls++;
+  const headers = { 'Cache-Control': 'private, no-store' };
+  if (calls === 1) return route.fulfill({ headers, json: { ...fixture, cache: { source: 'disk', ageSeconds: 180, refreshing: true, stale: true } } });
+  const rows = [{ ...fixture.rows[0], company: { ...fixture.rows[0].company, name: 'Updated Logistics' } }];
+  return route.fulfill({ headers, json: { ...fixture, rows, cache: { source: 'memory', ageSeconds: 0, refreshing: false, stale: false } } });
+ });
+ await page.goto('/rm/zein');
+ await expect(page.getByText('Example Logistics', { exact: true })).toBeVisible();
+ await expect(page.getByText(/Last saved.*Updating from HubSpot/)).toBeVisible();
+ await expect(page.getByText('Updated Logistics', { exact: true })).toBeVisible();
+ await expect(page.getByText(/Updating from HubSpot/)).toHaveCount(0);
+ expect(calls).toBe(2);
+});
+
 test('separate RM URLs preserve reverse participant evidence and open the complete journey',async({page})=>{
  await setup(page);await page.goto('/rm/zein');await expect(page.getByRole('heading',{name:'Zein’s workspace'})).toBeVisible();await expect(page.getByText('Example Logistics',{exact:true})).toBeVisible();
  await page.getByRole('button',{name:'View account'}).click();const dialog=page.getByRole('dialog');await expect(dialog).toBeVisible();
@@ -18,16 +50,23 @@ test('separate RM URLs preserve reverse participant evidence and open the comple
 });
 test('full meeting notes are loaded from the detail request when the workspace carries a preview', async ({ page }) => {
  await setup(page);
+ let detailReads = 0;
  await page.route('**/api/rm-journey?**', route => {
   expect(new URL(route.request().url()).searchParams.get('view')).toBe('workspace');
   return route.fulfill({ json: { ...fixture, rows: [{ ...fixture.rows[0], notes: 'Notes preview…', notesTruncated: true }] } });
  });
- await page.route('**/api/rm-journey/detail?**', route => route.fulfill({ json: { events: [], warnings: [], meetingNotes: 'Notes preview followed by the full notes.' } }));
+ await page.route('**/api/rm-journey/detail?**', route => {
+  detailReads++;
+  return route.fulfill({ json: { events: [], warnings: [], meetingNotes: 'Notes preview followed by the full notes.' } });
+ });
  await page.goto('/rm/zein');
  await page.getByRole('button', { name: 'View account' }).click();
  const dialog = page.getByRole('dialog');
+ await expect(dialog).toBeVisible();
+ expect(detailReads).toBe(0);
  await dialog.getByRole('tab', { name: 'Notes & transcript' }).click();
  await expect(dialog.getByText('Notes preview followed by the full notes.', { exact: true })).toBeVisible();
+ expect(detailReads).toBe(1);
 });
 test('team navigation remains usable on mobile and search filters prospects',async({page})=>{
  await setup(page);await page.setViewportSize({width:390,height:844});await page.goto('/rm');await expect(page.getByRole('navigation',{name:'Relationship managers'})).toBeVisible();await expect(page.getByRole('heading',{name:'Relationships, moving forward.'})).toBeVisible();await page.getByRole('textbox',{name:'Search prospects'}).fill('No matching company');await expect(page.getByRole('heading',{name:'No matching prospect meetings'})).toBeVisible();
