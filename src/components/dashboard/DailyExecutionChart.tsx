@@ -22,10 +22,8 @@ type Series = {
 
 const series = [
   { key: "calls", label: "Calls", color: "#087752", url: "calls", selection: { where: [{ field: "type", value: "Call" }] } },
-  { key: "tasksCompleted", label: "Completed tasks", color: "#aa600b", url: "tasks", selection: { where: [{ field: "type", value: "Task" }, { field: "isOpen", value: false }] } },
   { key: "connected", label: "Connected calls", color: "#3658c6", url: "calls", selection: { where: [{ field: "type", value: "Call" }, { field: "status", value: "Connected" }] } },
-  { key: "meetingsBookedInHubSpot", label: "Meetings booked", color: "#7546b9", url: "meetings", selection: { dailyActivity: "meetingsBookedInHubSpot" } },
-  { key: "meetingsHeld", label: "Meetings held", color: "#a33372", url: "meetings", selection: { dailyActivity: "meetingsHeld" } },
+  { key: "meetingsCreated", label: "Meetings created", color: "#7546b9", url: "meetings", selection: { dailyActivity: "meetingsCreated" } },
   { key: "outgoingEmailsLogged", label: "Outgoing email", color: "#b33e36", url: "emails", selection: { dailyActivity: "outgoingEmailsLogged" } },
   { key: "whatsAppMessages", label: "WhatsApp logged", color: "#227900", url: "communications", selection: { dailyActivity: "whatsAppMessages" } },
   { key: "linkedinMessages", label: "LinkedIn logged", color: "#076b91", url: "communications", selection: { dailyActivity: "linkedinMessages" } },
@@ -74,7 +72,10 @@ export function DailyExecutionChart({ data, onOpen }: Props) {
   const { width, height, left, right, top, bottom } = EXECUTION_PLOT;
 
   function inspect(channel: Series, day: string) {
-    onOpen(`${channel.label} on ${displayDate(day)}`, "HubSpot records behind this chart value.", { ...channel.selection, day }, data.meta.hubspotUrls[channel.url]);
+    const description = channel.key === "meetingsCreated"
+      ? "Meeting records created in HubSpot on this date."
+      : "HubSpot records behind this chart value.";
+    onOpen(`${channel.label} on ${displayDate(day)}`, description, { ...channel.selection, day }, data.meta.hubspotUrls[channel.url]);
   }
 
   return <section className={`panel ${styles.panel}`} aria-labelledby={heading}>
@@ -107,7 +108,7 @@ export function DailyExecutionChart({ data, onOpen }: Props) {
             const paths = executionPaths(values, axis.max);
             return <g key={channel.key}>
               {channel.key === "calls" && <path d={paths.area} fill={`url(#${heading}-calls)`}/>}
-              <path className={styles.line} d={paths.line} stroke={channel.color} strokeDasharray={channel.key === "meetingsHeld" ? "5 3" : undefined}/>
+              <path className={styles.line} d={paths.line} stroke={channel.color}/>
             </g>;
           })}
           {markers.flatMap(({ day, x, points }) => points.map(({ channel, count, pointY, labelY }) => <g key={`${channel.key}-${day.date}`}>

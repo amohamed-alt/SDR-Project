@@ -34,6 +34,7 @@ export interface DailyActivityDatum {
   tasksCompleted: number;
   tasksDue: number;
   meetingsBooked: number;
+  meetingsCreated?: number;
   meetingsBookedInHubSpot?: number;
   meetingsHeld?: number;
   emailsSent: number;
@@ -233,6 +234,7 @@ export interface FilterOptions {
 export interface DashboardData {
   workspaceSummary?: { onlineLeads: number; untouchedOnlineLeads: number; meetingsToday: number; upcomingMeetings: number };
   hubspotMeetingEvidence?: ActivityRow[];
+  hubspotMeetingCreatedEvidence?: ActivityRow[];
   meetingSheet?: import("./meeting-sheet-data.ts").SheetSnapshot & { scope?: string };
   meetingPerformance?: import("./meeting-performance.ts").MeetingPerformance;
   meta: {

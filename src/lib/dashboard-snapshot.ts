@@ -29,7 +29,7 @@ const cachedDashboard = unstable_cache(
     }
     return data;
   },
-  ["sdr-dashboard-live-v13-rm-ownership"],
+  ["sdr-dashboard-live-v14-meetings-created"],
   { revalidate: 300, tags: ["sdr-dashboard"] },
 );
 

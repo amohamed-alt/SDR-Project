@@ -9,6 +9,7 @@ export function projectDashboardSummary(data: DashboardData): DashboardData {
     ...data,
     dailyActivities: projectDailyDashboardActivity(data),
     hubspotMeetingEvidence: [],
+    hubspotMeetingCreatedEvidence: undefined,
     priorityContacts: [], recentActivities: [], companies: [], deals: [],
     intelligence: {
       ...signals,
@@ -134,6 +135,7 @@ export function projectDashboardPayload(data: DashboardData): DashboardData {
     ...data,
     dailyActivities: projectDailyDashboardActivity(data),
     hubspotMeetingEvidence: [],
+    hubspotMeetingCreatedEvidence: undefined,
     priorityContacts: data.priorityContacts.filter((contact) => contactIds.has(contact.id)),
     workspaceSummary,
     recentActivities: data.recentActivities.filter((activity) => activityIds.has(key(activity))),
