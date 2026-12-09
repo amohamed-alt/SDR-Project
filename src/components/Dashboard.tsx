@@ -11,7 +11,7 @@ import type { RecordSelection, DashboardRecordSource, RecordCondition } from "@/
 import { AnimatePresence } from "motion/react";
 import { SDR_OWNERS, type SdrDashboardProps } from "@/lib/sdr-owners";
 import { useDashboard } from "@/hooks/use-dashboard";
-import { DailyChannelLog } from "@/components/dashboard/DailyChannelLog";
+import { DailyActivityChart } from "@/components/dashboard/DailyActivityChart";
 import type { InitialDashboardSnapshot } from "@/lib/dashboard-request";
 
 import { useEffect, useState, type ReactNode } from "react";
@@ -244,13 +244,17 @@ export function Dashboard({
         {data?.meta.warnings.length ? <div className="warning-banner"><AlertTriangle size={17}/><div><strong>{data.meta.isDemo ? "Demo mode" : "Data source notices"}</strong><DashboardDisclosure title={`${data.meta.warnings.length} notices · review details`}><ul>{data.meta.warnings.map((warning,index) => <li key={index}>{warning}</li>)}</ul></DashboardDisclosure></div></div> : null}
         {error && <div className="error-banner"><AlertTriangle size={20}/><div><strong>Dashboard failed to load</strong><span>{error}</span></div><button onClick={() => setRefreshKey(key => key + 1)}>Try again</button></div>}
 
-        {data && pageMode === "workspace" && <><MaritaWorkspace data={data} filters={applied} onOpen={setDrilldown} organizerId={organizerId}/><DailyChannelLog data={data} onOpen={showActivities}/></>}
+        {data && pageMode === "workspace" && <>
+          <DailyActivityChart data={data} onOpen={showActivities}/>
+          <MaritaWorkspace data={data} filters={applied} onOpen={setDrilldown} organizerId={organizerId}/>
+        </>}
         {data && pageMode === "analytics" && <>
           {activeTab === "overview" && <>
+            <div className="kpi-grid">{[2,3,4,0].map(index => <KpiCard key={kpis[index].label} {...kpis[index]}/>)}</div>
+            <DailyActivityChart data={data} onOpen={showActivities}/>
             <MonthlyMission sdr={sdr} data={data} refreshKey={refreshKey}/>
             {data.meetingSheet && <DashboardDisclosure title="Meeting tracker · rows & source links"><MeetingSheetEvidence source={data.meetingSheet} from={data.meta.from} to={data.meta.to}/></DashboardDisclosure>}
-            <div className="kpi-grid">{[2,3,4,0].map(index => <KpiCard key={kpis[index].label} {...kpis[index]}/>)}</div><DashboardDisclosure title="More portfolio, email & pipeline metrics"><div className="kpi-grid">{[1,5,6,7].map(index => <KpiCard key={kpis[index].label} {...kpis[index]}/>)}</div></DashboardDisclosure>
-            <DailyChannelLog data={data} onOpen={showActivities}/>
+            <DashboardDisclosure title="More portfolio, email & pipeline metrics"><div className="kpi-grid">{[1,5,6,7].map(index => <KpiCard key={kpis[index].label} {...kpis[index]}/>)}</div></DashboardDisclosure>
             <section className="execution-focus"><div className="focus-heading"><div><span>TODAY&apos;S EXECUTION FOCUS</span><strong>What needs attention now</strong></div><DrilldownHint/></div><div className="focus-grid">
               <FocusMetric label="Untouched over 24h" value={formatNumber(data.kpis.untouchedOver24h)} helper={data.kpis.untouchedContacts + " untouched total"} icon={Clock3} tone="red" onClick={() => showContacts("Untouched over 24 hours", "Contacts created more than 24 hours ago with no logged contact.", { alert: "untouched-24h" })}/>
               <FocusMetric label="No next activity" value={formatNumber(data.kpis.noNextActivity)} helper={data.kpis.nextActivityCoverage + "% coverage"} icon={CalendarDays} tone="amber" onClick={() => showContacts("No next activity", "Contacts with no next activity date scheduled.", { alert: "no-next-activity" })}/>
@@ -294,14 +298,14 @@ export function Dashboard({
           </>}
 
           {activeTab === "activities" && <>
-            <DailyChannelLog data={data} onOpen={showActivities}/>
+            <DailyActivityChart data={data} onOpen={showActivities}/>
             <div className="activity-kpis">
               <MiniMetric label="Connected calls" value={data.kpis.connectedCalls} rate={data.kpis.connectionRate + "%"} icon={Phone} onClick={() => showActivities("Connected calls", "Calls with the Connected disposition.", activitiesOf("Call", [{ field: "status", value: "Connected" }]), data.meta.hubspotUrls.calls)}/>
               <MiniMetric label="Completed tasks" value={data.kpis.completedTasks} rate={data.kpis.openTasks + " open"} icon={CheckCircle2} onClick={() => showActivities("Completed tasks", "Tasks completed during the selected period.", activitiesOf("Task", [{ field: "isOpen", value: false }], { scope: "activity-period" }), data.meta.hubspotUrls.tasks)}/>
               <MiniMetric label="Completed meetings" value={data.kpis.completedMeetings} rate={data.kpis.meetingCompletionRate + "%"} icon={CalendarDays} onClick={() => showActivities("Completed meetings", "Meetings with the Completed outcome.", activitiesOf("Meeting", [{ field: "heldInPeriod", value: true }]), data.meta.hubspotUrls.meetings)}/>
               <MiniMetric label="Email replies" value={data.kpis.emailReplies} rate={data.kpis.emailReplyRate + "%"} icon={Mail} onClick={() => showActivities("Replied emails", "Outgoing emails with at least one reply.", activitiesOf("Email", [{ field: "replied", value: true }]), data.meta.hubspotUrls.emails)}/>
             </div>
-            <Section title="Daily activity volume" description="Click a bar to inspect the records for that date." action={<DrilldownHint/>}>
+            <Section title="Daily calls & tasks" description="Click a bar to inspect the records for that date." action={<DrilldownHint/>}>
               <DailyVolumeChart data={data.dailyActivities} onSelect={openDailyActivity}/>
             </Section>
             <Section title="Open task workload by due date" description="Click a due-date bucket to inspect its open tasks." action={<DrilldownHint/>}><HorizontalBars data={data.taskDueBuckets} color="#d98d25" onSelect={(item) => showActivities("Task workload · " + item.name, "Open tasks in the selected due-date bucket.", activitiesOf("Task", [{ field: "isOpen", value: true }, { field: "dueBucket", value: item.name }]), data.meta.hubspotUrls.tasks)}/></Section>
