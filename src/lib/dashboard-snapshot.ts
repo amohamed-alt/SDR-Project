@@ -4,7 +4,7 @@ import { readMeetingSheet } from "@/lib/meeting-sheet";
 import { applyMeetingSheet, scopeMeetingSheet } from "@/lib/meeting-sheet-data";
 import { buildDashboard } from "@/lib/analytics";
 import { DashboardSnapshotHistory } from "@/lib/dashboard-snapshot-history";
-import { dashboardToday } from "@/lib/dashboard-values";
+import { dashboardMonthRange, dashboardToday } from "@/lib/dashboard-values";
 import {
   readPersistedDashboardSnapshot,
   writePersistedDashboardSnapshot,
@@ -292,10 +292,9 @@ export function startDashboardWarmup() {
     if (running) return;
     running = true;
     try {
-      const to = dashboardToday();
-      const from = process.env.NEXT_PUBLIC_DEFAULT_START_DATE || `${to.slice(0, 7)}-01`;
+      const range = dashboardMonthRange();
       for (const owner of Object.values(SDR_OWNERS)) {
-        try { await getDashboardSnapshot({ from, to, ownerId: owner.ownerId }); }
+        try { await getDashboardSnapshot({ ...range, ownerId: owner.ownerId }); }
         catch { console.warn(`Dashboard warmup unavailable for ${owner.key}`); }
       }
     } finally { running = false; }

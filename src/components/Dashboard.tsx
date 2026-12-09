@@ -6,7 +6,7 @@ import { DashboardDisclosure } from "./DashboardDisclosure";
 import { MeetingSheetEvidence } from "./MeetingSheetEvidence";
 import { MonthlyMission } from "./MonthlyMission";
 import dynamic from "next/dynamic";
-import { dashboardToday, outcomeDisplayLabel, qualityRateLabel } from "@/lib/dashboard-values";
+import { dashboardMonthRange, outcomeDisplayLabel, qualityRateLabel } from "@/lib/dashboard-values";
 import type { RecordSelection, DashboardRecordSource, RecordCondition } from "@/lib/dashboard-records";
 import { AnimatePresence } from "motion/react";
 import { SDR_OWNERS, type SdrDashboardProps } from "@/lib/sdr-owners";
@@ -83,8 +83,7 @@ export function Dashboard({
   workspaceNavigation?: ReactNode;
 }) {
   const owner = SDR_OWNERS[sdr];
-  const today = dashboardToday();
-  const defaultStart = today.slice(0, 7) + "-01";
+  const { from: defaultStart, to: today } = dashboardMonthRange();
   const defaults: DashboardFilters = { from: defaultStart, to: today, ownerId: owner.ownerId };
   const initialView = readDashboardView(initialSearch, defaults);
   const [activeTab, setActiveTab] = useState<Tab>(initialView.tab);

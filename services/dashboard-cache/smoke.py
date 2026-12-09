@@ -4,6 +4,9 @@ import json
 import os
 import sys
 import urllib.request
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 BASE_URL = (
     sys.argv[1]
@@ -55,5 +58,35 @@ def main() -> None:
     print(f"FastAPI dashboard cache smoke test passed at {BASE_URL}")
 
 
+def check_retention() -> None:
+    with TemporaryDirectory() as directory, patch.dict(os.environ, {
+        "DASHBOARD_CACHE_DB_PATH": str(Path(directory) / "cache.sqlite3"),
+        "DASHBOARD_CACHE_RETENTION_SECONDS": "600",
+        "DASHBOARD_CACHE_MAX_ENTRIES": "250",
+        "USAGE_DATABASE_URL": "",
+    }):
+        from fastapi import Response
+        from app import SnapshotWrite, db, write_dashboard_snapshot
+
+        now = 1_800_000_000_000
+        retained, expired, newest = "a" * 64, "b" * 64, "c" * 64
+        with db() as connection:
+            connection.executemany(
+                "INSERT INTO dashboard_snapshots VALUES (?, ?, ?, '{}')",
+                [(retained, now - 599_000, now - 599_000), (expired, now - 601_000, now - 601_000)],
+            )
+
+        with patch("app.time.time", return_value=now // 1000):
+            write_dashboard_snapshot(newest, SnapshotWrite(key=newest, refreshedAt=now, data={}), Response())
+
+        with db() as connection:
+            kept = {row["cache_key"] for row in connection.execute("SELECT cache_key FROM dashboard_snapshots")}
+        assert kept == {retained, newest}, kept
+    print("FastAPI dashboard cache retention smoke test passed")
+
+
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:] == ["--retention"]:
+        check_retention()
+    else:
+        main()

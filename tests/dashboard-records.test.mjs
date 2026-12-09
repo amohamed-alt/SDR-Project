@@ -4,7 +4,7 @@ import { gzipSync } from "node:zlib";
 import { queryDashboardRecords, selectDashboardRecords, dashboardRecordsCsv } from "../src/lib/dashboard-records.ts";
 import { projectDashboardSummary } from "../src/lib/dashboard-payload.ts";
 import { DashboardSnapshotHistory } from "../src/lib/dashboard-snapshot-history.ts";
-import { responseMilliseconds, dashboardToday, outcomeDisplayLabel, qualityRateLabel } from "../src/lib/dashboard-values.ts";
+import { responseMilliseconds, dashboardMonthRange, dashboardToday, outcomeDisplayLabel, qualityRateLabel } from "../src/lib/dashboard-values.ts";
 import { calculateGtmIntelligenceSignals } from "../src/lib/gtm-intelligence-signals.ts";
 import { parseDashboardFilters } from "../src/lib/dashboard-query.ts";
 import { readDashboardView } from "../src/lib/dashboard-url-state.ts";
@@ -132,6 +132,11 @@ test("shared URL parsing preserves the cohort while selecting each owner's isola
   assert.equal(parseDashboardFilters(new URLSearchParams("from=2026-02-30&to=2026-03-01"), "1").success, false);
   assert.equal(parseDashboardFilters(new URLSearchParams("from=2026-10-05&to=2026-10-04"), "1").success, false);
   assert.equal(dashboardToday(new Date("2026-10-06T22:00:00Z")), "2026-10-07");
+});
+
+test("the initial dashboard date range rolls over at Riyadh midnight", () => {
+  assert.deepEqual(dashboardMonthRange(new Date("2026-11-30T20:59:59Z")), { from: "2026-11-01", to: "2026-11-30" });
+  assert.deepEqual(dashboardMonthRange(new Date("2026-11-30T21:00:00Z")), { from: "2026-12-01", to: "2026-12-01" });
 });
 
 test("CSV escapes embedded quotes and formula-like CRM values", () => {
