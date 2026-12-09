@@ -51,6 +51,14 @@ import { calculateGtmIntelligenceSignals } from "@/lib/gtm-intelligence-signals"
 
 const OPEN_TASK_STATUSES = ["NOT_STARTED", "IN_PROGRESS", "WAITING", "DEFERRED"];
 const OUTCOME_PRIORITY = ["COMPLETED", "NO_SHOW", "CANCELED", "RESCHEDULED", "SCHEDULED"];
+const activityDateTimeFormatter = new Intl.DateTimeFormat("en-CA", {
+  timeZone: HUBSPOT_TIMEZONE,
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  hourCycle: "h23",
+});
 const HUBSPOT_LABEL_FALLBACKS: Record<string, Record<string, string>> = {
   hs_analytics_source: {
     ORGANIC_SEARCH: "Organic Search", PAID_SEARCH: "Paid Search", EMAIL_MARKETING: "Email Marketing",
@@ -129,14 +137,7 @@ function isBetween(raw: string, from: string, to: string) {
 
 function localParts(raw: string) {
   if (!raw) return { day: "", hour: "" };
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone: HUBSPOT_TIMEZONE,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    hourCycle: "h23",
-  }).formatToParts(new Date(raw));
+  const parts = activityDateTimeFormatter.formatToParts(new Date(raw));
   const part = (type: Intl.DateTimeFormatPartTypes) => parts.find((item) => item.type === type)?.value ?? "";
   return { day: `${part("year")}-${part("month")}-${part("day")}`, hour: part("hour") };
 }

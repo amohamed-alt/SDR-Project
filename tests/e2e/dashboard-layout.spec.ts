@@ -8,6 +8,39 @@ test.beforeEach(async ({ page }) => {
   });
 });
 
+test("the initial dashboard request starts before JavaScript hydration", async ({ browser, baseURL }) => {
+  const page = await browser.newPage({ baseURL, javaScriptEnabled: false });
+  try {
+    const [dashboardResponse] = await Promise.all([page.waitForResponse(response => {
+      const url = new URL(response.url());
+      return url.pathname === "/api/dashboard"
+        && url.searchParams.get("ownerId") === "37624223"
+        && url.searchParams.get("from") === "2026-07-01"
+        && url.searchParams.get("to") === "2026-07-19"
+        && url.searchParams.get("profile") === "summary";
+    }, { timeout: 5_000 }), page.goto("/?acq=daniel&from=2026-07-01&to=2026-07-19")]);
+    expect(dashboardResponse.ok()).toBe(true);
+  } finally {
+    await page.close();
+  }
+});
+
+test("hydration reuses the preloaded current-month snapshot", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByRole("button", { name: /^Calls.*connected/i }).first()).toBeVisible();
+  const resources = await page.evaluate(() => performance.getEntriesByType("resource")
+    .map(entry => entry as PerformanceResourceTiming)
+    .filter(entry => new URL(entry.name).pathname === "/api/dashboard")
+    .map(entry => ({ query: new URL(entry.name).search, transferSize: entry.transferSize })));
+  const today = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Riyadh" }).format(new Date());
+  expect(resources.filter(resource => resource.transferSize > 0)).toHaveLength(1);
+  for (const resource of resources) {
+    const query = new URLSearchParams(resource.query);
+    expect(query.get("from")).toBe(`${today.slice(0, 7)}-01`);
+    expect(query.get("to")).toBe(today);
+  }
+});
+
 for (const owner of ["marita", "daniel"]) {
   test(`${owner} summary keeps secondary metrics and evidence available on demand`, async ({ page }) => {
     await page.goto(`/?acq=${owner}&from=2026-07-01&to=2026-07-19`);

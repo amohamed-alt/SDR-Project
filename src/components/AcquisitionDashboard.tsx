@@ -204,7 +204,7 @@ function RepKpiDashboard({
   const owner = ACQUISITION_OWNERS[ownerKey];
   const [repView, setRepView] = useState<"performance" | "handoff">("performance");
   const today = dashboardToday();
-  const filters = readDashboardView(initialSearch, { from: process.env.NEXT_PUBLIC_DEFAULT_START_DATE ?? today.slice(0, 7) + "-01", to: today, ownerId: owner.ownerId }).filters;
+  const filters = readDashboardView(initialSearch, { from: today.slice(0, 7) + "-01", to: today, ownerId: owner.ownerId }).filters;
   const [refreshKey, setRefreshKey] = useState(0);
   const { data, loading, refreshing, requesting, error } = useDashboard(filters, refreshKey, repView === "performance", "summary");
   const [drilldown, setDrilldown] = useState<Drilldown | null>(null);

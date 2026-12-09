@@ -16,6 +16,19 @@ test('separate RM URLs preserve reverse participant evidence and open the comple
  await dialog.getByRole('tab',{name:'Activity timeline'}).click();await expect(dialog.getByText('Follow-up attempt')).toBeVisible();await page.keyboard.press('Escape');await expect(dialog).not.toBeVisible();await expect(page.getByRole('button',{name:'View account'})).toBeFocused();
  await page.getByRole('link',{name:'BH Bassam'}).click();await expect(page).toHaveURL(/\/rm\/bassam$/);await expect(page.getByRole('heading',{name:'Bassam’s workspace'})).toBeVisible();await expect(page.getByText('Example Logistics',{exact:true})).toHaveCount(0);
 });
+test('full meeting notes are loaded from the detail request when the workspace carries a preview', async ({ page }) => {
+ await setup(page);
+ await page.route('**/api/rm-journey?**', route => {
+  expect(new URL(route.request().url()).searchParams.get('view')).toBe('workspace');
+  return route.fulfill({ json: { ...fixture, rows: [{ ...fixture.rows[0], notes: 'Notes preview…', notesTruncated: true }] } });
+ });
+ await page.route('**/api/rm-journey/detail?**', route => route.fulfill({ json: { events: [], warnings: [], meetingNotes: 'Notes preview followed by the full notes.' } }));
+ await page.goto('/rm/zein');
+ await page.getByRole('button', { name: 'View account' }).click();
+ const dialog = page.getByRole('dialog');
+ await dialog.getByRole('tab', { name: 'Notes & transcript' }).click();
+ await expect(dialog.getByText('Notes preview followed by the full notes.', { exact: true })).toBeVisible();
+});
 test('team navigation remains usable on mobile and search filters prospects',async({page})=>{
  await setup(page);await page.setViewportSize({width:390,height:844});await page.goto('/rm');await expect(page.getByRole('navigation',{name:'Relationship managers'})).toBeVisible();await expect(page.getByRole('heading',{name:'Relationships, moving forward.'})).toBeVisible();await page.getByRole('textbox',{name:'Search prospects'}).fill('No matching company');await expect(page.getByRole('heading',{name:'No matching prospect meetings'})).toBeVisible();
 });

@@ -6,11 +6,17 @@ import { DEFAULT_SDR_OWNER_ID } from "@/lib/config";
 import { getDashboardSnapshot } from "@/lib/dashboard-snapshot";
 import { createMockDashboard } from "@/lib/mock-data";
 import { compressedJsonResponse } from "@/lib/compressed-json";
-import { projectDashboardPayload, projectDashboardSummary } from "@/lib/dashboard-payload";
+import { projectDashboardPayload, projectDashboardSummary, projectDashboardWorkspace } from "@/lib/dashboard-payload";
 import type { DashboardFilters } from "@/lib/types";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
+
+const profiles = {
+  instant: { version: "instant-v2.2", project: projectDashboardPayload },
+  summary: { version: "summary-v1", project: projectDashboardSummary },
+  workspace: { version: "workspace-v1", project: projectDashboardWorkspace },
+};
 
 export async function GET(request: NextRequest) {
   const started = performance.now();
@@ -31,7 +37,8 @@ export async function GET(request: NextRequest) {
         }
       : await getDashboardSnapshot(filters, params.get("refresh") === "1");
 
-    if (params.get("profile") === "motion") {
+    const requestedProfile = params.get("profile");
+    if (requestedProfile === "motion") {
       return compressedJsonResponse(request, { meta: snapshot.data.meta, motion: buildDashboardMotion(snapshot.data) }, {
         "Cache-Control": "private, no-store",
         "X-Dashboard-Refreshing": snapshot.refreshing ? "1" : "0",
@@ -39,8 +46,10 @@ export async function GET(request: NextRequest) {
       });
     }
     const snapshotMs = performance.now() - started;
-    const profile = params.get("profile") === "summary" ? "summary-v1" : "instant-v2.2";
-    const payload = profile === "summary-v1" ? projectDashboardSummary(snapshot.data) : projectDashboardPayload(snapshot.data);
+    const { version: profile, project } = requestedProfile === "summary" || requestedProfile === "workspace"
+      ? profiles[requestedProfile]
+      : profiles.instant;
+    const payload = project(snapshot.data);
     const etagSeed = JSON.stringify({
       filters,
       generatedAt: payload.meta.generatedAt,

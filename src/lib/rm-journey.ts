@@ -19,6 +19,17 @@ export async function loadRmJourney(from:string,to:string,refresh=false){
  inflight.set(key,promise);return promise;
 }
 export function invalidateRmJourney(){snapshotGeneration+=1;snapshotCache.clear();inflight.clear();}
+
+async function loadJourneyTasks(dealIds: string[], contactIds: string[]) {
+ const [dealTasks, contactTasks] = await Promise.all([
+  readAssociations('deals', 'tasks', dealIds),
+  readAssociations('contacts', 'tasks', contactIds),
+ ]);
+ const taskIds = [...new Set([...dealTasks.values(), ...contactTasks.values()].flat())];
+ const tasks = await batchRead('tasks', taskIds, JOURNEY_TASK_FIELDS);
+ return { dealTasks, contactTasks, tasks };
+}
+
 async function buildRmJourney(from:string,to:string){
  if(process.env.DEMO_MODE==='true')throw new Error('Live HubSpot required');
  const [meetings,owners,stages,fields,outcomes,contactFields]=await Promise.all([
@@ -30,14 +41,18 @@ async function buildRmJourney(from:string,to:string){
  const [contacts,contactCompanies,contactDeals]=await Promise.all([batchRead('contacts',contactIds,['firstname','lastname','email','phone','mobilephone','jobtitle','company','hubspot_owner_id','createdate','hs_analytics_source','lastmodifieddate',...CONTACT_REVIEW_FIELDS]),readAssociations('contacts','companies',contactIds),readAssociations('contacts','deals',contactIds)]);
  const internalEmails=new Set(owners.map(o=>o.email?.toLowerCase()).filter(Boolean));
  const externalContacts=contacts.filter(c=>!internalEmails.has(String(c.properties.email||'').toLowerCase()));
+ const externalContactIds=externalContacts.map(c=>c.id);
  const contactMap=new Map(externalContacts.map(c=>[c.id,c]));
  const companyIds=[...new Set([...meetingCompanies.values(),...contactCompanies.values()].flat())];
  const dealIds=[...new Set([...directDeals.values(),...externalContacts.map(c=>contactDeals.get(c.id)||[])].flat())];
- const [companies,deals]=await Promise.all([batchRead('companies',companyIds,['name','domain']),batchRead('deals',dealIds,DEAL_FIELDS)]);
+ const [companies, deals, { dealTasks, contactTasks, tasks }] = await Promise.all([
+  batchRead('companies', companyIds, ['name', 'domain']),
+  batchRead('deals', dealIds, DEAL_FIELDS),
+  loadJourneyTasks(dealIds, externalContactIds),
+ ]);
  const companyMap=new Map(companies.map(c=>[c.id,c]));const dealMap=new Map(deals.map(d=>[d.id,d]));
- const [dealTasks,contactTasks]=await Promise.all([readAssociations('deals','tasks',dealIds),readAssociations('contacts','tasks',externalContacts.map(c=>c.id))]);
- const tasks=await batchRead('tasks',[...new Set([...dealTasks.values(),...contactTasks.values()].flat())],JOURNEY_TASK_FIELDS);const taskMap=new Map(tasks.map(t=>[t.id,t]));
- const outreach=await journeyOutreach(externalContacts.map(c=>c.id),dealIds);
+ const taskMap=new Map(tasks.map(t=>[t.id,t]));
+ const outreach=await journeyOutreach(externalContactIds,dealIds);
  const now=new Date().toISOString();
  const name=(id:string)=>owners.find(o=>o.id===id)?.name||id||'Not recorded';
  const rows=scoped.map(({m,people:participants})=>{

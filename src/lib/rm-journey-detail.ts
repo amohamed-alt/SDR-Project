@@ -44,6 +44,6 @@ export async function loadJourneyDetail(meetingId:string,rmId:string){
  const events=sources.flat().filter(e=>e.at).sort((a,b)=>b.at.localeCompare(a.at));
  const rmFollowups=events.filter(e=>e.followup);
  const first=rmFollowups.slice().sort((a,b)=>a.at.localeCompare(b.at))[0];
- return {events,warnings,rmFollowupCount:rmFollowups.length,firstRmFollowupAt:first?.at||'',lastRmFollowupAt:rmFollowups[0]?.at||'',recordUrl:cids[0]?hubspotRecordUrl('contact',cids[0]):dids[0]?hubspotRecordUrl('deal',dids[0]):'',generatedAt:new Date().toISOString(),coverage:'Associated contact/deal history. Contact-linked activity can include another opportunity; linkage is shown per event. A logged call is an attempt, not proof it connected. Tasks and notes never count as customer outreach.'};
+ return {events,warnings,meetingNotes:plainText(meeting.properties.hs_internal_meeting_notes),rmFollowupCount:rmFollowups.length,firstRmFollowupAt:first?.at||'',lastRmFollowupAt:rmFollowups[0]?.at||'',recordUrl:cids[0]?hubspotRecordUrl('contact',cids[0]):dids[0]?hubspotRecordUrl('deal',dids[0]):'',generatedAt:new Date().toISOString(),coverage:'Associated contact/deal history. Contact-linked activity can include another opportunity; linkage is shown per event. A logged call is an attempt, not proof it connected. Tasks and notes never count as customer outreach.'};
 }
 export type JourneyDetail=Awaited<ReturnType<typeof loadJourneyDetail>>;

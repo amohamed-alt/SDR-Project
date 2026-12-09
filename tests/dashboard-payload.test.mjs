@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { calculateGtmIntelligenceSignals } from "../src/lib/gtm-intelligence-signals.ts";
 import { projectDashboardPayload } from "../src/lib/dashboard-payload.ts";
 
 function contact(id, originalSource, createdAt) {
@@ -166,4 +167,33 @@ test("workspace scopes query full snapshot records beyond the browser preview", 
   assert.equal(selectDashboardRecords(source, { kind: "contacts", scope: "workspace-untouched-online" }).length, 248);
   assert.equal(projected.workspaceSummary.untouchedOnlineLeads, 248);
   assert.ok(projected.priorityContacts.length < projected.workspaceSummary.onlineLeads);
+});
+
+test("workspace view ships only visible previews and retains full-queue counts and snapshot version", async () => {
+  const { projectDashboardWorkspace } = await import("../src/lib/dashboard-payload.ts");
+  const source = dashboard();
+  source.meta.timezone = "Asia/Riyadh";
+  source.priorityContacts[0].leadStatus = "Unqualified";
+  source.intelligence = calculateGtmIntelligenceSignals({ contacts: [], deals: [], meetings: [], activities: [], from: "2026-09-01", to: "2026-09-09" });
+  const meetingRows = Array.from({ length: 12 }, (_, index) => activity(`meeting-${index}`, {
+    type: "Meeting", isOpen: true, occurredAt: new Date(Date.UTC(2026, 8, 9, 11 - index)).toISOString(),
+  }));
+  const taskRows = Array.from({ length: 10 }, (_, index) => activity(`task-${index}`, {
+    type: "Task", isOpen: true, dueBucket: "Due today", dueAt: "2026-09-09T08:00:00.000Z",
+  }));
+  source.recentActivities.push(...meetingRows, ...taskRows);
+  source.meetingSheet = { status: "ready", rows: [{ id: "evidence" }], warnings: [] };
+  const result = projectDashboardWorkspace(source);
+
+  assert.equal(result.meta, source.meta);
+  assert.equal(result.kpis, source.kpis);
+  assert.deepEqual(result.priorityContacts.map(row => row.id), ["250", "249", "248", "247", "246", "245", "244", "243"]);
+  assert.deepEqual(result.recentActivities.filter(row => row.type === "Task").map(row => row.id), ["451", "task-0", "task-1", "task-2", "task-3", "task-4", "task-5"]);
+  assert.deepEqual(result.recentActivities.filter(row => row.type === "Meeting").map(row => row.id), ["meeting-11", "meeting-10", "meeting-9", "meeting-8", "meeting-7", "meeting-6", "meeting-5"]);
+  assert.deepEqual(result.workspaceSummary, { onlineLeads: 250, untouchedOnlineLeads: 249, meetingsToday: 13, upcomingMeetings: 13 });
+  assert.deepEqual(result.meetingSheet.rows, []);
+  assert.deepEqual(result.companies, []);
+  assert.deepEqual(result.deals, []);
+  assert.equal(source.meetingSheet.rows.length, 1);
+  assert.ok(JSON.stringify(result).length < JSON.stringify(projectDashboardPayload(source)).length / 4);
 });
