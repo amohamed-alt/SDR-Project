@@ -51,6 +51,7 @@ import { calculateGtmIntelligenceSignals } from "@/lib/gtm-intelligence-signals"
 
 const OPEN_TASK_STATUSES = ["NOT_STARTED", "IN_PROGRESS", "WAITING", "DEFERRED"];
 const OUTCOME_PRIORITY = ["COMPLETED", "NO_SHOW", "CANCELED", "RESCHEDULED", "SCHEDULED"];
+const OUTGOING_EMAIL_DIRECTIONS = new Set(["EMAIL", "OUTGOING", "OUTGOING_EMAIL"]);
 const activityDateTimeFormatter = new Intl.DateTimeFormat("en-CA", {
   timeZone: HUBSPOT_TIMEZONE,
   year: "numeric",
@@ -417,7 +418,7 @@ export async function buildDashboard(filters: DashboardFilters): Promise<Dashboa
   const meetingSummary = meetingPerformance(meetingFacts, filters.from, filters.to, new Date(), HUBSPOT_TIMEZONE);
   const meetingGroups = allMeetingGroups.filter(meeting => isBetween(meeting.createdAt, filters.from, filters.to) && new Date(meeting.createdAt).getTime() <= Date.now() && (!meeting.startAt || new Date(meeting.createdAt) <= new Date(meeting.startAt)));
   const connectedCalls = calls.filter((call) => value(call, "hs_call_disposition") === CONNECTED_CALL_DISPOSITION);
-  const outgoingEmails = emails.filter((email) => value(email, "hs_email_direction").includes("OUTGOING") || value(email, "hs_email_direction") === "EMAIL");
+  const outgoingEmails = emails.filter(email => OUTGOING_EMAIL_DIRECTIONS.has(value(email, "hs_email_direction").toUpperCase()));
   const emailReplies = outgoingEmails.filter((email) => number(value(email, "hs_email_reply_count")) > 0).length;
   const newContacts = selectedContacts.filter((contact) => isBetween(value(contact, "createdate"), filters.from, filters.to));
   const sourceContacts = newContacts.length ? newContacts : selectedContacts;
@@ -701,7 +702,7 @@ export async function buildDashboard(filters: DashboardFilters): Promise<Dashboa
       id: email.id,
       type: "Email",
       subject: value(email, "hs_email_subject") || "Sales email",
-      status: pretty(value(email, "hs_email_status") || "Sent"),
+      status: pretty(value(email, "hs_email_status") || "Logged"),
       detail: number(value(email, "hs_email_reply_count")) > 0 ? "Replied" : "No reply",
       assignedTo: ownerMap.get(value(email, "hubspot_owner_id")) ?? ownerName,
       occurredAt: value(email, "hs_timestamp"), metricAt: value(email, "hs_timestamp"), dueAt: "", dueBucket: "", isOpen: false, isHighPriority: false,

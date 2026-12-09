@@ -14,24 +14,8 @@ import {
   MousePointerClick,
   type LucideIcon,
 } from "lucide-react";
-import {
-  Bar,
-  BarChart,
-  CartesianGrid,
-  Cell,
-  Pie,
-  PieChart,
-  ResponsiveContainer,
-  Tooltip as RechartsTooltip,
-  XAxis,
-  YAxis,
-} from "recharts";
-import type { ChartDatum, DailyActivityDatum, LabelOption } from "@/lib/types";
+import type { DailyActivityDatum, LabelOption } from "@/lib/types";
 import styles from "./DashboardPrimitives.module.css";
-
-const COLORS = ["var(--green)", "#f1bd28", "var(--blue)", "var(--purple)", "#e85d4a", "var(--teal)", "#d98d25", "#6a7d75"];
-const GRID = "#dce7e2";
-const TICK = "#667a71";
 
 type Tone = "neutral" | "success" | "warning" | "danger" | "info";
 type ButtonVariant = "primary" | "secondary" | "ghost" | "danger";
@@ -107,37 +91,12 @@ export function EmptyChart() {
   return <div className="empty-state"><BarChart3 size={28}/><span>No data for the selected filters</span></div>;
 }
 
-export function ChartTooltip({ active, payload, label }: { active?: boolean; payload?: Array<{ name?: string; value?: number; color?: string }>; label?: string }) {
-  if (!active || !payload?.length) return null;
-  return <div className="chart-tooltip">{label && <strong>{label}</strong>}{payload.map((item, index) => <div key={(item.name ?? "value") + "-" + index}><span style={{ background: item.color }}/>{item.name}: <b>{formatNumber(item.value ?? 0)}</b></div>)}</div>;
-}
-
-export function selectedDatum(entry: unknown) {
-  const candidate = entry as ChartDatum & { payload?: ChartDatum };
-  return candidate.payload ?? candidate;
-}
-
 export function selectedPoint(entry: unknown) {
   return (entry as { payload?: DailyActivityDatum }).payload;
 }
 
 export function DrilldownHint() {
   return <span className="drilldown-hint"><MousePointerClick size={13}/>Click a value</span>;
-}
-
-export function DonutChart({ data, centerLabel, onSelect, label = name => name }: { data: ChartDatum[]; centerLabel: string; onSelect?: (item: ChartDatum) => void; label?: (name: string) => string }) {
-  if (!data.length) return <EmptyChart/>;
-  const visibleData = data.slice(0, 8).map(item => ({ ...item, displayName: label(item.name) }));
-  return <div className={"donut-wrap" + (onSelect ? " is-clickable" : "")}>
-    <ResponsiveContainer width="100%" height={250}><PieChart><Pie data={visibleData} dataKey="value" nameKey="displayName" innerRadius={62} outerRadius={92} paddingAngle={2} stroke="#fff" strokeWidth={2} cursor={onSelect ? "pointer" : "default"} onClick={onSelect ? (entry) => onSelect(selectedDatum(entry)) : undefined}>{visibleData.map((entry, index) => <Cell key={entry.name} fill={COLORS[index % COLORS.length]}/>)}</Pie><RechartsTooltip content={<ChartTooltip/>}/></PieChart></ResponsiveContainer>
-    <div className="donut-center"><strong>{formatNumber(data.reduce((sum, item) => sum + item.value, 0))}</strong><span>{centerLabel}</span></div>
-    <div className="legend-list">{visibleData.map((item, index) => <button type="button" disabled={!onSelect} onClick={() => onSelect?.(item)} key={item.name}><i style={{ background: COLORS[index % COLORS.length] }}/><span>{item.displayName}</span><b>{item.value}</b></button>)}</div>
-  </div>;
-}
-
-export function HorizontalBars({ data, color = "var(--green)", amount = false, onSelect }: { data: ChartDatum[]; color?: string; amount?: boolean; onSelect?: (item: ChartDatum) => void }) {
-  if (!data.length) return <EmptyChart/>;
-  return <ResponsiveContainer width="100%" height={Math.max(250, Math.min(440, data.slice(0, 10).length * 40 + 50))}><BarChart data={data.slice(0, 10)} layout="vertical" margin={{ left: 10, right: 24 }}><CartesianGrid strokeDasharray="3 3" horizontal={false} stroke={GRID}/><XAxis type="number" tick={{ fill: TICK, fontSize: 11 }} axisLine={false} tickLine={false} tickFormatter={amount ? (value) => "$" + Math.round(value / 1000) + "k" : undefined}/><YAxis type="category" dataKey="name" width={125} tick={{ fill: "#31483e", fontSize: 11 }} axisLine={false} tickLine={false}/><RechartsTooltip content={<ChartTooltip/>}/><Bar dataKey={amount ? "amount" : "value"} name={amount ? "Amount" : "Records"} fill={color} radius={[0, 7, 7, 0]} cursor={onSelect ? "pointer" : "default"} onClick={onSelect ? (entry) => onSelect(selectedDatum(entry)) : undefined}/></BarChart></ResponsiveContainer>;
 }
 
 export function KpiCard({ label, value, helper, icon: Icon, tone, onClick }: { label: string; value: string; helper: string; icon: LucideIcon; tone: string; onClick: () => void }) {

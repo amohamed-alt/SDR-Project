@@ -1,0 +1,124 @@
+.panel {
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 14px 16px;
+}
+
+.header h2 {
+  margin: 0;
+  font: 800 14px/1.25 var(--font-manrope), sans-serif;
+}
+
+.header p, .empty {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.navigation {
+  display: flex;
+  gap: 6px;
+}
+
+.navigation button, .countButton {
+  min-height: 30px;
+  padding: 3px 9px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  cursor: pointer;
+  font-weight: 700;
+}
+
+.navigation button {
+  font-size: 12px;
+}
+
+.navigation button:disabled {
+  opacity: .45;
+  cursor: default;
+}
+
+.tableWrap {
+  overflow-x: auto;
+}
+
+.table {
+  width: 100%;
+  min-width: 34rem;
+  border-collapse: collapse;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.table th, .table td {
+  padding: 4px 12px;
+  border-top: 1px solid var(--border-soft);
+  text-align: end;
+}
+
+.table thead th {
+  padding-block: 9px;
+  background: var(--surface-2);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.table th:first-child {
+  padding-inline-start: 16px;
+  text-align: start;
+  white-space: nowrap;
+}
+
+.table th:last-child, .table td:last-child {
+  padding-inline-end: 16px;
+}
+
+.table tbody th {
+  font-weight: 600;
+}
+
+.countButton {
+  min-width: 30px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--green);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.navigation button:not(:disabled):hover, .countButton:hover {
+  background: var(--green-soft);
+}
+
+.tableWrap:focus-visible, .navigation button:focus-visible, .countButton:focus-visible {
+  outline: 2px solid var(--focus-ring, var(--green));
+  outline-offset: 1px;
+}
+
+.unavailable {
+  color: var(--muted);
+}
+
+.empty {
+  margin: 0;
+  padding: 10px 16px 16px;
+}
+
+@media (pointer: coarse) {
+  .navigation button, .countButton {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}

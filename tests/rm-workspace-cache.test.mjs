@@ -14,6 +14,33 @@ const snapshot = (time, end = to, warnings = []) => ({
 });
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
+test('first paint can inspect usable snapshots without starting or writing a HubSpot refresh', async () => {
+  let now = initialTime + 121_000;
+  const diskRead = Promise.withResolvers();
+  let reads = 0;
+  let builds = 0;
+  const cache = new RmWorkspaceCache({ now: () => now, build: async () => { builds++; return snapshot(now); }, storage: {
+    read: async () => { reads++; return diskRead.promise; },
+    write: async () => assert.fail('A preview cannot persist a snapshot'),
+    invalidate: async () => undefined,
+  } });
+
+  assert.equal(await cache.peek(from, '2026-12-08'), null);
+  const first = cache.peek(from, to);
+  const concurrent = cache.peek(from, to);
+  diskRead.resolve(snapshot(initialTime));
+  assert.deepEqual((await first).cache, { source: 'disk', ageSeconds: 121, stale: true, refreshing: false });
+  assert.equal((await concurrent).data.updatedAt, new Date(initialTime).toISOString());
+  assert.equal(reads, 1);
+  assert.equal(builds, 0);
+
+  now += 6 * 60 * 60_000;
+  assert.equal(await cache.peek(from, to), null);
+  await cache.invalidate();
+  assert.equal(await cache.peek(from, to), null);
+  assert.equal(builds, 0);
+});
+
 test('expired workspace reads return the same-range snapshot while one live refresh runs', async () => {
   let now = initialTime;
   let calls = 0;

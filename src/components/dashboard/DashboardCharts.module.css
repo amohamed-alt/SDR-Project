@@ -1,0 +1,49 @@
+.frame {
+  position: relative;
+  min-width: 0;
+}
+
+.placeholder {
+  position: absolute;
+  inset: 0;
+  color: #e6efe9;
+  pointer-events: none;
+}
+
+.line,
+.bars {
+  inset: 18px 14px 39px 36px;
+  background: repeating-linear-gradient(to bottom, #edf3ef 0 1px, transparent 1px 25%);
+  border-bottom: 1px solid #e6efe9;
+  border-left: 1px solid #e6efe9;
+}
+
+.line::after,
+.bars::after {
+  content: "";
+  position: absolute;
+  inset: 14% 4% 0;
+  background: currentColor;
+}
+
+.line::after {
+  clip-path: polygon(0 72%, 14% 56%, 28% 63%, 43% 24%, 57% 33%, 73% 11%, 88% 29%, 100% 0, 100% 100%, 0 100%);
+}
+
+.bars::after {
+  clip-path: polygon(0 8%, 78% 8%, 78% 21%, 0 21%, 0 31%, 62% 31%, 62% 44%, 0 44%, 0 54%, 83% 54%, 83% 67%, 0 67%, 0 77%, 46% 77%, 46% 90%, 0 90%);
+}
+
+.donut {
+  display: grid;
+  place-items: center;
+}
+
+.donut::before {
+  box-sizing: border-box;
+  width: min(184px, 94%);
+  aspect-ratio: 1;
+  border: 28px solid currentColor;
+  border-radius: 50%;
+  content: "";
+}

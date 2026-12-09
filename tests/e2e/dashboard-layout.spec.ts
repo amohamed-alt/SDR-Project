@@ -25,20 +25,43 @@ test("the initial dashboard request starts before JavaScript hydration", async (
   }
 });
 
-test("hydration reuses the preloaded current-month snapshot", async ({ page }) => {
+test("the current-month counts appear in the first HTML without JavaScript", async ({ browser, baseURL }) => {
+  const page = await browser.newPage({ baseURL, javaScriptEnabled: false });
+  try {
+    await page.goto("/");
+    await expect(page.getByRole("button", { name: /^Calls.*connected/i }).first()).toBeVisible();
+    await expect(page.getByRole("region", { name: "Daily activity log" })).toBeVisible();
+  } finally {
+    await page.close();
+  }
+});
+
+test("hydration reuses the current-month HTML snapshot without a second download", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByRole("button", { name: /^Calls.*connected/i }).first()).toBeVisible();
+  await page.getByRole("button", { name: "Toggle filters" }).click();
+  await expect(page.getByRole("button", { name: "Apply", exact: true })).toBeEnabled();
   const resources = await page.evaluate(() => performance.getEntriesByType("resource")
-    .map(entry => entry as PerformanceResourceTiming)
-    .filter(entry => new URL(entry.name).pathname === "/api/dashboard")
-    .map(entry => ({ query: new URL(entry.name).search, transferSize: entry.transferSize })));
+    .filter(entry => new URL(entry.name).pathname === "/api/dashboard"));
   const today = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Riyadh" }).format(new Date());
-  expect(resources.filter(resource => resource.transferSize > 0)).toHaveLength(1);
-  for (const resource of resources) {
-    const query = new URLSearchParams(resource.query);
-    expect(query.get("from")).toBe(`${today.slice(0, 7)}-01`);
-    expect(query.get("to")).toBe(today);
-  }
+  expect(resources).toHaveLength(0);
+  await expect(page.getByLabel("From", { exact: true })).toHaveValue(`${today.slice(0, 7)}-01`);
+  await expect(page.getByLabel("To", { exact: true })).toHaveValue(today);
+});
+
+test("daily logged counts open the records for the same channel, rep and day", async ({ page }) => {
+  await page.goto("/?from=2026-07-01&to=2026-07-19");
+  const log = page.getByRole("region", { name: "Daily activity log" });
+  const response = page.waitForResponse(item => new URL(item.url()).searchParams.get("selection")?.includes("meetingsBookedInHubSpot") ?? false);
+  const count = log.getByRole("button", { name: "Meetings booked in HubSpot on Jul 19, 2026" });
+  await expect(count).toHaveText("1");
+  await count.click();
+  const records = await response;
+  const params = new URL(records.url()).searchParams;
+  expect(params.get("ownerId")).toBe("31644369");
+  expect(JSON.parse(params.get("selection") || "{}")).toMatchObject({ kind: "activities", dailyActivity: "meetingsBookedInHubSpot", day: "2026-07-19" });
+  expect((await records.json()).total).toBe(1);
+  await expect(page.getByRole("dialog").getByText("Booking date", { exact: true })).toBeVisible();
 });
 
 for (const owner of ["marita", "daniel"]) {

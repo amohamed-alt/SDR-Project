@@ -82,6 +82,43 @@ test("summary retains aggregate truth while removing all evidence arrays without
   assert.ok(gzipSync(JSON.stringify(summary)).length < gzipSync(JSON.stringify(data)).length / 2);
 });
 
+test("daily CRM activity counts and versioned drilldowns select the same evidence in reporting time", () => {
+  const data = fixture();
+  data.dailyActivities = ["2026-10-01", "2026-10-02", "2026-10-03"].map(date => ({
+    date, calls: 4, connected: 1, tasksCompleted: 0, tasksDue: 0, meetingsBooked: 5, emailsSent: 8, whatsAppMessages: 2,
+  }));
+  const first = "2026-09-30T21:30:00Z";
+  const third = "2026-10-02T21:30:00Z";
+  data.hubspotMeetingEvidence = [
+    { id: "booked-and-held", type: "Meeting", bookedInPeriod: true, heldInPeriod: true, metricAt: first, occurredAt: third },
+    { id: "held-from-previous-period", type: "Meeting", bookedInPeriod: false, heldInPeriod: true, metricAt: "2026-09-22T08:00:00Z", occurredAt: first },
+    { id: "upcoming", type: "Meeting", bookedInPeriod: true, heldInPeriod: false, metricAt: third, occurredAt: "2026-10-04T13:00:00Z" },
+  ];
+  data.recentActivities = [
+    { id: "sheet-row", type: "Meeting", bookedInPeriod: true, heldInPeriod: true, metricAt: first, occurredAt: first },
+    { id: "sent", type: "Email", status: "Sent", metricAt: first },
+    { id: "unknown-status", type: "Email", status: "Logged", metricAt: third },
+    ...["Draft", "Failed", "Failed To Send", "Sending", "Scheduled"].map(status => ({ id: status, type: "Email", status, metricAt: first })),
+    { id: "whatsapp-log", type: "WhatsApp", status: "Logged", metricAt: first },
+    { id: "whatsapp-future", type: "WhatsApp", status: "Logged", metricAt: "2026-10-04T22:00:00Z" },
+  ];
+
+  const summary = projectDashboardSummary(data);
+  const metrics = ["meetingsBookedInHubSpot", "meetingsHeld", "outgoingEmailsLogged", "whatsAppMessages"];
+  assert.deepEqual(summary.dailyActivities.map(row => metrics.map(metric => row[metric])), [[1, 1, 1, 1], [0, 0, 0, 0], [1, 1, 1, 0]]);
+  for (const day of summary.dailyActivities) {
+    for (const dailyActivity of metrics) {
+      assert.equal(selectDashboardRecords(data, { kind: "activities", day: day.date, dailyActivity }).length, day[dailyActivity]);
+    }
+    assert.equal(day.meetingsBooked, 5, "tracker aggregate stays separate");
+    assert.equal(day.emailsSent, 8, "legacy email aggregate stays separate");
+  }
+  assert.deepEqual(selectDashboardRecords(data, { kind: "activities", day: "2026-10-01", dailyActivity: "meetingsBookedInHubSpot" }).map(row => row.id), ["booked-and-held"]);
+  assert.deepEqual(selectDashboardRecords(data, { kind: "activities", day: "2026-10-03", dailyActivity: "meetingsHeld" }).map(row => row.id), ["booked-and-held"]);
+  assert.equal(data.dailyActivities[0].meetingsHeld, undefined);
+  assert.equal(summary.recentActivities.length, 0);
+});
+
 test("call outcome evidence distinguishes custom dispositions, missing outcomes and call execution status", () => {
   const data = fixture();
   const custom = "2e7360c1 6b71 40e9 Ab2b 30ae98a4678c";

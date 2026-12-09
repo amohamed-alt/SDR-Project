@@ -41,6 +41,27 @@ test('shows the last saved RM snapshot while live data updates', async ({ page }
  expect(calls).toBe(2);
 });
 
+test('a refresh-status poll can keep the full RM snapshot without downloading it again', async ({ page }) => {
+ await setup(page);
+ const etag = 'W/"saved-workspace"';
+ const validators: Array<string | undefined> = [];
+ await page.route('**/api/rm-journey?**', route => {
+  const validator = route.request().headers()['if-none-match'];
+  validators.push(validator);
+  if (validator === etag) {
+   return route.fulfill({ status: 304, headers: { ETag: etag, 'Cache-Control': 'private, no-store', 'X-RM-Stale': '1', 'X-RM-Refreshing': '0' } });
+  }
+  return route.fulfill({ headers: { ETag: etag, 'Cache-Control': 'private, no-store' }, json: { ...fixture, cache: { stale: true, refreshing: true } } });
+ });
+ await page.goto('/rm/zein');
+ await expect(page.getByText('Example Logistics', { exact: true })).toBeVisible();
+ await expect(page.getByText(/Last saved.*Updating from HubSpot/)).toBeVisible();
+ await expect.poll(() => validators.includes(etag)).toBe(true);
+ await expect(page.getByText(/Updating from HubSpot/)).toHaveCount(0);
+ await expect(page.getByText('Example Logistics', { exact: true })).toBeVisible();
+ expect(validators[0]).toBeUndefined();
+});
+
 test('separate RM URLs preserve reverse participant evidence and open the complete journey',async({page})=>{
  await setup(page);await page.goto('/rm/zein');await expect(page.getByRole('heading',{name:'Zein’s workspace'})).toBeVisible();await expect(page.getByText('Example Logistics',{exact:true})).toBeVisible();
  await page.getByRole('button',{name:'View account'}).click();const dialog=page.getByRole('dialog');await expect(dialog).toBeVisible();

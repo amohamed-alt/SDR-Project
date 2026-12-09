@@ -109,7 +109,7 @@ test("instant dashboard keeps summaries while aggressively trimming detail array
   const projected = projectDashboardPayload(source);
 
   assert.equal(projected.kpis, source.kpis);
-  assert.equal(projected.dailyActivities, source.dailyActivities);
+  assert.equal(projected.dailyActivities[0].calls, source.dailyActivities[0].calls);
   assert.equal(projected.deals, source.deals);
   assert.ok(projected.priorityContacts.length <= 120);
   assert.ok(projected.recentActivities.length <= 200);

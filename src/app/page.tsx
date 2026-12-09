@@ -1,4 +1,14 @@
 import { AcquisitionDashboard } from "@/components/AcquisitionDashboard";
+import { projectDashboardSummary, projectDashboardWorkspace } from "@/lib/dashboard-payload";
+import { dashboardFilterSchema } from "@/lib/dashboard-query";
+import { dashboardRequestKey } from "@/lib/dashboard-request";
+import { peekDashboardSnapshot } from "@/lib/dashboard-snapshot";
+import { readDashboardView } from "@/lib/dashboard-url-state";
+import { dashboardMonthRange } from "@/lib/dashboard-values";
+import { createMockDashboard } from "@/lib/mock-data";
+import { SDR_OWNERS } from "@/lib/sdr-owners";
+
+export const dynamic = "force-dynamic";
 
 type AcquisitionOwnerKey = "marita" | "daniel" | "comparison" | "ursula" | "zein" | "intelligence";
 
@@ -24,5 +34,29 @@ export default async function Home({
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const params = await searchParams;
-  return <AcquisitionDashboard initialOwner={initialOwner(params.acq)} initialSearch={serializedSearch(params)}/>;
+  const owner = initialOwner(params.acq);
+  const search = serializedSearch(params);
+  return <AcquisitionDashboard initialOwner={owner} initialSearch={search} initialSnapshot={firstSnapshot(owner, search)}/>;
+}
+
+function firstSnapshot(owner: AcquisitionOwnerKey, search: string) {
+  if (owner === "comparison" || owner === "intelligence") return;
+  const params = new URLSearchParams(search);
+  const core = owner === "marita" || owner === "daniel";
+  if (core && params.get("view")) return;
+
+  const view = readDashboardView(search, { ...dashboardMonthRange(), ownerId: SDR_OWNERS[owner].ownerId });
+  const parsed = dashboardFilterSchema.safeParse(view.filters);
+  if (!parsed.success) return;
+  const filters = parsed.data;
+  const profile = core && view.mode === "workspace" ? "workspace" : "summary";
+  const snapshot = process.env.DEMO_MODE === "true"
+    ? profile === "summary" && !params.size
+      ? { data: createMockDashboard(filters.from, filters.to, filters.ownerId), refreshing: false }
+      : null
+    : peekDashboardSnapshot(filters);
+  if (!snapshot) return;
+
+  const project = profile === "workspace" ? projectDashboardWorkspace : projectDashboardSummary;
+  return { key: dashboardRequestKey(filters, profile), data: project(snapshot.data), refreshing: snapshot.refreshing, servedAt: Date.now() };
 }
