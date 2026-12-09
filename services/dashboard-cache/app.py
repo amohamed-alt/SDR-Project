@@ -341,8 +341,8 @@ def serialize_payload(data: dict[str, Any]) -> str:
     return payload
 
 
-def prune(connection: sqlite3.Connection, now: int) -> None:
-    retention_floor = now - RETENTION_SECONDS
+def prune(connection: sqlite3.Connection, now_ms: int) -> None:
+    retention_floor = now_ms - RETENTION_SECONDS * 1000
     connection.execute("DELETE FROM dashboard_snapshots WHERE stored_at < ?", (retention_floor,))
     connection.execute(
         """

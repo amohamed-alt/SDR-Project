@@ -41,7 +41,7 @@ import type { Drilldown } from "@/components/DrilldownDrawer";
 const DrilldownDrawer = dynamic(() => import("@/components/DrilldownDrawer").then(module => module.DrilldownDrawer));
 import { useDashboard } from "@/hooks/use-dashboard";
 import { readDashboardView } from "@/lib/dashboard-url-state";
-import { dashboardToday } from "@/lib/dashboard-values";
+import { dashboardMonthRange } from "@/lib/dashboard-values";
 import type { RecordSelection, RecordCondition } from "@/lib/dashboard-records";
 import type { ActivityRow } from "@/lib/types";
 
@@ -203,8 +203,7 @@ function RepKpiDashboard({
 }) {
   const owner = ACQUISITION_OWNERS[ownerKey];
   const [repView, setRepView] = useState<"performance" | "handoff">("performance");
-  const today = dashboardToday();
-  const filters = readDashboardView(initialSearch, { from: today.slice(0, 7) + "-01", to: today, ownerId: owner.ownerId }).filters;
+  const filters = readDashboardView(initialSearch, { ...dashboardMonthRange(), ownerId: owner.ownerId }).filters;
   const [refreshKey, setRefreshKey] = useState(0);
   const { data, loading, refreshing, requesting, error } = useDashboard(filters, refreshKey, repView === "performance", "summary");
   const [drilldown, setDrilldown] = useState<Drilldown | null>(null);
