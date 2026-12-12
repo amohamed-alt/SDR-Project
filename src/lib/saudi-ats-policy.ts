@@ -12,6 +12,12 @@ const VENDORS: [RegExp, string][] = [
   [/workable\.com/i, "Workable"], [/jobvite\.com/i, "Jobvite"], [/talentera\.com/i, "Talentera"],
   [/elevatus\.io/i, "Elevatus"], [/bamboohr\.com/i, "BambooHR"], [/zohorecruit\.(com|eu)/i, "Zoho Recruit"],
 ];
+export function atsVendorForUrl(value: string) {
+  try {
+    const host = new URL(value).hostname;
+    return VENDORS.find(([pattern]) => new RegExp(`(?:^|\\.)(?:${pattern.source})$`, "i").test(host))?.[1] || "";
+  } catch { return ""; }
+}
 export function careerMarkup(html: string, url: string) {
   const links = [...html.matchAll(/(?:href|src|action)\s*=\s*["']([^"']+)["']/gi)].flatMap(m => {
     try { return [new URL(m[1].replace(/&amp;/g, "&"), url).href]; } catch { return []; }
@@ -19,9 +25,8 @@ export function careerMarkup(html: string, url: string) {
   const careerPage = /career|recruit|jobs|vacanc|join|وظائف|توظيف/i.test(decodeURI(url));
   for (const link of [url, ...links]) {
     if (!careerPage && !/career|recruit|jobs|candidate|talent/i.test(link)) continue;
-    const host = new URL(link).hostname;
-    const vendor = VENDORS.find(([re]) => new RegExp(`(?:^|\\.)(?:${re.source})$`, "i").test(host));
-    if (vendor) return { vendor: vendor[1], applicationUrl: link, direct: false, links };
+    const vendor = atsVendorForUrl(link);
+    if (vendor) return { vendor, applicationUrl: link, direct: false, links };
   }
   const direct = careerPage && ((/<form\b/i.test(html) && /type\s*=\s*["']?file|upload.{0,30}(?:cv|resume)|السيرة الذاتية/i.test(html)) || /mailto:(?:careers?|recruitment|jobs?|hr|talent)[^"'<> ]*@/i.test(html));
   return { vendor: "", applicationUrl: url, direct, links };

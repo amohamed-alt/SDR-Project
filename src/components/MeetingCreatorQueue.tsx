@@ -198,7 +198,7 @@ export function MeetingCreatorQueue() {
     <div className={styles.shell}>
       <header className={styles.top}>
         <div className={styles.identity}>
-          <Link className={styles.back} href="/best-accounts"><ArrowLeft size={15}/> Best Accounts</Link>
+          <Link className={styles.back} href="/lead-operations"><ArrowLeft size={15}/> Lead Operations</Link>
           <span className={styles.eyebrow}><Radar size={14}/> GTM EXECUTION · ZERO CREDIT MODE</span>
           <h1>Meeting Creator <span>Daily Queue</span></h1>
           <p>Saudi Arabia · Talentera + Evalufy · real HubSpot history · protected-account gating</p>
@@ -212,11 +212,11 @@ export function MeetingCreatorQueue() {
       <section className={styles.hero}>
         <div className={styles.heroCopy}>
           <span><Sparkles size={13}/> LEADS WITH CONTEXT, NOT JUST NAMES</span>
-          <h2>200 new opportunities every Saudi workday.</h2>
-          <p>100 Marita + 100 Daniel is the daily target, not a guarantee. Wrong Number with only one person becomes Find Another Person; never call the invalid number twice. Only verified available people enter SDR tasks. Protect connected calls, open tasks, meetings and deals.</p>
+          <h2>Find the next qualified contact.</h2>
+          <p>Review contact readiness and wrong-number recovery here. Lead Operations plans 75 new companies and 25 follow-ups per SDR, counts existing tasks and shows each shortfall. A suitable phone format is checked again with account history before a task is created.</p>
         </div>
         <div className={styles.heroRight}>
-          <div><span>Daily target</span><strong>200 / day</strong><small>100 per SDR · Saudi workdays</small></div>
+          <div><span>Daily mix per SDR</span><strong>75 + 25</strong><small>New companies + follow-ups</small></div>
           <div><span>Credit cost for this page</span><strong>$0</strong><small>Existing Postgres + HubSpot only</small></div>
         </div>
       </section>

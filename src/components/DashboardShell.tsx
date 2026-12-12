@@ -197,6 +197,10 @@ export function Dashboard({
   const sidebarTools = <section className={styles.sidebarTools} aria-label="SDR Tools">
     <div className={styles.toolsTitle}>SDR TOOLS · {adminUnlocked ? "UNLOCKED" : "PASSWORD PROTECTED"}</div>
     <nav className={styles.toolList} aria-label="SDR tools navigation">
+            <Link className={styles.toolItem} href="/lead-operations" onClick={() => trackFeature("lead-operations")}>
+              <span className={`${styles.toolIcon} ${styles.priorityIcon}`}><ListTodo size={17}/></span>
+              <span className={styles.toolCopy}><strong>Lead Operations</strong><small>75 new + 25 follow-ups · careers & ATS · both SDRs</small></span>
+            </Link>
             <button className={`${styles.toolItem} ${view === "gtm-brain" ? styles.activeTool : ""}`} type="button" aria-current={view === "gtm-brain" ? "page" : undefined} onClick={() => changeView("gtm-brain")}>
               <span className={`${styles.toolIcon} ${styles.brainIcon}`}><BrainCircuit size={17}/></span>
               <span className={styles.toolCopy}><strong>Talentera Intelligence</strong><small>Account priority · target pool · call strategy</small></span>
