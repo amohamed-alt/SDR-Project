@@ -40,7 +40,11 @@ export function WorkspaceContact({task,lang,ai,onComplete,canWork}:{task:Workspa
   try{
    const res=await fetch("/api/workspace/draft",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({taskId:task.id,lang:language,research})});
    if(!res.ok)throw Error();
-   const result=await res.json() as {draft:DraftSet;source:News|null};
+   const result=await res.json() as {draft:DraftSet;source:News|null;local?:boolean};
+   if(result.local){
+    setMessage(t("خدمة OpenAI مش متاحة حاليًا. احتفظنا بمسودتك، وتقدر تكمل يدويًا.","OpenAI is unavailable. Your draft was kept and can still be edited."));
+    return;
+   }
    setNews(x=>({...x,[language]:result.source}));setSets(x=>({...x,[language]:result.draft}));
    setMessage(research&&!result.source?t("مفيش خبر مؤكد. المسودات من غير خبر.","No verified news. Drafts use the role only."):t("المسودات جاهزة للمراجعة.","Review your drafts before sending."));
   }catch{setMessage(t("التوليد مش متاح دلوقتي. احتفظنا بمسودتك.","Generation unavailable. Your draft is unchanged."))}

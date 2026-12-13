@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import { dashboardAuthConfig } from "@/lib/dashboard-auth";
 import { sdrAdminConfigured } from "@/lib/sdr-admin-auth";
+import { openAIConfig } from "@/lib/openai-provider";
 
 const CACHE_URL = String(process.env.DASHBOARD_CACHE_API_URL || "http://dashboard-cache-api:8000").replace(/\/$/, "");
 const GOOGLE_TOKEN_STORE = process.env.GOOGLE_TOKEN_STORE_PATH || "/app/data/google-calendar.json";
@@ -92,7 +93,7 @@ export async function getSystemHealth() {
       apollo: { status: configured("APOLLO_API_KEY") ? "configured" as const : "optional" as const },
       tavily: { status: configured("TAVILY_API_KEY") ? "configured" as const : "optional" as const },
       gemini: { status: configured("GEMINI_API_KEY") ? "configured" as const : "optional" as const },
-      commandCode: { status: (configured("COMMANDCODE_API") || configured("COMMANDCODE_API_KEY")) ? "configured" as const : "optional" as const },
+      commandCode: { provider: "openai" as const, status: openAIConfig().apiKey ? "configured" as const : "optional" as const },
       maqsam: { status: configured("MAQSAM_ACCESS_KEY") && configured("MAQSAM_ACCESS_SECRET") ? "configured" as const : "optional" as const },
     },
   };

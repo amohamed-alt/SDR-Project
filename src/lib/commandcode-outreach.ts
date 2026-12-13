@@ -1,90 +1,118 @@
-import { commandCodeModelOptions } from "./commandcode-model-options.ts";
-import { createHash } from "node:crypto";
-import fs from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { openAIChat, openAIConfig } from "./openai-provider.ts";
+import { contactName } from "./outreach-copy.ts";
 import { TASK_OUTREACH_SYSTEM, parseOutreachDraft, type OutreachEvidence, type OutreachDraft } from "./task-outreach.ts";
 
 type Result = { draft: OutreachDraft; model: string; cached: boolean };
-type State = { day: string; requests: number; cache: Record<string, { at: number; result: Result }> };
-let queue = Promise.resolve();
-const inflight = new Map<string, Promise<Result>>();
+type Entry = { at: number; value: unknown };
+type Ledger = { day: string; draft: number; news: number; cache: Record<string, Entry> };
+const pending = new Map<string, Promise<unknown>>();
+const dayMs = 86_400_000;
+const localDay = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Riyadh" });
 
-async function locked<T>(run: () => Promise<T>): Promise<T> {
-  const previous = queue;
-  let release!: () => void;
-  queue = new Promise<void>(resolve => { release = resolve; });
-  await previous;
-  try { return await run(); } finally { release(); }
-}
-
+// These export names keep the existing report and task routes compatible.
 export function commandCodeConfig() {
+  const limit = Number(process.env.OPENAI_DAILY_LIMIT?.trim() || 100);
+  const dir = process.env.SDR_WORKSPACE_DIR || "/app/data/workspace";
   return {
-    apiKey: (process.env.COMMANDCODE_API || process.env.COMMANDCODE_API_KEY || "").trim(),
-    model: (process.env.COMMANDCODE_MODEL || "deepseek/deepseek-v4-flash").trim(),
-    statePath: process.env.COMMANDCODE_STATE_PATH || "/app/data/commandcode-outreach.json",
-    dailyLimit: Math.min(1000, Math.max(1, Number(process.env.COMMANDCODE_DAILY_LIMIT) || 200)),
+    ...openAIConfig(),
+    statePath: process.env.OPENAI_STATE_PATH || path.join(dir, "openai-usage.json"),
+    dailyLimit: Number.isFinite(limit) ? Math.max(0, Math.min(100, Math.floor(limit))) : 0,
   };
 }
 
-// The app runs as one Node process. Reserve usage before calling the provider,
-// persist across restarts, and share concurrent clicks for the same evidence.
+export function outreachUsage() {
+  const {statePath,dailyLimit}=commandCodeConfig();
+  const {day,draft,news}=readState(statePath);
+  return {day,draft,news,dailyLimit,newsLimit:15,research:!!process.env.TAVILY_API_KEY?.trim()};
+}
+
+function readState(file: string): Ledger {
+  const day = localDay.format(new Date());
+  try {
+    const state: Ledger = JSON.parse(readFileSync(/* turbopackIgnore: true */ file, "utf8"));
+    if (!state.cache || typeof state.cache !== "object" || Array.isArray(state.cache) ||
+        !Number.isSafeInteger(state.draft) || state.draft < 0 ||
+        !Number.isSafeInteger(state.news) || state.news < 0 || typeof state.day !== "string") {
+      throw new Error("Invalid usage file");
+    }
+    return state.day === day ? state : { day, draft: 0, news: 0, cache: state.cache };
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return { day, draft: 0, news: 0, cache: {} };
+    throw new Error("OpenAI usage storage is unavailable.");
+  }
+}
+
+function writeState(file: string, state: Ledger) {
+  const dir = path.dirname(file);
+  mkdirSync(/* turbopackIgnore: true */ dir, { recursive: true, mode: 0o700 });
+  const temp = file + "." + randomUUID();
+  writeFileSync(/* turbopackIgnore: true */ temp, JSON.stringify(state), { mode: 0o600 });
+  renameSync(/* turbopackIgnore: true */ temp, /* turbopackIgnore: true */ file);
+}
+
+// The app runs in a single Node process. Reserve synchronously before contacting
+// either provider. LinkedIn and multichannel drafts share one daily allowance.
+export async function outreachMemo<T>(
+  kind: "draft" | "news", input: unknown, make: () => Promise<T>
+): Promise<{ value: T; cached: boolean }> {
+  const { statePath, dailyLimit } = commandCodeConfig();
+  const key = createHash("sha256").update(JSON.stringify([kind, input])).digest("hex");
+  const id = statePath + "|" + key;
+  const current = pending.get(id);
+  if (current) return { value: await current as T, cached: true };
+  const state = readState(statePath);
+  const prior = state.cache[key];
+  if (prior && Date.now() - prior.at < (kind === "news" ? 7 : 1) * dayMs) {
+    return { value: prior.value as T, cached: true };
+  }
+  if (state[kind] >= (kind === "news" ? 15 : dailyLimit)) {
+    throw new Error(kind === "news" ? "Daily news limit reached." : "OpenAI daily message limit reached.");
+  }
+  state[kind]++;
+  writeState(statePath, state);
+  const work = Promise.resolve().then(make).then(value => {
+    const latest = readState(statePath);
+    latest.cache[key] = { at: Date.now(), value };
+    latest.cache = Object.fromEntries(Object.entries(latest.cache)
+      .filter(([, e]) => Date.now() - e.at < dayMs * 7).slice(-500));
+    writeState(statePath, latest);
+    return value;
+  }).finally(() => pending.delete(id));
+  pending.set(id, work);
+  return { value: await work, cached: false };
+}
+
+// Keep CRM identifiers, free-text notes, job titles and contact details local.
+export function outreachProfile(company: string, title: string) {
+  const clean = /@|https?:|www\.|\d(?:[ .()-]*\d){5}/i.test(company)
+    ? "" : company.replace(/[^\p{L}\p{N} .&-]/gu, " ").replace(/\s+/g, " ").trim().slice(0, 85);
+  const role = /recruit|talent|توظيف|مواهب|استقطاب/i.test(title) ? "recruitment"
+    : /human resources|\bhr\b|الموارد البشرية/i.test(title) ? "HR" : "business";
+  return { company: clean, role };
+}
+
 export async function commandCodeOutreach(evidence: OutreachEvidence): Promise<Result> {
   const cfg = commandCodeConfig();
-  if (!cfg.apiKey || !cfg.model) throw new Error("CommandCode requires COMMANDCODE_API on the server.");
-  const day = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Riyadh" }).format(new Date());
-  const key = createHash("sha256").update(JSON.stringify({ evidence, model: cfg.model, options: commandCodeModelOptions(cfg.model), prompt: TASK_OUTREACH_SYSTEM })).digest("hex");
-  const existing = inflight.get(key);
-  if (existing) return existing;
-  const read = async (): Promise<State> => {
-    try {
-      const state = JSON.parse(await fs.readFile(/* turbopackIgnore: true */ cfg.statePath, "utf8")) as State;
-      if (!state.cache || !Number.isFinite(state.requests)) throw new Error("Invalid outreach state");
-      return { ...state, day, requests: state.day === day ? state.requests : 0 };
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw new Error("CommandCode usage storage is unavailable.");
-      return { day, requests: 0, cache: {} };
+  if (!cfg.apiKey || !cfg.model) throw new Error("OpenAI requires OPENAI_API_KEY on the server.");
+  const system = TASK_OUTREACH_SYSTEM + "\nDo not name the recipient. Their greeting is personalized locally. Use Arabic script only, including the brand تالنتيرا or إيفاليوفاي.";
+  const user = JSON.stringify({ ...outreachProfile(evidence.company, evidence.title), brand: evidence.brand });
+  const { value, cached } = await outreachMemo("draft", [cfg.model, system, user], async () => {
+    const reply = await openAIChat({ model: cfg.model, system, user, json: true, maxOutputTokens: 1200, timeoutMs: 20_000 });
+    const draft = parseOutreachDraft(reply.content, evidence.brand);
+    const other = evidence.brand === "Talentera" ? /إيفاليوفاي|ايفاليوفاي/ : /تالنتيرا/;
+    if (Object.values(draft).some(s => other.test(s) || /[a-z@]|\d{6}/i.test(s))) {
+      throw new Error("AI output did not pass message quality checks. Please retry.");
     }
-  };
-  const write = async (state: State) => {
-    await fs.mkdir(/* turbopackIgnore: true */ path.dirname(cfg.statePath), { recursive: true });
-    const temporary = `${cfg.statePath}.${process.pid}.tmp`;
-    await fs.writeFile(/* turbopackIgnore: true */ temporary, JSON.stringify(state), { mode: 0o600 });
-    await fs.rename(/* turbopackIgnore: true */ temporary, /* turbopackIgnore: true */ cfg.statePath);
-  };
-  const work = (async () => {
-    const cached = await locked(async () => {
-      const state = await read();
-      const entry = state.cache[key];
-      if (entry && Date.now() - entry.at < 24 * 3600_000) return { ...entry.result, cached: true };
-      if (state.requests >= cfg.dailyLimit) throw new Error("CommandCode daily message limit reached.");
-      state.requests++;
-      await write(state);
-      return null;
-    });
-    if (cached) return cached;
-    const response = await fetch("https://api.commandcode.ai/provider/v1/chat/completions", {
-      method: "POST",
-      headers: { Authorization: `Bearer ${cfg.apiKey}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ model: cfg.model, ...commandCodeModelOptions(cfg.model), messages: [
-        { role: "system", content: TASK_OUTREACH_SYSTEM },
-        { role: "user", content: JSON.stringify({ firstName: evidence.firstName, company: evidence.company, title: evidence.title, brand: evidence.brand }) },
-      ], max_tokens: 1200, temperature: 0.4 }),
-      signal: AbortSignal.timeout(20_000), cache: "no-store",
-    });
-    // Do not echo vendor bodies: they can contain submitted business data.
-    if (!response.ok) throw new Error(`CommandCode unavailable (HTTP ${response.status}). Check model access and API credit.`);
-    const body = await response.json();
-    const content = body?.choices?.[0]?.message?.content;
-    if (typeof content !== "string" || body?.choices?.[0]?.finish_reason === "length") throw new Error("CommandCode returned an incomplete message. Please retry.");
-    const result: Result = { draft: parseOutreachDraft(content, evidence.brand), model: cfg.model, cached: false };
-    await locked(async () => {
-      const state = await read();
-      state.cache[key] = { at: Date.now(), result };
-      state.cache = Object.fromEntries(Object.entries(state.cache).filter(([, entry]) => Date.now() - entry.at < 24 * 3600_000).sort((a,b) => b[1].at - a[1].at).slice(0, 500));
-      await write(state);
-    });
-    return result;
-  })();
-  inflight.set(key, work);
-  try { return await work; } finally { inflight.delete(key); }
+    return draft;
+  });
+  const draft = { ...value };
+  const name = contactName(evidence.firstName || "", "ar");
+  if (name) {
+    const note = draft.connection.replace(/^(السلام عليكم|حياك الله)/, "$1 " + name);
+    if (note.length <= 200) draft.connection = note;
+  }
+  return { draft, model: cfg.model, cached };
 }

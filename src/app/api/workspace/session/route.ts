@@ -1,10 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { validActor, issueSession, rotateCode, SESSION, workspaceActor } from "@/lib/workspace-auth";
-import { commandCodeConfig } from "@/lib/commandcode-outreach";
+import { openAIConfig } from "@/lib/openai-provider";
 
 const reply=(body:unknown,status=200)=>NextResponse.json(body,{status,headers:{"Cache-Control":"private, no-store"}});
 const fails=new Map<string, number[]>();
-const flags=()=>({ai:!!commandCodeConfig().apiKey&&process.env.DEMO_MODE!=="true",demo:process.env.DEMO_MODE==="true"});
+const flags=()=>({ai:!!openAIConfig().apiKey&&process.env.DEMO_MODE!=="true",demo:process.env.DEMO_MODE==="true"});
 export function GET(req:NextRequest) {
   return reply({actor:workspaceActor(req),...flags()});
 }

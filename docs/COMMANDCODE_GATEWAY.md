@@ -1,15 +1,17 @@
-# CommandCode AI gateway
+# OpenAI for SDR outreach
 
-CommandCode is the only provider for task copy, WhatsApp generation, account briefs, Best Accounts explanations and the SDR evidence assistant. GitHub Secret COMMANDCODE_API (alias COMMANDCODE_API_KEY) is forwarded through the existing Hostinger deployment. Repository Variable COMMANDCODE_MODEL overrides the chat-completions model. There is no fallback to the retired provider.
+OpenAI is the only model provider for SDR messages, WhatsApp drafts, account research summaries, the sales assistant and account ranking. Legacy internal import names and this document's URL are retained for compatibility. The previous provider is never called.
 
-General completions keep persistent evidence/prompt/model cache, daily fast/deep request reservations and bounded input/output. Fast and deep default to the same configured model; deep is explicit. General state is /app/data/commandcode-gateway-state.json; task copy uses /app/data/commandcode-outreach.json. Both use the existing app-data volume. Cost estimates require explicit COMMANDCODE_CUSTOM_INPUT_USD_PER_M / COMMANDCODE_CUSTOM_OUTPUT_USD_PER_M; the UI displays token usage rather than claiming an unknown price.
+## Production configuration
 
-Native web-search tools from the retired provider are removed. Authoritative ATS and fresh structured official job postings continue to count. Ambiguous/stale generic postings remain inconclusive and are excluded; a language model cannot attest to live job availability without verified sources. Historical verification provenance may remain in stored records.
+Store the project credential in GitHub Actions as `OPEN_AI_API`. The deployment also accepts `OPENAI_API_KEY` if the first name is absent. The dashboard receives only the server-side `OPENAI_API_KEY`. The Maqsam worker does not need that credential. No browser storage or public build variables are used. The default model is `gpt-6-luna`. The optional repository variable `OPENAI_MODEL` selects another compatible chat model. Keep pricing overrides in sync with any change of model.
 
-The deployment job runs scripts/commandcode-live-smoke.mjs using synthetic contacts for both brands plus the general gateway. It checks the deployed provider configuration and authenticated task-input rejection. It performs no CRM writes and sends no outreach. Its separate step reports a provider/key/plan failure without rolling back a healthy application or restoring the retired provider.
+Calls use the fixed OpenAI Chat Completions endpoint, with storage disabled, a bounded input and output, and no automatic retries. The app sends a limited company and job category for the workspace and adds names and signatures locally. Other authorized research tools may use their approved evidence. OpenAI usage is billed separately from any ChatGPT plan. See [model pricing](https://developers.openai.com/api/docs/models/gpt-6-luna).
 
-Official API contract: https://commandcode.ai/docs/provider
+## Cost and access controls
 
-DeepSeek thinking is explicitly disabled for bounded SDR outputs so hidden reasoning cannot consume the visible answer budget. Task copy permits up to 1,200 output tokens while keeping the same strict displayed character limits. The full synthetic test must print `CommandCode live smoke passed` to prove success; deployment success alone is not provider success.
-
-Trusted same-repository PRs changing the CommandCode engine or prompt run the synthetic provider contract before build/deployment when the key is configured. Fork PRs never receive the provider secret. The contract uses only synthetic data and the API key, without CRM credentials or application-route access. DeepSeek uses the provider-accepted `reasoning_effort: off` request field through the compatible provider.
+- One workspace call prepares a call opener, email subject and body, WhatsApp and LinkedIn copy. The selected language and company evidence determine the cache entry. Results are cached for 24 hours. Signed-in SDRs can request drafts only for their open tasks. Templates remain available when the service fails.
+- The shared limit for workspace and LinkedIn drafts is 100 attempts per Riyadh day. Lower it with `OPENAI_DAILY_LIMIT`. Zero disables these paid drafts. The optional Tavily lookup has a separate limit of 15 attempts per day and caches results for seven days. Only dated headlines from a matching official domain qualify. Search charges are separate.
+- Account analysis uses separate quotas of 150 fast and 10 deep requests by default. The single Node process persists counters and caches under the application data volume. Attempt limits are not hard currency caps.
+- The manager's Assign tab shows draft and news counters. Testing the connection uses a short synthetic request cached by UTC date, build and model. Only a verified success confirms API access. A configured key alone cannot verify billing or model access.
+- The trusted PR smoke checks Arabic and English synthetic drafts. On release the protected server probe validates the production request, then checks rejection of invalid CRM input. No messages or CRM writes are generated by either test.

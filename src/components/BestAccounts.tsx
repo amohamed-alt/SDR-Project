@@ -105,6 +105,7 @@ type Payload = {
     researched: number;
   };
   configuration: {
+    provider: "openai";
     commandCodeConfigured: boolean;
     commandCodeModel: string;
     commandCodePolicy: string;
@@ -259,7 +260,7 @@ export function BestAccounts({ onBack }: { onBack: () => void }) {
   }
 
   async function researchTop() {
-    const approved = window.confirm(`Deep-research the top ${researchLimit} accounts? The system uses the existing Career/ATS engine first and CommandCode only for concise evidence summaries.`);
+    const approved = window.confirm(`Research the top ${researchLimit} accounts? The system checks career pages and ATS data. If configured, OpenAI will summarize the evidence.`);
     if (!approved) return;
     setBusy("research-top");
     setError("");
@@ -313,7 +314,7 @@ export function BestAccounts({ onBack }: { onBack: () => void }) {
           </div>
         </div>
         <div className={styles.headerActions}>
-          <span className={styles.systemPill} data-ok={Boolean(config?.commandCodeConfigured)}><BrainCircuit size={13}/>{config?.commandCodeConfigured ? "AI analyst online" : "AI optional"}</span>
+          <span className={styles.systemPill} data-ok={Boolean(config?.commandCodeConfigured)}><BrainCircuit size={13}/>{config?.commandCodeConfigured ? "OpenAI configured" : "AI optional"}</span>
           <button type="button" className={styles.iconButton} onClick={() => void load()} disabled={loading}><RefreshCw className={loading ? styles.spin : ""} size={15}/> Refresh</button>
         </div>
       </header>
@@ -399,8 +400,8 @@ export function BestAccounts({ onBack }: { onBack: () => void }) {
 
         <aside className={styles.sidePanel}>
           <div className={styles.aiCard}>
-            <div className={styles.aiHeader}><span className={styles.aiIcon}><BrainCircuit size={17}/></span><div><span>COMMANDCODE ANALYST</span><strong>{config?.commandCodeConfigured ? "Product-aware evidence analyst ready" : "Optional AI layer"}</strong></div></div>
-            <p>The score and product route stay deterministic. CommandCode only writes the <b>Why now</b>, opener, risk and next action from verified evidence.</p>
+            <div className={styles.aiHeader}><span className={styles.aiIcon}><BrainCircuit size={17}/></span><div><span>OPENAI ANALYST</span><strong>{config?.commandCodeConfigured ? "Account summaries configured" : "Optional AI summaries"}</strong></div></div>
+            <p>The scoring rules determine account rank and product. OpenAI uses the evidence to write <b>Why now</b>, an opener, a risk and the next action.</p>
             <div className={styles.aiStats}>
               <div><span>Model</span><strong>{config?.commandCodeModel?.split("/").pop() || "Configured model"}</strong></div>
               <div><span>Today</span><strong>{commandCode ? `${commandCode.today.fastRequests}/${commandCode.limits.fastDaily}` : "—"}</strong></div>

@@ -520,7 +520,7 @@ export function AccountIntelligence({ onBack }: { onBack?: () => void } = {}) {
 
           <section className={styles.aiCard}>
             <div className={styles.aiHeader}>
-              <div className={styles.sectionTitle}><span className={styles.aiIcon}><BrainCircuit size={16}/></span><div><strong>CommandCode Deep Research</strong><span>Explicit only · cached · Tier A/B</span></div></div>
+              <div className={styles.sectionTitle}><span className={styles.aiIcon}><BrainCircuit size={16}/></span><div><strong>OpenAI account brief</strong><span>On demand · cached · Tier A/B</span></div></div>
               {selectedAi?.ai?.cached ? <span className={styles.cachedBadge}>Cached</span> : null}
             </div>
             {selectedAi?.brief ? <div className={styles.aiResult}>
@@ -529,7 +529,7 @@ export function AccountIntelligence({ onBack }: { onBack?: () => void } = {}) {
               <article><span>Angle</span><p>{selectedAi.brief.outreachAngle}</p></article>
               <article><span>Discovery</span><ol>{selectedAi.brief.discoveryQuestions.map((question) => <li key={question}>{question}</li>)}</ol></article>
               {selectedAi.brief.validationRisk ? <article><span>Validate</span><p>{selectedAi.brief.validationRisk}</p></article> : null}
-            </div> : <div className={styles.aiEmpty}><Sparkles size={20}/><div><strong>Use AI only after deterministic qualification.</strong><span>The model receives the verified account object; it cannot invent external facts.</span></div></div>}
+            </div> : <div className={styles.aiEmpty}><Sparkles size={20}/><div><strong>Generate a brief for a qualified account.</strong><span>OpenAI summarizes the account evidence. Verify the details before contacting anyone.</span></div></div>}
             {aiError ? <p className={styles.aiError}>{aiError}</p> : null}
             <button className={styles.deepButton} type="button" disabled={aiBusy || !["A", "B"].includes(selected.tier)} onClick={() => void generateDeepBrief(selected)}>
               {aiBusy ? <LoaderCircle className={styles.spin} size={15}/> : <Sparkles size={15}/>}

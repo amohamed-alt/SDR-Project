@@ -1,7 +1,7 @@
-// DeepSeek enables thinking by default. Short SDR copy needs the visible
-// answer budget, not a hidden reasoning budget that can truncate the JSON.
-export function commandCodeModelOptions(model: string) {
-  return /deepseek/i.test(model)
-    ? { reasoning_effort: "off" as const }
+// Low latency SDR copy uses direct generation. Older non-reasoning models
+// reject reasoning_effort, so omit the field for those configurations.
+export function openAIModelOptions(model: string) {
+  return /^gpt-(?:6|5\.[1-9])(?:[-.]|$)/.test(model)
+    ? { reasoning_effort: "none" as const }
     : {};
 }
