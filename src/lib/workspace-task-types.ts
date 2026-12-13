@@ -21,10 +21,13 @@ export interface WorkspaceCandidate {
 }
 
 export type WorkspaceScope = "today" | "overdue" | "all";
+export type WorkspaceSector = "airline" | "hospitality" | "retail" | "healthcare" | "education" |
+  "banking" | "logistics" | "technology" | "unknown";
 export interface WorkspaceTask extends WorkspaceCandidate {
   id: string;
   subject: string;
   kind: TaskKind;
+  sector?: WorkspaceSector;
   due: string;
   priority: string;
   type: string;

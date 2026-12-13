@@ -12,7 +12,7 @@ import type { HubSpotRecord } from "./types.ts";
 import type { SearchFilter } from "./hubspot.ts";
 import type {
   WorkspaceAssignment, WorkspaceCandidate, WorkspaceCandidatesResponse, WorkspaceScope,
-  WorkspaceTask, WorkspaceTasksResponse,
+  WorkspaceTask, WorkspaceTasksResponse, WorkspaceSector,
 } from "./workspace-task-types.ts";
 
 type Crm = Pick<typeof import("./hubspot.ts"),
@@ -23,6 +23,7 @@ const MARKER = "[SDR · Abdullah]";
 const TASK_FIELDS = ["hs_task_subject", "hs_task_status", "hs_task_type", "hs_timestamp", "hubspot_owner_id",
   "hs_task_priority", "hs_task_body"];
 const COMPANY_FIELDS = ["name", "domain", "country", "gtm_country", "notes_next_activity_date"];
+const INDUSTRY_FIELDS = ["gtm_industry", "industry"];
 const BASE_CONTACT = ["firstname", "lastname", "country", "jobtitle", "mobilephone", "phone", "email", "company",
   "company_id", "notes_next_activity_date", "hs_email_optout", "hs_lead_status"];
 const OPTIONAL_CONTACT = [...CONTACT_LINKEDIN_PROPERTIES, ...CONTACT_REVIEW_FIELDS, "hs_email_bounce",
@@ -43,6 +44,32 @@ const single = (ids: string[] = []) => ids.length === 1 ? ids[0] : "";
 const when = (ts: string) => /^\d{13}$/.test(ts) ? Number(ts) : Date.parse(ts);
 const isOpen = (r: HubSpotRecord) => OPEN.includes(value(r, "hs_task_status"));
 const owns = (r: HubSpotRecord, owner: SdrKey) => value(r, "hubspot_owner_id") === SDR_OWNERS[owner].ownerId;
+
+// Match full industry labels and their HubSpot enum spellings. Company names,
+// job titles and free-text notes are not evidence of a sector.
+const industries = new Map<string,WorkspaceSector>([
+  ["airline","airline"], ["airlines","airline"], ["airlines aviation","airline"],
+  ["hospitality","hospitality"], ["hotels","hospitality"], ["hotels resorts","hospitality"],
+  ["retail","retail"], ["retail trade","retail"],
+  ["healthcare","healthcare"], ["health care","healthcare"], ["hospital health care","healthcare"],
+  ["hospitals health care","healthcare"], ["medical practice","healthcare"],
+  ["education","education"], ["education management","education"], ["higher education","education"],
+  ["primary secondary education","education"],
+  ["banking","banking"], ["commercial banking","banking"], ["retail banking","banking"],
+  ["logistics","logistics"], ["logistics supply chain","logistics"], ["warehousing","logistics"],
+  ["technology","technology"], ["computer software","technology"], ["software development","technology"],
+  ["information technology","technology"], ["information technology services","technology"],
+  ["it services it consulting","technology"],
+]);
+function companySector(company:HubSpotRecord|undefined, fields:string[]):WorkspaceSector {
+  const matched=new Set<WorkspaceSector>();
+  for(const field of fields){
+    const label=value(company,field).toLowerCase().replace(/[_/&-]+/g," ").replace(/\band\b/g," ").replace(/\s+/g," ").trim();
+    const sector=industries.get(label);
+    if(sector)matched.add(sector);
+  }
+  return matched.size===1?[...matched][0]:"unknown";
+}
 
 export function riyadhDay(date = new Date()) {
   return new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Riyadh" }).format(date);
@@ -102,27 +129,28 @@ export function createWorkspaceTaskStore(crm: Crm, directory = "/app/data/worksp
     const tasks = records.filter(r => owns(r, owner) && isOpen(r) && !r.archived);
     if (!tasks.length) return [];
     const ids = tasks.map(r => r.id);
-    const [links, companies, fields] = await Promise.all([
+    const [links, companies, fields, industryFields] = await Promise.all([
       crm.readAssociations("tasks", "contacts", ids, ACCOUNTED),
       crm.readAssociations("tasks", "companies", ids, ACCOUNTED), contactFields(),
+      crm.availablePropertyNames("companies").then(known=>INDUSTRY_FIELDS.filter(key=>known.has(key))).catch(()=>[]),
     ]);
     // Never choose an arbitrary person when a task is associated with multiple contacts.
     const people = byId(await crm.batchRead("contacts", unique(ids.map(id => single(links.get(id)))), fields));
     const companyIds = unique([...ids.map(id => single(companies.get(id))), ...[...people.values()].map(companyOf)]);
-    const accounts = byId(await crm.batchRead("companies", companyIds, COMPANY_FIELDS));
+    const accounts = byId(await crm.batchRead("companies", companyIds, [...COMPANY_FIELDS,...industryFields]));
     return tasks.map(task => {
       const contact = people.get(single(links.get(task.id)));
       const company = accounts.get(companyOf(contact) || single(companies.get(task.id)));
       const details = describe(contact, company);
       const subject = value(task, "hs_task_subject");
-        const body = value(task, "hs_task_body");
+      const body = value(task, "hs_task_body");
       const due = when(value(task, "hs_timestamp"));
       return {
         ...details, owner, id: task.id, subject, due: Number.isFinite(due) ? new Date(due).toISOString() : "",
         type: value(task, "hs_task_type"), priority: value(task, "hs_task_priority"), status: value(task, "hs_task_status"),
         assignedByAbdullah: subject.startsWith(MARKER + " "),
-          kind: taskKind(subject, body),
-          context: body.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").slice(0, 800),
+        kind: taskKind(subject, body), sector: companySector(company,industryFields),
+        context: body.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").slice(0, 800),
         taskUrl: details.contactUrl || (company ? hubspotRecordUrl("company", company.id) : hubspotListUrl("task")),
       };
     });

@@ -39,6 +39,9 @@ test("manager compares both reps on one announcement without any channel or CRM 
   await expect(preview.getByText("متابعة طلبات الخريجين",{exact:true})).toBeVisible();
   await expect(preview.locator("a")).toHaveCount(1);
   await expect(preview.locator("article :is(a,button,input)")).toHaveCount(0);
+  await preview.getByLabel("First name for this preview").fill("سعود");
+  await expect(preview.getByText(/هلا سعود،/)).toHaveCount(2);
+  await expect(preview.getByText(/أهلاً سعود،/)).toHaveCount(2);
   for(const width of [1440,390]){
     await page.setViewportSize({width,height:900});
     expect(await preview.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBeTruthy();
