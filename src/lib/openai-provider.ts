@@ -18,6 +18,7 @@ type Options = {
   user: string;
   maxOutputTokens: number;
   json?: boolean;
+  fields?: readonly string[];
   timeoutMs?: number;
 };
 type Usage = { prompt_tokens:number; completion_tokens:number; total_tokens:number };
@@ -32,6 +33,14 @@ export async function openAIChat(input: Options): Promise<Reply> {
       !system.trim() || !user.trim() || system.length + user.length > 100000) {
     throw new Error("OpenAI request exceeds allowed limits.");
   }
+  const fields=input.fields;
+  const format=fields?.length ? {
+    type:"json_schema", json_schema:{
+      name:"outreach",strict:true,
+      schema:{type:"object",properties:Object.fromEntries(fields.map(f=>[f,{type:"string"}])),
+        required:fields,additionalProperties:false},
+    },
+  } : {type:"json_object"};
   let response: Response;
   try {
     response = await fetch(CHAT_ENDPOINT, {
@@ -41,7 +50,7 @@ export async function openAIChat(input: Options): Promise<Reply> {
       body: JSON.stringify({
         model, store:false, n:1, max_completion_tokens:maxOutputTokens,
         ...openAIModelOptions(model),
-        ...(json ? {response_format:{type:"json_object"}} : {}),
+        ...(json ? {response_format:format} : {}),
         messages:[
           {role:"system", content:json ? system+"\nReturn only a single valid JSON object." : system},
           {role:"user", content:user},

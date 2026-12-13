@@ -19,9 +19,10 @@ try {
     for(const [owner,lang,sender] of [['daniel','ar','دانيال'],['marita','en','Marita']]){
       stage='synthetic '+owner+' '+lang;
       const sample={owner, firstName:'Saud',company:'Demo Group',country:'Saudi Arabia',title:'Recruitment Lead',status:'NOT_STARTED'};
-      const answer=await draftTask(sample,lang,false);
+      const answer=await draftTask(sample,lang,false,reason=>console.error('OpenAI smoke: draft',reason));
       assert.equal(answer.local,false);
       for(const channel of ['call','email','whatsapp','linkedin']){
+        stage='synthetic '+owner+' '+channel+' sender and language';
         assert.ok(answer.draft[channel].includes(sender));
         assert.ok(!(/[a-z]/i.test(answer.draft[channel]) && lang==='ar'));
         assert.ok(!(/[ء-ي]/.test(answer.draft[channel]) && lang==='en'));

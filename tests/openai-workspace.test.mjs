@@ -58,6 +58,11 @@ test("one OpenAI request covers all channels, names stay local, and both outreac
   assert.match(b.draft.email,/هلا عمر،/);
   assert.equal(requests.length,1);
   assert.equal(requests[0].url,"https://api.openai.com/v1/chat/completions");
+  const format=JSON.parse(requests[0].body).response_format;
+  assert.equal(format.type,"json_schema");
+  assert.equal(format.json_schema.strict,true);
+  assert.equal(format.json_schema.schema.additionalProperties,false);
+  assert.deepEqual(format.json_schema.schema.required.sort(),Object.keys(ar).sort());
   assert.doesNotMatch(requests[0].body,/Saud|TestName|Omar|123456789|99887766|not-sent|966500000000|private-notes|Recruitment Leader/);
   assert.doesNotMatch(await readFile(state,"utf8"),/Saud|سعود|Omar|عمر|not-sent|test-secret/);
   assert.equal((await draftTask(task,"ar",false)).local,false);
