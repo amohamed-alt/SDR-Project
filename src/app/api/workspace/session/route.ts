@@ -4,6 +4,8 @@ import { openAIConfig } from "@/lib/openai-provider";
 
 const reply=(body:unknown,status=200)=>NextResponse.json(body,{status,headers:{"Cache-Control":"private, no-store"}});
 const fails=new Map<string, number[]>();
+const failureLimit=5;
+const cooldown=5*60_000;
 function sessionInfo(actor:WorkspaceActor|null) {
   const demo=process.env.DEMO_MODE==="true";
   return {actor,ai:!demo&&!!openAIConfig().apiKey,demo,...(actor==="manager"&&!demo?{access:workspaceAccess()}:{})};
@@ -38,10 +40,23 @@ export async function POST(req:NextRequest) {
     } catch {return reply({error:"storage"},503)}
   }
   if(body.action!=="login"||typeof body.code!=="string"||!body.code||body.code.length>500)return reply({error:"invalid"},400);
-  const recent=(fails.get(actor)||[]).filter(time=>time>Date.now()-60_000);
-  if(recent.length>=12)return reply({error:"slow"},429);
+  // Count per account, regardless of the client IP. Requests during a
+  // cooldown neither check credentials nor extend the wait.
+  const now=Date.now();
+  const attempts=fails.get(actor)||[];
+  if(attempts.length>=failureLimit){
+    const remaining=attempts[attempts.length-1]+cooldown-now;
+    if(remaining>0){
+      const out=reply({error:"slow"},429);
+      out.headers.set("Retry-After",String(Math.ceil(remaining/1000)));
+      return out;
+    }
+  }
   const session=issueSession(actor,body.code.trim());
-  if(!session){fails.set(actor,[...recent,Date.now()]);return reply({error:"login"},401)}
+  if(!session){
+    fails.set(actor,[...attempts.filter(time=>time>now-cooldown),now]);
+    return reply({error:"login"},401);
+  }
   fails.delete(actor);
   return signedIn(req,session,sessionInfo(actor));
 }

@@ -1,4 +1,5 @@
 import type { SdrKey } from "./sdr-owners";
+import type { TaskKind } from "./workspace-task-kind";
 
 export interface WorkspaceCandidate {
   contactId: string;
@@ -23,6 +24,7 @@ export type WorkspaceScope = "today" | "overdue" | "all";
 export interface WorkspaceTask extends WorkspaceCandidate {
   id: string;
   subject: string;
+  kind: TaskKind;
   due: string;
   priority: string;
   type: string;

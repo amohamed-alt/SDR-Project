@@ -1,0 +1,449 @@
+"use client";
+
+import { useEffect, useId, useRef, useState } from "react";
+import { ArrowLeft, ArrowRight, CalendarDays, CalendarRange, CheckCircle2, ChevronLeft, ChevronRight, Search, X } from "lucide-react";
+import { SDR_OWNERS, type SdrKey } from "@/lib/sdr-owners";
+import type { TaskKind } from "@/lib/workspace-task-kind";
+import type { PlanItem, PlanList, PlanPreview, PlanResult } from "@/lib/workspace-plan-types";
+import s from "./TaskPlanner.module.css";
+
+type Props = { owner: SdrKey; today: string; onChanged: () => void };
+type Scope = "overdue" | "all";
+type Review = { plan: PlanPreview; expires: number };
+type Change = PlanResult["results"][number];
+type Outcome = Change | { id: string; status: "unknown" | "pending"; reason?: string };
+
+const endpoint = "/api/workspace/plan";
+const labels: Record<TaskKind, string> = { followup: "Follow-up", new: "New", unknown: "Unclassified" };
+const statuses: Record<Outcome["status"], string> = {
+  updated: "Updated", unchanged: "Unchanged", skipped: "Skipped", failed: "Failed", unknown: "Unconfirmed", pending: "Not attempted",
+};
+const maxItems = 500;
+const pageSize = 30;
+const batchSize = 25;
+const week = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const workweek = [0, 1, 2, 3, 4];
+const number = (n: number) => n.toLocaleString("en-US");
+const date = (day: string) => new Date(day + "T12:00:00Z");
+const weekday = (day: string) => date(day).getUTCDay();
+const short = (day: string) => date(day).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
+const stamp = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Riyadh" });
+const due = (value: string) => value ? stamp.format(new Date(value)) : "No due date";
+
+function plus(day: string, offset: number) {
+  const d = date(day);
+  d.setUTCDate(d.getUTCDate() + offset);
+  return d.toISOString().slice(0, 10);
+}
+function firstFive(today: string) {
+  return Array.from({ length: 7 }, (_, i) => plus(today, i)).filter(day => weekday(day) < 5);
+}
+function daysIn(from: string, to: string, today: string) {
+  if (!from || !to || to < from || from < today || to > plus(today, 89)) return [];
+  const days = [];
+  for (let day = from; day <= to; day = plus(day, 1)) days.push(day);
+  return days;
+}
+
+async function request<T>(query: string, payload?: unknown, signal?: AbortSignal): Promise<T> {
+  const timeout = AbortSignal.timeout(65_000);
+  const response = await fetch(endpoint + query, {
+    signal: signal ? AbortSignal.any([timeout, signal]) : timeout, cache: "no-store",
+    ...(payload ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) } : {}),
+  });
+  if (!response.ok) throw new Error(String(response.status));
+  return response.json();
+}
+
+function errorMessage(err: unknown) {
+  switch (err instanceof Error ? err.message : "") {
+    case "401": case "403": return "Check your access and sign in as manager again.";
+    case "409": return "The tasks or the preview changed. Reload tasks and review a fresh schedule.";
+    case "400": return "Check the selected tasks and dates, then preview again.";
+    case "429": return "Too many requests. Wait a moment before reloading your tasks.";
+    default: return "HubSpot did not confirm the request. Refresh the task list before trying again.";
+  }
+}
+
+function Filters({ from, to, today, days, onRange, onDays }: {
+  from: string; to: string; today: string; days: string[];
+  onRange: (from: string, to: string) => void; onDays: (days: string[]) => void;
+}) {
+  const dates = daysIn(from, to, today);
+  const end = plus(today, 89);
+  const first = firstFive(today);
+  return <section className={s.panel}>
+    <div className={s.row}>
+      <h3><CalendarDays size={18}/> Choose dates</h3>
+      <button className={s.text} onClick={() => onRange(first[0], first[4])}>Next 5 workdays</button>
+    </div>
+    <div className={s.pair}>
+      <label>Start date<input type="date" min={today} max={end} value={from} onChange={e => onRange(e.target.value, to)}/></label>
+      <label>End date<input type="date" min={from || today} max={end} value={to} onChange={e => onRange(from, e.target.value)}/></label>
+    </div>
+    <p>Choose weekdays or individual dates. Up to 31 dates in the next 90 days, Riyadh time.</p>
+    {!dates.length ? <p className={s.error}>Choose a valid range between {short(today)} and {short(end)}.</p> : <>
+      <div className={s.calendar} aria-label="Available dates">
+        {week.map((name, i) => {
+          const group = dates.filter(day => weekday(day) === i);
+          const selected = group.length > 0 && group.every(day => days.includes(day));
+          return <button key={name} className={s.weekday} disabled={!group.length} aria-pressed={selected}
+            aria-label={"Toggle " + name} onClick={() => onDays(selected ? days.filter(day => !group.includes(day)) :
+              [...new Set([...days, ...group])].sort())}>{name}</button>;
+        })}
+        {dates.map((day, i) => <button key={day} className={s.date} style={{ gridColumnStart: i ? undefined : weekday(day) + 1 }}
+          aria-label={week[weekday(day)] + " " + short(day)} aria-pressed={days.includes(day)}
+          onClick={() => onDays(days.includes(day) ? days.filter(d => d !== day) : [...days, day].sort())}>
+          <b>{Number(day.slice(-2))}</b><span>{short(day).split(" ")[1]}</span>
+        </button>)}
+      </div>
+      <div className={s.row}><b>{days.length} dates selected</b>
+        <button className={s.text} onClick={() => onDays([])} disabled={!days.length}>Clear dates</button></div>
+      {days.length > 31 && <p className={s.error}>Remove {days.length - 31} dates to preview the schedule.</p>}
+    </>}
+  </section>;
+}
+
+function TaskPlannerDialog({ owner, today, onChanged, close }: Props & { close: () => void }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const title = useId();
+  const [scope, setScope] = useState<Scope>("overdue");
+  const [revision, reload] = useState(0);
+  const [list, setList] = useState<PlanList>();
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState("");
+  const [filter, filterBy] = useState<TaskKind | "all">("all");
+  const [term, search] = useState("");
+  const [page, show] = useState(0);
+  const [selected, select] = useState<Set<string>>(new Set());
+  const [start, startAt] = useState(firstFive(today)[0]);
+  const [end, endAt] = useState(firstFive(today)[4]);
+  const [days, choose] = useState(firstFive(today));
+  const [review, setReview] = useState<Review>();
+  const [updating, setUpdating] = useState(false);
+  const [outcomes, save] = useState<Outcome[]>();
+  const [confirmed, confirm] = useState(false);
+  const [expired, setExpired] = useState(false);
+  const [stop, setStop] = useState(false);
+  const writing = useRef(false);
+  const stopping = useRef(false);
+  const loading = useRef<AbortController | null>(null);
+  const rep = SDR_OWNERS[owner];
+  const clock = list?.today ?? today;
+  const base = "?" + new URLSearchParams({ owner, scope });
+  const matches = (item: PlanItem) => (filter === "all" || item.kind === filter) &&
+    (item.subject + " " + item.id).toLowerCase().includes(term.trim().toLowerCase());
+  const rows = list?.items ?? [];
+  const filtered = rows.filter(matches);
+  const chosen = rows.filter(item => selected.has(item.id));
+  const visible = filtered.slice(page * pageSize, (page + 1) * pageSize);
+  const hidden = selected.size - filtered.filter(row => selected.has(row.id)).length;
+  const locked = !!busy || !list;
+  const readOnly = !!outcomes;
+  const tooMany = filtered.length > maxItems || (!term.trim() && filter === "all" && (list?.total ?? 0) > maxItems);
+  const area = useRef<HTMLDivElement>(null);
+  const tasks = useRef<HTMLDivElement>(null);
+
+  function changeRange(from: string, to: string, date = clock) {
+    startAt(from); endAt(to);
+    choose(daysIn(from, to, date).filter(day => workweek.includes(weekday(day))));
+  }
+
+  useEffect(() => {
+    const element = ref.current!;
+    element.showModal();
+    const preventLeave = (event: BeforeUnloadEvent) => {
+      if (writing.current) { event.preventDefault(); event.returnValue = true; }
+    };
+    window.addEventListener("beforeunload", preventLeave);
+    return () => {
+      loading.current?.abort();
+      window.removeEventListener("beforeunload", preventLeave);
+      element.close();
+    };
+  }, []);
+
+  useEffect(() => {
+    const abort = new AbortController();
+    loading.current = abort;
+    request<PlanList>(base, undefined, abort.signal).then(result => {
+      if (abort.signal.aborted) return;
+      if (result.owner !== owner) throw new Error("409");
+      setList(result);
+      const first = firstFive(result.today);
+      startAt(first[0]); endAt(first[4]); choose(first);
+    }).catch(err => { if (!abort.signal.aborted) setError(errorMessage(err)); });
+    return () => abort.abort();
+  }, [base, revision, owner]);
+
+  useEffect(() => {
+    area.current?.scrollTo(0, 0);
+    if (!review || readOnly) return;
+    const timer = setTimeout(() => setExpired(true), Math.max(0, review.expires - Date.now()));
+    return () => clearTimeout(timer);
+  }, [review, readOnly]);
+  useEffect(() => { tasks.current?.scrollTo(0, 0); }, [page, term, filter]);
+
+  function reset(next: Scope) {
+    if (writing.current) return;
+    loading.current?.abort();
+    setScope(next); reload(value => value + 1); setList(undefined); setError(""); setBusy("");
+    select(new Set()); filterBy("all"); search(""); show(0); setReview(undefined); confirm(false);
+    save(undefined); setExpired(false); setStop(false); stopping.current = false;
+  }
+
+  async function readMore(mode: "all" | "next" | "select") {
+    if (locked || !list) return;
+    const abort = new AbortController();
+    loading.current = abort;
+    setError(""); setBusy("Loading matching tasks…");
+    try {
+      let data = list;
+      let matching = filtered;
+      const seen = new Set(rows.map(item => item.id));
+      const cursors = new Set<string>();
+      while (data.after && (mode !== "select" || matching.length < (tooMany ? maxItems : maxItems + 1))) {
+        if (cursors.has(data.after)) throw new Error("409");
+        cursors.add(data.after);
+        const next = await request<PlanList>(base + "&after=" + encodeURIComponent(data.after), undefined, abort.signal);
+        if (abort.signal.aborted) return;
+        if (next.owner !== owner || next.today !== data.today) throw new Error("409");
+        const added = next.items.filter(item => {
+          if (seen.has(item.id)) return false;
+          seen.add(item.id); return true;
+        });
+        data = { ...next, items: [...data.items, ...added] };
+        setList(data);
+        matching = [...matching, ...added.filter(matches)];
+        setBusy("Loaded " + number(data.items.length) + " of " + number(data.total) + " tasks…");
+        if (mode === "next") break;
+      }
+      if (mode === "select") {
+        const ids = new Set(matching.slice(0, maxItems).map(item => item.id));
+        if (matching.length > maxItems && !tooMany) setError("More than 500 tasks match. Narrow the filters or select the first 500.");
+        else if (new Set([...selected, ...ids]).size > maxItems) setError("This selection would exceed 500 tasks. Clear the existing selection first.");
+        else select(new Set([...selected, ...ids]));
+      }
+      if (mode === "next" && matching.length > filtered.length) show(Math.floor(filtered.length / pageSize));
+    } catch (err) { if (!abort.signal.aborted) setError(errorMessage(err)); }
+    finally { if (!abort.signal.aborted) setBusy(""); }
+  }
+
+  async function preview() {
+    if (locked || !chosen.length || days.length < 1 || days.length > 31) return;
+    const abort = new AbortController();
+    loading.current = abort;
+    setBusy("Checking the current HubSpot workload…"); setError("");
+    try {
+      const plan = await request<PlanPreview>("", {
+        action: "preview", owner, scope, dates: days,
+        items: chosen.map(({ id, due, updated }) => ({ id, due, updated })),
+      }, abort.signal);
+      if (abort.signal.aborted) return;
+      if (!plan.token || plan.moves.length !== chosen.length || new Set(plan.moves.map(move => move.id)).size !== chosen.length ||
+        plan.moves.some(move => !selected.has(move.id) || !days.includes(move.day))) throw new Error("409");
+      setExpired(false); confirm(false);
+      setReview({ plan, expires: Date.now() + 20 * 60_000 });
+    } catch (err) { if (!abort.signal.aborted) setError(errorMessage(err)); }
+    finally { if (!abort.signal.aborted) setBusy(""); }
+  }
+
+  async function apply() {
+    if (writing.current || !review || !confirmed || readOnly || expired || Date.now() >= review.expires) return;
+    const { moves, token } = review.plan;
+    writing.current = true;
+    setUpdating(true); setError(""); save([]);
+    const results: Outcome[] = [];
+    try {
+      for (let offset = 0; offset < moves.length; offset += batchSize) {
+        if (stopping.current || Date.now() >= review.expires) {
+          setError(stopping.current ? "Stopped after the last batch." : "This preview expired. Review a new schedule for the remaining tasks.");
+          break;
+        }
+        const batch = moves.slice(offset, offset + batchSize);
+        try {
+          const response = await request<PlanResult>("", { action: "apply", owner, token, offset, confirm: true });
+          const byId = new Map(response.results.map(change => [change.id, change]));
+          results.push(...batch.map(({ id }): Outcome => byId.get(id) ?? { id, status: "unknown" }));
+          save([...results]);
+          if (results.some(row => row.status === "unknown")) {
+            setError("Some updates were not confirmed. Check HubSpot before continuing.");
+            break;
+          }
+        } catch (err) {
+          const rejected = err instanceof Error && ["400", "401", "403", "409", "429"].includes(err.message);
+          results.push(...batch.map(({ id }): Outcome => ({ id, status: rejected ? "skipped" : "unknown" })));
+          setError(errorMessage(err));
+          break;
+        }
+      }
+    } finally {
+      // Never repeat a write after an ambiguous failure, even if a batch only partly succeeded.
+      results.push(...moves.slice(results.length).map(({ id }): Outcome => ({ id, status: "pending" })));
+      save([...results]); setUpdating(false); writing.current = false;
+      if (results.some(item => item.status === "updated" || item.status === "unknown")) onChanged();
+    }
+  }
+
+  const errors = error && <div className={s.error} role="alert">{error}
+    {!readOnly && <button className={s.text} onClick={() => reset(scope)}>Reload tasks</button>}</div>;
+  const count = review?.plan.moves.length ?? selected.size;
+  const unchanged = review?.plan.moves.filter(item => item.due === item.target).length || 0;
+  return <dialog ref={ref} className={s.dialog} aria-labelledby={title}
+    onCancel={event => { event.preventDefault(); if (!writing.current) close(); }}>
+    <header className={s.row}>
+      <div>
+        <span className={s.eyebrow}>{rep.name} · {rep.brand} · HubSpot</span>
+        <h2 id={title}>{updating ? "Updating due dates" : readOnly ? "Schedule results" : review ? "Review schedule" : "Plan open tasks"}</h2>
+      </div>
+      <button aria-label="Close" className={s.light} disabled={updating} onClick={close}><X size={18}/></button>
+    </header>
+    <div className={s.body} ref={area}>
+      {!review ? <>
+        <div className={s.columns}>
+          <section className={s.panel}>
+            <div className={s.row}>
+              <h3>Choose tasks</h3>
+              <div className={s.segment}>
+                {(["overdue", "all"] as const).map(key => <button key={key} aria-pressed={scope === key}
+                  disabled={!!busy} onClick={() => { if (scope !== key) reset(key); }}>{key === "overdue" ? "Overdue" : "All open"}</button>)}
+              </div>
+            </div>
+            <div className={s.filters}>
+              <label className={s.search}><Search size={16}/><input type="search" aria-label="Search tasks" value={term} disabled={locked}
+                placeholder="Search subject or task ID" onChange={e => { search(e.target.value); show(0); setError(""); }}/></label>
+              <select aria-label="Task type" disabled={locked} value={filter} onChange={e => { filterBy(e.target.value as typeof filter); show(0); setError(""); }}>
+                <option value="all">All types</option>
+                {Object.entries(labels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+              </select>
+            </div>
+            <div className={s.row}>
+              <button className={s.text} disabled={locked || (!filtered.length && !list?.after)} onClick={() => readMore("select")}>
+                {tooMany ? "Select first 500" : "Select all matching"}
+              </button>
+              <button className={s.text} disabled={locked || !selected.size} onClick={() => { select(new Set()); setError(""); }}>Clear selection</button>
+            </div>
+            {!list ? !error && <p role="status">Loading tasks from HubSpot…</p> : <>
+              <div className={s.taskList} ref={tasks}>
+                {visible.map(row => <label key={row.id} className={s.task}>
+                  <input type="checkbox" checked={selected.has(row.id)} disabled={locked || (selected.size >= maxItems && !selected.has(row.id))}
+                    onChange={event => {
+                      const next = new Set(selected);
+                      if (event.target.checked) next.add(row.id); else next.delete(row.id);
+                      select(next); setError("");
+                    }}/>
+                  <span><b dir="auto">{row.subject || "Task " + row.id}</b>
+                    <small className={row.overdue ? s.late : undefined}>{row.overdue && "Overdue · "}{due(row.due)}{row.priority === "HIGH" && " · High priority"}</small>
+                  </span>
+                  <span className={s.pill} data-kind={row.kind}>{labels[row.kind]}</span>
+                </label>)}
+                {!visible.length && <p>{list.after ? "No matches in loaded tasks. Search all tasks to check the rest." : "No tasks match these filters."}</p>}
+              </div>
+              <div className={s.row}>
+                <p>{filtered.length ? page * pageSize + 1 + "–" + (page * pageSize + visible.length) + " of " : ""}{number(filtered.length)} matching</p>
+                <div className={s.actions}>
+                  <button aria-label="Previous tasks" className={s.light} disabled={locked || !page} onClick={() => show(page - 1)}><ChevronLeft size={15}/></button>
+                  <button aria-label="Next tasks" className={s.light} disabled={locked || ((page + 1) * pageSize >= filtered.length && !list.after)}
+                    onClick={() => (page + 1) * pageSize < filtered.length ? show(page + 1) : readMore("next")}><ChevronRight size={15}/></button>
+                </div>
+              </div>
+              {list.after && <div className={s.row}><p>{number(rows.length)} of {number(list.total)} loaded</p>
+                <button className={s.text} disabled={locked} onClick={() => readMore("all")}>Search all tasks</button></div>}
+            </>}
+          </section>
+          <div className={s.side}>
+            <Filters from={start} to={end} today={clock} days={days} onRange={changeRange} onDays={choose}/>
+            <div className={s.tip}>
+              <b>Balance the workload</b>
+              <p>Review daily totals alongside existing tasks. Follow-ups take priority over new outreach. You can review every task before updating HubSpot.</p>
+            </div>
+          </div>
+        </div>
+      </> : !readOnly ? <>
+        <div className={s.tip}>
+          <b>{count} tasks across {review.plan.days.length} dates · {rep.shortName}</b>
+          <p>Only due dates change. Moved tasks are due at 11:59 pm Riyadh time. Owners stay the same and no duplicate tasks are created.</p>
+          {unchanged > 0 && <p>{unchanged} already scheduled for the same day will stay unchanged.</p>}
+        </div>
+        <div className={s.scroll}>
+          <table aria-label="Daily workload">
+            <thead><tr><th>Day</th><th>Existing</th><th>Follow-up</th><th>New</th><th>Unclassified</th><th>Total</th></tr></thead>
+            <tbody>{review.plan.days.map(row => <tr key={row.day}>
+              <th>{week[weekday(row.day)]} {short(row.day)}</th>
+              <td>{row.existing}</td><td>{row.followup}</td><td>{row.new}</td><td>{row.unknown}</td>
+              <td><b>{row.existing + row.followup + row.new + row.unknown}</b></td>
+            </tr>)}</tbody>
+          </table>
+        </div>
+        <p>Existing counts exclude your selection. Expand a date to check individual tasks.</p>
+        {review.plan.days.map(row => {
+          const moves = review.plan.moves.filter(move => move.day === row.day);
+          return moves.length > 0 && <details key={row.day} className={s.detail}>
+            <summary>{week[weekday(row.day)]} {short(row.day)} · {moves.length} selected</summary>
+            {moves.map(move => <div key={move.id} className={s.entry}>
+              <div><b dir="auto">{move.subject || "Task " + move.id}</b><small>{labels[move.kind]} · #{move.id}</small></div>
+              <span>{due(move.due)} → {move.due === move.target ? "Unchanged" : due(move.target)}</span>
+            </div>)}
+          </details>;
+        })}
+      </> : <Results review={review} outcomes={outcomes} updating={updating}/>}
+      {readOnly && errors}
+    </div>
+    <footer>
+      {!readOnly && errors}
+      {busy && <div className={s.row}><span role="status">{busy}</span>
+        <button className={s.text} onClick={() => { loading.current?.abort(); setBusy(""); }}>Cancel loading</button></div>}
+      {!review ? <div className={s.row}>
+        <div aria-live="polite"><b>{selected.size} of 500 selected</b>
+          {hidden > 0 && <p>{hidden} selected outside current filters</p>}</div>
+        <button className={s.primary} onClick={preview} disabled={locked || !selected.size || !days.length || days.length > 31}>Preview schedule <ArrowRight size={16}/></button>
+      </div> : !readOnly ? <div className={s.row}>
+        <button className={s.light} onClick={() => { setReview(undefined); confirm(false); setError(""); }}><ArrowLeft size={16}/> Back to plan</button>
+        {expired ? <p className={s.error}>Preview expired. Go back and preview again.</p> :
+          <label className={s.check}><input type="checkbox" checked={confirmed} onChange={e => confirm(e.target.checked)}/> I confirm these due date changes</label>}
+        <button className={s.primary} disabled={!confirmed || expired || unchanged === count} onClick={apply}>Update due dates</button>
+      </div> : updating ? <div className={s.row}><p>Keep this window open until the current batch finishes.</p>
+        <button className={s.light} disabled={stop} onClick={() => { stopping.current = true; setStop(true); }}>{stop ? "Stopping…" : "Stop after current batch"}</button>
+      </div> : <div className={s.row}>
+        <button className={s.light} onClick={() => reset(scope)}>Reload tasks</button>
+        <button className={s.primary} onClick={close}><CheckCircle2 size={16}/>Done</button>
+      </div>}
+    </footer>
+  </dialog>;
+}
+
+function Results({ review, outcomes, updating }: { review: Review; outcomes: Outcome[]; updating: boolean }) {
+  const moves = new Map(review.plan.moves.map(move => [move.id, move]));
+  const completed = outcomes.filter(change => change.status === "updated" || change.status === "unchanged").length;
+  return <>
+    <div className={s.tip} role="status">
+      <b>{updating ? "Processed " + outcomes.length + " of " + moves.size + " tasks" : completed + " of " + moves.size + " tasks confirmed"}</b>
+      {updating && <progress max={moves.size} value={outcomes.length} aria-label="Tasks processed"/>}
+      {!updating && completed < moves.size && <p>Review the remaining tasks in HubSpot before preparing another schedule.</p>}
+    </div>
+    {(Object.keys(statuses) as Array<Outcome["status"]>).map(status => {
+      const rows = outcomes.filter(item => item.status === status);
+      if (!rows.length) return null;
+      return <details className={s.detail} key={status} open={!updating && status !== "updated" && status !== "unchanged"}>
+        <summary>{statuses[status]} · {number(rows.length)}</summary>
+        {rows.map(row => {
+          const item = moves.get(row.id)!;
+          return <div className={s.entry} key={row.id}><div><b dir="auto">{item.subject || "Task " + row.id}</b>
+            <small>#{row.id} · {labels[item.kind]} · Planned for {short(item.day)}</small></div>
+            {row.reason && <span>{row.reason}</span>}
+          </div>;
+        })}
+      </details>;
+    })}
+  </>;
+}
+
+export function TaskPlanner(props: Props) {
+  const [open, setOpen] = useState(false);
+  return <>
+    <button type="button" className={s.trigger} aria-haspopup="dialog" onClick={() => setOpen(true)}>
+      <CalendarRange size={17}/>Plan open tasks
+    </button>
+    {open && <TaskPlannerDialog key={props.owner} {...props} close={() => setOpen(false)}/>}
+  </>;
+}
