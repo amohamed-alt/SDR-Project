@@ -13,29 +13,40 @@ export function validActor(value: unknown): value is WorkspaceActor {
 }
 const hash = (text: string) => createHash("sha256").update(text).digest("hex");
 const equal = (a: string,b: string) => timingSafeEqual(Buffer.from(hash(a)),Buffer.from(hash(b)));
-function fingerprint(actor: WorkspaceActor) {
-  if (actor === "manager") return managerSecret() ? hash(managerSecret()) : "";
+function codeHash(actor: WorkspaceActor) {
   try {
     const data = readFileSync(/* turbopackIgnore: true */ path.join(root(),actor+".sha256"),"utf8").trim();
     return /^[a-f0-9]{64}$/.test(data) ? data : "";
   } catch { return ""; }
 }
+// Both manager sign-in methods bind their session to the current workspace
+// code. Rotating it invalidates sessions created with the recovery password too.
+function fingerprint(actor:WorkspaceActor) {
+  return codeHash(actor) || (actor==="manager" && managerSecret() ? hash(managerSecret()) : "");
+}
+export function workspaceAccess(): Record<WorkspaceActor,boolean> {
+  const actors:WorkspaceActor[]=["manager", ...Object.keys(SDR_OWNERS) as SdrKey[]];
+  return Object.fromEntries(actors.map(actor=>[actor,!!codeHash(actor)])) as Record<WorkspaceActor,boolean>;
+}
 // Only a manager may rotate a code. The old code and outstanding sessions stop working immediately.
-export function rotateCode(actor: SdrKey) {
-  if(!Object.hasOwn(SDR_OWNERS,actor))throw Error("owner");
+export function rotateCode(actor: WorkspaceActor) {
+  if(!validActor(actor))throw Error("owner");
   const code = randomBytes(18).toString("base64url");
   mkdirSync(/* turbopackIgnore: true */ root(),{recursive:true,mode:0o700});
   const file=path.join(root(),actor+".sha256");
-  writeFileSync(/* turbopackIgnore: true */ file+".next",hash(code),{mode:0o600});
-  renameSync(/* turbopackIgnore: true */ file+".next",/* turbopackIgnore: true */ file);
+  const tmp=file+"."+randomBytes(12).toString("hex")+".next";
+  writeFileSync(/* turbopackIgnore: true */ tmp,hash(code),{mode:0o600,flag:"wx"});
+  renameSync(/* turbopackIgnore: true */ tmp,/* turbopackIgnore: true */ file);
   return code;
 }
 function signature(actor:WorkspaceActor, exp:string, verifier:string) {
   return createHmac("sha256",managerSecret()).update(["workspace-v1",actor,exp,verifier].join("|")).digest("base64url");
 }
 export function issueSession(actor:WorkspaceActor,password:string) {
+  if(!validActor(actor)||!managerSecret()||!password)return null;
   const verifier=fingerprint(actor);
-  if(!managerSecret()||!verifier||!equal(verifier,hash(password)))return null;
+  const recovery=actor==="manager" && equal(managerSecret(),password);
+  if(!verifier||(!equal(verifier,hash(password))&&!recovery))return null;
   const exp=String(Date.now()+8*3600000);
   return [actor,exp,signature(actor,exp,verifier)].join(".");
 }

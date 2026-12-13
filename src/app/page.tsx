@@ -1,4 +1,5 @@
 import { AcquisitionDashboard } from "@/components/AcquisitionDashboard";
+import localFont from "next/font/local";
 import { OutreachHome } from "@/components/OutreachHome";
 import { projectDashboardSummary, projectDashboardWorkspace } from "@/lib/dashboard-payload";
 import { dashboardFilterSchema } from "@/lib/dashboard-query";
@@ -10,6 +11,7 @@ import { createMockDashboard } from "@/lib/mock-data";
 import { SDR_OWNERS } from "@/lib/sdr-owners";
 
 export const dynamic = "force-dynamic";
+const montserrat = localFont({src:"./fonts/montserrat-latin.woff2", weight:"100 900", display:"swap", variable:"--font-sdr"});
 
 type AcquisitionOwnerKey = "marita" | "daniel" | "comparison" | "ursula" | "zein" | "intelligence";
 
@@ -45,7 +47,10 @@ export default async function Home({
     const valid=(x:unknown):x is string=>typeof x==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&Number.isFinite(Date.parse(x));
     const from=valid(params.from)?params.from:range.from;
     const to=valid(params.to)?params.to:range.to;
-    return <OutreachHome today={range.to} from={from<=to?from:range.from} to={from<=to?to:range.to} initialOwner={params.rep==="daniel"?"daniel":"marita"}/>;
+    const isRep = (key:unknown): key is keyof typeof SDR_OWNERS => typeof key==="string" && Object.hasOwn(SDR_OWNERS,key);
+    const login=params.signin==="manager"||isRep(params.signin)?params.signin:undefined;
+    const rep=isRep(login)?login:isRep(params.rep)?params.rep:"marita";
+    return <div className={montserrat.variable}><OutreachHome today={range.to} from={from<=to?from:range.from} to={from<=to?to:range.to} initialOwner={rep} initialLogin={login}/></div>;
   }
   return <AcquisitionDashboard initialOwner={owner} initialSearch={search} initialSnapshot={firstSnapshot(owner, search)}/>;
 }

@@ -8,6 +8,12 @@ export function projectDashboardSummary(data: DashboardData): DashboardData {
   return {
     ...data,
     dailyActivities: projectDailyDashboardActivity(data),
+    workspaceSummary: data.workspaceSummary ?? {
+      onlineLeads: selectDashboardRecords(data, { kind: "contacts", scope: "workspace-online" }).length,
+      untouchedOnlineLeads: selectDashboardRecords(data, { kind: "contacts", scope: "workspace-untouched-online" }).length,
+      meetingsToday: selectDashboardRecords(data, { kind: "activities", scope: "workspace-meetings-today" }).length,
+      upcomingMeetings: selectDashboardRecords(data, { kind: "activities", scope: "workspace-upcoming-meetings" }).length,
+    },
     hubspotMeetingEvidence: [],
     hubspotMeetingCreatedEvidence: undefined,
     priorityContacts: [], recentActivities: [], companies: [], deals: [],

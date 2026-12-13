@@ -19,16 +19,22 @@ test("manager compares both reps on one announcement without any channel or CRM 
     return route.fulfill({json:{items:[],tasks:[],total:0,after:null}});
   });
   await page.goto("/");
-  await expect(page.getByText("هدف المكالمات")).toBeVisible();
-  await expect(page.getByRole("button",{name:"خروج",exact:false})).toBeVisible();
-  await page.getByRole("button",{name:"التوزيع",exact:true}).click();
-  const preview=page.locator("details").filter({hasText:"معاينة بدون إرسال"});
+  await expect(page.getByText(/1,650/).first()).toBeVisible();
+  await expect(page.getByRole("button",{name:"Sign out"})).toBeVisible();
+  await page.getByRole("button",{name:"Assign",exact:true}).click();
+  const preview=page.locator("details").filter({hasText:"Preview without sending"});
   await preview.locator("summary").click();
-  await preview.getByLabel("موقع الشركة").fill("example.org");
+  await preview.getByLabel("Company domain").fill("example.org");
+  const language=preview.getByLabel("Draft language");
+  await expect(language).toHaveValue("en");
+  await language.selectOption("ar");
   expect(posts).toEqual([]);
-  await preview.getByRole("button",{name:"بحث ومعاينة"}).click();
+  await preview.getByRole("button",{name:"Search & preview"}).click();
   await expect(preview.getByRole("link",{name:headline})).toHaveAttribute("href",url);
   await expect(preview.locator("article")).toHaveCount(2);
+  await expect(preview.getByRole("heading",{name:"Daniel · Evalufy"})).toBeVisible();
+  await expect(preview.getByRole("heading",{name:"Marita · Talentera"})).toBeVisible();
+  await expect(preview.locator('article p[lang="ar"][dir="rtl"]')).toHaveCount(4);
   await expect(preview.getByText("مهارات الخريجين",{exact:true})).toBeVisible();
   await expect(preview.getByText("متابعة طلبات الخريجين",{exact:true})).toBeVisible();
   await expect(preview.locator("a")).toHaveCount(1);
@@ -37,7 +43,7 @@ test("manager compares both reps on one announcement without any channel or CRM 
     await page.setViewportSize({width,height:900});
     expect(await preview.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBeTruthy();
   }
-  await preview.getByLabel("موقع الشركة").fill("another.org");
+  await preview.getByLabel("Company domain").fill("another.org");
   await expect(preview.locator("article")).toHaveCount(0);
   expect(posts).toEqual(["/api/workspace/preview"]);
 });

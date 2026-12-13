@@ -1,0 +1,153 @@
+.card {
+  container: outreach / inline-size;
+}
+
+.card bdi { overflow-wrap: anywhere; }
+
+.header, .person, .languages, .steps, .steps li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.header {
+  padding: 17px var(--g);
+  justify-content: space-between;
+  background: linear-gradient(118deg, #02342a, #09583b);
+  color: white;
+}
+
+.header .person small {
+  color: #b2f1d9;
+  font-weight: 650;
+}
+
+.header .person h2 {
+  margin: 2px 0;
+  color: white;
+  font-size: 1.35em;
+  text-align: start;
+}
+
+.header .person p { color: #dbf9ee; }
+
+.header a {
+  flex: none;
+  border: 1px solid #ffffff55;
+  padding: 6px 11px;
+  border-radius: 9px;
+}
+
+.avatar, .steps span {
+  display: grid;
+  place-items: center;
+  flex: none;
+  border-radius: 50%;
+}
+
+.avatar {
+  width: 46px;
+  height: 46px;
+  background: #e4fcf3;
+  color: #09583b;
+  font-size: 1.42em;
+  font-weight: 750;
+}
+
+.steps {
+  margin: 0;
+  padding: 7px 0;
+  list-style: none;
+  border-block: 1px solid var(--line);
+  gap: 6px;
+}
+
+.steps li {
+  color: var(--muted);
+  gap: 6px;
+}
+
+.steps li:not(:last-child) { flex: 1 0 auto; }
+.steps li:not(:last-child)::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--line);
+}
+
+.steps li button {
+  min-height: 41px;
+  padding: 6px 8px;
+  gap: 8px;
+}
+
+.steps span {
+  width: 25px;
+  height: 25px;
+  font-size: .93em;
+  background: #eaf4f1;
+}
+
+.steps button[aria-pressed=true], .steps button:enabled:hover, .languages {
+  background: #eef8f5;
+  color: #09583b;
+}
+
+.steps li[aria-current] span {
+  background: #09583b;
+  color: white;
+  box-shadow: 0 0 0 3px #d8f7e9;
+}
+
+.languages {
+  padding: 3px;
+  border-radius: 20px;
+  gap: 3px;
+}
+
+.card .languages button {
+  min-height: 29px;
+  padding: 4px 11px;
+  border-radius: 18px;
+  font-size: .87em;
+}
+
+.languages button[aria-pressed=true] {
+  background: #09583b;
+  color: white;
+}
+
+.card textarea[lang] {
+  background: #fcfefd;
+  border-color: #b9d5cc;
+  line-height: 1.65;
+}
+
+.card .tools { gap: 4px; }
+.card .tools button { color: #09583b; }
+.card .tools button:last-of-type:not(:first-of-type) {
+  padding-inline: 10px;
+  background: #e2f8ef;
+}
+
+@container outreach (max-width: 545px) {
+  .steps {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 1px;
+  }
+  .steps li:not(:last-child)::after { display: none; }
+  .steps li button {
+    width: 100%;
+    flex-direction: column;
+    gap: 6px;
+    padding-inline: 0;
+    font-size: .82em;
+  }
+  .avatar { width: 36px; height: 36px; font-size: 1.15em; }
+}
+
+@container outreach (max-width: 365px) {
+  .avatar { display: none; }
+  .steps li button { font-size: .74em; }
+}

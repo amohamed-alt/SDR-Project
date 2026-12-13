@@ -10,26 +10,25 @@ type Props = {
   taskId: string;
   phone: string;
   country?: string;
-  lang?: "en" | "ar";
   className?: string;
   disabled?: boolean;
 };
 
 const messages = {
-  accepted: ["Call requested. Check your Maqsam dialer.", "تم طلب المكالمة. تابعها في مقسم."],
-  uncertain: ["Call status unknown. Check Maqsam before retrying.", "حالة المكالمة غير مؤكدة. راجع مقسم قبل المحاولة مجددًا."],
-  forbidden: ["Sign in as the SDR assigned to this task.", "سجّل الدخول بحساب المسؤول عن المهمة."],
-  configuration: ["Ask your manager to check your Maqsam account and calling permissions.", "اطلب من مديرك مراجعة حساب مقسم وصلاحيات الاتصال."],
-  offline: ["Sign in and open your Maqsam dialer first.", "سجّل الدخول إلى مقسم وافتح لوحة الاتصال أولًا."],
-  busy: ["Finish the previous call and its wrap-up in Maqsam first.", "أنهِ المكالمة السابقة وسجّل نتيجتها في مقسم أولًا."],
-  restricted: ["Maqsam has restricted calls to this number.", "مقسم يمنع الاتصال بهذا الرقم."],
-  recent: ["Recent request. Check Maqsam and wait 90 seconds before retrying.", "هناك طلب حديث. راجع مقسم وانتظر ٩٠ ثانية قبل المحاولة مجددًا."],
-  throttled: ["Maqsam has paused new calls. Try later.", "أوقف مقسم طلبات الاتصال مؤقتًا. حاول لاحقًا."],
-  rejected: ["Maqsam declined the request. Check your dialer.", "رفض مقسم الطلب. راجع لوحة الاتصال."],
-  task: ["Refresh the queue and check task eligibility.", "حدّث القائمة وتحقّق من أهلية المهمة للاتصال."],
-  phone: ["Check the international phone number in HubSpot and refresh.", "راجع الرقم الدولي في HubSpot وحدّث القائمة."],
-  demo: ["Calls are disabled in demo mode.", "الاتصال غير متاح في النسخة التجريبية."],
-  unavailable: ["Could not verify this task. Refresh your queue first.", "تعذّر التحقّق من المهمة. حدّث القائمة أولًا."],
+  accepted: "Call requested. Check your Maqsam dialer.",
+  uncertain: "Call status unknown. Check Maqsam before retrying.",
+  forbidden: "Sign in as the SDR assigned to this task.",
+  configuration: "Ask your manager to check your Maqsam account and calling permissions.",
+  offline: "Sign in and open your Maqsam dialer first.",
+  busy: "Finish the previous call and its wrap-up in Maqsam first.",
+  restricted: "Maqsam has restricted calls to this number.",
+  recent: "Recent request. Check Maqsam and wait 90 seconds before retrying.",
+  throttled: "Maqsam has paused new calls. Try later.",
+  rejected: "Maqsam declined the request. Check your dialer.",
+  task: "Refresh the queue and check task eligibility.",
+  phone: "Check the international phone number in HubSpot and refresh.",
+  demo: "Calls are disabled in demo mode.",
+  unavailable: "Could not verify this task. Refresh your queue first.",
 } as const;
 type Result = keyof typeof messages;
 
@@ -38,13 +37,12 @@ export function MaqsamCallButton(props: Props) {
   return <CallAction key={[props.owner, props.taskId, phone].join("/")} {...props} phone={phone} />;
 }
 
-function CallAction({ owner, taskId, phone, disabled, lang, className }: Props) {
-  const ar = lang === "ar";
+function CallAction({ owner, taskId, phone, disabled, className }: Props) {
   const [state, setState] = useState<Result | "pending" | null>(null);
   const requesting = useRef(false);
   const pending = state === "pending";
   const result = !phone ? "phone" : state && state !== "pending" ? state : null;
-  const label = pending ? (ar ? "جارٍ طلب الاتصال…" : "Requesting call…") : (ar ? "اتصال عبر مقسم" : "Call via Maqsam");
+  const label = pending ? "Requesting call…" : "Call via Maqsam";
   async function call() {
     if (requesting.current || disabled || !phone) return;
     requesting.current = true;
@@ -68,12 +66,12 @@ function CallAction({ owner, taskId, phone, disabled, lang, className }: Props) 
   return <>
     <button type="button" className={[styles.call, className].filter(Boolean).join(" ")} onClick={call}
       disabled={disabled || !phone || pending} aria-busy={pending}
-      title={ar ? "ابدأ مكالمة الآن من لوحة مقسم المفتوحة" : "Start a call now using your open Maqsam dialer"}>
+      title="Start a call now using your open Maqsam dialer">
       <PhoneCall size={15} aria-hidden="true" /> {label}
       {phone && <bdi dir="ltr">{phone}</bdi>}
     </button>
     {result && <span className={styles.status} data-accepted={result === "accepted"} role="status">
-      {messages[result][ar ? 1 : 0]}
+      {messages[result]}
     </span>}
   </>;
 }

@@ -72,7 +72,11 @@ export function GtmCommandPalette() {
       if (event.key === "Escape") setOpen(false);
     }
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    window.addEventListener("sdr:search", openPalette);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("sdr:search", openPalette);
+    };
   }, []);
 
   function run(command: Command) {
