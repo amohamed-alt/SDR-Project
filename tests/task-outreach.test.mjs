@@ -22,28 +22,33 @@ test('copy validation rejects overlong notes, wrong brands, non-Arabic and malfo
 });
 test('provider coalesces clicks, persists cache, reserves a daily budget and hides upstream errors', async () => {
  const dir=await mkdtemp(join(tmpdir(),'outreach-test-'));
- const names=['COMMANDCODE_API','COMMANDCODE_MODEL','COMMANDCODE_STATE_PATH','COMMANDCODE_DAILY_LIMIT'];
+ const names=['OPENAI_API_KEY','OPENAI_MODEL','OPENAI_STATE_PATH','OPENAI_DAILY_LIMIT'];
  const original=Object.fromEntries(names.map(n=>[n,process.env[n]]));
  const originalFetch=globalThis.fetch;
  try {
-  Object.assign(process.env,{COMMANDCODE_API:'test-secret',COMMANDCODE_MODEL:'test-model',COMMANDCODE_STATE_PATH:join(dir,'state.json'),COMMANDCODE_DAILY_LIMIT:'2'});
+  Object.assign(process.env,{OPENAI_API_KEY:'test-secret',OPENAI_MODEL:'gpt-6-luna',OPENAI_STATE_PATH:join(dir,'state.json'),OPENAI_DAILY_LIMIT:'2'});
   let calls=0;
   globalThis.fetch=async (url,init)=>{
    calls++;
-   assert.equal(url,'https://api.commandcode.ai/provider/v1/chat/completions');
+   assert.equal(String(url),'https://api.openai.com/v1/chat/completions');
    const body=JSON.parse(init.body);
-   assert.equal(init.headers.Authorization,'Bearer test-secret');
-   assert.equal(body.max_tokens,1200);
-   assert.ok(!body.messages[1].content.includes('contactId'));
-   return Response.json({choices:[{message:{content:JSON.stringify(draft)},finish_reason:'stop'}]});
+   assert.equal(new Headers(init.headers).get('authorization'),'Bearer test-secret');
+   assert.equal(body.store,false);
+   assert.equal(body.max_completion_tokens,1200);
+   assert.equal(body.response_format.type,'json_object');
+   assert.doesNotMatch(init.body,/أحمد|contactId|مدير التوظيف|firstName/);
+   const copy={...draft,connection:'السلام عليكم، معك ماريتا من تالنتيرا وحبيت نتبادل الأفكار عن التوظيف',message:'شكرًا لقبول الإضافة، كيف ترتبون متابعة المرشحين عندكم؟'};
+   return Response.json({choices:[{message:{content:JSON.stringify(copy)},finish_reason:'stop'}]});
   };
   const evidence={contactId:'123',firstName:'أحمد',company:'شركة اختبار',title:'مدير التوظيف',brand:'Talentera'};
-  await Promise.all([commandCodeOutreach(evidence),commandCodeOutreach(evidence)]);
+  const [one,two]=await Promise.all([commandCodeOutreach(evidence),commandCodeOutreach({...evidence,firstName:"Saud",contactId:"456"})]);
+  assert.match(one.draft.connection,/السلام عليكم أحمد/);
+  assert.match(two.draft.connection,/السلام عليكم سعود/);
   assert.equal(calls,1);
   assert.equal((await commandCodeOutreach(evidence)).cached,true);
   assert.equal(calls,1);
   globalThis.fetch=async()=>{calls++;return new Response('sensitive upstream body',{status:401});};
-  await assert.rejects(commandCodeOutreach({...evidence,title:'مدير الموارد البشرية'}), /HTTP 401/);
+  await assert.rejects(commandCodeOutreach({...evidence,title:'مدير الموارد البشرية'}), err=>/HTTP 401/.test(err.message)&&!err.message.includes("sensitive"));
   await assert.rejects(commandCodeOutreach({...evidence,company:'شركة أخرى'}), /daily message limit/);
   assert.equal(calls,2);
   // Cached results remain available after the quota is exhausted.

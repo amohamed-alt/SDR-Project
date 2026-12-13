@@ -1,53 +1,54 @@
-// Runs only inside the existing deployment job with the server-side GitHub secret.
-// Uses synthetic contacts and never creates CRM records or sends outreach.
+// The historical script filename is retained for existing deployment links.
+// No CRM data, generated content, upstream error text, credentials or contact information in logs.
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-// Diagnostics are limited to synthetic provider requests, with the API key redacted.
-const originalFetch=globalThis.fetch;
-globalThis.fetch=async (...args)=>{
-  const response=await originalFetch(...args);
-  if(String(args[0]).startsWith('https://api.commandcode.ai/') && !response.ok){
-    const body=await response.clone().json().catch(()=>({}));
-    let detail=String(body?.error?.message || body?.message || body?.error || '').slice(0,400);
-    const key=process.env.COMMANDCODE_API || process.env.COMMANDCODE_API_KEY;
-    if(key)detail=detail.replaceAll(key,'[redacted]');
-    console.error(JSON.stringify({test:'synthetic-provider-error',status:response.status,detail}));
-  }
-  return response;
-};
-const directory = await mkdtemp(join(tmpdir(), 'commandcode-live-'));
-process.env.COMMANDCODE_STATE_PATH = join(directory, 'outreach.json');
-process.env.COMMANDCODE_GATEWAY_STATE_PATH = join(directory, 'gateway.json');
+import {mkdtemp, rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+const directory=await mkdtemp(join(tmpdir(),'sdr-openai-'));
+process.env.OPENAI_STATE_PATH=join(directory,'drafts.json');
+process.env.OPENAI_GATEWAY_STATE_PATH=join(directory,'gateway.json');
+let stage='configuration';
 try {
-  const { commandCodeOutreach } = await import('../src/lib/commandcode-outreach.ts');
-  const { commandCodeCompletion } = await import('../src/lib/commandcode-gateway.ts');
-  for (const brand of ['Talentera', 'Evalufy']) {
-    const result = await commandCodeOutreach({contactId:`synthetic-${brand}`, firstName:'أحمد', company:'شركة الاختبار', title:'مدير استقطاب المواهب', brand});
-    console.log(JSON.stringify({test:'synthetic-saudi-copy',brand,model:result.model,draft:result.draft}));
+  if(process.env.OPENAI_PROVIDER_ONLY==='true'){
+    const {commandCodeCompletion}=await import('../src/lib/commandcode-gateway.ts');
+    const {draftTask}=await import('../src/lib/workspace-copy-ai.ts');
+    stage='OpenAI authorization and Arabic';
+    const result=await commandCodeCompletion({cacheKey:'provider-check',system:'اكتب سؤالًا واحدًا بالعربية فقط لفريق التوظيف.',user:'كيف تتابعون المرشحين؟',maxOutputTokens:100});
+    assert.match(result.content,/[ء-ي]/);
+    console.log('OpenAI live request succeeded. Model',result.model,'tokens',result.usage.totalTokens);
+    for(const [owner,lang,sender] of [['daniel','ar','دانيال'],['marita','en','Marita']]){
+      stage='synthetic '+owner+' '+lang;
+      const sample={owner, firstName:'Saud',company:'Demo Group',country:'Saudi Arabia',title:'Recruitment Lead',status:'NOT_STARTED'};
+      const answer=await draftTask(sample,lang,false);
+      assert.equal(answer.local,false);
+      for(const channel of ['call','email','whatsapp','linkedin']){
+        assert.ok(answer.draft[channel].includes(sender));
+        assert.ok(!(/[a-z]/i.test(answer.draft[channel]) && lang==='ar'));
+        assert.ok(!(/[ء-ي]/.test(answer.draft[channel]) && lang==='en'));
+      }
+      console.log('Verified four synthetic channels',owner,lang);
+    }
+  }else{
+    const token=process.env.ACQUISITION_OWNER_TOKEN || process.env.SDR_ADMIN_PASSWORD;
+    assert.ok(token);
+    const origin='https://sdr.dashboardtalentera.tech';
+    const headers={'Content-Type':'application/json','x-acquisition-owner-token':token,Origin:origin};
+    const post=(path,data)=>fetch(origin+path,{method:'POST',headers,body:JSON.stringify(data),redirect:'error',signal:AbortSignal.timeout(40000)});
+    stage='production OpenAI probe';
+    const response=await post('/api/workspace/ai-check',{action:'verify'});
+    const answer=await response.json();
+    if(response.status!==200 || answer.verified!==true || answer.provider!=='openai'){
+      console.error('Probe HTTP',response.status,['quota','configuration','model','key','limit','forbidden'].includes(answer.error)?answer.error:'provider');
+      throw Error('Probe failed');
+    }
+    console.log('Production OpenAI verified. Cached',answer.cached===true);
+    stage='protected CRM input rejection';
+    const invalid=await post('/api/ai/task-message',{contactId:'invalid-smoke-id'});
+    assert.equal(invalid.status,400);
+    console.log('Protected handler rejected invalid input before CRM access');
   }
-  const result = await commandCodeCompletion({cacheKey:'deployment-gateway-smoke',system:'اكتب بالعربية السعودية المهنية جملة واحدة تسأل فيها عن متابعة المرشحين بدون افتراض وجود مشكلة',user:'اكتب السؤال فقط',maxOutputTokens:200});
-  assert.match(result.content, /[ء-ي]/);
-  console.log(JSON.stringify({test:'general-ai-gateway',model:result.model,content:result.content}));
-  if(process.env.COMMANDCODE_PROVIDER_ONLY === 'true') {
-    console.log('CommandCode provider contract passed: both brands and general gateway');
-  } else {
-  const token=process.env.ACQUISITION_OWNER_TOKEN || process.env.SDR_ADMIN_PASSWORD;
-  assert.ok(token,'A tools credential is required to verify deployed routes');
-  const origin='https://sdr.dashboardtalentera.tech';
-  const headers={'Content-Type':'application/json','x-acquisition-owner-token':token,Origin:origin};
-  const status=await fetch(`${origin}/api/ai/account-brief`,{headers,signal:AbortSignal.timeout(20_000)});
-  assert.equal(status.status,200,'Deployed provider status must be accessible with tools authorization');
-  const body=await status.json();
-  assert.equal(body.provider,'commandcode');
-  assert.equal(body.configured,true);
-  const response=await fetch(`${origin}/api/ai/task-message`,{method:'POST',headers,body:JSON.stringify({contactId:'invalid-smoke-id'}),signal:AbortSignal.timeout(20_000)});
-  assert.equal(response.status,400,'Deployed task handler must authenticate and reject invalid input before CRM/provider access');
-  console.log('CommandCode live smoke passed: both brands, general gateway, deployed provider config and protected task handler');
-  }
-} catch(error) {
-  // Application errors contain status codes only; never log credential values.
-  console.error(error instanceof Error ? error.message : 'CommandCode live smoke failed');
+}catch(error){
+  const reason=error instanceof Error && /^OpenAI unavailable \(HTTP \d{3}\)\.([ a-z_]+)?$/.test(error.message) ? error.message:'check failed';
+  console.error('OpenAI smoke:',stage,reason);
   process.exitCode=1;
-} finally { globalThis.fetch=originalFetch; await rm(directory,{recursive:true,force:true}); }
+}finally{await rm(directory,{recursive:true,force:true})}

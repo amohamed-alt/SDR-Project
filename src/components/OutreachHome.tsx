@@ -41,12 +41,21 @@ export function OutreachHome({today,from,to,initialOwner}:{today:string;from:str
  const [session,setSession]=useState<Session>({actor:null,ai:false,demo:false});
  const [owner,setOwner]=useState<SdrKey>(initialOwner),[loginAs,setLoginAs]=useState<WorkspaceActor>(initialOwner);
  const [revision,refresh]=useState(0),[scope,setScope]=useState<WorkspaceScope>("today"),[after,setAfter]=useState(""),[prev,setPrev]=useState<string[]>([]);
+ const [check,setCheck]=useState<"idle"|"waiting"|"ok"|"cached"|"error">("idle");
  const [search,setSearch]=useState(""),[fromManager,filterByManager]=useState(false);
  const [selected,select]=useState(""),[error,setError]=useState(""),[status,setStatus]=useState("");
  const [accessCode,setCode]=useState(""),[rotate,askRotate]=useState(false),[busy,setBusy]=useState(false);
  const [showAsk,ask]=useState(false),[clock,setClock]=useState<number>(0);
  const dialog=useRef<HTMLDialogElement>(null),contact=useRef<HTMLDivElement>(null);
  const actor=session.actor,manager=actor==="manager",logged=!!actor;
+ const aiUsage=useResource<{configured:boolean;model:string;draft:number;dailyLimit:number;news:number;newsLimit:number;research:boolean}>(manager&&tab==="assign"?"/api/workspace/ai-check":"",revision);
+ async function verifyAI(){
+   setCheck("waiting");
+   try{
+     const result=await request("/api/workspace/ai-check",{action:"verify"});
+     setCheck(result.verified?(result.cached?"cached":"ok"):"error");
+   }catch{setCheck("error")}
+ }
  const oid=SDR_OWNERS[owner].ownerId,month=today.slice(0,7)+"-01";
  const range="ownerId="+oid+"&from="+month+"&to="+today;
  const history="ownerId="+oid+"&from="+from+"&to="+to;
@@ -163,6 +172,15 @@ export function OutreachHome({today,from,to,initialOwner}:{today:string;from:str
     {["tasks","today","outreach"].includes(tab)&&work}
     {tab==="assign"&&manager&&<>
       <WorkspaceAssign owner={owner} manager={true} today={today} lang={lang} onChanged={reload}/>
+      <section className={styles.card}>
+        <div className={styles.row}><h2>{t("استخدام الفريق اليوم","Team usage today")} · OpenAI</h2>
+        <button className={styles.secondary} disabled={!aiUsage.data?.configured||check==="waiting"} onClick={verifyAI}>
+        {check==="waiting"?loading:t("اختبار الاتصال","Test connection")}</button></div>
+        {aiUsage.data?<><p><bdi>{aiUsage.data.model}</bdi> · {aiUsage.data.configured?t("المفتاح موجود","Key configured"):t("الخدمة غير مفعّلة","Not configured")}</p>
+        {goal(t("طلبات صياغة الرسائل","Draft requests"),aiUsage.data.draft,aiUsage.data.dailyLimit)}
+        {aiUsage.data.research?goal(t("طلبات بحث الأخبار","News searches"),aiUsage.data.news,aiUsage.data.newsLimit):<p>{t("البحث عن الأخبار غير مفعّل","News lookup is disabled")}</p>}</>:<p>{aiUsage.error?t("تعذّر تحميل الاستهلاك","Could not load usage"):loading}</p>}
+        <small role="status">{check==="ok"?t("نجح طلب فعلي من السيرفر إلى OpenAI.","Live OpenAI request passed."):check==="cached"?t("تم التحقق اليوم، استخدمنا نتيجة الفحص المحفوظة.","Verified today using the cached check."):check==="error"?t("فشل التحقق. راجع صلاحية المفتاح والرصيد.","Check failed. Review key access and credit."):t("الاختبار بيستخدم طلب قصير بدون بيانات عملاء. العدّادات بتشمل المحاولات الفاشلة.","A brief test uses no customer data. Counts include failed attempts.")}</small>
+      </section>
       <section className={styles.card}><div className={styles.row}><h2>{t("دخول الفريق","Team access")} · {repLabel(owner,lang)}</h2>
        <button className={styles.secondary} onClick={()=>{askRotate(!rotate);setCode("")}}>{t("إدارة كود الدخول","Manage sign-in code")}</button></div>
        {rotate&&<div className={styles.row}><p>{t("إصدار كود جديد بيلغي الكود والجلسات القديمة للمندوب ده.","A new code revokes this rep’s previous code and sessions.")}</p><button className={styles.primary} disabled={busy} onClick={()=>auth("rotate")}>{t("تأكيد إصدار الكود","Issue code")}</button></div>}

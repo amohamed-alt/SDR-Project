@@ -1,0 +1,128 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { commandCodeConfig, commandCodeOutreach } from "../src/lib/commandcode-outreach.ts";
+import { draftTask } from "../src/lib/workspace-copy-ai.ts";
+import { templates } from "../src/lib/outreach-copy.ts";
+
+const task = {
+  id:"123456789", contactId:"99887766", firstName:"Saud", lastName:"TestName", owner:"daniel",
+  company:"Example Organization", domain:"www.example.org", title:"Recruitment Leader",
+  email:"not-sent@example.invalid", country:"Saudi Arabia", phone:"+966500000000", context:"private-notes"
+};
+const ar = {
+  subject:"تقييم المرشحين", call:"كيف ترتّبون التقييم قبل المقابلات؟",
+  email:"كيف تقيسون مهارات المرشحين؟ ممكن أشارككم مثال صغير؟",
+  whatsapp:"يناسبك أرسل لك مثال على تقييم المهارات؟", linkedin:"ممكن نتواصل بخصوص تقييم المرشحين؟"
+};
+const completion = body => Response.json({
+  choices:[{message:{content:JSON.stringify(body)},finish_reason:"stop"}],
+  usage:{prompt_tokens:350,completion_tokens:50,total_tokens:400}
+});
+async function fixture(t) {
+  const dir = await mkdtemp(join(tmpdir(),"openai-draft-"));
+  const state = join(dir,"usage.json");
+  const vars = {OPENAI_API_KEY:"test-secret",OPENAI_MODEL:"gpt-6-luna",OPENAI_DAILY_LIMIT:"200",
+    OPENAI_STATE_PATH:state,TAVILY_API_KEY:"test-search",DEMO_MODE:"false"};
+  const old = Object.keys(vars).map(k=>[k,process.env[k]]);
+  const requests=[];
+  // Never allow a test to reach an external service.
+  const original = globalThis.fetch;
+  globalThis.fetch = async (url, options) => {
+    requests.push({url:String(url),body:options.body});
+    return completion(ar);
+  };
+  Object.assign(process.env,vars);
+  t.after(async()=>{
+    globalThis.fetch=original;
+    for(const [name,value] of old) {
+      if(value===undefined)delete process.env[name];
+      else process.env[name]=value;
+    }
+    await rm(dir,{recursive:true,force:true});
+  });
+  return {requests,state};
+}
+
+test("one OpenAI request covers all channels, names stay local, and both outreach routes share a cap",async t=>{
+  const {requests,state}=await fixture(t);
+  assert.equal(commandCodeConfig().dailyLimit,100);
+  process.env.OPENAI_DAILY_LIMIT="1";
+  const other={...task,firstName:"Omar",id:"77887788"};
+  const [a,b]=await Promise.all([draftTask(task,"ar",false),draftTask(other,"ar",false)]);
+  assert.equal(a.local,false);
+  assert.deepEqual(Object.keys(a.draft).sort(),Object.keys(ar).sort());
+  assert.match(a.draft.whatsapp,/هلا سعود، معك دانيال من إيفاليوفاي/);
+  assert.match(b.draft.email,/هلا عمر،/);
+  assert.equal(requests.length,1);
+  assert.equal(requests[0].url,"https://api.openai.com/v1/chat/completions");
+  assert.doesNotMatch(requests[0].body,/Saud|TestName|Omar|123456789|99887766|not-sent|966500000000|private-notes|Recruitment Leader/);
+  assert.doesNotMatch(await readFile(state,"utf8"),/Saud|سعود|Omar|عمر|not-sent|test-secret/);
+  assert.equal((await draftTask(task,"ar",false)).local,false);
+  assert.equal((await draftTask(task,"en",false)).local,true);
+  await assert.rejects(commandCodeOutreach({...task,brand:"Evalufy"}),/daily message limit/);
+  assert.equal(requests.length,1);
+});
+
+test("research sends the company domain only and reuses the verified headline",async t=>{
+  await fixture(t);
+  const searches=[], prompts=[];
+  globalThis.fetch=async(url,opts)=>{
+    if(String(url)==="https://api.tavily.com/search"){
+      searches.push(opts.body);
+      return Response.json({results:[
+        {published_date:new Date().toISOString(),url:"https://othersite.org/jobs",title:"Hiring roles at another company"},
+        {published_date:new Date().toISOString(),url:"https://www.example.org/news/hiring?ref=123",title:"New branch opens in Riyadh"}
+      ]});
+    }
+    prompts.push(opts.body);
+    return completion(ar);
+  };
+  const a=await draftTask(task,"ar",true);
+  const b=await draftTask({...task,firstName:"Nora"},"ar",true);
+  assert.equal(a.local,false);
+  assert.equal(a.source.url,"https://www.example.org/news/hiring");
+  assert.deepEqual(b.source,a.source);
+  assert.equal(searches.length,1);
+  assert.equal(prompts.length,1);
+  assert.match(searches[0],/example.org/);
+  assert.doesNotMatch(searches[0],/Saud|TestName|private-notes|not-sent|Example Organization/);
+  assert.match(prompts[0],/New branch opens in Riyadh/);
+  assert.doesNotMatch(prompts[0],/another company/);
+});
+
+test("search outages do not fabricate a trigger, and provider failures preserve free templates",async t=>{
+  await fixture(t);
+  const requests=[];
+  globalThis.fetch=async(url,opts)=>{
+    requests.push(opts.body);
+    if(String(url)==="https://api.tavily.com/search")throw new Error("search unavailable");
+    return completion(ar);
+  };
+  const result=await draftTask(task,"ar",true);
+  assert.equal(result.local,false);
+  assert.equal(result.source,null);
+  assert.equal(requests.length,2);
+  globalThis.fetch=async()=>new Response("sensitive message",{status:401});
+  assert.deepEqual(await draftTask(task,"en",false),{draft:templates(task,"en"),local:true,source:null});
+  globalThis.fetch=async()=>completion({...ar,whatsapp:"هلا سعود، Daniel"});
+  const egypt={...task,owner:"marita",country:"Egypt"};
+  assert.deepEqual(await draftTask(egypt,"ar",false),{draft:templates(egypt,"ar"),local:true,source:null});
+});
+
+test("blocked contacts, disabled usage and demo mode never invoke either paid provider",async t=>{
+  const {requests}=await fixture(t);
+  await assert.rejects(draftTask({...task,doNotContact:true},"ar",true),/unavailable/);
+  await assert.rejects(draftTask({...task,status:"COMPLETED"},"ar",true),/unavailable/);
+  process.env.DEMO_MODE="true";
+  assert.equal((await draftTask(task,"ar",true)).local,true);
+  process.env.DEMO_MODE="false";
+  process.env.OPENAI_DAILY_LIMIT="0";
+  assert.equal((await draftTask(task,"ar",true)).local,true);
+  process.env.OPENAI_DAILY_LIMIT="100";
+  delete process.env.OPENAI_API_KEY;
+  assert.equal((await draftTask(task,"ar",true)).local,true);
+  assert.equal(requests.length,0);
+});

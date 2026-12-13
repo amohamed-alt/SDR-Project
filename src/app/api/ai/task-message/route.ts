@@ -39,7 +39,7 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     const message = error instanceof Error ? error.message : "Message generation is unavailable.";
     // Only known application errors are safe to return; never return raw network errors.
-    const safe = /^(CommandCode|AI output)/.test(message) ? message : "Message generation is unavailable. Please retry.";
+    const safe = /^(OpenAI|AI output)/.test(message) ? message : "Message generation is unavailable. Please retry.";
     return NextResponse.json({ error: safe }, { status: /daily message limit/.test(message) ? 429 : 503, headers });
   }
 }

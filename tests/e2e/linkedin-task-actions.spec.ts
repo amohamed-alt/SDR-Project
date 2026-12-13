@@ -55,14 +55,14 @@ test('task AI copy supports review, counts, cached reopening and provider errors
   let calls=0;
   await page.route('**/api/ai/task-message', route=>{
     calls++;
-    return calls===1 ? route.fulfill({status:503,json:{error:'CommandCode unavailable'}}) : route.fulfill({json:{brand:'Talentera',cached:false,evidence:{company:'QA company',title:'TA Manager'},draft:{hook:'كيف ترتبون متابعة المرشحين عندكم؟',connection:'السلام عليكم أحمد حبيت أتواصل معك بخصوص التوظيف',message:'يعطيك العافية أحمد وشكرًا لقبول الإضافة إذا مناسب أشاركك الفكرة باختصار'}}});
+    return calls===1 ? route.fulfill({status:503,json:{error:'OpenAI unavailable'}}) : route.fulfill({json:{brand:'Talentera',cached:false,evidence:{company:'QA company',title:'TA Manager'},draft:{hook:'كيف ترتبون متابعة المرشحين عندكم؟',connection:'السلام عليكم أحمد حبيت أتواصل معك بخصوص التوظيف',message:'يعطيك العافية أحمد وشكرًا لقبول الإضافة إذا مناسب أشاركك الفكرة باختصار'}}});
   });
   await page.goto('/?acq=marita&from=2026-10-01&to=2026-10-13');
   await page.getByRole('button',{name:/^Tasks due today/i}).click();
   const trigger=page.getByRole('button',{name:'Generate AI message for Ahmad'});
   await trigger.click();
   const modal=page.getByRole('dialog',{name:'Saudi Arabic AI messages'});
-  await expect(modal.getByRole('alert')).toContainText('CommandCode unavailable');
+  await expect(modal.getByRole('alert')).toContainText('OpenAI unavailable');
   await modal.getByRole('button',{name:'Retry',exact:true}).click();
   const connection=modal.getByLabel('LinkedIn connection note');
   await expect(connection).toHaveAttribute('maxlength','200');
