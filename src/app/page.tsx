@@ -1,4 +1,5 @@
 import { AcquisitionDashboard } from "@/components/AcquisitionDashboard";
+import { OutreachHome } from "@/components/OutreachHome";
 import { projectDashboardSummary, projectDashboardWorkspace } from "@/lib/dashboard-payload";
 import { dashboardFilterSchema } from "@/lib/dashboard-query";
 import { dashboardRequestKey } from "@/lib/dashboard-request";
@@ -36,6 +37,16 @@ export default async function Home({
   const params = await searchParams;
   const owner = initialOwner(params.acq);
   const search = serializedSearch(params);
+  // Keep bookmarked reports, presentation mode and operational tools on their
+  // own explicit routes. A date range by itself opens the daily workspace.
+  const report = ["acq","view","studio","tab","present","workspace","tier","country","persona","mode","ownerId"].some(k=>!!params[k]);
+  if(!report){
+    const range=dashboardMonthRange();
+    const valid=(x:unknown):x is string=>typeof x==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&Number.isFinite(Date.parse(x));
+    const from=valid(params.from)?params.from:range.from;
+    const to=valid(params.to)?params.to:range.to;
+    return <OutreachHome today={range.to} from={from<=to?from:range.from} to={from<=to?to:range.to} initialOwner={params.rep==="daniel"?"daniel":"marita"}/>;
+  }
   return <AcquisitionDashboard initialOwner={owner} initialSearch={search} initialSnapshot={firstSnapshot(owner, search)}/>;
 }
 

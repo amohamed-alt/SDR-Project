@@ -1,10 +1,10 @@
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { maqsamAgentKey } from "../src/lib/maqsam-agent.mjs";
+import { MAQSAM_CALLS_API, MAQSAM_AGENT_DEFAULTS, maqsamAgentKey, maqsamAuthorization } from "../src/lib/maqsam-agent.mjs";
 
-const MAQSAM_API_URL = "https://api.mq.maqsam.com/v3/calls";
-const DEFAULT_TARGET_AGENT_EMAIL = "m.chedid@bayt.net";
+const MAQSAM_API_URL = MAQSAM_CALLS_API;
+const DEFAULT_TARGET_AGENT_EMAIL = MAQSAM_AGENT_DEFAULTS.marita;
 const DEFAULT_DASHBOARD_URL = "http://sdr-dashboard:3000";
 
 function env(name, fallback = "") {
@@ -38,17 +38,10 @@ function required(value, message) {
 }
 
 function authHeader() {
-  if (config.maqsamBasicAuth) {
-    return config.maqsamBasicAuth.toLowerCase().startsWith("basic ")
-      ? config.maqsamBasicAuth
-      : `Basic ${config.maqsamBasicAuth}`;
-  }
-
-  if (config.maqsamAccessKey && config.maqsamAccessSecret) {
-    return `Basic ${Buffer.from(`${config.maqsamAccessKey}:${config.maqsamAccessSecret}`).toString("base64")}`;
-  }
-
-  throw new Error("Set MAQSAM_BASIC_AUTH or MAQSAM_ACCESS_KEY + MAQSAM_ACCESS_SECRET.");
+  return required(
+    maqsamAuthorization(config.maqsamBasicAuth, config.maqsamAccessKey, config.maqsamAccessSecret),
+    "Set MAQSAM_BASIC_AUTH or MAQSAM_ACCESS_KEY + MAQSAM_ACCESS_SECRET.",
+  );
 }
 
 function digits(value) {

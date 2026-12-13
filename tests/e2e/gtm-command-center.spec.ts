@@ -9,7 +9,7 @@ test.beforeEach(async ({ page }) => {
 });
 
 test("dashboard loads and global command palette opens", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/?acq=marita");
 
   await expect(page.getByText("SDR Command Center").first()).toBeVisible();
   await expect(page.getByText("Demo data").first()).toBeVisible();
@@ -30,7 +30,7 @@ test("shareable analytics URL restores the Pipeline view", async ({ page }) => {
 });
 
 test("KPI drilldown exposes the operational table surface", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/?acq=marita");
 
   await page.getByText("More portfolio, email & pipeline metrics", { exact: true }).click();
   const companiesKpi = page.getByRole("button", { name: /Companies.*Distinct associated accounts/i }).first();
@@ -62,7 +62,7 @@ test("Daniel deep links render the Evalufy workspace on the server", async ({ pa
 
 test("sidebar and owner workspaces remain mounted across tool navigation and reload", async ({ page }) => {
   await page.request.post("/api/sdr-admin", { data: { password: "playwright-tools-only-password" } });
-  await page.goto("/");
+  await page.goto("/?acq=marita");
   const sidebar = page.locator(".sidebar");
   await expect(sidebar.getByText("TEAM WORKSPACES")).toBeVisible();
 
@@ -82,7 +82,7 @@ test("sidebar and owner workspaces remain mounted across tool navigation and rel
 });
 
 test("Team Activity is discoverable and locked admin tools remain visible", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/?acq=marita");
   const tools = page.locator(".sidebar").getByRole("region", { name: "SDR Tools", exact: true });
   await expect(tools.getByRole("button", { name: /Team Activity/i })).toBeVisible();
 
@@ -185,7 +185,7 @@ test("an expired export offers a dashboard reload instead of retrying the old ve
       await route.fulfill({ status: 409, contentType: "application/json", body: JSON.stringify({ error: "This snapshot has expired. Reload the dashboard to use the latest matching records.", code: "SNAPSHOT_EXPIRED" }) });
     } else await route.continue();
   });
-  await page.goto("/");
+  await page.goto("/?acq=marita");
   await page.getByText("More portfolio, email & pipeline metrics", { exact: true }).click();
   await page.getByRole("button", { name: /Companies.*Distinct associated accounts/i }).first().click();
   const drawer = page.getByRole("dialog", { name: "Associated companies" });

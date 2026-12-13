@@ -1,0 +1,158 @@
+.panel {
+  display: grid;
+  gap: 16px;
+  padding: var(--g,20px);
+  border: 1px solid #cfe4e0;
+  background: white;
+  border-radius: 17px;
+  box-shadow: 0 3px 16px #0d573607;
+}
+.panelTop {display: flex; gap: 12px; justify-content: space-between; align-items: center; flex-wrap: wrap}
+.panelTop>div {flex: 1 1 300px}
+.openList {display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,265px),1fr)); gap: 12px}
+.openList article {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  padding: 15px 17px;
+  border: 1px solid #cfe4e0;
+  border-radius: 13px;
+  background: #fbfefe;
+  overflow-wrap: anywhere;
+}
+.panel .openList p {white-space: pre-wrap}
+.panel .respond {margin-top: auto; align-self: flex-start; min-height: 39px; background: #e8f8f3; color: #054b38; border: 1px solid #cfe4e0}
+.panel .reload {justify-self: start; color: #054b38; padding-inline: 0; font-size: 13px}
+.trigger[aria-haspopup], .modal[lang] button {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 7px;
+  min-height: 38px;
+  padding: 8px 13px;
+  border-radius: 10px;
+  border: 1px solid #c0ddd5;
+  color: #054b38;
+  background: white;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.45;
+  cursor: pointer;
+  transition: background-color .14s ease, border-color .14s ease;
+}
+.panel .trigger[aria-haspopup] {background: #054b38; border-color: #054b38; color: white; padding: 10px 17px; min-height: 42px}
+.trigger bdi { padding: 2px 7px; background: #e8f8f3; border-radius: 7px; font-size: 12px; }
+.trigger:hover,.modal button:hover:enabled,.modal button[aria-pressed="true"] { background: #e8f8f3; border-color: #7db6a5; }
+.modal {
+  --hairline: #cfe4e0;
+  --ink: #123d32;
+  --green: #054b38;
+  --mint: #e8f8f3;
+  --soft: #fbfefe;
+  margin: auto;
+  padding: 0;
+  border-radius: 18px;
+  border: 1px solid var(--hairline);
+  width: min(445px,calc(100vw - 24px));
+  max-height: min(90dvh,900px);
+  max-width: none;
+  color: var(--ink);
+  background: white;
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.5;
+  box-shadow: 0 20px 65px #062c222d;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+  text-align: start;
+  color-scheme: light;
+}
+.modal[data-wide="true"] {width: min(735px,calc(100vw - 24px))}
+.modal[open] {display: flex; flex-direction: column}
+.modal::backdrop {background: rgb(5 36 29 / .43); backdrop-filter: blur(3px)}
+.modal[lang] .primary {background: var(--green); border-color: var(--green); color: white}
+.modal .primary:enabled:hover {background: #003b2b; border-color: #003b2b}
+.modal[lang] .close {min-width: 38px; padding: 6px; border-color: transparent; flex-shrink: 0}
+.modal button:disabled {opacity: .55; cursor: default}
+.trigger:focus-visible,.modal :is(input,button,select,textarea,a):focus-visible { outline: 3px solid #137e66; outline-offset: 2px; }
+.header,.footer,.inline,.requests,.row,.toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 9px; }
+.header,.footer {justify-content: space-between; flex-shrink: 0; padding: 14px 22px}
+.header {border-bottom: 1px solid var(--hairline); flex-wrap: nowrap}
+.footer {border-top: 1px solid var(--hairline); background: var(--soft)}
+.modal[lang] h2,.modal[lang] h3,.modal[lang] p {margin: 0; color: inherit; font: inherit}
+.modal[lang] h2 {font-size: 19px; font-weight: 750; letter-spacing: -.012em}
+.modal[lang] h3 {font-size: 15px; font-weight: 750; margin-block-end: 4px}
+.modal[lang] p,.modal[lang] small {color: #49675e; font-size: 13px; line-height: 1.55}
+.modal small,.row strong {display: block}
+.body {display: flex; flex-direction: column; gap: 15px; padding: 19px 22px; overflow-y: auto; overscroll-behavior: contain; min-height: 0}
+.body > * {flex-shrink: 0; min-width: 0}
+.body > button {align-self: center}
+.modal form > button {align-self: stretch}
+.modal label {font-size: 13px; font-weight: 650; min-width: 0}
+.modal[lang] input:not([type="checkbox"]),.modal[lang] textarea,.modal[lang] select {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  min-height: 42px;
+  padding: 8px 11px;
+  margin-top: 5px;
+  border: 1px solid #afcfc6;
+  border-radius: 9px;
+  background: var(--soft);
+  color: var(--ink);
+  font: inherit;
+  font-weight: 500;
+  font-size: 14px;
+}
+.modal textarea {resize: vertical}
+.modal input[type="checkbox"] {width: 18px; height: 18px; flex: none; margin: 0; accent-color: var(--green); cursor: pointer}
+.modal progress {width: 100%; height: 10px; accent-color: var(--green); margin-block: 8px 2px}
+.notice,.error {padding: 12px 14px; background: var(--mint); border-radius: 11px; color: var(--green)}
+.modal .notice p {margin-top: 4px; white-space: pre-wrap}
+.error {background: #fff4e4; color: #7f3b0a}
+.modal .error button {margin: 4px; font-size: 12px}
+.fields {display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px}
+.requests {gap: 7px; font-size: 13px}
+.modal[lang] .requests button {font-size: 12px; padding: 6px 10px}
+.modal .requests button[aria-pressed=true] {opacity: 1}
+.toolbar {gap: 7px}
+.search {flex: 1 1 190px; position: relative}
+.search svg {position: absolute; top: calc(50% - 8px); inset-inline-start: 12px; color: #497064}
+.modal[lang] .search input[type="search"] {margin: 0; padding-inline-start: 35px; min-height: 38px}
+.list {border: 1px solid var(--hairline); border-radius: 11px; overflow: hidden}
+.list:empty {display:none}
+.list > p {padding: 15px}
+.row {flex-wrap: nowrap; justify-content: space-between; padding-inline: 12px}
+.row + .row {border-top: 1px solid var(--hairline)}
+.row[data-selected="true"] {background: var(--mint)}
+.row[data-selected="false"]:hover {background: #f5fbf9}
+.row > span,.outcome {padding-block: 11px; min-width: 0}
+.row a {display: grid; place-items: center; min-height: 38px; min-width: 38px; color: #226554; border-radius: 8px}
+.row a:hover {background: #dcf3eb}
+.person {display: grid; grid-template-columns: auto repeat(2,minmax(0,1fr)); align-items: center; gap: 13px; cursor: pointer; flex: 1; padding-block: 11px}
+.person span {min-width: 0}
+.person small {font-weight: 450; font-size: 12px}
+.outcome {max-width: 50%; color: #086448; text-align: end; font-size: 13px; font-weight: 700}
+.outcome[data-warning="true"] {color: #8f4807}
+.outcome small {font-weight: 450}
+@media (max-width: 575px) {
+  .modal {max-height: calc(100dvh - 22px); border-radius: 13px}
+  .header,.footer,.body {padding: 12px 14px}
+  .body {gap: 13px}
+  .modal[lang] h2 {font-size: 17px}
+  .modal[lang] button {min-height: 42px}
+  .modal[lang] input:not([type="checkbox"]),.modal[lang] select,.modal[lang] textarea {font-size: 16px}
+  .fields {grid-template-columns: minmax(0,1fr)}
+  .search {flex-basis: 100%}
+  .row {padding-inline: 9px; gap: 4px}
+  .person {grid-template-columns: auto minmax(0,1fr); gap: 4px 11px}
+  .person input {grid-row: 1/3}
+  .person span {grid-column: 2}
+  .person span:nth-child(3) {font-weight: 500}
+  .footer {gap: 6px; font-size: 13px}
+  .footer button {flex-grow: 1}
+}
+@media (max-height: 420px) {
+  .header,.footer {padding-block: 5px}
+}
