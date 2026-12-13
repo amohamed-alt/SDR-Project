@@ -8,7 +8,6 @@ const NO_ANSWER_DISPOSITION = "73a0d17f-1163-4015-bdd5-ec830791da20";
 const RETENTION_PIPELINE_ID = "1026934003";
 const PROPOSAL_SHARED_STAGES = new Set(["decisionmakerboughtin", "1435517122"]);
 const CACHE_TTL_MS = 5 * 60 * 1000;
-const HUBSPOT_API = "https://api.hubapi.com";
 
 const CONTACT_PROPS = [
   "firstname", "lastname", "email", "phone", "mobilephone", "whatsapp_number", "hs_whatsapp_phone_number", "whatsapp_phone_number", "jobtitle", "company", "company_id", "country", "sdr_owner",
@@ -501,34 +500,4 @@ export async function getMaritaPriorityQueue(forceRefresh = false): Promise<Mari
 
   cache = { expiresAt: Date.now() + CACHE_TTL_MS, payload };
   return payload;
-}
-
-function chunks<T>(items: T[], size: number) {
-  const result: T[][] = [];
-  for (let index = 0; index < items.length; index += size) result.push(items.slice(index, index + size));
-  return result;
-}
-
-export async function rescheduleMaritaTasks(taskIds: string[], dueDate: string, dueTime: string) {
-  const ids = unique(taskIds).slice(0, 1000);
-  const queue = await getMaritaPriorityQueue(true);
-  const allowedTaskIds = new Set(queue.companies.flatMap((company) => company.callableTaskIds));
-  const tasks = await batchRead("tasks", ids, TASK_PROPS);
-  const eligible = tasks.filter((task) => isOpenMaritaCallTask(task) && allowedTaskIds.has(task.id));
-  const dueAt = `${dueDate}T${dueTime}:00+03:00`;
-  const token = process.env.HUBSPOT_PRIVATE_APP_TOKEN;
-  if (!token) throw new Error("HUBSPOT_PRIVATE_APP_TOKEN is not configured");
-
-  for (const batch of chunks(eligible, 100)) {
-    const response = await fetch(`${HUBSPOT_API}/crm/v3/objects/tasks/batch/update`, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ inputs: batch.map((task) => ({ id: task.id, properties: { hs_timestamp: dueAt } })) }),
-      cache: "no-store",
-    });
-    if (!response.ok) throw new Error(`HubSpot task update failed (${response.status}): ${(await response.text()).slice(0, 500)}`);
-  }
-
-  cache = null;
-  return { requested: ids.length, updated: eligible.length, skipped: ids.length - eligible.length, dueAt };
 }

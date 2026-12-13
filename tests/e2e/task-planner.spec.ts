@@ -3,12 +3,12 @@ import type { PlanItem, PlanMove } from "../../src/lib/workspace-plan-types";
 
 async function openPlanner(page: Page, failedBatch = false, size = 56, today = "2026-12-13") {
   const owner = "daniel";
-  const examples = ["Follow up on the assessment demo", "Introduce skills testing to the HR team",
-    "Check in after the pilot", "Discuss graduate hiring", "Confirm the next meeting", "Share the assessment guide"];
+  const examples = ["New account", "Introduce skills testing to the HR team",
+    "New contact", "Discuss graduate hiring", "Cold call", "First touch"];
   const tasks: PlanItem[] = Array.from({ length: size }, (_, n) => ({
     id: String(1000 + n), subject: examples[n % examples.length] + " · Account " + (n + 1),
     due: "2026-12-06T08:00:00.000Z", updated: "2026-12-04T09:00:00.000Z",
-    priority: "", overdue: true, kind: n % 2 ? "new" : "followup",
+    priority: "", overdue: true, kind: "new",
     country: n === size - 1 ? undefined : n % 4 < 2 ? "Saudi Arabia" : "United Arab Emirates",
   }));
   const pages: string[] = [];
@@ -31,7 +31,7 @@ async function openPlanner(page: Page, failedBatch = false, size = 56, today = "
         pages.push(searchParams.get("scope") + "/" + (searchParams.get("after") || "first"));
         return route.fulfill({ json: {
           items: more ? tasks.slice(24) : tasks.slice(0, 24),
-          owner, today, total: tasks.length, after: more ? null : "24",
+          owner, today, total: tasks.length+5, protectedCount:more?0:5, after: more ? null : "24",
         } });
       }
       return route.fulfill({ status: 503, json: {} });
@@ -39,10 +39,12 @@ async function openPlanner(page: Page, failedBatch = false, size = 56, today = "
     if (pathname === "/api/workspace/plan" && request.method() === "POST") {
       const body = request.postDataJSON();
       expect(body.owner).toBe(owner);
-      if (body.action === "preview") {
-        const dates: string[] = body.dates;
-        const ids: string[] = body.items.map((task: PlanItem) => task.id);
-        for (const row of body.items) expect(row.country).toBe(tasks.find(task => task.id === row.id)?.country ?? "");
+      if (body.action === "preview"||body.action==="fill") {
+        const dates: string[] = body.dates || [today];
+        const ids: string[] = body.action==="fill"?tasks.filter(task=>task.country==="Saudi Arabia").slice(0,44)
+          .concat(tasks.filter(task=>task.country==="United Arab Emirates").slice(0,29)).map(t=>t.id):body.items.map((task: PlanItem) => task.id);
+        if(body.action==="fill")expect(body.rule).toMatchObject({count:75,mode:"mix",percentage:60});
+        for (const row of body.items||[]) expect(row.country).toBe(tasks.find(task => task.id === row.id)?.country ?? "");
         previews.push({ dates, ids, scope: body.scope });
         moves = tasks.filter(task => ids.includes(task.id)).map((task, i) => {
           const day = dates[i % dates.length];
@@ -79,9 +81,11 @@ async function openPlanner(page: Page, failedBatch = false, size = 56, today = "
 test("manager can filter across pages, adjust dates and explicitly confirm a reviewed plan", async ({ page }) => {
   if (process.env.SDR_BRIEF_IMAGE) await page.setViewportSize({ width: 1440, height: 1000 });
   const { dialog, offsets, previews, unexpected } = await openPlanner(page);
-  await dialog.getByLabel("Task type").selectOption("followup");
+  await expect(dialog.getByText(/5 protected in checked pages/)).toBeVisible();
+  await expect(dialog.getByLabel("Task type")).toHaveCount(0);
+  await dialog.getByLabel("Search tasks").fill("New account");
   await dialog.getByRole("button", { name: "Select all matching" }).click();
-  await expect(dialog.getByText("28 of 500 selected")).toBeVisible();
+  await expect(dialog.getByText("10 of 500 selected")).toBeVisible();
   await dialog.getByRole("button", { name: "Tue 15 Dec" }).click();
   if (process.env.SDR_BRIEF_IMAGE) await page.screenshot({ path: process.env.SDR_BRIEF_IMAGE + "plan1440.png" });
   await dialog.getByRole("button", { name: "Preview schedule" }).click();
@@ -97,8 +101,8 @@ test("manager can filter across pages, adjust dates and explicitly confirm a rev
   expect(offsets).toEqual([]);
   await dialog.getByLabel("I confirm these due date changes").check();
   await apply.click();
-  await expect(dialog.getByText("28 of 28 tasks confirmed")).toBeVisible();
-  expect(offsets).toEqual([0, 25]);
+  await expect(dialog.getByText("10 of 10 tasks confirmed")).toBeVisible();
+  expect(offsets).toEqual([0]);
   expect(unexpected).toEqual([]);
   await dialog.getByRole("button", { name: "Done" }).click();
   await expect(dialog).toBeHidden();
@@ -140,6 +144,37 @@ test("manager can preview an individual task and cancel with no writes", async (
   expect(unexpected).toEqual([]);
 });
 
+test("a reviewed transfer expands one task to the whole account and confirms ownership explicitly",async({page})=>{
+  await page.setViewportSize({width:390,height:844});
+  const {dialog,offsets,unexpected}=await openPlanner(page);
+  const actions:string[]=[];
+  await page.route("**/api/workspace/transfer",route=>{
+    const body=route.request().postDataJSON();
+    actions.push(body.action);
+    if(body.action==="preview"){
+      expect(body).toEqual({action:"preview",from:"daniel",to:"marita",seeds:["1000"]});
+      return route.fulfill({json:{from:"daniel",to:"marita",accounts:[
+        {id:"42",name:"Sample company",countries:["Saudi Arabia","United Arab Emirates"],contacts:4,tasks:2,token:"transfer-ticket"}
+      ],blocked:[]}});
+    }
+    expect(body).toEqual({action:"apply",confirm:true,token:"transfer-ticket"});
+    return route.fulfill({json:{id:"42",status:"moved",reason:"SDR ownership verified."}});
+  });
+  await dialog.getByRole("checkbox",{name:/Account 1\b/}).check();
+  await dialog.getByRole("button",{name:"Preview move to Marita"}).click();
+  const review=page.getByRole("dialog",{name:"Daniel → Marita"});
+  await expect(review.getByText(/4 contacts · 2 open tasks/)).toBeVisible();
+  const apply=review.getByRole("button",{name:"Move companies"});
+  await expect(apply).toBeDisabled();
+  expect(actions).toEqual(["preview"]);
+  await review.getByRole("checkbox",{name:/I confirm moving/}).check();
+  await apply.click();
+  await expect(review.getByText("1 of 1 companies moved")).toBeVisible();
+  expect(actions).toEqual(["preview","apply"]);
+  expect(offsets).toEqual([]);
+  expect(unexpected).toEqual([]);
+});
+
 test("Saudi only finds 75 overdue tasks across pages and schedules today without writing", async ({ page }) => {
   const { dialog, previews, offsets, pages, tasks } = await openPlanner(page, false, 166);
   await dialog.getByRole("button", { name: "Saudi only" }).click();
@@ -157,22 +192,19 @@ test("Saudi only finds 75 overdue tasks across pages and schedules today without
   expect(offsets).toEqual([]);
 });
 
-test("one-day template combines 50 new and 25 follow-ups with a 60/40 country split", async ({ page }) => {
+test("top-up to 75 keeps 2 existing commitments and adds 73 new tasks in a 60/40 split", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1050 });
   const { dialog, previews, offsets, tasks } = await openPlanner(page, false, 166, "2026-12-14");
   await dialog.getByRole("button", { name: "Country mix" }).click();
   await dialog.getByRole("spinbutton", { name: "First country share" }).fill("60");
-  await dialog.getByRole("button", { name: "Select 75 for today" }).click();
-  await expect(dialog.getByText("75 of 500 selected")).toBeVisible();
-  await expect(dialog.getByText("1 date selected")).toBeVisible();
+  await dialog.getByRole("button", { name: "Preview top-up to 75 tasks" }).click();
   if (process.env.SDR_BRIEF_IMAGE) await page.screenshot({ path: process.env.SDR_BRIEF_IMAGE + "today1440.png" });
-  await dialog.getByRole("button", { name: "Preview schedule" }).click();
-  await expect(dialog.getByRole("cell", { name: "Saudi 45 · UAE 30", exact: true })).toBeVisible();
+  await expect(dialog.getByRole("cell", { name: "Saudi 44 · UAE 29", exact: true })).toBeVisible();
   expect(previews[0].dates).toEqual(["2026-12-14"]);
   const chosen = tasks.filter(task => previews[0].ids.includes(task.id));
-  expect(chosen.filter(row => row.kind === "new")).toHaveLength(50);
-  expect(chosen.filter(row => row.kind === "followup")).toHaveLength(25);
-  expect(chosen.filter(row => row.country === "Saudi Arabia")).toHaveLength(45);
+  expect(chosen.filter(row => row.kind === "new")).toHaveLength(73);
+  expect(chosen.filter(row => row.kind === "followup")).toHaveLength(0);
+  expect(chosen.filter(row => row.country === "Saudi Arabia")).toHaveLength(44);
   expect(offsets).toEqual([]);
   if (process.env.SDR_BRIEF_IMAGE) await page.screenshot({ path: process.env.SDR_BRIEF_IMAGE + "todaypreview1440.png" });
 });

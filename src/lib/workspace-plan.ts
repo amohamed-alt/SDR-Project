@@ -1,9 +1,10 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { FollowupTaskError } from "./rm-task-journal.ts";
 import { SDR_OWNERS, type SdrKey } from "./sdr-owners.ts";
-import { taskKind } from "./workspace-task-kind.ts";
-import { taskCountries } from "./workspace-country.ts";
-import { oldestDue } from "./country-mix.ts";
+import { managedNew, SOURCE_FIELDS } from "./workspace-stock.ts";
+import { workspaceRequests } from "./workspace-requests.ts";
+import { stockMarkets } from "./workspace-country.ts";
+import { oldestDue, defaultRule, pickByCountry, type CountryRule } from "./country-mix.ts";
 import { OPEN, riyadhDay } from "./workspace-task-store.ts";
 import type { HubSpotRecord } from "./types.ts";
 import type { SearchFilter } from "./hubspot.ts";
@@ -12,9 +13,9 @@ import type { PlanItem, PlanList, PlanDay, PlanPreview, PlanResult } from "./wor
 type Crm = Pick<typeof import("./hubspot.ts"), "searchWorkspacePage" | "batchRead" | "getPropertyDefinitions" | "updateTaskDueDatesOnce" | "readAssociations">;
 type Scope = "overdue" | "all";
 type Selection = Pick<PlanItem,"id"|"due"|"updated"|"country">;
-type SignedRow = Selection & {target:string};
-type Receipt = {owner:SdrKey;expires:number;day:string;rows:SignedRow[]};
-const fields = ["hubspot_owner_id","hs_task_status","hs_timestamp","hs_lastmodifieddate","hs_task_subject","hs_task_body","hs_task_priority"];
+type SignedRow = Selection & {target:string;companyId?:string};
+type Receipt = {owner:SdrKey;expires:number;day:string;rows:SignedRow[];requestId?:string;cap?:number};
+const fields = ["hubspot_owner_id","hs_task_status","hs_timestamp","hs_lastmodifieddate","hs_task_subject","hs_task_body","hs_task_priority","hs_task_type",...SOURCE_FIELDS];
 const batchSize = 25;
 const pageSize = 200;
 const millis = 86400000;
@@ -38,18 +39,15 @@ function toItem(record:HubSpotRecord,now:number):PlanItem {
   const subject=prop(record,"hs_task_subject");
   const updated=instant(prop(record,"hs_lastmodifieddate")||record.updatedAt);
   return {
-    id:record.id,subject:subject||"Untitled task",kind:taskKind(subject,prop(record,"hs_task_body")),
+    id:record.id,subject:subject||"Untitled task",kind:"new",
     due,updated,priority:prop(record,"hs_task_priority"),overdue:!!due&&Date.parse(due)<now,
   };
 }
 const same = (a:Selection,b:Selection)=>a.id===b.id && a.due===b.due && !!a.updated && a.updated===b.updated;
 
 function distribute(items:PlanItem[],days:PlanDay[]){
-  // Order by customer commitments first, then the oldest deadlines. Balance
-  // workload across selected dates, breaking ties toward the earlier day.
-  const rank={followup:0,new:1,unknown:2};
-  const ordered=[...items].sort((a,b)=>rank[a.kind]-rank[b.kind]||
-    oldestDue(a,b)||a.id.localeCompare(b.id));
+  // Existing commitments contribute to workload but cannot be selected.
+  const ordered=[...items].sort((a,b)=>oldestDue(a,b)||a.id.localeCompare(b.id));
   const slots=days.map(day=>({day,load:day.existing,places:0}));
   for(let i=0;i<ordered.length;i++){
     const light=slots.reduce((a,b)=>a.load<=b.load?a:b);
@@ -83,10 +81,10 @@ function distribute(items:PlanItem[],days:PlanDay[]){
     });
 }
 
-export function createTaskPlanner(crm:Crm,secret:string,clock:()=>number=Date.now) {
+export function createTaskPlanner(crm:Crm,secret:string,clock:()=>number=Date.now,requests=workspaceRequests) {
   function sign(payload:string,session:string) {
     if (!secret||!session) throw stale();
-    return createHmac("sha256",secret).update("sdr-plan-v1\0").update(session).update("\0").update(payload).digest("base64url");
+    return createHmac("sha256",secret).update("sdr-plan-v2\0").update(session).update("\0").update(payload).digest("base64url");
   }
   function unpack(token:string,session:string,owner:SdrKey,now:number) {
     const parts=token.split(".");
@@ -104,10 +102,11 @@ export function createTaskPlanner(crm:Crm,secret:string,clock:()=>number=Date.no
     const query=filters(owner);
     if(scope==="overdue") query.push({propertyName:"hs_timestamp",operator:"LT",value:String(now)});
     const page=await crm.searchWorkspacePage("tasks",fields,query,"hs_timestamp",pageSize,after);
-    const items=page.results.filter(r=>owned(r,owner)).map(r=>toItem(r,now)).filter(t=>scope==="all"||t.overdue);
-    const countries=await taskCountries(crm,items.map(i=>i.id));
-    for(const item of items)item.country=countries.get(item.id)||"";
-    return {owner,today:riyadhDay(new Date(now)),items,total:page.total,after:page.paging?.next?.after?String(page.paging.next.after):null};
+    const all=page.results.filter(r=>owned(r,owner)&&(scope==="all"||toItem(r,now).overdue));
+    const stock=all.filter(managedNew);
+    const market=await stockMarkets(crm,stock.map(i=>i.id),SDR_OWNERS[owner].ownerId);
+    const items=stock.filter(r=>market.has(r.id)).map(r=>({...toItem(r,now),...market.get(r.id)!}));
+    return {owner,today:riyadhDay(new Date(now)),items,protectedCount:all.length-items.length,total:page.total,after:page.paging?.next?.after?String(page.paging.next.after):null};
   }
   async function current(ids:string[]) {
     const rows=await crm.batchRead("tasks",ids,fields);
@@ -139,7 +138,7 @@ export function createTaskPlanner(crm:Crm,secret:string,clock:()=>number=Date.no
     }while(after);
     return dates.map(day=>({day,existing:counts.get(day)!,new:0,followup:0,unknown:0}));
   }
-  async function preview(owner:SdrKey,scope:Scope,items:Selection[],dates:string[],session:string):Promise<PlanPreview> {
+  async function preview(owner:SdrKey,scope:Scope,items:Selection[],dates:string[],session:string,stock?:{requestId?:string;cap?:number}):Promise<PlanPreview> {
     const now=clock(),day=riyadhDay(new Date(now));
     const ids=new Set(items.map(i=>i.id));
     if(!items.length||items.length>500||ids.size!==items.length)throw invalid("Select 1–500 distinct tasks.");
@@ -151,37 +150,77 @@ export function createTaskPlanner(crm:Crm,secret:string,clock:()=>number=Date.no
     if(!properties.some(p=>p.name==="hs_timestamp"&&p.type==="datetime"))throw new FollowupTaskError("Could not verify the HubSpot due date field.",502);
     const checked=items.map(input=>{
       const record=rows.get(input.id);
-      if(!owned(record,owner))throw stale();
+      if(!owned(record,owner)||!managedNew(record))throw stale();
       const item=toItem(record,now);
       if(!same(input,item)||(scope==="overdue"&&!item.overdue))throw stale();
       return item;
     });
-    const [days,countries]=await Promise.all([workload(owner,[...dates].sort(),ids),taskCountries(crm,[...ids])]);
+    const [days,countries]=await Promise.all([workload(owner,[...dates].sort(),ids),stockMarkets(crm,[...ids],SDR_OWNERS[owner].ownerId)]);
     for(const [index,item] of checked.entries()){
-      item.country=countries.get(item.id)||"";
+      if(!countries.has(item.id))throw stale();
+      Object.assign(item,countries.get(item.id));
       if(items[index].country!==undefined&&items[index].country!==item.country)throw stale();
     }
     const moves=distribute(checked,days);
-    const receipt:Receipt={owner,day,expires:now+20*60*1000,rows:moves.map(({id,due,updated,target,country})=>({id,due,updated,target,country}))};
+    if(stock?.cap && days[0].existing+moves.length>stock.cap)throw stale();
+    const receipt:Receipt={owner,day,...stock,expires:now+20*60*1000,rows:moves.map(({id,due,updated,target,country,companyId})=>({id,due,updated,target,country,companyId}))};
     const payload=Buffer.from(JSON.stringify(receipt)).toString("base64url");
     return {moves,days,token:payload+"."+sign(payload,session)};
+  }
+  // Top up only the gap in today's open workload. A specific rep request
+  // asks for additional tasks, so it is limited by its own remaining count.
+  async function fill(owner:SdrKey,session:string,rule:CountryRule=defaultRule(),requestId?:string) {
+    const day=riyadhDay(new Date(clock()));
+    const request=requestId?(await requests.list(owner)).items.find(r=>r.id===requestId):undefined;
+    if(requestId&&(!request||request.country===undefined))throw stale();
+    const existing=(await workload(owner,[day],new Set()))[0].existing;
+    const count=request?request.count-request.filled:rule.count-existing;
+    if(count<=0)return {empty:"Today's open tasks already meet the target."};
+    const target:CountryRule=request?{...defaultRule(count),mode:request.country?"single":"all",primary:request.country||""}:{...rule,count};
+    const inventory=new Map<string,PlanItem>();
+    const visited=new Set<string>();
+    let after:string|undefined;
+    do {
+      const page=await list(owner,"all",after);
+      if(page.today!==day)throw stale();
+      for(const row of page.items)if(row.companyId&&!inventory.has(row.companyId)&&(!row.due||riyadhDay(new Date(row.due))!==day)&&
+        (target.mode==="all"||row.country===target.primary||target.mode==="mix"&&row.country===target.secondary))inventory.set(row.companyId,row);
+      after=page.after||undefined;
+      if(after&&(visited.has(after)||Number(after)>=10000))throw stale();
+      if(after)visited.add(after);
+    }while(after&&pickByCountry(target,[...inventory.values()]).missing);
+    const {picked,shortfall}=pickByCountry(target,[...inventory.values()]);
+    if(!picked.length)return {empty:"No matching new tasks outside today's queue. "+shortfall};
+    const result=await preview(owner,"all",picked,[day],session,requestId?{requestId}:{cap:rule.count});
+    return {...result,shortfall};
   }
   async function apply(owner:SdrKey,token:string,offset:number,session:string):Promise<PlanResult> {
     const now=clock();
     const receipt=unpack(token,session,owner,now);
     if(!Number.isInteger(offset)||offset<0||offset%batchSize!==0||offset>=receipt.rows.length)throw invalid("Invalid page.");
     const chunk=receipt.rows.slice(offset,offset+batchSize);
+    const run=()=>write(owner,receipt,chunk,now);
+    if(receipt.requestId)return requests.fulfillStock(owner,receipt.requestId,chunk,run);
+    return receipt.cap ? requests.locked(owner,run) : run();
+  }
+  async function write(owner:SdrKey,receipt:Receipt,chunk:SignedRow[],now:number):Promise<PlanResult>{
     if(chunk.some(r=>inFlight.has(r.id)))throw stale();
     chunk.forEach(r=>inFlight.add(r.id));
     try {
+      if(receipt.cap){
+        const [today]=await workload(owner,[receipt.day],new Set(chunk.map(r=>r.id)));
+        if(today.existing+chunk.length>receipt.cap)throw stale();
+      }
       const before=await current(chunk.map(r=>r.id));
-      const countries=await taskCountries(crm,chunk.filter(r=>r.country!==undefined&&owned(before.get(r.id),owner)).map(r=>r.id));
+      const countries=await stockMarkets(crm,chunk.filter(r=>owned(before.get(r.id),owner)).map(r=>r.id),SDR_OWNERS[owner].ownerId);
       const results:PlanResult["results"]=chunk.map(entry=>{
         const id=entry.id,record=before.get(id);
         if(!owned(record,owner))return {id,status:"skipped",reason:"Closed, missing or reassigned."};
+        if(!managedNew(record))return {id,status:"skipped",reason:"Protected task. No changes made."};
         const item=toItem(record,now);
         if(item.due===entry.target)return {id,status:"unchanged"};
-        if(entry.country!==undefined&&entry.country!==countries.get(id))return {id,status:"skipped",reason:"Country changed. Review this task again."};
+        if(!countries.has(id)||entry.companyId!==countries.get(id)?.companyId||entry.country!==countries.get(id)?.country)
+          return {id,status:"skipped",reason:"Market or account ownership changed. Review again."};
         if(!same(item,entry)||Date.parse(entry.target)<=clock())return {id,status:"skipped",reason:"The task or deadline changed."};
         return {id,status:"failed",reason:"Could not verify the new date. Check HubSpot."};
       });
@@ -203,5 +242,5 @@ export function createTaskPlanner(crm:Crm,secret:string,clock:()=>number=Date.no
       return {results};
     }finally{chunk.forEach(r=>inFlight.delete(r.id))}
   }
-  return {list,preview,apply};
+  return {list,preview,fill,apply};
 }

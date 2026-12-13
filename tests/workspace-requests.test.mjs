@@ -65,6 +65,17 @@ test("only newly confirmed, unique creations count once against an open request"
   assert.notEqual((await store.request("marita",{count:5})).id,id);
 });
 
+test("a pending country request can be closed only by that SDR and a new request can then be submitted",async t=>{
+  const store=createWorkspaceRequests(await temp(t));
+  const {id}=await store.request("marita",{count:5,country:"Saudi Arabia"});
+  await assert.rejects(store.cancel("daniel",id),{status:409});
+  assert.deepEqual(await store.cancel("marita",id),{cancelled:true});
+  assert.deepEqual((await store.list("marita")).items,[]);
+  const next=await store.request("marita",{count:1,country:"United Arab Emirates"});
+  assert.notEqual(next.id,id);
+  await assert.rejects(store.cancel("marita",id),{status:409});
+});
+
 test("a second worker cannot assign the same request while the first is writing",async t=>{
   const dir=await temp(t), store=createWorkspaceRequests(dir);
   const {id}=await store.request("marita",{count:1});

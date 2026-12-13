@@ -49,11 +49,13 @@ export function normalizeCalendarTokenStore(value: unknown): CalendarTokenStore 
   const source = candidate.connections as Record<string, unknown>;
   const marita = storedConnection(source.marita);
   const abdullah = storedConnection(source.abdullah);
+  const daniel = storedConnection(source.daniel);
   return {
     version: 2,
     connections: {
       ...(marita ? { marita } : {}),
       ...(abdullah ? { abdullah } : {}),
+      ...(daniel ? { daniel } : {}),
     },
   };
 }

@@ -4,7 +4,7 @@ import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import {
-  classifyFreeBusyResponse,
+  classifyMeetingAvailability,
   type GoogleFreeBusyResponse,
 } from "@/lib/calendar-availability";
 import {
@@ -97,14 +97,17 @@ function required(name: string) {
   return value;
 }
 
-function config(organizerId: CalendarOrganizerId): GoogleConfig {
+export function expectedGoogleEmail(organizerId: CalendarOrganizerId) {
   const organizer = calendarOrganizer(organizerId);
+  return process.env[organizer.emailEnvironmentVariable]?.trim().toLowerCase() || organizer.email;
+}
+
+function config(organizerId: CalendarOrganizerId): GoogleConfig {
   return {
     clientId: required("GOOGLE_CLIENT_ID"),
     clientSecret: required("GOOGLE_CLIENT_SECRET"),
     redirectUri: required("GOOGLE_REDIRECT_URI"),
-    expectedEmail: process.env[organizer.emailEnvironmentVariable]?.trim().toLowerCase()
-      || organizer.email,
+    expectedEmail: expectedGoogleEmail(organizerId),
   };
 }
 
@@ -153,8 +156,11 @@ async function readStore(): Promise<CalendarTokenStore> {
 
 let writeQueue = Promise.resolve();
 
-function writeStore(store: CalendarTokenStore) {
+function updateStore(change: (store: CalendarTokenStore) => void) {
   const action = async () => {
+    // Serialize the complete read-modify-write, including simultaneous links.
+    const store = await readStore();
+    change(store);
     await mkdir(/* turbopackIgnore: true */ dirname(TOKEN_STORE_PATH), { recursive: true });
     const temporaryPath = `${TOKEN_STORE_PATH}.${process.pid}.${Date.now()}.tmp`;
     await writeFile(/* turbopackIgnore: true */ temporaryPath, JSON.stringify(store, null, 2), { encoding: "utf8", mode: 0o600 });
@@ -182,7 +188,7 @@ export async function calendarConnectionStatus(
   }
   const store = await readStore();
   const connection = store.connections[organizerId];
-  return connection
+  return connection?.email === expectedGoogleEmail(organizerId)
     ? { configured: true, connected: true, email: connection.email, connectedAt: connection.connectedAt }
     : { configured: true, connected: false };
 }
@@ -232,7 +238,7 @@ export async function connectGoogleCalendar(code: string, organizerId: CalendarO
     cache: "no-store",
   });
   const user = await userResponse.json().catch(() => ({})) as Partial<GoogleUserInfo>;
-  if (!userResponse.ok || !user.email || user.verified_email === false) {
+  if (!userResponse.ok || !user.email || user.verified_email !== true) {
     throw new GoogleCalendarError("Unable to verify the connected Google account", 502);
   }
   const email = user.email.toLowerCase();
@@ -242,34 +248,24 @@ export async function connectGoogleCalendar(code: string, organizerId: CalendarO
       403,
     );
   }
-  const current = await readStore();
-  const existingConnection = current.connections[organizerId];
-  const refreshToken = tokens.refresh_token
-    ?? (existingConnection ? decrypt(existingConnection.encryptedRefreshToken) : "");
-  if (!refreshToken) {
-    throw new GoogleCalendarError("Google did not return offline access. Revoke the app permission, then connect again.", 409);
-  }
-  const now = new Date().toISOString();
-  await writeStore({
-    version: 2,
-    connections: {
-      ...current.connections,
-      [organizerId]: {
-        email,
-        encryptedRefreshToken: encrypt(refreshToken),
-        connectedAt: existingConnection?.connectedAt ?? now,
-        updatedAt: now,
-      },
-    },
+  await updateStore(store => {
+    const existing = store.connections[organizerId];
+    const prior = existing?.email === email ? existing : undefined;
+    const refreshToken = tokens.refresh_token ?? (prior ? decrypt(prior.encryptedRefreshToken) : "");
+    if (!refreshToken) {
+      throw new GoogleCalendarError("Google did not return offline access. Revoke the app permission, then connect again.", 409);
+    }
+    const now = new Date().toISOString();
+    store.connections[organizerId] = {
+      email, encryptedRefreshToken: encrypt(refreshToken),
+      connectedAt: prior?.connectedAt ?? now, updatedAt: now,
+    };
   });
   return { email };
 }
 
 export async function disconnectGoogleCalendar(organizerId: CalendarOrganizerId) {
-  const current = await readStore();
-  const connections = { ...current.connections };
-  delete connections[organizerId];
-  await writeStore({ version: 2, connections });
+  await updateStore(store => { delete store.connections[organizerId]; });
 }
 
 async function accessToken(organizerId: CalendarOrganizerId) {
@@ -277,7 +273,7 @@ async function accessToken(organizerId: CalendarOrganizerId) {
   const organizer = calendarOrganizer(organizerId);
   const store = await readStore();
   const connection = store.connections[organizerId];
-  if (!connection) {
+  if (!connection || connection.email !== settings.expectedEmail) {
     throw new GoogleCalendarError(
       `${organizer.shortName} Google Calendar is not connected`,
       409,
@@ -322,6 +318,7 @@ export async function checkCalendarAvailability(
   organizerId: CalendarOrganizerId,
 ) {
   const token = await accessToken(organizerId);
+  const host = expectedGoogleEmail(organizerId);
   const payload = await calendarRequest<GoogleFreeBusyResponse>(
     "/freeBusy",
     token,
@@ -331,11 +328,11 @@ export async function checkCalendarAvailability(
         timeMin: input.timeMin,
         timeMax: input.timeMax,
         timeZone: input.timeZone,
-        items: [{ id: input.calendarId }],
+        items: [{ id: host }, { id: input.calendarId }],
       }),
     },
   );
-  return classifyFreeBusyResponse(input.calendarId, payload);
+  return classifyMeetingAvailability(host, input.calendarId, payload);
 }
 
 export async function createCalendarDraft(

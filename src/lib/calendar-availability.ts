@@ -55,15 +55,33 @@ export function classifyFreeBusyResponse(
     };
   }
 
-  const busy = (entry.busy ?? []).filter(
-    (period) => Boolean(period.start && period.end),
-  );
+  if (!Array.isArray(entry.busy) || entry.busy.some(period =>
+    !period || !(Date.parse(period.start) < Date.parse(period.end)))) {
+    return { status: "unavailable", calendarId, busy: [], checkedAt, reason: "Incomplete Free/Busy response." };
+  }
+  const busy = entry.busy;
 
   return {
     status: busy.length ? "busy" : "available",
     calendarId,
     busy,
     checkedAt,
+  };
+}
+
+export function classifyMeetingAvailability(
+  organizer: string, sales: string, payload: GoogleFreeBusyResponse,
+) {
+  const checkedAt = new Date().toISOString();
+  const host = classifyFreeBusyResponse(organizer, payload, checkedAt);
+  const rep = classifyFreeBusyResponse(sales, payload, checkedAt);
+  const failed = [host, rep].find(row => row.status === "unavailable")
+    ?? [host, rep].find(row => row.status === "busy");
+  return {
+    ...(failed ?? rep),
+    hostStatus: host.status,
+    salesStatus: rep.status,
+    blockedBy: failed === host ? "organizer" : failed ? "sales" : null,
   };
 }
 

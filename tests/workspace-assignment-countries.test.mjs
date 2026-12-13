@@ -45,8 +45,8 @@ async function manager(t){
 test("candidate queries preserve repeated canonical countries and validate their count and spelling",async t=>{
   const {get}=await manager(t);
   const query="owner=marita&after=91&countries=Saudi%20Arabia&countries=United%20Arab%20Emirates";
-  assert.deepEqual(await (await get(query)).json(),["marita","91",["Saudi Arabia","United Arab Emirates"]]);
-  assert.deepEqual(await (await get("")).json(),[null,null,[]]);
+  assert.deepEqual(await (await get(query+"&target=daniel")).json(),["marita","91",["Saudi Arabia","United Arab Emirates"],"daniel"]);
+  assert.deepEqual(await (await get("")).json(),[null,null,[],null]);
   for(const invalid of [query+"&countries=Kuwait","countries=","countries=KSA","countries=Unknown","unexpected=1"]){
     assert.equal((await get(invalid)).status,400);
   }

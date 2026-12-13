@@ -28,6 +28,10 @@ export function recipientLabel(task:OutreachRecipient, lang:OutreachLanguage) {
 type Example = {job:string; prompt:string; criterion:string};
 type Case = Record<OutreachLanguage,Example>;
 const examples:Record<WorkspaceSector,Case>={
+  sports:{
+    ar:{job:"تنظيم المباريات",prompt:"مشجع تذكرته صالحة والبوابة ترفضها قبل بداية المباراة. كيف تتصرف؟",criterion:"حل مشكلة دخول مشجع قبل بداية المباراة"},
+    en:{job:"matchday operations",prompt:"A valid ticket fails at the gate just before kick-off. What do you do first?",criterion:"resolve a ticket issue before kick-off"},
+  },
   airline:{
     ar:{job:"خدمة المسافرين",prompt:"مسافر فاتته رحلة الربط بسبب تأخير الرحلة الأولى. اكتب له أول رد في سطرين.",criterion:"شرح البدائل للمسافر"},
     en:{job:"passenger service",prompt:"A delay made a passenger miss a connection. Write a two-line reply.",criterion:"explain rebooking options clearly"},
@@ -67,6 +71,7 @@ const examples:Record<WorkspaceSector,Case>={
 };
 
 const sectors:[WorkspaceSector,RegExp][]=[
+  ["sports",/\b(?:football club|sports club|soccer club|athletics club)\b|نادي .*(?:الرياضي|لكرة القدم)/i],
   ["airline",/\b(?:airlines?|airways|aviation)\b|طيران|خطوط جوية/i],
   ["hospitality",/\b(?:hotels?|resorts?|hospitality)\b|فندق|فنادق|منتجع|ضيافة/i],
   ["retail",/\b(?:retail|supermarkets?)\b|تجارة التجزئة|سوبر ماركت/i],
@@ -77,7 +82,7 @@ const sectors:[WorkspaceSector,RegExp][]=[
   ["technology",/\b(?:software|information technology)\b|برمجيات|تقنية المعلومات/i],
 ];
 
-function inferSector(task:OutreachRecipient):WorkspaceSector {
+export function inferSector(task:OutreachRecipient):WorkspaceSector {
   if(task.sector&&task.sector!=="unknown"&&Object.hasOwn(examples,task.sector))return task.sector;
   const raw=(task.domain||"").trim().toLowerCase();
   const host=/^(?:https?:\/\/)?([a-z0-9.-]+\.[a-z]{2,})\/?$/.exec(raw)?.[1]||"";

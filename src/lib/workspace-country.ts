@@ -1,4 +1,5 @@
 import { normalizeCountry } from "./country-normalization.ts";
+import { CONTACT_REVIEW_FIELDS, contactDisposition } from "./rm-review-core.ts";
 import type { HubSpotRecord } from "./types.ts";
 
 type Crm = Pick<typeof import("./hubspot.ts"), "batchRead" | "readAssociations">;
@@ -28,6 +29,56 @@ function countryNames() {
 }
 const countries=countryNames();
 export const canonicalCountry=(raw:string)=>countries.get(normalizeCountry(raw).toLowerCase())||"";
+
+export const STOCK_CONTACT_FIELDS=[...CONTACT_REVIEW_FIELDS.filter(k=>k!=="rm_feedback"),"sdr_followup_signal","sdr_outreach_outcome",
+  "hs_sequences_is_enrolled","do_not_contact","do_not_call"];
+export function protectedContact(person:HubSpotRecord) {
+  return contactDisposition(person.properties).stopped || !!field(person,"rm_next_followup_date") ||
+    !/^(?:none|no|false|0)?$/i.test(field(person,"sdr_followup_signal")) ||
+    /^(?:replied_connected|replacement_task_created|not[ _-]?interested|do[ _-]?not[ _-]?contact|no[ _-]?follow[ _-]?up)$/i.test(field(person,"sdr_outreach_outcome")) ||
+    /^(?:do[ _-]?not[ _-]?(?:contact|call)|unsubscribed)$/i.test(field(person,"hs_lead_status")) ||
+    ["hs_sequences_is_enrolled","do_not_contact","do_not_call"].some(k=>/^(?:true|yes|1)$/i.test(field(person,k)));
+}
+
+// A top-up must be actionable by exactly one SDR. Reject ambiguous contacts
+// and check the primary company as well as every contact's SDR ownership.
+export async function stockMarkets(crm:Crm,ids:string[],ownerId:string) {
+  const result=new Map<string,{country:string;companyId:string}>();
+  if(!ids.length)return result;
+  const [contacts,companies]=await Promise.all([
+    crm.readAssociations("tasks","contacts",ids,accounted),crm.readAssociations("tasks","companies",ids,accounted),
+  ]);
+  const allIds=unique(ids.map(id=>single(contacts.get(id))));
+  const fields=["associatedcompanyid","company_id","sdr_owner","country",...STOCK_CONTACT_FIELDS];
+  const index=(rows:HubSpotRecord[])=>new Map(rows.filter(r=>!r.archived).map(r=>[r.id,r]));
+  const people=index(await crm.batchRead("contacts",allIds,fields));
+  const candidates=new Map<string,string>();
+  for(const id of ids){
+    const person=people.get(single(contacts.get(id)));
+    if(!person||(companies.get(id)?.length||0)>1)continue;
+    const company=unique([field(person,"associatedcompanyid"),field(person,"company_id"),single(companies.get(id))]);
+    if(company.length!==1)continue;
+    if(protectedContact(person))continue;
+    candidates.set(id,company[0]);
+  }
+  const companyIds=unique([...candidates.values()]);
+  if(!companyIds.length)return result;
+  const [accounts,members]=await Promise.all([
+    crm.batchRead("companies",companyIds,["country","gtm_country","sdr_owner"]).then(index),
+    crm.readAssociations("companies","contacts",companyIds,accounted)
+  ]);
+  const more=unique([...members.values()].flat()).filter(id=>!people.has(id));
+  if(more.length)for(const [id,row] of index(await crm.batchRead("contacts",more,["sdr_owner"])))people.set(id,row);
+  const conflict=(record?:HubSpotRecord)=>!record||!!field(record,"sdr_owner")&&field(record,"sdr_owner")!==ownerId;
+  for(const [id,companyId] of candidates){
+    const account=accounts.get(companyId),contactId=single(contacts.get(id));
+    const linked=members.get(companyId);
+    if(conflict(account)||!linked?.includes(contactId)||linked.some(c=>conflict(people.get(c))))continue;
+    result.set(id,{companyId,country:canonicalCountry(field(people.get(contactId),"country"))||
+      canonicalCountry(field(account,"country"))||canonicalCountry(field(account,"gtm_country"))});
+  }
+  return result;
+}
 
 // The caller supplies only task IDs already authorized for the current owner.
 export async function taskCountries(crm:Crm,ids:string[]):Promise<Map<string,string>> {

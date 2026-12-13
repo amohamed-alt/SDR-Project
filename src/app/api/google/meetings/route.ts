@@ -26,9 +26,13 @@ import {
   batchRead,
   createMeeting,
   listOwners,
+  readActivity,
   searchAll,
 } from "@/lib/hubspot";
 import { meetingInterval } from "@/lib/meeting-time";
+import { calendarAccess } from "@/lib/calendar-access";
+import { assignedInvitee, canInvite, salesCalendars } from "@/lib/workspace-scheduler";
+import { getWorkspaceTask } from "@/lib/workspace-tasks";
 import {
   BASSAM_OWNER_ID,
   SALES_REP_OWNER_ID_SET,
@@ -60,6 +64,13 @@ const BOOKING_STAGE_LABELS: Record<BookingStage, string> = {
 
 const bookingSchema = z.object({
   requestId: z.string().uuid(),
+  taskId: z.string().regex(/^[1-9]\d{0,19}$/).optional(),
+  reviewed: z.object({
+    invitationConfirmed: z.literal(true),
+    contactEmail: normalizedEmailSchema,
+    organizerEmail: normalizedEmailSchema,
+    salesEmail: normalizedEmailSchema,
+  }).optional(),
   organizerId: z.enum(CALENDAR_ORGANIZER_IDS).default("marita"),
   contactEmails: z.array(normalizedEmailSchema).max(20).default([])
     .refine((emails) => new Set(emails).size === emails.length, "Contact emails must be unique"),
@@ -69,7 +80,7 @@ const bookingSchema = z.object({
   includeOrganizerAsAttendee: z.boolean().default(false),
   includeBassamAsAttendee: z.boolean().default(false),
   title: z.string().trim().min(3).max(180),
-  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  date: z.iso.date(),
   time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
   durationMinutes: z.number().int().refine((value) => [15, 30, 45, 60].includes(value)),
   meetingType: z.enum(["google-meet", "no-video"]),
@@ -208,6 +219,14 @@ export async function POST(request: NextRequest) {
   }
 
   const input = parsed.data;
+  const actor = calendarAccess(request, input.organizerId);
+  if (!actor || actor === "manager" || (actor === "legacy" && (input.taskId || input.reviewed))) {
+    return NextResponse.json({ error: "Sign in as the rep scheduling this meeting." }, { status: 403 });
+  }
+  if (actor !== "legacy" && (!input.taskId || !input.reviewed || input.contactIds.length !== 1
+    || input.contactEmails.length || input.includeOrganizerAsAttendee || input.includeBassamAsAttendee)) {
+    return NextResponse.json({ error: "Open one task and confirm its invitation." }, { status: 403 });
+  }
   const organizer = calendarOrganizer(input.organizerId);
   let stage: BookingStage = "calendar_connection";
   let calendarEventId = "";
@@ -223,10 +242,18 @@ export async function POST(request: NextRequest) {
     }
 
     stage = "contact_lookup";
+    if (actor !== "legacy") {
+      const task = await getWorkspaceTask(actor, input.taskId!);
+      if (connection.email !== input.reviewed!.organizerEmail ||
+          !canInvite(task, actor, input.contactIds[0], input.reviewed!.contactEmail)) {
+        return NextResponse.json({ error: "Task access, contact preferences or addresses changed. Refresh and review." }, { status: 409 });
+      }
+    }
     const [emailContactDetails, legacyContactRecords, owners] = await Promise.all([
       Promise.all(input.contactEmails.map((email) => resolveContactByEmail(email))),
       input.contactIds.length
-        ? batchRead("contacts", input.contactIds, CONTACT_LOOKUP_PROPERTIES)
+        ? batchRead("contacts", input.contactIds, actor === "legacy"
+          ? CONTACT_LOOKUP_PROPERTIES : [...CONTACT_LOOKUP_PROPERTIES, "sdr_owner"])
         : Promise.resolve([]),
       listOwners(),
     ]);
@@ -241,6 +268,10 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({
         error: "A selected HubSpot contact no longer exists. Refresh the dashboard and add the contact again.",
       }, { status: 400 });
+    }
+    if (actor !== "legacy" && (legacyContactRecords.length !== 1 || legacyContactRecords[0].archived ||
+      !assignedInvitee(actor, value(legacyContactRecords[0], "sdr_owner")))) {
+      return NextResponse.json({ error: "HubSpot must assign this contact to you before you can invite them." }, { status: 403 });
     }
 
     const legacyContactDetails = input.contactIds.map((contactId) =>
@@ -261,7 +292,7 @@ export async function POST(request: NextRequest) {
       }, { status: 400 });
     }
 
-    const salesOwner = owners.find((owner) => owner.id === input.salesOwnerId);
+    const salesOwner = (actor === "legacy" ? owners : salesCalendars(owners)).find((owner) => owner.id === input.salesOwnerId);
     if (!salesOwner || !SALES_REP_OWNER_ID_SET.has(salesOwner.id)) {
       return NextResponse.json({
         error: `Choose ${SALES_REP_SELECTION_LABEL} as the Sales Rep`,
@@ -269,6 +300,10 @@ export async function POST(request: NextRequest) {
     }
     if (!salesOwner.email) {
       return NextResponse.json({ error: "The selected Sales Rep has no email address in HubSpot" }, { status: 400 });
+    }
+    if (actor !== "legacy" && (salesOwner.email !== input.reviewed!.salesEmail
+      || contactDetails[0].email !== input.reviewed!.contactEmail)) {
+      return NextResponse.json({ error: "A recipient changed. Refresh and review again." }, { status: 409 });
     }
 
     const bassamOwner = owners.find((owner) => owner.id === BASSAM_OWNER_ID);
@@ -283,7 +318,7 @@ export async function POST(request: NextRequest) {
       input.durationMinutes,
       HUBSPOT_TIMEZONE,
     );
-    if (new Date(interval.startUtc).getTime() < Date.now() - 300_000) {
+    if (new Date(interval.startUtc).getTime() <= Date.now()) {
       return NextResponse.json({ error: "Meeting time must be in the future" }, { status: 400 });
     }
 
@@ -294,7 +329,8 @@ export async function POST(request: NextRequest) {
       timeMax: interval.endUtc,
       timeZone: HUBSPOT_TIMEZONE,
     }, input.organizerId);
-    const availabilityIssue = bookingAvailabilityIssue(availability, salesOwner.name);
+    const availabilityIssue = bookingAvailabilityIssue(availability,
+      availability.blockedBy === "organizer" ? organizer.shortName : salesOwner.name);
     if (availabilityIssue) {
       return NextResponse.json({
         ...availabilityIssue,
@@ -305,9 +341,8 @@ export async function POST(request: NextRequest) {
     const primaryContact = contactDetails[0];
     const hubspotContactIds = contactDetails.flatMap((contact) => contact.id ? [contact.id] : []);
     const primaryHubSpotContact = contactDetails.find((contact) => Boolean(contact.id));
-    const contactLines = contactDetails.map((contact, index) =>
-      `${index === 0 ? "Primary contact" : "Additional contact"}: ${contact.name} (${contact.email}) · ${contact.id ? `HubSpot ID ${contact.id}` : "Not found in HubSpot; email invitation only"}`,
-    );
+    // Calendar event descriptions are visible to guests. Keep CRM IDs and
+    // association metadata in internal notes and private event properties.
     const description = [
       input.agenda,
       "",
@@ -316,7 +351,6 @@ export async function POST(request: NextRequest) {
       ...(includeBassam && bassamOwner?.email
         ? [`Additional attendee: ${bassamOwner.name} (${bassamOwner.email})`]
         : []),
-      ...contactLines,
     ].join("\n").trim();
 
     stage = "calendar_draft";
@@ -350,7 +384,17 @@ export async function POST(request: NextRequest) {
       externalUrl: draft.event.htmlLink,
       location: draft.meetLink || "Google Calendar",
     });
+    if (!hubspotMeeting?.id) throw Error("HubSpot did not confirm the meeting ID");
     hubspotMeetingId = hubspotMeeting.id;
+    if (actor !== "legacy") {
+      const verified = await readActivity("meetings", hubspotMeetingId, ["hubspot_owner_id", "hs_meeting_start_time"]);
+      if (verified.id !== hubspotMeetingId || verified.archived ||
+        value(verified, "hubspot_owner_id") !== input.salesOwnerId ||
+        Date.parse(value(verified, "hs_meeting_start_time")) !== Date.parse(interval.startUtc) ||
+        !verified.associations?.contacts?.results.some(contact => contact.id === input.contactIds[0])) {
+        throw Error("HubSpot meeting ownership and contact association could not be verified.");
+      }
+    }
 
     stage = "calendar_invitations";
     const publishedEvent = await sendCalendarInvitations(

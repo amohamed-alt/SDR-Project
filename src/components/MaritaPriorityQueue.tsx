@@ -1,14 +1,14 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import {
   ArrowLeft, Building2, CalendarClock, CheckSquare2, CircleAlert, ExternalLink, Flame,
-  Mail, Phone, RefreshCw, Search, Square, Target, UsersRound,
+  Mail, Phone, RefreshCw, Search, Target, UsersRound,
 } from "lucide-react";
 import styles from "@/components/MaritaPriorityQueue.module.css";
 import type { MaritaPriorityCompany, MaritaPriorityPayload, MaritaPriorityTier } from "@/lib/marita-priority";
 
-const today = new Date().toISOString().slice(0, 10);
 type PriorityFilter = "all" | MaritaPriorityTier;
 type QuickView = "best" | "all" | "noats" | "never" | "noanswer" | "tiera" | "ksa" | "uae" | "needsphone" | "danieleligible";
 
@@ -53,16 +53,10 @@ function quickViewMatches(company: MaritaPriorityCompany, view: QuickView) {
 export function MaritaPriorityQueue({ onBack }: { onBack: () => void }) {
   const [data, setData] = useState<MaritaPriorityPayload | null>(null);
   const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
-  const [transferring, setTransferring] = useState(false);
   const [error, setError] = useState("");
-  const [message, setMessage] = useState("");
   const [search, setSearch] = useState("");
   const [priority, setPriority] = useState<PriorityFilter>("all");
   const [quickView, setQuickView] = useState<QuickView>("best");
-  const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [dueDate, setDueDate] = useState(today);
-  const [dueTime, setDueTime] = useState("09:00");
   const [page, setPage] = useState(1);
 
   const load = useCallback(async (force = false) => {
@@ -103,110 +97,12 @@ export function MaritaPriorityQueue({ onBack }: { onBack: () => void }) {
   const pages = Math.max(1, Math.ceil(filtered.length / pageSize));
   const safePage = Math.min(page, pages);
   const visible = filtered.slice((safePage - 1) * pageSize, safePage * pageSize);
-  const selectableVisible = visible.filter((company) => company.callableTaskCount > 0);
-
-  const selectedCompanies = useMemo(
-    () => (data?.companies ?? []).filter((company) => selected.has(company.companyId) && company.callableTaskCount > 0),
-    [data, selected],
-  );
-  const selectedTaskIds = useMemo(
-    () => [...new Set(selectedCompanies.flatMap((company) => company.callableTaskIds))],
-    [selectedCompanies],
-  );
 
   function switchView(view: QuickView) {
     setQuickView(view);
     setPage(1);
   }
 
-  function toggle(company: MaritaPriorityCompany) {
-    if (!company.callableTaskCount) return;
-    setSelected((current) => {
-      const next = new Set(current);
-      if (next.has(company.companyId)) next.delete(company.companyId);
-      else next.add(company.companyId);
-      return next;
-    });
-  }
-
-  function selectVisible() {
-    setSelected((current) => {
-      const next = new Set(current);
-      const allSelected = selectableVisible.length > 0 && selectableVisible.every((company) => next.has(company.companyId));
-      for (const company of selectableVisible) {
-        if (allSelected) next.delete(company.companyId);
-        else next.add(company.companyId);
-      }
-      return next;
-    });
-  }
-
-  async function reschedule() {
-    if (!selectedTaskIds.length) return;
-    const confirmed = window.confirm(
-      `Move ${selectedTaskIds.length} callable Extensive-Lighter task(s) across ${selectedCompanies.length} companies to ${dueDate} at ${dueTime} Riyadh time? The server will re-check phone, connected-call and deal exclusions before updating.`,
-    );
-    if (!confirmed) return;
-    setSaving(true);
-    setError("");
-    setMessage("");
-    try {
-      const response = await fetch("/api/marita-priority", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ taskIds: selectedTaskIds, dueDate, dueTime }),
-      });
-      const payload = await response.json();
-      if (!response.ok) throw new Error(payload.details || payload.error || "Unable to update task due dates");
-      setMessage(`Updated ${payload.updated} task(s). ${payload.skipped ? `${payload.skipped} skipped by the safety re-check.` : ""}`);
-      setSelected(new Set());
-      await load(true);
-    } catch (requestError) {
-      setError(requestError instanceof Error ? requestError.message : "Unable to update task due dates");
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  async function transferToDaniel() {
-    if (!selectedTaskIds.length) return;
-    const confirmed = window.confirm(
-      `Transfer ${selectedCompanies.length} compan${selectedCompanies.length === 1 ? "y" : "ies"} to Daniel, due ${dueDate} at ${dueTime} Riyadh time? Every open Marita call task at each selected company moves together — the server re-checks ATS, prior activity, deals, and each contact fresh before moving anything, so a company only transfers if it (and at least one contact) still qualifies. No partial company transfers.`,
-    );
-    if (!confirmed) return;
-    setTransferring(true);
-    setError("");
-    setMessage("");
-    try {
-      const response = await fetch("/api/marita-priority/transfer-to-daniel", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ taskIds: selectedTaskIds, dueDate, dueTime }),
-      });
-      const payload = await response.json();
-      if (!response.ok) throw new Error(payload.details || payload.error || "Unable to transfer selected tasks");
-      const skippedCompanyList = Array.isArray(payload.skippedCompanies) ? payload.skippedCompanies : [];
-      const skippedCompanyCount = skippedCompanyList.length;
-      const reasonCounts = new Map<string, number>();
-      for (const item of skippedCompanyList) {
-        for (const reason of item.reasons ?? []) reasonCounts.set(reason, (reasonCounts.get(reason) || 0) + 1);
-      }
-      const topReasons = [...reasonCounts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4)
-        .map(([reason, count]) => `${reason} ×${count}`).join(", ");
-      setMessage(
-        `Transferred ${payload.transferred} task(s) to Daniel across ${payload.companiesConsidered - skippedCompanyCount} company(ies). `
-        + (skippedCompanyCount ? `${skippedCompanyCount} company(ies) skipped${topReasons ? ` — ${topReasons}` : ""}.` : ""),
-      );
-      setSelected(new Set());
-      await load(true);
-    } catch (requestError) {
-      setError(requestError instanceof Error ? requestError.message : "Unable to transfer selected tasks");
-    } finally {
-      setTransferring(false);
-    }
-  }
-
-  const allVisibleSelected = selectableVisible.length > 0 && selectableVisible.every((company) => selected.has(company.companyId));
   const connectedPercent = data?.summary.portfolioCompanies
     ? Math.round((data.summary.connectedCompanies / data.summary.portfolioCompanies) * 100)
     : 0;
@@ -225,7 +121,6 @@ export function MaritaPriorityQueue({ onBack }: { onBack: () => void }) {
     </header>
 
     {error && <div className={styles.error}><CircleAlert size={15}/>{error}</div>}
-    {message && <div className={styles.success}>{message}</div>}
 
     <section className={styles.metrics}>
       <article><UsersRound size={18}/><span>SDR portfolio contacts</span><strong>{data?.summary.portfolioContacts.toLocaleString() ?? "—"}</strong></article>
@@ -269,20 +164,12 @@ export function MaritaPriorityQueue({ onBack }: { onBack: () => void }) {
       </select>
     </section>
 
-    <section className={styles.bulkBar}>
-      <button type="button" className={styles.selectButton} onClick={selectVisible} disabled={!selectableVisible.length}>
-        {allVisibleSelected ? <CheckSquare2 size={15}/> : <Square size={15}/>} {allVisibleSelected ? "Unselect page" : "Select callable page"}
-      </button>
-      <div className={styles.selectionCount}><strong>{selectedCompanies.length}</strong><span>companies</span><small>{selectedTaskIds.length} callable tasks</small></div>
-      <label><span>New due date</span><input type="date" value={dueDate} min={today} onChange={(event) => setDueDate(event.target.value)}/></label>
-      <button type="button" className={styles.selectButton} onClick={() => setDueDate(today)} disabled={dueDate === today}>Today</button>
-      <label><span>Time · Riyadh</span><input type="time" value={dueTime} onChange={(event) => setDueTime(event.target.value)}/></label>
-      <button type="button" className={styles.moveButton} disabled={!selectedTaskIds.length || saving} onClick={() => void reschedule()}>
-        <CalendarClock size={15}/>{saving ? "Safety checking…" : "Move selected tasks"}
-      </button>
-      <button type="button" className={styles.moveButton} disabled={!selectedTaskIds.length || transferring} onClick={() => void transferToDaniel()}>
-        <Target size={15}/>{transferring ? "Safety checking…" : "Transfer to Daniel"}
-      </button>
+    <section className={styles.guidance} aria-label="Manage tasks">
+      <div>
+        <strong>This priority list is read-only</strong>
+        <p>In Assign, choose Marita and open Plan open tasks. Select managed new tasks, then use Preview schedule to change dates or Preview move to Daniel to review whole companies. Rep follow-ups keep their original dates.</p>
+      </div>
+      <Link href="/?signin=manager"><CalendarClock size={15}/>Open manager workspace</Link>
     </section>
 
     <section className={styles.tablePanel}>
@@ -292,11 +179,9 @@ export function MaritaPriorityQueue({ onBack }: { onBack: () => void }) {
       </div>
       <div className={styles.tableWrap}>
         <table>
-          <thead><tr><th/><th>Priority</th><th>Company</th><th>Best contact</th><th>Touch status</th><th>ATS</th><th>Contacts / tasks</th><th>Due</th><th/></tr></thead>
+          <thead><tr><th>Priority</th><th>Company</th><th>Best contact</th><th>Touch status</th><th>ATS</th><th>Contacts / tasks</th><th>Due</th><th/></tr></thead>
           <tbody>
-            {visible.map((company) => <tr key={company.companyId} className={selected.has(company.companyId) ? styles.selectedRow : ""}>
-              <td><button className={styles.checkbox} type="button" disabled={!company.callableTaskCount} onClick={() => toggle(company)} aria-label={`Select ${company.companyName}`}>
-                {selected.has(company.companyId) ? <CheckSquare2 size={17}/> : <Square size={17}/>}</button></td>
+            {visible.map((company) => <tr key={company.companyId}>
               <td>
                 <span className={styles.priority} data-tier={company.priority}>{priorityText(company.priority)}</span>
                 <strong className={styles.score}>{company.priorityScore}/100</strong>
@@ -338,8 +223,8 @@ export function MaritaPriorityQueue({ onBack }: { onBack: () => void }) {
               <td><strong className={company.overdue ? styles.overdue : ""}>{formatDate(company.dueAt)}</strong><small>{company.primaryTaskSubject || "Extensive-Lighter call task"}</small></td>
               <td><a className={styles.companyLink} href={company.companyUrl} target="_blank" rel="noreferrer"><Building2 size={14}/>HubSpot</a></td>
             </tr>)}
-            {!loading && !visible.length && <tr><td colSpan={9} className={styles.empty}>No companies match this view.</td></tr>}
-            {loading && !data && <tr><td colSpan={9} className={styles.empty}>Building Marita&apos;s company priority queue from HubSpot…</td></tr>}
+            {!loading && !visible.length && <tr><td colSpan={8} className={styles.empty}>No companies match this view.</td></tr>}
+            {loading && !data && <tr><td colSpan={8} className={styles.empty}>Building Marita&apos;s company priority queue from HubSpot…</td></tr>}
           </tbody>
         </table>
       </div>

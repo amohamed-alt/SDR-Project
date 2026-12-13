@@ -49,3 +49,9 @@ test("rejects unsupported or malformed credential stores", () => {
   assert.equal(normalizeCalendarTokenStore(null), null);
   assert.equal(normalizeCalendarTokenStore({ version: 3 }), null);
 });
+
+test("loading another organizer preserves Daniel's encrypted credential", () => {
+  const daniel = { ...maritaConnection, email: "d.beaini@bayt.net", encryptedRefreshToken: "separate" };
+  const connections = { marita: maritaConnection, abdullah: abdullahConnection, daniel };
+  assert.deepEqual(normalizeCalendarTokenStore({ version: 2, connections }), { version: 2, connections });
+});

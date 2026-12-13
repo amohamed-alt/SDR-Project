@@ -1,0 +1,32 @@
+.box {
+  padding: 8px 12px;
+  border: 1px solid var(--line, #cce4dd);
+  border-radius: 11px;
+  background: #f6faf9;
+  color: var(--green, #09583b);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px 16px;
+}
+.box .links a {
+  min-height: 32px;
+  gap: 4px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.box .links button {
+  margin-inline-start: auto;
+  min-height: 36px;
+  padding: 6px 10px;
+  background: var(--mint, #dff5eb);
+}
+.box small { display: block; line-height: 1.5; }
+.box .notice { color: #8b430f; }
+@container outreach (max-width: 435px) {
+  .box .links button { margin-inline-start: 0; }
+}

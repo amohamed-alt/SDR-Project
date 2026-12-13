@@ -81,6 +81,14 @@ async function fixture(t) {
   return {crm,records,links,queries,reads,creates,updates,store};
 }
 
+test("another SDR's contact blocks an entire company even when the selected contact is unowned",async t=>{
+  const {store,records,creates}=await fixture(t);
+  records.contacts["11"].properties.sdr_owner=other;
+  assert.equal((await store().candidates(undefined,undefined,[],"marita")).items.length,0);
+  assert.equal((await store().assign("marita",["10"],due,true)).items[0].status,"blocked");
+  assert.deepEqual(creates,[]);
+});
+
 test("list refreshes ownership and status before fetching contacts and uses Riyadh boundaries",async t=>{
   const {store,reads,queries}=await fixture(t);
   const list=await store().list("marita","today","50",now);
@@ -131,6 +139,26 @@ test("a COMPLETE 207 with missing task associations preserves usable rows withou
   assert.equal(missing.whatsappOptIn,false);
   assert.deepEqual(await store().get("marita","32"),missing);
   assert.deepEqual(reads.filter(r=>r.kind==="contacts").flatMap(r=>r.ids),["10"]);
+});
+
+test("ATS fields use the existing company batch, search needs an unambiguous company association",async t=>{
+  const {store,crm,links,records,reads}=await fixture(t);
+  const available=crm.availablePropertyNames;
+  crm.availablePropertyNames=async kind=>kind==="companies"?new Set(["career_page_url","detected_ats"]):available(kind);
+  Object.assign(records.companies["20"].properties,{career_page_url:"https://example.org/jobs",detected_ats:"Lever"});
+  const task=await store().get("marita","30");
+  assert.equal(task.ats.vendor,"Lever");
+  assert.equal(task.ats.careerUrl,"https://example.org/jobs");
+  assert.equal(task.ats.linked,true);
+  assert.equal(reads.filter(r=>r.kind==="companies").length,1);
+  links["tasks/companies"]["30"]=["20","21"];
+  assert.equal((await store().get("marita","30")).ats.linked,false);
+  links["tasks/companies"]["30"]=["21"];
+  assert.equal((await store().get("marita","30")).ats.linked,false);
+  links["tasks/companies"]["30"]=[];
+  assert.equal((await store().get("marita","30")).ats.linked,false);
+  records.contacts["10"].properties.associatedcompanyid="20";
+  assert.equal((await store().get("marita","30")).ats.linked,true);
 });
 
 test("authorized tasks expose a coarse company sector and never the raw industry metadata",async t=>{

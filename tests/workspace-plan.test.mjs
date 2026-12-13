@@ -3,6 +3,10 @@ import assert from "node:assert/strict";
 import {randomBytes} from "node:crypto";
 import {SDR_OWNERS} from "../src/lib/sdr-owners.ts";
 import {createTaskPlanner} from "../src/lib/workspace-plan.ts";
+import {createWorkspaceRequests} from "../src/lib/workspace-requests.ts";
+import {mkdtemp,rm} from "node:fs/promises";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
 
 const owner="marita";
 const dates=["2026-12-15","2026-12-16"];
@@ -16,7 +20,8 @@ function task(id,overrides={}){
     id:String(id),updatedAt:"2026-12-10T11:00:00.000Z",
     properties:{
       hubspot_owner_id:SDR_OWNERS[owner].ownerId,hs_task_status:"NOT_STARTED",
-      hs_task_subject:"Follow up",hs_task_priority:"MEDIUM",hs_task_type:"CALL",
+      hs_task_subject:"New account",hs_task_priority:"MEDIUM",hs_task_type:"CALL",
+      hs_object_source_label:"INTEGRATION",hs_object_source_detail_1:"Extensive-Lighter",
       hs_timestamp:"2026-12-09T09:00:00.000Z",...overrides
     }
   };
@@ -36,7 +41,7 @@ function fixture(count=1){
     }
   }
   const crm={
-    async readAssociations(){return new Map()},
+    async readAssociations(_from,_to,ids){return new Map(ids.map(id=>[id,[id]]))},
     // Return unfiltered snapshots to exercise ownership/status and date
     // checks independently of the freshness of the HubSpot search index.
     async searchWorkspacePage(kind,fields,filters,sort,limit,after){
@@ -49,6 +54,7 @@ function fixture(count=1){
       return {results:structuredClone(results),total:rows.size,paging};
     },
     async batchRead(kind,ids){
+      if(kind!=="tasks")return ids.map(id=>({id,properties:{}}));
       assert.equal(kind,"tasks");
       reads.push([...ids]);
       return structuredClone(ids.map(id=>rows.get(id)).filter(Boolean));
@@ -74,7 +80,6 @@ function fixture(count=1){
 function countryFixture(){
   const f=fixture(10),read=f.crm.batchRead;
   const countries=new Map([...f.rows.keys()].map(id=>[id,Number(id)<=6?"KSA":"UAE"]));
-  f.crm.readAssociations=async(_from,to,ids)=>new Map(to==="contacts"?ids.map(id=>[id,[id]]):[]);
   f.crm.batchRead=async(kind,ids,...rest)=>kind==="contacts"
     ?ids.map(id=>({id,properties:{country:countries.get(id)}})):read(kind,ids,...rest);
   return {...f,countries};
@@ -115,11 +120,12 @@ test("list isolates owners, checks open status and uses Riyadh calendar days",as
   const page=await planner.list(owner,"overdue");
   assert.equal(page.owner,owner);
   assert.equal(page.today,"2026-12-14");
-  assert.deepEqual(page.items.map(i=>i.id).sort(),["1","5"]);
-  assert.ok(page.items.every(i=>i.overdue&&i.kind==="followup"));
+  assert.deepEqual(page.items.map(i=>i.id).sort(),["1"]);
+  assert.equal(page.protectedCount,1);
+  assert.ok(page.items.every(i=>i.overdue&&i.kind==="new"));
   assert.ok(searches[0].filters.some(f=>f.propertyName==="hubspot_owner_id"&&f.value===SDR_OWNERS[owner].ownerId));
   const all=await planner.list(owner,"all");
-  assert.deepEqual(all.items.map(i=>i.id).sort(),["1","4","5"]);
+  assert.deepEqual(all.items.map(i=>i.id).sort(),["1","4"]);
   const future=all.items.find(i=>i.id==="4");
   assert.equal(future.overdue,false);
   assert.equal(future.kind,"new");
@@ -136,7 +142,8 @@ test("preview accounts for existing workload without counting closed or other ow
   const plan=await preview();
   assert.deepEqual(plan.days.map(d=>[d.day,d.existing]),[[dates[0],1],[dates[1],0]]);
   assert.deepEqual(plan.moves.map(m=>[m.id,m.day]),[["1",dates[1]]]);
-  assert.equal(plan.days[1].followup,1);
+  assert.equal(plan.days[1].new,1);
+  assert.equal(plan.days[1].followup,0);
   assert.equal(writes.length,0);
 });
 
@@ -250,4 +257,77 @@ test("preview rejects duplicate, past and invalid dates and an unverified deadli
   crm.getPropertyDefinitions=async()=>[{name:"hs_timestamp",type:"string"}];
   await assert.rejects(planner.preview(owner,"overdue",items,dates,session),{status:502});
   assert.equal(writes.length,0);
+});
+
+test("rep-created, rep-edited, ambiguous, deferred and follow-up work stays protected at every step",async()=>{
+  const {planner,preview,apply,rows,writes}=fixture(8);
+  const page=await planner.list(owner,"all");
+  const {token}=await preview(page.items);
+  const overrides=[
+    {hs_created_by_user_id:other,hs_task_subject:"[SDR · Abdullah] Call · Example"},
+    {hs_updated_by_user_id:other},
+    {hs_task_body:"Requested a call back next Thursday"},
+    {hs_object_source_label:"CRM_UI"},
+    {hs_object_source_label:"INTEGRATION",hs_object_source_detail_1:"untrusted"},
+    {hs_task_status:"DEFERRED"},
+    {hs_task_subject:"REVIEW | NET NEW | Call later"},
+    {hs_task_subject:"Call"},
+  ];
+  overrides.forEach((edit,i)=>Object.assign(rows.get(String(i+1)).properties,edit));
+  assert.equal((await planner.list(owner,"all")).protectedCount,8);
+  for(const item of page.items)await assert.rejects(preview([item]),{status:409});
+  assert.ok((await apply(token)).results.every(r=>r.status==="skipped"));
+  assert.deepEqual(writes,[]);
+});
+
+test("managed stock blocks cross-owner contacts at preview and application",async()=>{
+  const {planner,preview,apply,crm,writes}=fixture(2);
+  const all=await planner.list(owner,"all");
+  const {token}=await preview(all.items);
+  const batch=crm.batchRead;
+  crm.batchRead=async(kind,ids,...rest)=>kind==="contacts"?ids.map(id=>({id,properties:{sdr_owner:other}})):batch(kind,ids,...rest);
+  assert.equal((await planner.list(owner,"all")).items.length,0);
+  await assert.rejects(preview(all.items),{status:409});
+  assert.ok((await apply(token)).results.every(r=>r.status==="skipped"));
+  assert.equal(writes.length,0);
+});
+
+test("top-up counts protected commitments, checks later pages, and limits concurrent confirmations",async t=>{
+  const dir=await mkdtemp(join(tmpdir(),"sdr-topup-"));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const {crm,session,rows,writes}=fixture(208);
+  const planner=createTaskPlanner(crm,secret(),()=>start,createWorkspaceRequests(dir));
+  for(let id=1;id<=200;id++)rows.get(String(id)).properties.hs_task_subject="Follow up";
+  rows.get("2").properties.hs_timestamp=new Date(start).toISOString();
+  const plan=await planner.fill(owner,session,{mode:"all",count:6});
+  assert.equal(plan.moves.length,5);
+  assert.equal(plan.days[0].existing,1);
+  assert.ok(plan.moves.every(m=>Number(m.id)>200));
+  assert.deepEqual(writes,[]);
+  const attempts=await Promise.allSettled([planner.apply(owner,plan.token,0,session),planner.apply(owner,plan.token,0,session)]);
+  assert.ok(attempts.some(a=>a.status==="fulfilled"));
+  assert.equal(writes.length,1);
+  assert.equal(writes[0].length,5);
+  assert.match((await planner.fill(owner,session,{mode:"all",count:6})).empty,/already/);
+});
+
+test("a rep request can only use the same rep’s own existing stock in the requested country",async t=>{
+  const dir=await mkdtemp(join(tmpdir(),"sdr-request-"));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const requests=createWorkspaceRequests(dir);
+  const {crm,session,rows,writes}=countryFixture();
+  const planner=createTaskPlanner(crm,secret(),()=>start,requests);
+  const {id}=await requests.request(owner,{country:"Saudi Arabia",count:7});
+  await assert.rejects(requests.fulfill(owner,id,3,true,()=>assert.fail()),{status:409});
+  await assert.rejects(planner.fill("daniel",session,undefined,id),{status:409});
+  rows.get("1").properties.hs_task_status="DEFERRED";
+  const plan=await planner.fill(owner,session,undefined,id);
+  assert.equal(plan.moves.length,5);
+  assert.match(plan.shortfall,/short by 2/);
+  assert.ok(plan.moves.every(m=>m.country==="Saudi Arabia"));
+  rows.get("2").properties.hs_task_subject="Follow-up";
+  await planner.apply(owner,plan.token,0,session);
+  assert.equal(writes[0].length,4);
+  assert.equal((await requests.list(owner)).items[0].filled,4);
+  await assert.rejects(planner.apply(owner,plan.token,0,session),{status:409});
 });

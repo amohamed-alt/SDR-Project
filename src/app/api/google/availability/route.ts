@@ -16,6 +16,8 @@ import {
   disconnectGoogleCalendar,
 } from "@/lib/google-calendar";
 import { listOwners } from "@/lib/hubspot";
+import { calendarAccess } from "@/lib/calendar-access";
+import { salesCalendars } from "@/lib/workspace-scheduler";
 import { meetingInterval } from "@/lib/meeting-time";
 import {
   SALES_REP_OWNER_ID_SET,
@@ -27,7 +29,7 @@ export const runtime = "nodejs";
 const availabilitySchema = z.object({
   organizerId: z.enum(CALENDAR_ORGANIZER_IDS).default("marita"),
   salesOwnerId: z.string().regex(/^\d+$/),
-  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  date: z.iso.date(),
   time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
   durationMinutes: z.number().int().refine((value) => [15, 30, 45, 60].includes(value)),
 });
@@ -58,6 +60,8 @@ export async function POST(request: NextRequest) {
   }
 
   const input = parsed.data;
+  const actor = calendarAccess(request, input.organizerId);
+  if (!actor) return NextResponse.json({ error: "Sign in as the calendar organizer." }, { status: 403 });
   const organizer = calendarOrganizer(input.organizerId);
   try {
     const connection = await calendarConnectionStatus(input.organizerId);
@@ -72,7 +76,7 @@ export async function POST(request: NextRequest) {
     }
 
     const owners = await listOwners();
-    const salesOwner = owners.find((owner) => owner.id === input.salesOwnerId);
+    const salesOwner = (actor === "legacy" ? owners : salesCalendars(owners)).find((owner) => owner.id === input.salesOwnerId);
     if (!salesOwner || !SALES_REP_OWNER_ID_SET.has(salesOwner.id)) {
       return NextResponse.json({
         error: `Choose ${SALES_REP_SELECTION_LABEL} as the Sales Rep`,
@@ -90,7 +94,7 @@ export async function POST(request: NextRequest) {
       input.durationMinutes,
       HUBSPOT_TIMEZONE,
     );
-    if (new Date(interval.startUtc).getTime() < Date.now() - 300_000) {
+    if (new Date(interval.startUtc).getTime() <= Date.now()) {
       return NextResponse.json({ error: "Meeting time must be in the future" }, { status: 400 });
     }
 
@@ -101,6 +105,7 @@ export async function POST(request: NextRequest) {
       timeZone: HUBSPOT_TIMEZONE,
     }, input.organizerId);
 
+    const blocked = availability.blockedBy === "organizer" ? organizer.shortName : salesOwner.name;
     return NextResponse.json({
       ...availability,
       salesOwner: {
@@ -112,10 +117,10 @@ export async function POST(request: NextRequest) {
       startUtc: interval.startUtc,
       endUtc: interval.endUtc,
       message: availability.status === "available"
-        ? `${salesOwner.name} is available at this time.`
+        ? `${organizer.shortName} and ${salesOwner.name} are both available.`
         : availability.status === "busy"
-          ? `${salesOwner.name} is busy during this time.`
-          : `Free/Busy access is unavailable for ${salesOwner.email}. Ask the Google Workspace admin to share availability with ${organizer.shortName}.`,
+          ? `${blocked} is busy during this time.`
+          : `Free/Busy access is unavailable for ${blocked}. Ask the Google Workspace admin to share availability with ${organizer.shortName}.`,
       reconnectRequired: false,
     });
   } catch (error) {
