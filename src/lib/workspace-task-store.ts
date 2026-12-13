@@ -14,7 +14,7 @@ import type {
 } from "./workspace-task-types.ts";
 
 type Crm = Pick<typeof import("./hubspot.ts"),
-  "readAssociations" | "batchRead" | "searchWorkspacePage" | "getPropertyDefinitions" |
+  "readAssociations" | "confirmEmptyHistory" | "batchRead" | "searchWorkspacePage" | "getPropertyDefinitions" |
   "listOwners" | "availablePropertyNames" | "completeTaskOnce" | "createFollowupTaskOnce">;
 const OPEN = ["NOT_STARTED", "IN_PROGRESS", "WAITING", "DEFERRED"];
 const MARKER = "[SDR · Abdullah]";
@@ -26,7 +26,10 @@ const BASE_CONTACT = ["firstname", "lastname", "country", "jobtitle", "mobilepho
 const OPTIONAL_CONTACT = [...CONTACT_LINKEDIN_PROPERTIES, ...CONTACT_REVIEW_FIELDS, "hs_email_bounce",
   "associatedcompanyid","phone_number_status", "sdr_outreach_outcome", "sdr_followup_signal", "hs_sequences_is_enrolled", "do_not_contact", "do_not_call",
   "whatsapp_opt_in", "whatsapp_opt_out", "hs_whatsapp_opt_out", "do_not_whatsapp"];
-const ALL = { complete: true } as const;
+// HubSpot can return 207 for a mix of linked and unlinked tasks. Accept only
+// individually accounted-for missing sources. A missing link never supplies
+// contact details or proves eligibility. Writes still require both links.
+const ACCOUNTED = { complete: true, allowMissingSources: true } as const;
 const STRICT = { complete: true, requireEverySource: true } as const;
 const unique = (ids: string[]) => [...new Set(ids.filter(Boolean))];
 const idsOf = (links: Map<string, string[]>) => unique([...links.values()].flat());
@@ -98,8 +101,8 @@ export function createWorkspaceTaskStore(crm: Crm, directory = "/app/data/worksp
     if (!tasks.length) return [];
     const ids = tasks.map(r => r.id);
     const [links, companies, fields] = await Promise.all([
-      crm.readAssociations("tasks", "contacts", ids, ALL),
-      crm.readAssociations("tasks", "companies", ids, ALL), contactFields(),
+      crm.readAssociations("tasks", "contacts", ids, ACCOUNTED),
+      crm.readAssociations("tasks", "companies", ids, ACCOUNTED), contactFields(),
     ]);
     // Never choose an arbitrary person when a task is associated with multiple contacts.
     const people = byId(await crm.batchRead("contacts", unique(ids.map(id => single(links.get(id)))), fields));
@@ -185,15 +188,15 @@ export function createWorkspaceTaskStore(crm: Crm, directory = "/app/data/worksp
     const companyIds = unique([...contacts.values()].map(companyOf));
     const [companies, members] = await Promise.all([
       crm.batchRead("companies", companyIds, COMPANY_FIELDS).then(byId),
-      crm.readAssociations("companies", "contacts", companyIds, STRICT),
+      crm.readAssociations("companies", "contacts", companyIds, ACCOUNTED),
     ]);
     const memberIds = idsOf(members);
     const [allPeople, companyCalls, contactCalls, companyTasks, contactTasks] = await Promise.all([
       crm.batchRead("contacts", memberIds.filter(id => !contacts.has(id)), fields),
-      crm.readAssociations("companies", "calls", companyIds, STRICT),
-      crm.readAssociations("contacts", "calls", memberIds, STRICT),
-      crm.readAssociations("companies", "tasks", companyIds, STRICT),
-      crm.readAssociations("contacts", "tasks", memberIds, STRICT),
+      crm.readAssociations("companies", "calls", companyIds, ACCOUNTED),
+      crm.readAssociations("contacts", "calls", memberIds, ACCOUNTED),
+      crm.readAssociations("companies", "tasks", companyIds, ACCOUNTED),
+      crm.readAssociations("contacts", "tasks", memberIds, ACCOUNTED),
     ]);
     const people = byId([...contacts.values(), ...allPeople]);
     const [calls, tasks] = await Promise.all([
@@ -201,7 +204,7 @@ export function createWorkspaceTaskStore(crm: Crm, directory = "/app/data/worksp
       crm.batchRead("tasks", unique([...idsOf(companyTasks), ...idsOf(contactTasks)]), ["hs_task_status"]).then(byId),
     ]);
 
-    return ids.map(contactId => {
+    const checked = ids.map(contactId => {
       const contact = contacts.get(contactId);
       const company = companies.get(companyOf(contact));
       const candidate = describe(contact, company);
@@ -209,9 +212,6 @@ export function createWorkspaceTaskStore(crm: Crm, directory = "/app/data/worksp
       let reason = eligibilityMessage(candidate);
       if (!reason && (!company || !associated.includes(contactId) || associated.some(i => !people.has(i)))) reason = "Incomplete company history.";
       if (!reason && ((company && pending(company)) || associated.some(i => pending(people.get(i)!)))) reason = "Active follow-up or next activity.";
-      if (!reason && (!companyCalls.has(id) || !companyTasks.has(id) || associated.some(i => !contactCalls.has(i) || !contactTasks.has(i)))) {
-        reason = "Unconfirmed call or task history.";
-      }
       if (!reason) {
         const callIds = unique([...(companyCalls.get(id) || []), ...associated.flatMap(i => contactCalls.get(i) || [])]);
         for (const callId of callIds) {
@@ -231,6 +231,38 @@ export function createWorkspaceTaskStore(crm: Crm, directory = "/app/data/worksp
       }
       return { contactId, candidate, reason };
     });
+    // Check only the otherwise eligible companies, once per source per
+    // review. Repeat on confirmation. Unknown or nonempty history blocks
+    // that candidate without preventing review of the rest of the page.
+    const verified = new Map<string,Promise<boolean>>();
+    function empty(from:"companies"|"contacts",to:"calls"|"tasks",id:string) {
+      const key = [from,to,id].join("/");
+      if (!verified.has(key)) verified.set(key,Promise.resolve()
+        .then(()=>crm.confirmEmptyHistory(from,to,id)).catch(()=>false));
+      return verified.get(key)!;
+    }
+    let next = 0;
+    async function checkHistory() {
+      while (next < checked.length) {
+        const row = checked[next++];
+        if (row.reason) continue;
+        const id = row.candidate.companyId;
+        if ((!companyCalls.has(id) && !await empty("companies","calls",id)) ||
+            (!companyTasks.has(id) && !await empty("companies","tasks",id))) {
+          row.reason = "Unconfirmed call or task history.";
+          continue;
+        }
+        for (const person of members.get(id) || []) {
+          if ((!contactCalls.has(person) && !await empty("contacts","calls",person)) ||
+              (!contactTasks.has(person) && !await empty("contacts","tasks",person))) {
+            row.reason = "Unconfirmed call or task history.";
+            break;
+          }
+        }
+      }
+    }
+    await Promise.all(Array.from({length:3},checkHistory));
+    return checked;
   }
 
   async function candidates(owner?: SdrKey, after?: string): Promise<WorkspaceCandidatesResponse> {

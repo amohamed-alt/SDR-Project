@@ -35,3 +35,33 @@ test("strict review distinguishes empty history from partial results",async t=>{
   results=[];
   await assert.rejects(read(),/Unconfirmed/);
 });
+
+test("worklist keeps valid links on a fully accounted 207 and rejects ambiguous failures",async t=>{
+  const results=[{from:{id:"10"},to:[{toObjectId:42}]}];
+  const missing={status:"error",category:"OBJECT_NOT_FOUND",context:{fromObjectId:["11"]}};
+  let error=missing;
+  t.mock.method(globalThis,"fetch",async()=>Response.json({
+    status:"COMPLETE",results,numErrors:1,errors:[error]
+  },{status:207}));
+  const read=()=>sdk.readAssociations("tasks","contacts",["10","11"],{complete:true,allowMissingSources:true});
+  assert.deepEqual([...(await read())],[["10",["42"]]]);
+  await assert.rejects(sdk.readAssociations("tasks","contacts",["10","11"],{complete:true,requireEverySource:true}));
+  error={...missing,category:"MISSING_SCOPES"};
+  await assert.rejects(read());
+  error={...missing,context:{fromObjectId:["10"]}};
+  await assert.rejects(read());
+});
+
+test("only explicit, unpaginated empty history confirms zero linked activity",async t=>{
+  let response={results:[]};
+  t.mock.method(globalThis,"fetch",async (url,init)=>{
+    assert.ok(url.endsWith("/crm/v4/objects/contacts/12/associations/calls?limit=1"));
+    assert.equal(init.method??"GET","GET");
+    return Response.json(response);
+  });
+  const check=()=>sdk.confirmEmptyHistory("contacts","calls","12");
+  assert.equal(await check(),true);
+  for(response of [{},{results:[{toObjectId:9}]},{results:[],paging:{next:{}}},{results:[],numErrors:1}]){
+    assert.equal(await check(),false);
+  }
+});

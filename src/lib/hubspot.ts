@@ -335,6 +335,17 @@ function onlyMissingAssociationSources(response: AssociationResponse, batch: Ass
   return remaining.size === 0;
 }
 
+// A batch OBJECT_NOT_FOUND is not evidence of zero calls. Check one source
+// directly before accepting an empty history for an assignment.
+export async function confirmEmptyHistory(from:"companies"|"contacts",to:"calls"|"tasks",id:string) {
+  if (!/^[1-9]\d*$/.test(id)) return false;
+  const data = await hubspotRequest<{results?:unknown[]; paging?:unknown; errors?:unknown[]; numErrors?:number; status?:string}>(
+    `/crm/v4/objects/${from}/${id}/associations/${to}?limit=1`, {}, 0,
+  );
+  return Array.isArray(data?.results) && data.results.length === 0 && !data.paging &&
+    !data.errors?.length && !data.numErrors && (!data.status || data.status === "COMPLETE");
+}
+
 async function readCompleteAssociationPath(path: string, fromIds: string[], batchSize: number, options: CompleteAssociationOptions) {
   const { hubspotDefinedTypeId, allowMissingSources } = options;
   const associationMap = new Map<string, string[]>();
@@ -355,6 +366,11 @@ async function readCompleteAssociationPath(path: string, fromIds: string[], batc
         batch.some(input => !response.results.some(row => String(row.from.id) === input.id && Array.isArray(row.to)))
       )) throw new HubSpotApiError("Unconfirmed HubSpot association history", 502, path);
       const batchErrors = response.numErrors || (allowMissingSources && response.errors?.length);
+      if (allowMissingSources && !options.allowLegacyFallback && (
+        response.status !== "COMPLETE" || !Array.isArray(response.results) ||
+        response.results.some(row => !Array.isArray(row.to) || row.to.some(t => !(t.toObjectId ?? t.id))) ||
+        (!batchErrors && batch.some(input => !response.results.some(row => String(row.from.id) === input.id)))
+      )) throw new HubSpotApiError("Unconfirmed HubSpot association response", 502, path);
       if ((response.status && response.status !== "COMPLETE") || (batchErrors && !(allowMissingSources && onlyMissingAssociationSources(response, batch)))) {
         throw new HubSpotApiError("Incomplete HubSpot association batch", 502, path);
       }
