@@ -62,6 +62,7 @@ async function fixture(t) {
       assert.ok(table,from+"/"+to);
       return new Map(ids.filter(i=>table[i]!==null).map(i=>[i,table[i]||[]]));
     },
+    confirmEmptyHistory:async()=>false,
     completeTaskOnce:async id=>{
       updates.push(id);
       records.tasks[id].properties.hs_task_status="COMPLETED";
@@ -98,6 +99,112 @@ test("list refreshes ownership and status before fetching contacts and uses Riya
   assert.equal(await store().get("marita","33"),null);
   assert.equal(await store().get("marita","34"),null);
   assert.deepEqual((await store().list("marita","overdue",undefined,now)).tasks.map(x=>x.id),["30","31"]);
+});
+
+test("a COMPLETE 207 with missing task associations preserves usable rows without guessing a contact",async t=>{
+  const {store,crm,links,reads}=await fixture(t);
+  // One task has a direct contact but no direct company. The other has only
+  // the same company, so borrowing the first task's contact would be unsafe.
+  links["tasks/companies"]["30"]=null;
+  links["tasks/contacts"]["32"]=null;
+  const read=crm.readAssociations;
+  crm.readAssociations=async(from,to,ids,options)=>{
+    assert.equal(from,"tasks");
+    const result=await read(from,to,ids,options);
+    if(ids.some(id=>!result.has(id))){
+      assert.deepEqual(options,{complete:true,allowMissingSources:true});
+    }
+    return result;
+  };
+  const {tasks}=await store().list("marita","today",undefined,now);
+  assert.deepEqual(tasks.map(row=>row.id),["30","32"]);
+  const [usable,missing]=tasks;
+  assert.equal(usable.contactId,"10");
+  assert.equal(usable.phone,"+201000000000");
+  assert.equal(usable.doNotContact,false);
+  assert.equal(missing.companyId,"20");
+  for(const key of ["contactId","contactUrl","firstName","lastName","phone","email","linkedin"]){
+    assert.equal(missing[key],"",key);
+  }
+  assert.equal(missing.doNotContact,true);
+  assert.equal(missing.emailOptOut,true);
+  assert.equal(missing.whatsappOptIn,false);
+  assert.deepEqual(await store().get("marita","32"),missing);
+  assert.deepEqual(reads.filter(r=>r.kind==="contacts").flatMap(r=>r.ids),["10"]);
+});
+
+test("assignment review tolerates missing sources but post-write verification requires every source",async t=>{
+  const {store,crm}=await fixture(t);
+  const read=crm.readAssociations;
+  const verified=[];
+  crm.readAssociations=async(from,to,ids,options)=>{
+    verified.push({from,to,options});
+    return read(from,to,ids,options);
+  };
+  assert.equal((await store().assign("marita",["10"],due,true)).items[0].status,"created");
+  assert.deepEqual(verified.filter(r=>r.from==="tasks").map(r=>r.to).sort(),["companies","contacts"]);
+  for(const {from,options} of verified){
+    assert.deepEqual(options,from==="tasks"
+      ? {complete:true,requireEverySource:true}
+      : {complete:true,allowMissingSources:true});
+  }
+});
+
+function addSecondCompany({records,links}) {
+  records.companies["21"]={id:"21",properties:{name:"Second Company",country:"Egypt"}};
+  records.contacts["12"]={id:"12",properties:{company_id:"21",firstname:"Lee",phone:"+201033333333"}};
+  links["companies/contacts"]["21"]=["12"];
+}
+
+test("mixed association results require direct confirmation of missing history and never infer membership",async t=>{
+  const data=await fixture(t);
+  addSecondCompany(data);
+  const {store,crm,links,creates}=data;
+  links["companies/contacts"]["21"]=null;
+  links["companies/calls"]["20"]=null;
+  links["contacts/tasks"]["11"]=null;
+  const direct=new Set();
+  crm.confirmEmptyHistory=async(from,to,id)=>{
+    direct.add([from,to,id].join("/"));
+    return true;
+  };
+  const candidates=await store().candidates("marita");
+  assert.deepEqual(candidates.items.map(c=>c.contactId),["10"]);
+  assert.deepEqual([...direct].sort(),["companies/calls/20","contacts/tasks/11"]);
+  const preview=await store().assign("marita",["10","12"],due,false);
+  assert.deepEqual(preview.items.map(i=>i.status),["eligible","blocked"]);
+  assert.equal(creates.length,0);
+});
+
+test("a negative direct check blocks the entire company without hiding other eligible companies",async t=>{
+  const data=await fixture(t);
+  addSecondCompany(data);
+  const {store,crm,links,creates}=data;
+  links["contacts/calls"]["11"]=null;
+  const direct=[];
+  crm.confirmEmptyHistory=async(from,to,id)=>{
+    direct.push([from,to,id]);
+    return false;
+  };
+  assert.deepEqual((await store().candidates("marita")).items.map(c=>c.contactId),["12"]);
+  assert.deepEqual(direct[0],["contacts","calls","11"]);
+  assert.equal((await store().assign("marita",["10"],due,true)).items[0].status,"blocked");
+  assert.equal(creates.length,0);
+});
+
+test("failed direct recheck of missing company tasks prevents creation after an eligible preview",async t=>{
+  const {store,crm,links,creates}=await fixture(t);
+  links["companies/tasks"]["20"]=null;
+  crm.confirmEmptyHistory=async()=>true;
+  assert.equal((await store().assign("marita",["10"],due,false)).items[0].status,"eligible");
+  const checks=[];
+  crm.confirmEmptyHistory=async(from,to,id)=>{
+    checks.push([from,to,id]);
+    throw new Error("Direct read failed");
+  };
+  assert.equal((await store().assign("marita",["10"],due,true)).items[0].status,"blocked");
+  assert.deepEqual(checks,[["companies","tasks","20"]]);
+  assert.equal(creates.length,0);
 });
 
 test("channel suppression overrides consent, including conflicting opt-in and opt-out", async t=>{
