@@ -39,7 +39,7 @@ export function MonthlyMission({ sdr, data, refreshKey = 0, compact = false }: {
     <DashboardDisclosure title={`Source & pacing details${snapshot?.warnings.length ? ` · ${snapshot.warnings.length} notices` : ""}`}>
       <p>{pacing.elapsed} / {pacing.total} working days elapsed · Sun–Thu pacing.</p>
       {performance ? <p>{performance.held} attended · {performance.upcoming} upcoming · {performance.canceled + performance.rescheduled} canceled / rescheduled excluded from targets · {performance.unknown} unknown source</p> : null}
-      {snapshot ? <p>Synced {snapshot.syncedAt ? new Date(snapshot.syncedAt).toLocaleString("en-GB") : "—"} · <a href={snapshot.url} target="_blank" rel="noreferrer">Open source sheet ↗</a></p> : null}
+      {snapshot ? <p>Synced {snapshot.syncedAt ? new Date(snapshot.syncedAt).toLocaleString("en-GB") : "—"} · {snapshot.url ? <a href={snapshot.url} target="_blank" rel="noreferrer">Open source sheet ↗</a> : "Private tracker"}</p> : null}
       {snapshot?.warnings.length ? <ul>{snapshot.warnings.map((warning,index) => <li key={`${index}-${warning}`}>{warning}</li>)}</ul> : null}
     </DashboardDisclosure>
   </section>;

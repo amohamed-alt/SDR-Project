@@ -28,7 +28,7 @@ test("the initial dashboard request starts before JavaScript hydration", async (
 test("the current-month counts appear in the first HTML without JavaScript", async ({ browser, baseURL }) => {
   const page = await browser.newPage({ baseURL, javaScriptEnabled: false });
   try {
-    await page.goto("/");
+    await page.goto("/?acq=marita");
     await expect(page.getByRole("button", { name: /^Calls.*connected/i }).first()).toBeVisible();
     await expect(page.getByRole("heading", { name: "Daily SDR execution", exact: true })).toBeVisible();
   } finally {
@@ -37,7 +37,7 @@ test("the current-month counts appear in the first HTML without JavaScript", asy
 });
 
 test("hydration reuses the current-month HTML snapshot without a second download", async ({ page }) => {
-  await page.goto("/");
+  await page.goto("/?acq=marita");
   await expect(page.getByRole("button", { name: /^Calls.*connected/i }).first()).toBeVisible();
   await page.getByRole("button", { name: "Toggle filters" }).click();
   await expect(page.getByRole("button", { name: "Apply", exact: true })).toBeEnabled();
@@ -81,7 +81,7 @@ for (const example of [
   { label: "LinkedIn logged", key: "linkedinMessages", column: "Logged at", record: { id: "linkedin-1", type: "LinkedIn", subject: "LinkedIn message", detail: "" } },
 ]) {
   test(`the ${example.label} point opens the exact records for the same rep and day`, async ({ page }) => {
-    await page.goto("/?from=2026-07-01&to=2026-07-19");
+    await page.goto("/?acq=marita&from=2026-07-01&to=2026-07-19");
     const chart = page.getByRole("region", { name: "Daily SDR execution", exact: true });
     const count = chart.getByRole("button", { name: `${example.label} on Jul 19, 2026`, exact: true });
     await expect(count).toHaveText("1");
@@ -148,7 +148,7 @@ test("dashboard toolbar keeps navigation and sharing without presentation mode",
 
 test("the date filter starts the reporting week on Sunday and blocks an inverted range", async ({ page }) => {
   await page.clock.setFixedTime(new Date("2026-11-22T10:00:00Z"));
-  await page.goto("/?from=2026-11-01&to=2026-11-22");
+  await page.goto("/?acq=marita&from=2026-11-01&to=2026-11-22");
   await page.getByRole("button", { name: "Toggle filters" }).click();
   await page.getByRole("button", { name: "This week" }).click();
   const from = page.getByLabel("From", { exact: true });

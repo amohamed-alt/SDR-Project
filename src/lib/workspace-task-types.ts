@@ -1,0 +1,54 @@
+import type { SdrKey } from "./sdr-owners";
+
+export interface WorkspaceCandidate {
+  contactId: string;
+  contactUrl: string;
+  companyId: string;
+  company: string;
+  domain: string;
+  firstName: string;
+  lastName: string;
+  title: string;
+  country: string;
+  phone: string;
+  email: string;
+  linkedin: string;
+  emailOptOut: boolean;
+  doNotContact: boolean;
+  whatsappOptIn: boolean;
+  whatsappDeclined?: boolean;
+}
+
+export type WorkspaceScope = "today" | "overdue" | "all";
+export interface WorkspaceTask extends WorkspaceCandidate {
+  id: string;
+  subject: string;
+  due: string;
+  priority: string;
+  type: string;
+  status: string;
+  owner: SdrKey;
+  taskUrl: string;
+  context: string;
+  assignedByAbdullah: boolean;
+}
+
+export interface WorkspaceTasksResponse {
+  tasks: WorkspaceTask[];
+  after: string | null;
+  total: number;
+  owner: SdrKey;
+}
+export interface WorkspaceCandidatesResponse {
+  items: WorkspaceCandidate[];
+  after: string | null;
+  total: number;
+  scanned: number;
+}
+export interface WorkspaceAssignment {
+  contactId: string;
+  status: "eligible" | "created" | "blocked" | "failed";
+  reason?: string;
+  taskId?: string;
+  reused?: boolean;
+}

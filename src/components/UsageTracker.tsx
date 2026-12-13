@@ -93,7 +93,9 @@ export function UsageTracker() {
         setDisplayName(storedName);
         setDraftName(storedName);
       }
-      setReady(true);
+      // The daily workspace already has its own sign-in. Do not put a second
+      // name prompt in front of it or treat a display name as authentication.
+      if (storedName || !document.querySelector('[data-sdr-workspace="daily"]')) setReady(true);
     }, 0);
     return () => window.clearTimeout(initialize);
   }, []);

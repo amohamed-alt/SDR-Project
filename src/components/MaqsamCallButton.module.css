@@ -1,0 +1,28 @@
+.call {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-width: 100%;
+  min-height: 40px;
+  padding: 8px 12px;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  color: white;
+  background: #09583b;
+  border: 0;
+  border-radius: 9px;
+}
+.call bdi { white-space: nowrap; }
+.call:disabled { opacity: .6; cursor: default; }
+.call:enabled:hover { background: #07432d; }
+.status {
+  display: block;
+  flex-basis: 100%;
+  color: #874000;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.status[data-accepted="true"] { color: #09583b; }

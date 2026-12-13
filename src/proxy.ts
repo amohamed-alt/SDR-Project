@@ -6,6 +6,19 @@ import { toolAccessResponse } from "@/lib/tool-access";
 export function proxy(request: NextRequest) {
   const authResponse = dashboardAuthResponse(request);
   if (authResponse) return authResponse;
+  if (request.nextUrl.pathname.startsWith("/api/workspace/") && request.method !== "GET") {
+    const origin=request.headers.get("origin");
+    const site=request.headers.get("sec-fetch-site");
+    const host=request.headers.get("host");
+    let valid=false;
+    try {
+      const url=new URL(origin || "");
+      valid=url.host===host && (url.protocol==="https:" || (url.protocol==="http:" && ["localhost","127.0.0.1"].includes(url.hostname)));
+    } catch {}
+    if(!valid || (site && site!=="same-origin") || !request.headers.get("content-type")?.startsWith("application/json")){
+      return NextResponse.json({error:"Forbidden"},{status:403});
+    }
+  }
 
   const toolResponse = toolAccessResponse(request);
   if (toolResponse) return toolResponse;

@@ -1,0 +1,306 @@
+import { SDR_OWNERS, type SdrKey } from "./sdr-owners.ts";
+import { CONTACT_LINKEDIN_PROPERTIES, contactLinkedInProfile } from "./linkedin-profile.ts";
+import { normalizeCountry } from "./country-normalization.ts";
+import { maqsamPhone } from "./maqsam-phone.ts";
+import { CONTACT_REVIEW_FIELDS, contactDisposition } from "./rm-review-core.ts";
+import { hubspotListUrl, hubspotRecordUrl } from "./config.ts";
+import { ATTEMPT_DISPOSITIONS, CONNECTED_DISPOSITIONS, WRONG_NUMBER_DISPOSITION } from "./meeting-creator-queue.ts";
+import { createJournaledTask, FollowupTaskError } from "./rm-task-journal.ts";
+import type { HubSpotRecord } from "./types.ts";
+import type { SearchFilter } from "./hubspot.ts";
+import type {
+  WorkspaceAssignment, WorkspaceCandidate, WorkspaceCandidatesResponse, WorkspaceScope,
+  WorkspaceTask, WorkspaceTasksResponse,
+} from "./workspace-task-types.ts";
+
+type Crm = Pick<typeof import("./hubspot.ts"),
+  "readAssociations" | "batchRead" | "searchWorkspacePage" | "getPropertyDefinitions" |
+  "listOwners" | "availablePropertyNames" | "completeTaskOnce" | "createFollowupTaskOnce">;
+const OPEN = ["NOT_STARTED", "IN_PROGRESS", "WAITING", "DEFERRED"];
+const MARKER = "[SDR · Abdullah]";
+const TASK_FIELDS = ["hs_task_subject", "hs_task_status", "hs_task_type", "hs_timestamp", "hubspot_owner_id",
+  "hs_task_priority", "hs_task_body"];
+const COMPANY_FIELDS = ["name", "domain", "country", "gtm_country", "notes_next_activity_date"];
+const BASE_CONTACT = ["firstname", "lastname", "country", "jobtitle", "mobilephone", "phone", "email", "company",
+  "company_id", "notes_next_activity_date", "hs_email_optout", "hs_lead_status"];
+const OPTIONAL_CONTACT = [...CONTACT_LINKEDIN_PROPERTIES, ...CONTACT_REVIEW_FIELDS, "hs_email_bounce",
+  "associatedcompanyid","phone_number_status", "sdr_outreach_outcome", "sdr_followup_signal", "hs_sequences_is_enrolled", "do_not_contact", "do_not_call",
+  "whatsapp_opt_in", "whatsapp_opt_out", "hs_whatsapp_opt_out", "do_not_whatsapp"];
+const ALL = { complete: true } as const;
+const STRICT = { complete: true, requireEverySource: true } as const;
+const unique = (ids: string[]) => [...new Set(ids.filter(Boolean))];
+const idsOf = (links: Map<string, string[]>) => unique([...links.values()].flat());
+const byId = (records: HubSpotRecord[]) => new Map(records.filter(r => !r.archived).map(r => [r.id, r]));
+const value = (row: HubSpotRecord | undefined, key: string) => String(row?.properties[key] ?? "").trim();
+const companyOf = (r?: HubSpotRecord) => value(r,"associatedcompanyid") || value(r,"company_id");
+const yes = (raw: string) => /^(true|yes|1)$/i.test(raw);
+const single = (ids: string[] = []) => ids.length === 1 ? ids[0] : "";
+const when = (ts: string) => /^\d{13}$/.test(ts) ? Number(ts) : Date.parse(ts);
+const isOpen = (r: HubSpotRecord) => OPEN.includes(value(r, "hs_task_status"));
+const owns = (r: HubSpotRecord, owner: SdrKey) => value(r, "hubspot_owner_id") === SDR_OWNERS[owner].ownerId;
+
+export function riyadhDay(date = new Date()) {
+  return new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Riyadh" }).format(date);
+}
+
+function flags(country:string,contact?: HubSpotRecord) {
+  const field = (key: string) => value(contact, key);
+  const doNotContact = !contact || contactDisposition(contact.properties).stopped ||
+    yes(field("do_not_contact")) || yes(field("do_not_call")) ||
+    [field("sdr_outreach_outcome"), field("sdr_followup_signal")].some(x => /^(do[ _-]?not[ _-]?contact|not[ _-]?interested|no[ _-]?follow[ _-]?up)/i.test(x)) ||
+    /^(do[ _-]?not[ _-]?contact|unsubscribed|do[ _-]?not[ _-]?call)$/i.test(field("hs_lead_status"));
+  const wrong = /^(wrong[ _]?number|exhausted|invalid)$/i.test(field("phone_number_status"));
+  const phone = wrong ? "" : [field("mobilephone"), field("phone")]
+    .map(p => maqsamPhone(p,country)).find(Boolean) || "";
+  const whatsappDeclined = ["whatsapp_opt_out","hs_whatsapp_opt_out","do_not_whatsapp"].some(k=>yes(field(k))) ||
+    /^(no|false|0|declined|opted[ _-]?out|unsubscribed)$/i.test(field("whatsapp_opt_in"));
+  return {
+    doNotContact, phone,
+    emailOptOut: doNotContact || yes(field("hs_email_optout")) || Number(field("hs_email_bounce")) > 0,
+    whatsappDeclined, whatsappOptIn: !!phone && !doNotContact && !whatsappDeclined && yes(field("whatsapp_opt_in")),
+  };
+}
+
+function describe(contact?: HubSpotRecord, company?: HubSpotRecord): WorkspaceCandidate {
+  const get = (key: string) => value(contact, key);
+  const country=normalizeCountry(get("country") || value(company, "country") || value(company, "gtm_country"));
+  return {
+    contactId: contact?.id || "", contactUrl: contact ? hubspotRecordUrl("contact", contact.id) : "",
+    companyId: company?.id || "", company: value(company, "name") || get("company"), domain: value(company, "domain"),
+    firstName: get("firstname"), lastName: get("lastname"), title: get("jobtitle"), email: get("email"),
+    country, linkedin: contactLinkedInProfile(contact?.properties), ...flags(country,contact),
+  };
+}
+
+function pending(row: HubSpotRecord) {
+  const signal = value(row, "sdr_followup_signal");
+  return !!value(row, "notes_next_activity_date") || !!value(row, "rm_next_followup_date") ||
+    /^(replied_connected|replacement_task_created)$/i.test(value(row,"sdr_outreach_outcome")) ||
+    yes(value(row, "hs_sequences_is_enrolled")) || (!!signal && !/^(none|no|false|0)$/i.test(signal));
+}
+
+function eligibilityMessage(candidate: WorkspaceCandidate) {
+  if (!candidate.contactId || !candidate.companyId || !candidate.company) return "Primary company or contact could not be verified.";
+  if (candidate.doNotContact) return "Contact is suppressed or disqualified.";
+  if (!candidate.phone) return "A usable phone is required for a call task.";
+  return "";
+}
+
+export function createWorkspaceTaskStore(crm: Crm, directory = "/app/data/workspace-tasks") {
+  async function contactFields() {
+    const available = await crm.availablePropertyNames("contacts");
+    return unique([...BASE_CONTACT, ...OPTIONAL_CONTACT.filter(k => available.has(k))]);
+  }
+
+  async function rows(owner: SdrKey, records: HubSpotRecord[]): Promise<WorkspaceTask[]> {
+    // Rejected owners must be removed before any associated personal data is fetched.
+    const tasks = records.filter(r => owns(r, owner) && isOpen(r) && !r.archived);
+    if (!tasks.length) return [];
+    const ids = tasks.map(r => r.id);
+    const [links, companies, fields] = await Promise.all([
+      crm.readAssociations("tasks", "contacts", ids, ALL),
+      crm.readAssociations("tasks", "companies", ids, ALL), contactFields(),
+    ]);
+    // Never choose an arbitrary person when a task is associated with multiple contacts.
+    const people = byId(await crm.batchRead("contacts", unique(ids.map(id => single(links.get(id)))), fields));
+    const companyIds = unique([...ids.map(id => single(companies.get(id))), ...[...people.values()].map(companyOf)]);
+    const accounts = byId(await crm.batchRead("companies", companyIds, COMPANY_FIELDS));
+    return tasks.map(task => {
+      const contact = people.get(single(links.get(task.id)));
+      const company = accounts.get(companyOf(contact) || single(companies.get(task.id)));
+      const details = describe(contact, company);
+      const subject = value(task, "hs_task_subject");
+      const due = when(value(task, "hs_timestamp"));
+      return {
+        ...details, owner, id: task.id, subject, due: Number.isFinite(due) ? new Date(due).toISOString() : "",
+        type: value(task, "hs_task_type"), priority: value(task, "hs_task_priority"), status: value(task, "hs_task_status"),
+        assignedByAbdullah: subject.startsWith(MARKER + " "),
+        context: value(task, "hs_task_body").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").slice(0, 800),
+        taskUrl: details.contactUrl || (company ? hubspotRecordUrl("company", company.id) : hubspotListUrl("task")),
+      };
+    });
+  }
+
+  async function list(owner: SdrKey, scope: WorkspaceScope, after?: string, now = new Date()): Promise<WorkspaceTasksResponse> {
+    const filters: SearchFilter[] = [
+      { propertyName: "hubspot_owner_id", operator: "EQ", value: SDR_OWNERS[owner].ownerId },
+      { propertyName: "hs_task_status", operator: "IN", values: OPEN },
+    ];
+    if (scope === "today") {
+      const start = Date.parse(riyadhDay(now) + "T00:00:00+03:00");
+      filters.push({ propertyName: "hs_timestamp", operator: "BETWEEN", value: String(start), highValue: String(start + 86_400_000 - 1) });
+    }
+    if (scope === "overdue") filters.push({ propertyName: "hs_timestamp", operator: "LT", value: String(now.getTime()) });
+    const page = await crm.searchWorkspacePage("tasks", TASK_FIELDS, filters, "hs_timestamp", 50, after);
+    // HubSpot search is eventually consistent. Re-read current ownership and status.
+    const fresh = byId(await crm.batchRead("tasks", page.results.map(r => r.id), TASK_FIELDS));
+    const active = page.results.flatMap(item => {
+      const r = fresh.get(item.id);
+      if (!r) return [];
+      const ts = when(value(r, "hs_timestamp"));
+      if (scope === "today" && (!Number.isFinite(ts) || riyadhDay(new Date(ts)) !== riyadhDay(now))) return [];
+      if (scope === "overdue" && !(ts < now.getTime())) return [];
+      return [r];
+    });
+    return { tasks: await rows(owner, active), owner, total: page.total, after: page.paging?.next?.after ? String(page.paging.next.after) : null };
+  }
+
+  async function owned(owner: SdrKey, taskId: string) {
+    const [task] = await crm.batchRead("tasks", [taskId], TASK_FIELDS);
+    return task && task.id === taskId && owns(task, owner) && !task.archived ? task : null;
+  }
+
+  async function get(owner: SdrKey, taskId: string) {
+    const task = await owned(owner, taskId);
+    return task && isOpen(task) ? (await rows(owner, [task]))[0] || null : null;
+  }
+
+  async function verifyOptions(options: Record<string, string>) {
+    const fields = await crm.getPropertyDefinitions("tasks", Object.keys(options));
+    for (const [name, v] of Object.entries(options)) {
+      if (!fields.find(f => f.name === name)?.options?.some(o => o.value === v && !o.hidden)) {
+        throw new FollowupTaskError("HubSpot task options could not be verified.", 502);
+      }
+    }
+  }
+  async function complete(owner: SdrKey, taskId: string) {
+    await verifyOptions({ hs_task_status: "COMPLETED" });
+    const task = await owned(owner, taskId);
+    if (!task) throw new FollowupTaskError("Task not found or reassigned.", 404);
+    if (value(task, "hs_task_status") === "COMPLETED") return { completed: true, taskId, reused: true };
+    if (!isOpen(task)) throw new FollowupTaskError("Unknown task status. Check HubSpot before updating.");
+    await crm.completeTaskOnce(taskId);
+    const result = await owned(owner, taskId);
+    if (value(result || undefined, "hs_task_status") !== "COMPLETED") {
+      throw new FollowupTaskError("Could not verify completion. Review HubSpot before retrying.", 502);
+    }
+    return { completed: true, taskId, reused: false };
+  }
+
+  // Assignment is based on the entire company, with no reporting-date or rep filter.
+  // A missing association page or an unknown call outcome is never evidence of zero calls.
+  async function review(ids: string[]) {
+    const fields = await contactFields();
+    const contacts = byId(await crm.batchRead("contacts", ids, fields));
+    const companyIds = unique([...contacts.values()].map(companyOf));
+    const [companies, members] = await Promise.all([
+      crm.batchRead("companies", companyIds, COMPANY_FIELDS).then(byId),
+      crm.readAssociations("companies", "contacts", companyIds, STRICT),
+    ]);
+    const memberIds = idsOf(members);
+    const [allPeople, companyCalls, contactCalls, companyTasks, contactTasks] = await Promise.all([
+      crm.batchRead("contacts", memberIds.filter(id => !contacts.has(id)), fields),
+      crm.readAssociations("companies", "calls", companyIds, STRICT),
+      crm.readAssociations("contacts", "calls", memberIds, STRICT),
+      crm.readAssociations("companies", "tasks", companyIds, STRICT),
+      crm.readAssociations("contacts", "tasks", memberIds, STRICT),
+    ]);
+    const people = byId([...contacts.values(), ...allPeople]);
+    const [calls, tasks] = await Promise.all([
+      crm.batchRead("calls", unique([...idsOf(companyCalls), ...idsOf(contactCalls)]), ["hs_call_disposition", "hs_call_status"]).then(byId),
+      crm.batchRead("tasks", unique([...idsOf(companyTasks), ...idsOf(contactTasks)]), ["hs_task_status"]).then(byId),
+    ]);
+
+    return ids.map(contactId => {
+      const contact = contacts.get(contactId);
+      const company = companies.get(companyOf(contact));
+      const candidate = describe(contact, company);
+      const id = candidate.companyId, associated = members.get(id) || [];
+      let reason = eligibilityMessage(candidate);
+      if (!reason && (!company || !associated.includes(contactId) || associated.some(i => !people.has(i)))) reason = "Incomplete company history.";
+      if (!reason && ((company && pending(company)) || associated.some(i => pending(people.get(i)!)))) reason = "Active follow-up or next activity.";
+      if (!reason && (!companyCalls.has(id) || !companyTasks.has(id) || associated.some(i => !contactCalls.has(i) || !contactTasks.has(i)))) {
+        reason = "Unconfirmed call or task history.";
+      }
+      if (!reason) {
+        const callIds = unique([...(companyCalls.get(id) || []), ...associated.flatMap(i => contactCalls.get(i) || [])]);
+        for (const callId of callIds) {
+          const call = calls.get(callId), code = value(call, "hs_call_disposition");
+          if (CONNECTED_DISPOSITIONS.has(code)) { reason = "A connected call or human conversation exists."; break; }
+          if (!ATTEMPT_DISPOSITIONS.has(code) && !(call && !code && ["BUSY","NO_ANSWER"].includes(value(call,"hs_call_status")))) {
+            reason = "Unconfirmed call outcome."; break;
+          }
+          if (code === WRONG_NUMBER_DISPOSITION && contactCalls.get(contactId)?.includes(callId)) {
+            reason = "Wrong number recorded for this contact."; break;
+          }
+        }
+      }
+      if (!reason) {
+        const taskIds = unique([...(companyTasks.get(id) || []), ...associated.flatMap(i => contactTasks.get(i) || [])]);
+        if (taskIds.some(i => value(tasks.get(i), "hs_task_status") !== "COMPLETED")) reason = "Open or unverified follow-up task.";
+      }
+      return { contactId, candidate, reason };
+    });
+  }
+
+  async function candidates(owner?: SdrKey, after?: string): Promise<WorkspaceCandidatesResponse> {
+    const filters: SearchFilter[] = [{ propertyName: "company_id", operator: "HAS_PROPERTY" }];
+    if (owner) filters.push({ propertyName: "sdr_owner", operator: "EQ", value: SDR_OWNERS[owner].ownerId });
+    // Keyset paging keeps the inventory accessible beyond Search's 10,000 result offset.
+    if (after) filters.push({ propertyName: "hs_object_id", operator: "GT", value: after });
+    const page = await crm.searchWorkspacePage("contacts", ["hs_object_id"], filters, "hs_object_id", 50);
+    const checked = await review(page.results.map(row => row.id));
+    const seen = new Set<string>();
+    const items = checked.flatMap(({ candidate, reason }) => {
+      if (reason || seen.has(candidate.companyId)) return [];
+      seen.add(candidate.companyId);
+      return [candidate];
+    });
+    return { items, total: page.total, scanned: checked.length, after: page.paging?.next && page.results.length ? page.results[page.results.length - 1].id : null };
+  }
+
+  async function assign(owner: SdrKey, contactIds: string[], due: string, confirm: boolean): Promise<{items: WorkspaceAssignment[]}> {
+    const ownerId = SDR_OWNERS[owner].ownerId;
+    if (!(await crm.listOwners()).some(o => o.id === ownerId)) throw new FollowupTaskError("SDR owner not active in HubSpot.", 409);
+    if (due < riyadhDay() || !Number.isFinite(Date.parse(due)) || new Date(due).toISOString().slice(0, 10) !== due) {
+      throw new FollowupTaskError("Choose today or a future date in Riyadh.", 400);
+    }
+    await verifyOptions({ hs_task_type: "CALL", hs_task_status: "NOT_STARTED" });
+    const seen = new Set<string>();
+    const checked = await review(unique(contactIds));
+    const items: WorkspaceAssignment[] = [];
+    for (const { contactId, candidate, reason } of checked) {
+      const companyId = candidate.companyId;
+      if (reason || seen.has(companyId)) {
+        items.push({ contactId, status:"blocked", reason: reason || "Company already selected." }); continue;
+      }
+      seen.add(companyId);
+      if (!confirm) { items.push({contactId,status:"eligible"}); continue; }
+      const payload = {
+        contactId, companyId, ownerId, dealId:"", dueAt:new Date(due+"T23:59:59+03:00").toISOString(),
+        title:(MARKER+" Call · "+[candidate.firstName,candidate.lastName].filter(Boolean).join(" ")+" · "+candidate.company).replace(/[<>]/g,"").slice(0,200),
+        type:"CALL" as const,
+      };
+      try {
+        const result = await createJournaledTask({
+          key:"intro:"+companyId, lockKey:"company:"+companyId, directory, payload,
+          check:async()=>{
+            const [fresh] = await review([contactId]);
+            if (fresh.reason || fresh.candidate.companyId !== companyId || fresh.candidate.phone !== candidate.phone) {
+              throw new FollowupTaskError(fresh.reason || "Contact or company changed. Review again.");
+            }
+          },
+          create:()=>crm.createFollowupTaskOnce(payload),
+          verify:async id=>{
+            const [task, contacts, linkedCompanies] = await Promise.all([
+              owned(owner,id), crm.readAssociations("tasks","contacts",[id],STRICT), crm.readAssociations("tasks","companies",[id],STRICT),
+            ]);
+            if (!task || value(task,"hs_task_status") !== "NOT_STARTED" || value(task,"hs_task_type") !== "CALL" ||
+              value(task,"hs_task_subject") !== payload.title || when(value(task,"hs_timestamp")) !== Date.parse(payload.dueAt) ||
+              !contacts.get(id)?.includes(contactId) || !linkedCompanies.get(id)?.includes(companyId)) {
+              throw new FollowupTaskError("Creation could not be verified. Check HubSpot before retrying.",502);
+            }
+            return task;
+          },
+        });
+        items.push({contactId,status:"created",taskId:result.task.id,reused:result.reused});
+      } catch (err) {
+        const blocked=err instanceof FollowupTaskError && err.status===409;
+        items.push({contactId,status:blocked?"blocked":"failed",reason:blocked?"Coverage changed, assignment reserved or already created. Review HubSpot.":"Creation unconfirmed. Check HubSpot before retrying."});
+      }
+    }
+    return {items};
+  }
+
+  return {list,get,complete,candidates,assign};
+}

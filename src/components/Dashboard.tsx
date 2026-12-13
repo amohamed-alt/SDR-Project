@@ -236,7 +236,7 @@ export function Dashboard({
             <div className="kpi-grid">{[2,3,4,0].map(index => <KpiCard key={kpis[index].label} {...kpis[index]}/>)}</div>
             <DailyExecutionChart data={data} onOpen={showActivities}/>
             <MonthlyMission sdr={sdr} data={data} refreshKey={refreshKey}/>
-            {data.meetingSheet && <DashboardDisclosure title="Meeting tracker · rows & source links"><MeetingSheetEvidence source={data.meetingSheet} from={data.meta.from} to={data.meta.to}/></DashboardDisclosure>}
+            {data.meetingSheet && <DashboardDisclosure title="Meeting tracker · rows & source links"><MeetingSheetEvidence source={data.meetingSheet} ownerId={data.meta.ownerId} from={data.meta.from} to={data.meta.to}/></DashboardDisclosure>}
             <DashboardDisclosure title="More portfolio, email & pipeline metrics"><div className="kpi-grid">{[1,5,6,7].map(index => <KpiCard key={kpis[index].label} {...kpis[index]}/>)}</div></DashboardDisclosure>
             <section className="execution-focus"><div className="focus-heading"><div><span>TODAY&apos;S EXECUTION FOCUS</span><strong>What needs attention now</strong></div><DrilldownHint/></div><div className="focus-grid">
               <FocusMetric label="Untouched over 24h" value={formatNumber(data.kpis.untouchedOver24h)} helper={data.kpis.untouchedContacts + " untouched total"} icon={Clock3} tone="red" onClick={() => showContacts("Untouched over 24 hours", "Contacts created more than 24 hours ago with no logged contact.", { alert: "untouched-24h" })}/>

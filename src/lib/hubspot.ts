@@ -61,6 +61,7 @@ interface CompleteAssociationOptions {
   hubspotDefinedTypeId?: number;
   allowLegacyFallback?: boolean;
   allowMissingSources?: boolean;
+  requireEverySource?: boolean;
 }
 
 type AssociationInput = { id: string; after?: string };
@@ -277,6 +278,24 @@ export async function searchAll(
   return records;
 }
 
+/** A bounded page using the same portal-wide search throttle as the dashboard. */
+export function searchWorkspacePage(
+  objectType: "tasks" | "contacts",
+  properties: readonly string[],
+  filters: SearchFilter[],
+  sort: "hs_timestamp" | "hs_object_id",
+  limit: number,
+  after?: string,
+) {
+  return scheduleSearch(() => hubspotRequest<SearchResponse>(`/crm/v3/objects/${objectType}/search`, {
+    method: "POST",
+    body: JSON.stringify({
+      properties, filterGroups: [{ filters }], sorts: [sort], limit,
+      ...(after ? { after: Number(after) } : {}),
+    }),
+  }));
+}
+
 export async function batchRead(
   objectType: string,
   ids: string[],
@@ -331,6 +350,10 @@ async function readCompleteAssociationPath(path: string, fromIds: string[], batc
     }));
     inputs = [];
     for (const { batch, response } of responses) {
+      if (options.requireEverySource && (
+        response.status !== "COMPLETE" || response.errors?.length ||
+        batch.some(input => !response.results.some(row => String(row.from.id) === input.id && Array.isArray(row.to)))
+      )) throw new HubSpotApiError("Unconfirmed HubSpot association history", 502, path);
       const batchErrors = response.numErrors || (allowMissingSources && response.errors?.length);
       if ((response.status && response.status !== "COMPLETE") || (batchErrors && !(allowMissingSources && onlyMissingAssociationSources(response, batch)))) {
         throw new HubSpotApiError("Incomplete HubSpot association batch", 502, path);
@@ -523,12 +546,14 @@ export async function archiveMeeting(meetingId: string): Promise<void> {
 }
 
 export type FollowupTaskInput = {
-  contactId: string; dealId: string; ownerId: string;
+  contactId: string; dealId: string; ownerId: string; companyId?: string;
   title: string; dueAt: string; type: 'CALL' | 'EMAIL' | 'TODO'; reminderAt?:string;
 };
 
 export async function createFollowupTaskOnce(input: FollowupTaskInput): Promise<HubSpotRecord> {
-  const targets = [{ object: 'contacts', id: input.contactId }, ...(input.dealId ? [{ object: 'deals', id: input.dealId }] : [])];
+  const targets = [{ object: 'contacts', id: input.contactId },
+    ...(input.dealId ? [{ object: 'deals', id: input.dealId }] : []),
+    ...(input.companyId ? [{ object: 'companies', id: input.companyId }] : [])];
   const associations = await Promise.all(targets.map(async target => {
     const labels = await hubspotRequest<{ results: { category: string; typeId: number; label: string | null }[] }>(`/crm/v4/associations/tasks/${target.object}/labels`);
     const association = labels.results.find(a => a.category === 'HUBSPOT_DEFINED' && a.label === null);
@@ -543,6 +568,13 @@ export async function createFollowupTaskOnce(input: FollowupTaskInput): Promise<
       hs_task_status: 'NOT_STARTED',
       ...(input.reminderAt?{hs_task_reminders:String(Date.parse(input.reminderAt))}:{}),
     }, associations }),
+  }, 0);
+}
+
+// Do not retry a status change after a timeout. Task ownership might have changed.
+export async function completeTaskOnce(id: string) {
+  await hubspotRequest<HubSpotRecord>(`/crm/v3/objects/tasks/${encodeURIComponent(id)}`, {
+    method: "PATCH", body: JSON.stringify({ properties: { hs_task_status: "COMPLETED" } }),
   }, 0);
 }
 

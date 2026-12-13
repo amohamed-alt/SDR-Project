@@ -9,7 +9,7 @@ test("record drawer contains keyboard focus and restores the metric on close", a
   // A deterministic empty result still has the search and sortable headers,
   // while demo mode intentionally has no external HubSpot footer destination.
   await page.route("**/api/dashboard/records**", route => route.fulfill({ json: { rows: [], total: 0, offset: 0, limit: 50, version: "keyboard-qa" } }));
-  await page.goto("/");
+  await page.goto("/?acq=marita");
   const metric = page.getByRole("button", { name: /^Tasks due today/i });
   await metric.focus();
   await page.keyboard.press("Enter");
