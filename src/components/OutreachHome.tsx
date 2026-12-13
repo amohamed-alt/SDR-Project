@@ -4,6 +4,7 @@ import {DailyBrief} from "./DailyBrief";
 import {WorkspaceReports} from "./WorkspaceReports";
 import {TeamAccess} from "./TeamAccess";
 import {TaskPlanner} from "./TaskPlanner";
+import {InventoryComparison} from "./InventoryComparison";
 import {KSA,UAE} from "@/lib/country-mix";
 import {normalizeCountry} from "@/lib/country-normalization";
 import type {TaskKind} from "@/lib/workspace-task-kind";
@@ -210,6 +211,7 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
       {tab==="outreach"&&logged?<TodayQueue key={owner+":"+revision} owner={owner} today={today} ai={session.ai} manager={manager} refresh={reload}/>:work}</>}
     {tab==="assign"&&manager&&<>
       <div className={styles.row}><h1>Assign tasks</h1>{planner}</div>
+      <InventoryComparison key={revision} onChanged={reload}/>
       <WorkspaceAssign key={owner} owner={owner} manager={true} today={today} lang="en" onChanged={reload}/>
       <TeamAccess access={session.access} onChange={access=>setSession(s=>({...s,access}))}/>
       <section className={styles.card}>
