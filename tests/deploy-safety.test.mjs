@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { access, readFile } from "node:fs/promises";
 import test from "node:test";
+import { load } from "js-yaml";
 
 const read = (path) => readFile(new URL(`../${path}`, import.meta.url), "utf8");
 const exists = async (path) => access(new URL(`../${path}`, import.meta.url)).then(() => true).catch(() => false);
@@ -56,6 +57,13 @@ test("Hostinger builds application and cache service from the exact GitHub revis
   assert.match(compose, /context:\s*"https:\/\/github\.com\/amohamed-alt\/SDR-Project\.git#\$\{SDR_BUILD_REF:\?SDR_BUILD_REF is required\}:services\/dashboard-cache"/);
   assert.doesNotMatch(compose, /build:\s*\n\s+context: \./);
   assert.doesNotMatch(compose, /build:\s*\n\s+context: \.\/services\/dashboard-cache/);
+});
+
+test("Hostinger inline Compose payload fits the 8192 byte limit after revision pinning", async () => {
+  const pinned = (await read("docker-compose.yml")).replaceAll("${SDR_BUILD_REF:?SDR_BUILD_REF is required}", "f".repeat(40));
+  const payload = JSON.stringify(load(pinned));
+  const bytes = Buffer.byteLength(payload);
+  assert.ok(bytes <= 8192, `Pinned Compose is ${bytes} bytes. Hostinger accepts at most 8192.`);
 });
 
 test("Hostinger receives the validated compose file with the release pinned before deployment", async () => {

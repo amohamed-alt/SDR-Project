@@ -1,56 +1,53 @@
 name: sdr-project
 
-x-default-logging: &default-logging
-  driver: json-file
-  options:
-    max-size: "10m"
-    max-file: "3"
-
 services:
   runtime-bootstrap:
     image: alpine:3.21
     restart: "no"
+    # Strip retired vendor variables from the persisted env without printing secrets.
     command:
       - /bin/sh
       - -c
       - |
         set -eu
-        ENV_TARGET=/runtime-env/.env
-        DATA_MARKER=/runtime-data/.sdr-runtime-data-v1
+        cfg=/runtime-env/.env
+        tag=/runtime-data/.sdr-runtime-data-v1
 
-        if [ ! -s "$$ENV_TARGET" ]; then
+        if [ ! -s "$$cfg" ]; then
           if [ ! -s /legacy/.env ]; then
             echo "FATAL: runtime env is missing and no legacy bootstrap file exists." >&2
             exit 78
           fi
           umask 077
-          cp /legacy/.env "$$ENV_TARGET.tmp"
-          chown 1001:1001 "$$ENV_TARGET.tmp"
-          chmod 0400 "$$ENV_TARGET.tmp"
-          mv "$$ENV_TARGET.tmp" "$$ENV_TARGET"
+          cp /legacy/.env "$$cfg.tmp"
+          chown 1001:1001 "$$cfg.tmp"
+          chmod 0400 "$$cfg.tmp"
+          mv "$$cfg.tmp" "$$cfg"
         fi
 
-        # Permanently strip cancelled outreach vendors from the persisted runtime env.
-        # Never print the file: it contains production secrets.
-        if [ -s "$$ENV_TARGET" ]; then
-          sed -i -E '/^(SMARTLEAD_|PRIMEFORGE_|PRIME_FORGE_|CLEARBIT_|NEVERBOUNCE_)/d' "$$ENV_TARGET"
-          chown 1001:1001 "$$ENV_TARGET"
-          chmod 0400 "$$ENV_TARGET"
+        if [ -s "$$cfg" ]; then
+          sed -i -E '/^(SMARTLEAD_|PRIMEFORGE_|PRIME_FORGE_|CLEARBIT_|NEVERBOUNCE_)/d' "$$cfg"
+          chown 1001:1001 "$$cfg"
+          chmod 0400 "$$cfg"
         fi
 
-        if [ ! -e "$$DATA_MARKER" ]; then
+        if [ ! -e "$$tag" ]; then
           if [ -d /legacy/data ]; then
             cp -a /legacy/data/. /runtime-data/ 2>/dev/null || true
           fi
           chown -R 1001:1001 /runtime-data
-          touch "$$DATA_MARKER"
-          chown 1001:1001 "$$DATA_MARKER"
+          touch "$$tag"
+          chown 1001:1001 "$$tag"
         fi
     volumes:
       - /root/SDR-Project:/legacy:ro
       - sdr_runtime_env:/runtime-env
       - sdr_app_data:/runtime-data
-    logging: *default-logging
+    logging: &default-logging
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
 
   postgres:
     image: postgres:16-alpine
@@ -79,7 +76,6 @@ services:
     pull_policy: build
     build:
       context: "https://github.com/amohamed-alt/SDR-Project.git#${SDR_BUILD_REF:?SDR_BUILD_REF is required}:services/dashboard-cache"
-      dockerfile: Dockerfile
     restart: unless-stopped
     depends_on:
       postgres:
@@ -114,7 +110,6 @@ services:
     pull_policy: build
     build:
       context: "https://github.com/amohamed-alt/SDR-Project.git#${SDR_BUILD_REF:?SDR_BUILD_REF is required}"
-      dockerfile: Dockerfile
     restart: unless-stopped
     init: true
     depends_on:
