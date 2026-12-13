@@ -189,7 +189,7 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
       </section>
 
     </>}
-    <footer className={styles.toolbar}><small>Talentera · SDR Command Center</small><div className={styles.inline}><a href={"?acq="+owner+"&view=core&from="+from+"&to="+to}>{"Detailed reports"}</a><a href="?acq=intelligence&studio=tools">SDR Tools <ArrowUpRight size={15}/></a></div></footer>
+    <footer className={styles.toolbar}><small>Talentera · SDR Command Center</small><div className={styles.inline}><a href={"?acq="+owner+"&view=core&from="+from+"&to="+to}>Inbound vs Outbound <ArrowUpRight size={15}/></a><a href="?acq=intelligence&studio=tools">SDR Tools <ArrowUpRight size={15}/></a></div></footer>
   </main>
 
   <dialog aria-labelledby="sign-in-title" className={styles.dialog} ref={dialog} onClose={()=>dialog.current?.querySelector("form")?.reset()}>
