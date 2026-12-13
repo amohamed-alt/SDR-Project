@@ -66,6 +66,14 @@
 .list button[aria-pressed=true]{background:#eaf9f3;border-color:#48b892;box-shadow:inset -4px 0 #07875e}
 .list b{font-size:1.1em}.list button>span:not(:first-child){font-weight:500}
 .app .late{color:#a13d22;background:#fff1e8;border-radius:9px;padding:3px 8px}
+.categories{display:flex;flex-wrap:wrap;gap:5px}
+.app .categories button{font-size:.78em;padding:6px 9px;gap:5px;border-radius:18px;border:1px solid var(--line)}
+.categories button b{font-size:.94em;opacity:.85;font-variant-numeric:tabular-nums}
+.app .categories button[aria-pressed=true]{color:#fff;background:#09583b;border-color:#09583b}
+.list .kind{font-weight:700;color:#425956;background:#eff2f3;border-radius:6px;padding:2px 6px;white-space:nowrap}
+.list .kind[data-kind=new]{color:#066245;background:#d5f5e7}
+.list .kind[data-kind=followup]{color:#78420d;background:#fff0cb}
+.list small{flex-wrap:wrap}
 .contact{overflow:hidden}
 .contactHead{background:#064c39;color:white;padding:18px var(--g)}
 .contactHead small,.contactHead p{color:#dbf9ee}

@@ -594,6 +594,18 @@ export async function completeTaskOnce(id: string) {
   }, 0);
 }
 
+/** Move existing task deadlines only. The planner verifies each item with a fresh read, even on a timeout. */
+export async function updateTaskDueDatesOnce(changes: {id:string;target:string}[]) {
+  if (!changes.length || changes.length > 25 || new Set(changes.map(c=>c.id)).size !== changes.length ||
+      changes.some(c=>!/^\d+$/.test(c.id) || !Number.isFinite(Date.parse(c.target)))) {
+    throw new Error("Invalid task date batch");
+  }
+  await hubspotRequest("/crm/v3/objects/tasks/batch/update", {
+    method: "POST",
+    body: JSON.stringify({inputs:changes.map(({id,target})=>({id,properties:{hs_timestamp:target}}))}),
+  }, 0);
+}
+
 // Return success only after a fresh CRM read confirms every submitted value.
 export async function updateRecordVerified(objectType: 'deals' | 'meetings' | 'contacts', id: string, properties: Record<string, string>): Promise<HubSpotRecord> {
   await hubspotRequest<HubSpotRecord>(`/crm/v3/objects/${objectType}/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ properties }) });

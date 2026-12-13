@@ -65,3 +65,18 @@ test("only explicit, unpaginated empty history confirms zero linked activity",as
     assert.equal(await check(),false);
   }
 });
+
+test("planner can only send due dates to existing tasks, with no automatic retry",async t=>{
+  const sent=[];
+  t.mock.method(globalThis,"fetch",async(url,init)=>{
+    sent.push({url,method:init.method,body:JSON.parse(init.body)});
+    throw new Error("connection lost");
+  });
+  const target="2099-12-14T20:59:59.000Z";
+  await assert.rejects(sdk.updateTaskDueDatesOnce([{id:"17",target},{id:"17",target}]));
+  await assert.rejects(sdk.updateTaskDueDatesOnce([{id:"17",target,subject:"never send",owner:"other"}]));
+  assert.equal(sent.length,1);
+  assert.equal(sent[0].method,"POST");
+  assert.match(sent[0].url,/\/crm\/v3\/objects\/tasks\/batch\/update$/);
+  assert.deepEqual(sent[0].body,{inputs:[{id:"17",properties:{hs_timestamp:target}}]});
+});

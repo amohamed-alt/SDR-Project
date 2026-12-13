@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { registerHooks } from "node:module";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { createHash, randomBytes } from "node:crypto";
+import { registerHooks, syncBuiltinESMExports } from "node:module";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import crypto, { createHash, randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { NextRequest } from "next/server.js";
@@ -11,10 +11,12 @@ import { SESSION } from "../src/lib/workspace-auth.ts";
 // Resolve this route's two aliases for Node's TS runner, using the real
 // NextRequest and NextResponse cookie implementation without a running app.
 const aliases=registerHooks({resolve(id,context,next){
+  if(id==="@/lib/hubspot")return {url:"data:text/javascript,export const noop = true",shortCircuit:true};
   if(id.startsWith("@/lib/"))return next("../src/"+id.slice(2)+".ts",{...context,parentURL:import.meta.url});
   return next(id==="next/server"?"next/server.js":id,context);
 }});
 const {GET,POST}=await import("../src/app/api/workspace/session/route.ts");
+const plan=await import("../src/app/api/workspace/plan/route.ts");
 aliases.deregister();
 
 function setup(t) {
@@ -41,6 +43,22 @@ function request(cookie,body) {
 const login=(actor,code)=>POST(request(null,{action:"login",actor,code}));
 const rotate=(actor,cookie,confirm=true)=>POST(request(cookie,{action:"rotate",actor,confirm}));
 const info=cookie=>GET(request(cookie)).json();
+test("task planning requires manager auth and explicit confirmation before any update",async t=>{
+  const {recovery}=setup(t);
+  let calls=0;
+  t.mock.method(globalThis,"fetch",async()=>{calls++;throw new Error("No CRM calls expected")});
+  const manager=session(await login("manager",recovery));
+  const {code}=await (await rotate("daniel",manager)).json();
+  const rep=session(await login("daniel",code));
+  const body={action:"apply",owner:"daniel",offset:0,token:"invalid"};
+  for(const cookie of [null,rep]){
+    assert.ok([401,403].includes((await plan.GET(request(cookie))).status));
+    assert.ok([401,403].includes((await plan.POST(request(cookie,{...body,confirm:true}))).status));
+  }
+  assert.equal((await plan.POST(request(manager,body))).status,400);
+  assert.equal((await plan.POST(request(manager,{...body,confirm:true}))).status,409);
+  assert.equal(calls,0);
+});
 function session(response) {
   assert.equal(response.status,200);
   assert.match(response.headers.get("cache-control"),/private, no-store/);
@@ -58,8 +76,10 @@ test("manager self-rotation refreshes only the initiating session and keeps priv
   const fresh=session(issued);
   const {code,access}=await issued.json();
   assert.equal(access.manager,true);
-  assert.ok(/^[a-zA-Z0-9_-]{24}$/.test(code));
-  assert.ok(readFileSync(join(dir,"manager.sha256"),"utf8")===createHash("sha256").update(code).digest("hex"));
+  assert.ok(typeof code==="string" && /^\d{6}$/.test(code));
+  const stored=readFileSync(join(dir,"manager.sha256"),"utf8");
+  assert.ok(/^pin-v2\$[a-f0-9]{32}\$[a-f0-9]{64}$/.test(stored));
+  assert.ok(stored!==createHash("sha256").update(code).digest("hex"));
   assert.equal((await info(initial)).actor,null);
   assert.equal((await info(fresh)).actor,"manager");
   const recovered=session(await login("manager",recovery));
@@ -69,6 +89,76 @@ test("manager self-rotation refreshes only the initiating session and keeps priv
   assert.equal((await info(next)).actor,"manager");
   assert.equal((await login("manager",code)).status,401);
   assert.equal((await login("manager",recovery)).status,200);
+});
+
+test("a rotation retries active and previous PINs, preserves leading zeros and binds the verifier to its account",async t=>{
+  const {dir,recovery}=setup(t);
+  const manager=session(await login("manager",recovery));
+  const start=crypto.randomInt(99_997);
+  const sequence=[start,start,start+1,start+1,start,start+2];
+  const generator=t.mock.method(crypto,"randomInt",()=>{
+    if(!sequence.length)throw Error("Unexpected extra draw");
+    return sequence.shift();
+  });
+  syncBuiltinESMExports();
+  try {
+    const {code:first}=await (await rotate("daniel",manager)).json();
+    const {code:other}=await (await rotate("marita",manager)).json();
+    const {code:next}=await (await rotate("marita",manager)).json();
+    assert.ok([first,other,next].every(value=>typeof value==="string"&&/^0\d{5}$/.test(value)));
+    assert.equal(new Set([first,other,next]).size,3);
+    assert.equal(sequence.length,0);
+    assert.equal((await login("daniel",first)).status,200);
+    assert.equal((await login("marita",next)).status,200);
+    const stored=readFileSync(join(dir,"daniel.sha256"),"utf8");
+    writeFileSync(join(dir,"marita.sha256"),stored);
+    assert.equal((await login("marita",first)).status,401);
+  } finally {
+    generator.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
+
+test("legacy codes keep working until individually replaced with a server-keyed PIN",async t=>{
+  const {dir,recovery}=setup(t);
+  const legacy=randomBytes(18).toString("base64url");
+  writeFileSync(join(dir,"daniel.sha256"),createHash("sha256").update(legacy).digest("hex"));
+  const existing=session(await login("daniel",legacy));
+  const manager=session(await login("manager",recovery));
+  const {code}=await (await rotate("daniel",manager)).json();
+  assert.equal((await info(existing)).actor,null);
+  assert.equal((await login("daniel",legacy)).status,401);
+  assert.equal((await login("daniel",code)).status,200);
+  process.env.SDR_ADMIN_PASSWORD=randomBytes(20).toString("hex");
+  assert.equal((await login("daniel",code)).status,401);
+  process.env.SDR_ADMIN_PASSWORD=recovery;
+  assert.equal((await login("daniel",code)).status,200);
+});
+
+test("a cooldown is per account, expires without extension, and a manager can reset a locked account",async t=>{
+  const {recovery}=setup(t);
+  let now=Date.now();
+  t.mock.method(Date,"now",()=>now);
+  const manager=session(await login("manager",recovery));
+  const {code}=await (await rotate("daniel",manager)).json();
+  const wrong=()=>login("daniel",recovery);
+  for(let i=0;i<5;i++){
+    assert.equal((await wrong()).status,401);
+    if(i<4)now+=10_000;
+  }
+  const blocked=await login("daniel",code);
+  assert.equal(blocked.status,429);
+  assert.equal(blocked.headers.get("retry-after"),"300");
+  assert.match(blocked.headers.get("cache-control"),/no-store/);
+  assert.equal((await login("manager",recovery)).status,200);
+  now+=299_500;
+  assert.equal((await wrong()).headers.get("retry-after"),"1");
+  now+=500;
+  assert.equal((await login("daniel",code)).status,200);
+  for(let i=0;i<5;i++)assert.equal((await wrong()).status,401);
+  assert.equal((await login("daniel",code)).status,429);
+  const {code:next}=await (await rotate("daniel",manager)).json();
+  assert.equal((await login("daniel",next)).status,200);
 });
 
 test("only a manager sees issuance flags, and confirmed SDR replacements are isolated",async t=>{

@@ -6,6 +6,7 @@ import { CONTACT_REVIEW_FIELDS, contactDisposition } from "./rm-review-core.ts";
 import { hubspotListUrl, hubspotRecordUrl } from "./config.ts";
 import { ATTEMPT_DISPOSITIONS, CONNECTED_DISPOSITIONS, WRONG_NUMBER_DISPOSITION } from "./meeting-creator-queue.ts";
 import { createJournaledTask, FollowupTaskError } from "./rm-task-journal.ts";
+import { taskKind } from "./workspace-task-kind.ts";
 import type { HubSpotRecord } from "./types.ts";
 import type { SearchFilter } from "./hubspot.ts";
 import type {
@@ -16,7 +17,7 @@ import type {
 type Crm = Pick<typeof import("./hubspot.ts"),
   "readAssociations" | "confirmEmptyHistory" | "batchRead" | "searchWorkspacePage" | "getPropertyDefinitions" |
   "listOwners" | "availablePropertyNames" | "completeTaskOnce" | "createFollowupTaskOnce">;
-const OPEN = ["NOT_STARTED", "IN_PROGRESS", "WAITING", "DEFERRED"];
+export const OPEN = ["NOT_STARTED", "IN_PROGRESS", "WAITING", "DEFERRED"];
 const MARKER = "[SDR · Abdullah]";
 const TASK_FIELDS = ["hs_task_subject", "hs_task_status", "hs_task_type", "hs_timestamp", "hubspot_owner_id",
   "hs_task_priority", "hs_task_body"];
@@ -113,12 +114,14 @@ export function createWorkspaceTaskStore(crm: Crm, directory = "/app/data/worksp
       const company = accounts.get(companyOf(contact) || single(companies.get(task.id)));
       const details = describe(contact, company);
       const subject = value(task, "hs_task_subject");
+        const body = value(task, "hs_task_body");
       const due = when(value(task, "hs_timestamp"));
       return {
         ...details, owner, id: task.id, subject, due: Number.isFinite(due) ? new Date(due).toISOString() : "",
         type: value(task, "hs_task_type"), priority: value(task, "hs_task_priority"), status: value(task, "hs_task_status"),
         assignedByAbdullah: subject.startsWith(MARKER + " "),
-        context: value(task, "hs_task_body").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").slice(0, 800),
+          kind: taskKind(subject, body),
+          context: body.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").slice(0, 800),
         taskUrl: details.contactUrl || (company ? hubspotRecordUrl("company", company.id) : hubspotListUrl("task")),
       };
     });
