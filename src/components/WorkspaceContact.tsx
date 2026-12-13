@@ -14,7 +14,7 @@ import local from "./ContactOpening.module.css";
 const steps: Channel[]=["call","email","whatsapp","linkedin"];
 const names={call:"Call",email:"Email",whatsapp:"WhatsApp",linkedin:"LinkedIn"};
 type Detail={name:string;opening:string};
-type Generation={local?:boolean;localChannels?:Channel[]};
+type Generation={local?:boolean;localChannels?:Channel[];newsChannels?:Channel[]};
 type Edited=Partial<Record<keyof DraftSet,{text:string;source?:string}>>;
 const empty:Detail={name:"",opening:""};
 function checkDetail(value:Detail,lang:OutreachLanguage) {
@@ -87,7 +87,7 @@ export function WorkspaceContact({task,ai,onComplete,canWork}:{task:WorkspaceTas
    const result=await res.json() as NewsResult & Generation & {draft:DraftSet};
    if(!result.draft)throw Error();
    setNews(x=>({...x,[language]:research&&!result.local?{source:result.source,newsStatus:result.newsStatus}:undefined}));
-   setOrigin(x=>({...x,[language]:{local:result.local,localChannels:result.localChannels}}));
+   setOrigin(x=>({...x,[language]:{local:result.local,localChannels:result.localChannels,newsChannels:result.newsChannels}}));
    setSets(x=>({...x,[language]:result.draft}));
    setEdited(x=>({...x,[language]:{}}));
    setMessage("");
@@ -178,7 +178,7 @@ export function WorkspaceContact({task,ai,onComplete,canWork}:{task:WorkspaceTas
       <button type="button" className={styles.secondary} onClick={()=>setRequestReplace(undefined)}>Keep edits</button>
       <button type="button" className={styles.primary} onClick={()=>generate(requestReplace,true)}>Replace drafts</button>
     </div>}
-    {generated&&<small role="status">{localChannel?"Local draft · review the details":source?.source?"AI draft · company news":"AI draft · no news used"}</small>}
+    {generated&&<small role="status">{localChannel?"Local draft · review the details":generated.newsChannels?.includes(step)?"Local draft · company news":source?.source?"AI draft · company news":"AI draft · no news used"}</small>}
     {source&&<NewsEvidence result={source}/>}
     {step==="call"?<div className={styles.row}>{task.type==="CALL"?<><MaqsamCallButton phone={task.phone} owner={task.owner} country={task.country} taskId={task.id} disabled={busy||!normalized} className={styles.primary}/><small>{normalized?"Keep your Maqsam dialer open and signed in.":"Check the phone number in HubSpot."}</small></>:<small>Maqsam is available for call tasks.</small>}</div>:<>
       {step==="whatsapp"&&!task.whatsappOptIn&&<label className={styles.inline}><input type="checkbox" checked={consent} onChange={e=>setConsent(e.target.checked)}/>Contact consented to WhatsApp messages</label>}
