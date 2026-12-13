@@ -4,6 +4,7 @@ import { isThirdPartyCompanyDomain } from "./company-domain-safety.ts";
 export type News = {
   url: string; title: string; date: string;
   kind: "graduates" | "hiring" | "leadership" | "expansion";
+  topics?:string[];
 };
 export type NewsResult = {
   source: News | null;
@@ -46,6 +47,21 @@ function dateline(content: unknown) {
   return new Date(ms).getUTCDate() === +match[1] ? ms : NaN;
 }
 
+// A search extract can reveal a far better work example than the employer’s
+// general industry. Store only controlled topic labels, never the extract.
+const areas:[string,RegExp][]=[
+  ["analytics",/\bdata (?:analysis|analytics|science)\b|تحليل البيانات/i],
+  ["engineering",/\bengineering\b|الهندسة/i],
+  ["HR",/\bhuman resources\b|الموارد البشرية/i],
+  ["service",/\bcustomer (?:care|service|support)\b|خدمة العملاء/i],
+  ["operations",/\boperations\b|العمليات/i],
+  ["finance",/\bfinance\b|الشؤون المالية/i],
+];
+function newsTopics(title:string,content:unknown){
+  const snippet=typeof content==="string"?content.slice(0,2200):"";
+  const safe=/ignore .*instructions|system prompt|تجاهل التعليمات|[\u202a-\u202e]/i.test(snippet)?"":snippet;
+  return areas.filter(([,label])=>label.test(title+" "+safe)).map(([category])=>category).slice(0,3);
+}
 export function validateNews(items: unknown, rawDomain: string): News | null {
   const domain = newsDomain(rawDomain);
   if (!domain || !Array.isArray(items)) return null;
@@ -69,7 +85,8 @@ export function validateNews(items: unknown, rawDomain: string): News | null {
     if (!Number.isFinite(date) || date > now || iso(date) < iso(now - 90*day) ||
         (Number.isFinite(lead) && Math.abs(date-lead) > 2*day)) continue;
     link.search = ""; link.hash = "";
-    matches.push({url:link.href, title, kind, date:iso(date)});
+    const topics=newsTopics(title,item.content);
+    matches.push({url:link.href,title,kind,date:iso(date),...(topics.length?{topics}:{})});
   }
   const score = {graduates: 3, hiring: 3, leadership: 2, expansion: 1};
   return matches.sort((a,b)=>score[b.kind]-score[a.kind] || b.date.localeCompare(a.date))[0] ?? null;
@@ -81,7 +98,7 @@ export async function research(rawDomain: string): Promise<NewsResult> {
   const token = process.env.TAVILY_API_KEY?.trim();
   if (!token || process.env.DEMO_MODE === "true") return {source:null,newsStatus:"disabled"};
   try {
-    const {value} = await outreachMemo("news", ["company-v2",domain], async () => {
+    const {value} = await outreachMemo("news", ["company-topics-v3",domain], async () => {
       const now = Date.now();
       const res = await fetch("https://api.tavily.com/search", {
         method:"POST", headers:{"Content-Type":"application/json", Authorization:"Bearer "+token},
