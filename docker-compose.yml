@@ -1,5 +1,11 @@
 name: sdr-project
 
+x-default-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   runtime-bootstrap:
     image: alpine:3.21
@@ -10,44 +16,40 @@ services:
       - -c
       - |
         set -eu
-        cfg=/runtime-env/.env
-        tag=/runtime-data/.sdr-runtime-data-v1
+        ENV_TARGET=/runtime-env/.env
+        DATA_MARKER=/runtime-data/.sdr-runtime-data-v1
 
-        if [ ! -s "$$cfg" ]; then
+        if [ ! -s "$$ENV_TARGET" ]; then
           if [ ! -s /legacy/.env ]; then
             echo "FATAL: runtime env is missing and no legacy bootstrap file exists." >&2
             exit 78
           fi
           umask 077
-          cp /legacy/.env "$$cfg.tmp"
-          chown 1001:1001 "$$cfg.tmp"
-          chmod 0400 "$$cfg.tmp"
-          mv "$$cfg.tmp" "$$cfg"
+          cp /legacy/.env "$$ENV_TARGET.tmp"
+          chown 1001:1001 "$$ENV_TARGET.tmp"
+          chmod 0400 "$$ENV_TARGET.tmp"
+          mv "$$ENV_TARGET.tmp" "$$ENV_TARGET"
         fi
 
-        if [ -s "$$cfg" ]; then
-          sed -i -E '/^(SMARTLEAD_|PRIMEFORGE_|PRIME_FORGE_|CLEARBIT_|NEVERBOUNCE_)/d' "$$cfg"
-          chown 1001:1001 "$$cfg"
-          chmod 0400 "$$cfg"
+        if [ -s "$$ENV_TARGET" ]; then
+          sed -i -E '/^(SMARTLEAD_|PRIMEFORGE_|PRIME_FORGE_|CLEARBIT_|NEVERBOUNCE_)/d' "$$ENV_TARGET"
+          chown 1001:1001 "$$ENV_TARGET"
+          chmod 0400 "$$ENV_TARGET"
         fi
 
-        if [ ! -e "$$tag" ]; then
+        if [ ! -e "$$DATA_MARKER" ]; then
           if [ -d /legacy/data ]; then
             cp -a /legacy/data/. /runtime-data/ 2>/dev/null || true
           fi
           chown -R 1001:1001 /runtime-data
-          touch "$$tag"
-          chown 1001:1001 "$$tag"
+          touch "$$DATA_MARKER"
+          chown 1001:1001 "$$DATA_MARKER"
         fi
     volumes:
       - /root/SDR-Project:/legacy:ro
       - sdr_runtime_env:/runtime-env
       - sdr_app_data:/runtime-data
-    logging: &default-logging
-      driver: json-file
-      options:
-        max-size: "10m"
-        max-file: "3"
+    logging: *default-logging
 
   postgres:
     image: postgres:16-alpine
@@ -76,6 +78,7 @@ services:
     pull_policy: build
     build:
       context: "https://github.com/amohamed-alt/SDR-Project.git#${SDR_BUILD_REF:?SDR_BUILD_REF is required}:services/dashboard-cache"
+      dockerfile: Dockerfile
     restart: unless-stopped
     depends_on:
       postgres:
@@ -110,6 +113,7 @@ services:
     pull_policy: build
     build:
       context: "https://github.com/amohamed-alt/SDR-Project.git#${SDR_BUILD_REF:?SDR_BUILD_REF is required}"
+      dockerfile: Dockerfile
     restart: unless-stopped
     init: true
     depends_on:
@@ -135,15 +139,12 @@ services:
       DASHBOARD_USERNAME: ${DASHBOARD_USERNAME:-talentera}
       DASHBOARD_PASSWORD: ${DASHBOARD_PASSWORD:-}
       SDR_ADMIN_PASSWORD: ${SDR_ADMIN_PASSWORD:-}
+      # Hostinger supplies these four settings. Optional tracker and agent overrides
+      # are provided by the persistent runtime environment via sdr-entrypoint.sh.
       MAQSAM_BASIC_AUTH: ${MAQSAM_BASIC_AUTH:-}
       MAQSAM_ACCESS_KEY: ${MAQSAM_ACCESS_KEY:-}
       MAQSAM_ACCESS_SECRET: ${MAQSAM_ACCESS_SECRET:-}
       MAQSAM_TARGET_AGENT_EMAIL: ${MAQSAM_TARGET_AGENT_EMAIL:-}
-      MAQSAM_DANIEL_AGENT_EMAIL: ${MAQSAM_DANIEL_AGENT_EMAIL:-}
-      MAQSAM_URSULA_AGENT_EMAIL: ${MAQSAM_URSULA_AGENT_EMAIL:-}
-      MAQSAM_ZEIN_AGENT_EMAIL: ${MAQSAM_ZEIN_AGENT_EMAIL:-}
-      DANIEL_MEETING_SHEET_ID: ${DANIEL_MEETING_SHEET_ID:-}
-      DANIEL_PRIVATE_MEETING_SHEET_ID: ${DANIEL_PRIVATE_MEETING_SHEET_ID:-}
       DISABLE_AUTH: "true"
       COMMANDCODE_API: ${COMMANDCODE_API:-}
       COMMANDCODE_API_KEY: ${COMMANDCODE_API_KEY:-}
