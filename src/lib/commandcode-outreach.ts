@@ -65,7 +65,9 @@ export async function outreachMemo<T>(
   if (current) return { value: await current as T, cached: true };
   const state = readState(statePath);
   const prior = state.cache[key];
-  if (prior && Date.now() - prior.at < (kind === "news" ? 7 : 1) * dayMs) {
+  // A missing result should not hide a new press release for the whole week.
+  const ttl = kind === "news" ? (prior?.value == null ? dayMs / 4 : 7 * dayMs) : dayMs;
+  if (prior && Date.now() - prior.at < ttl) {
     return { value: prior.value as T, cached: true };
   }
   if (state[kind] >= (kind === "news" ? 15 : dailyLimit)) {

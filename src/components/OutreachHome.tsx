@@ -8,6 +8,7 @@ import type {DailyActivityDatum} from "@/lib/types";
 import type {WorkspaceActor} from "@/lib/workspace-auth";
 import {WorkspaceAssign} from "./WorkspaceAssign";
 import {WorkspaceContact} from "./WorkspaceContact";
+import {NewsPreview} from "./NewsPreview";
 import styles from "./OutreachHome.module.css";
 
 type Session={actor:WorkspaceActor|null;ai:boolean;demo:boolean};
@@ -48,7 +49,8 @@ export function OutreachHome({today,from,to,initialOwner}:{today:string;from:str
  const [showAsk,ask]=useState(false),[clock,setClock]=useState<number>(0);
  const dialog=useRef<HTMLDialogElement>(null),contact=useRef<HTMLDivElement>(null);
  const actor=session.actor,manager=actor==="manager",logged=!!actor;
- const aiUsage=useResource<{configured:boolean;model:string;draft:number;dailyLimit:number;news:number;newsLimit:number;research:boolean}>(manager&&tab==="assign"?"/api/workspace/ai-check":"",revision);
+ const [usageRevision,refreshUsage]=useState(0);
+ const aiUsage=useResource<{configured:boolean;model:string;draft:number;dailyLimit:number;news:number;newsLimit:number;research:boolean}>(manager&&tab==="assign"?"/api/workspace/ai-check":"",revision+usageRevision);
  async function verifyAI(){
    setCheck("waiting");
    try{
@@ -180,6 +182,7 @@ export function OutreachHome({today,from,to,initialOwner}:{today:string;from:str
         {goal(t("طلبات صياغة الرسائل","Draft requests"),aiUsage.data.draft,aiUsage.data.dailyLimit)}
         {aiUsage.data.research?goal(t("طلبات بحث الأخبار","News searches"),aiUsage.data.news,aiUsage.data.newsLimit):<p>{t("البحث عن الأخبار غير مفعّل","News lookup is disabled")}</p>}</>:<p>{aiUsage.error?t("تعذّر تحميل الاستهلاك","Could not load usage"):loading}</p>}
         <small role="status">{check==="ok"?t("نجح طلب فعلي من السيرفر إلى OpenAI.","Live OpenAI request passed."):check==="cached"?t("تم التحقق اليوم، استخدمنا نتيجة الفحص المحفوظة.","Verified today using the cached check."):check==="error"?t("فشل التحقق. راجع صلاحية المفتاح والرصيد.","Check failed. Review key access and credit."):t("الاختبار بيستخدم طلب قصير بدون بيانات عملاء. العدّادات بتشمل المحاولات الفاشلة.","A brief test uses no customer data. Counts include failed attempts.")}</small>
+        <NewsPreview lang={lang} onChecked={()=>refreshUsage(n=>n+1)}/>
       </section>
       <section className={styles.card}><div className={styles.row}><h2>{t("دخول الفريق","Team access")} · {repLabel(owner,lang)}</h2>
        <button className={styles.secondary} onClick={()=>{askRotate(!rotate);setCode("")}}>{t("إدارة كود الدخول","Manage sign-in code")}</button></div>
