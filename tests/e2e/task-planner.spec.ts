@@ -1,9 +1,8 @@
 import { expect, test, type Page } from "@playwright/test";
 import type { PlanItem, PlanMove } from "../../src/lib/workspace-plan-types";
 
-async function openPlanner(page: Page, failedBatch = false, size = 56) {
+async function openPlanner(page: Page, failedBatch = false, size = 56, today = "2026-12-13") {
   const owner = "daniel";
-  const today = "2026-12-13";
   const examples = ["Follow up on the assessment demo", "Introduce skills testing to the HR team",
     "Check in after the pilot", "Discuss graduate hiring", "Confirm the next meeting", "Share the assessment guide"];
   const tasks: PlanItem[] = Array.from({ length: size }, (_, n) => ({
@@ -160,15 +159,16 @@ test("Saudi only finds 75 overdue tasks across pages and schedules today without
 
 test("one-day template combines 50 new and 25 follow-ups with a 60/40 country split", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1050 });
-  const { dialog, previews, offsets, tasks } = await openPlanner(page, false, 166);
+  const { dialog, previews, offsets, tasks } = await openPlanner(page, false, 166, "2026-12-14");
   await dialog.getByRole("button", { name: "Country mix" }).click();
   await dialog.getByRole("spinbutton", { name: "First country share" }).fill("60");
   await dialog.getByRole("button", { name: "Select 75 for today" }).click();
   await expect(dialog.getByText("75 of 500 selected")).toBeVisible();
+  await expect(dialog.getByText("1 date selected")).toBeVisible();
   if (process.env.SDR_BRIEF_IMAGE) await page.screenshot({ path: process.env.SDR_BRIEF_IMAGE + "today1440.png" });
   await dialog.getByRole("button", { name: "Preview schedule" }).click();
   await expect(dialog.getByRole("cell", { name: "Saudi 45 · UAE 30", exact: true })).toBeVisible();
-  expect(previews[0].dates).toEqual(["2026-12-13"]);
+  expect(previews[0].dates).toEqual(["2026-12-14"]);
   const chosen = tasks.filter(task => previews[0].ids.includes(task.id));
   expect(chosen.filter(row => row.kind === "new")).toHaveLength(50);
   expect(chosen.filter(row => row.kind === "followup")).toHaveLength(25);

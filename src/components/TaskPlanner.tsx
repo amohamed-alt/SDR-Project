@@ -112,7 +112,7 @@ function Filters({ from, to, today, days, onRange, onDays }: {
           <b>{Number(day.slice(-2))}</b><span>{short(day).split(" ")[1]}</span>
         </button>)}
       </div>
-      <div className={s.row}><b>{days.length} dates selected</b>
+      <div className={s.row}><b>{days.length} {days.length === 1 ? "date" : "dates"} selected</b>
         <button className={s.text} onClick={() => onDays([])} disabled={!days.length}>Clear dates</button></div>
       {days.length > 31 && <p className={s.error}>Remove {days.length - 31} dates to preview the schedule.</p>}
     </>}
