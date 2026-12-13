@@ -1,0 +1,17 @@
+.box{display:grid;min-width:0;gap:10px;margin:0;border:1px solid #c6e4d9;border-radius:13px;background:#f4fcf9;padding:13px;color:#063f31;font-size:13px}
+.head,.head strong,.presets,.inputs,.action,.ratio{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.head,.action,.ratio{justify-content:space-between}
+.head span,.action span{font-size:11px;color:#42645b}
+.box .presets button{font-size:12px;padding:7px 9px;min-height:32px;color:#134a3c;border-radius:20px;background:white;border:1px solid #c6e4d9}
+.box .presets button[aria-pressed=true]{background:#07563e;color:white;border-color:#07563e}
+.inputs{gap:9px}
+.inputs label{display:grid;gap:3px;flex:1 1 100px;font-weight:650;font-size:11px}
+.inputs label:has(select){flex-basis:148px}
+.box .inputs select,.box .inputs input[type=number]{width:100%;background:white;font-size:13px;height:36px;padding:5px 8px;border:1px solid #b5d9cc;border-radius:7px}
+.box .ratio input[type=range]{flex:1 1 100px;padding:0;accent-color:#08724f;cursor:pointer}
+.ratio{font-size:12px;font-weight:650}
+.action>div{display:grid;gap:3px}
+.action b{color:#094835;font-size:12px}
+.box .action button.pick{font-size:12px;color:white;background:#07563e;padding:9px 13px;border-radius:9px}
+.box button:disabled,.box:disabled{opacity:.68}
+@media(max-width:560px){.box{padding:10px}.box .presets button{font-size:11px;padding:6px 8px}.inputs label:has(select){flex-basis:110px}.action .pick{width:100%}.ratio{font-size:11px}}

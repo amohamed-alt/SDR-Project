@@ -4,6 +4,8 @@ import {DailyBrief} from "./DailyBrief";
 import {WorkspaceReports} from "./WorkspaceReports";
 import {TeamAccess} from "./TeamAccess";
 import {TaskPlanner} from "./TaskPlanner";
+import {KSA,UAE} from "@/lib/country-mix";
+import {normalizeCountry} from "@/lib/country-normalization";
 import type {TaskKind} from "@/lib/workspace-task-kind";
 import {useEffect,useRef,useState} from "react";
 import {ArrowUpRight,CalendarDays,ChartNoAxesCombined,CheckCircle2,ChevronDown,Clock3,Headphones,Inbox,LayoutDashboard,ListChecks,LockKeyhole,RefreshCw,Search,Send,ShieldCheck,Sparkles,Target,UsersRound,X} from "lucide-react";
@@ -50,6 +52,7 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
  const [check,setCheck]=useState<"idle"|"waiting"|"ok"|"cached"|"error">("idle");
  const [search,setSearch]=useState(""),[fromManager,filterByManager]=useState(false);
  const [kind,filterKind]=useState<"all"|TaskKind>("all");
+ const [worklistCountry,filterCountry]=useState("");
  const [selected,select]=useState(""),[error,setError]=useState(""),[status,setStatus]=useState("");
  const [busy,setBusy]=useState(false);
  const [returnTab,requestTab]=useState<Tab>("today");
@@ -75,12 +78,14 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
  const days=summary.data?.dailyActivities,loggedToday=days?.find(x=>x.date===today)?.calls??(days?0:undefined);
  const targetLeft=loggedToday===undefined?undefined:Math.max(0,CALL_TARGET-loggedToday);
  const performance=meetings.data?.status==="unavailable"?undefined:meetings.data?.performance;
- const matches=tasks.data?.tasks.filter(x=>(!fromManager||x.assignedByAbdullah)&&[x.firstName,x.lastName,x.subject,x.company,x.phone].join(" ").toLowerCase().includes(search.trim().toLowerCase()))||[];
+ const country=tab==="tasks"?worklistCountry:"";
+ const countries=tab==="tasks"?[...new Set([KSA,UAE,country,...(tasks.data?.tasks||[]).map(task=>normalizeCountry(task.country||""))].filter(Boolean))]:[];
+ const matches=tasks.data?.tasks.filter(x=>(!country||normalizeCountry(x.country||"")===country)&&(!fromManager||x.assignedByAbdullah)&&[x.firstName,x.lastName,x.subject,x.company,x.phone].join(" ").toLowerCase().includes(search.trim().toLowerCase()))||[];
  const rows=matches.filter(x=>kind==="all"||(x.kind??"unknown")===kind);
  const active=rows.find(x=>x.id===selected)||rows[0];
  const loading="Loading…";
  const reload=()=>refresh(x=>x+1);
- const clear=()=>{select("");setSearch("");setAfter("");setPrev([]);filterByManager(false);filterKind("all");setStatus("")};
+ const clear=()=>{select("");setSearch("");setAfter("");setPrev([]);filterByManager(false);filterKind("all");filterCountry("");setStatus("")};
  const planner=manager?<TaskPlanner key={owner} owner={owner} today={today} onChanged={()=>{clear();reload()}}/>:null;
  const switchOwner=(s:SdrKey)=>{clear();setOwner(s);setLoginAs(s)};
  const navigate=(s:Tab)=>{ask(false);setTab(s);setStatus("");window.scrollTo(0,0)};
@@ -124,6 +129,15 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
    <>
     <div className={styles.row}><label className={styles.find}><Search size={15}/><input type="search" value={search} onChange={e=>setSearch(e.target.value)} placeholder={"Search this page"}/></label>
     <button className={styles.light} aria-pressed={fromManager} onClick={()=>filterByManager(!fromManager)}>{"From Abdullah"}</button></div>
+    {tab==="tasks"&&<div className={styles.countryFilter}>
+      <label>Country on this page
+        <select value={country} onChange={e=>{filterCountry(e.target.value);select("");setStatus("")}}>
+          <option value="">All countries</option>
+          {countries.map(name=><option key={name} value={name}>{name===UAE?"UAE":name}</option>)}
+        </select>
+      </label>
+      {tasks.data&&<small aria-live="polite">{rows.length} of {tasks.data.tasks.length} shown</small>}
+    </div>}
     <div className={styles.categories} role="group" aria-label="Task types on this page">
      {(Object.keys(categories) as (keyof typeof categories)[]).map(key=><button key={key} aria-pressed={kind===key} onClick={()=>{select("");filterKind(key)}}>
       {categories[key]}{tasks.data&&<b>{key==="all"?matches.length:matches.filter(x=>(x.kind??"unknown")===key).length}</b>}
@@ -138,7 +152,9 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
        <small><span className={styles.kind} data-kind={x.kind}>{categories[x.kind??"unknown"]}</span>
         {[x.assignedByAbdullah?"Created by Abdullah":"",x.country,overdue?dateOnly(x.due):""].filter(Boolean).join(" · ")}</small>
      </button>})}
-     {!rows.length&&<div className={styles.empty}><CheckCircle2 size={22}/>{"No matching tasks on this page."}<button className={styles.secondary} onClick={()=>switchScope(scope==="all"?"today":"all")}>{scope==="all"?"Today":"All open"}</button></div>}
+     {!rows.length&&<div className={styles.empty}><CheckCircle2 size={22}/>{"No matching tasks on this page."}
+       {country?<button className={styles.secondary} onClick={()=>{filterCountry("");select("")}}>Clear country filter</button>:
+         <button className={styles.secondary} onClick={()=>switchScope(scope==="all"?"today":"all")}>{scope==="all"?"Today":"All open"}</button>}</div>}
     </div>}
     {(prev.length>0||tasks.data?.after)&&<div className={styles.row}>
       <button className={styles.light} disabled={!prev.length} onClick={()=>{setAfter(prev.at(-1)||"");setPrev(prev.slice(0,-1));select("")}}>{"Previous"}</button>

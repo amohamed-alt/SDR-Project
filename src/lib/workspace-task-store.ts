@@ -1,6 +1,7 @@
 import { SDR_OWNERS, type SdrKey } from "./sdr-owners.ts";
 import { CONTACT_LINKEDIN_PROPERTIES, contactLinkedInProfile } from "./linkedin-profile.ts";
 import { normalizeCountry } from "./country-normalization.ts";
+import { canonicalCountry } from "./workspace-country.ts";
 import { maqsamPhone } from "./maqsam-phone.ts";
 import { CONTACT_REVIEW_FIELDS, contactDisposition } from "./rm-review-core.ts";
 import { hubspotListUrl, hubspotRecordUrl } from "./config.ts";
@@ -11,7 +12,7 @@ import type { HubSpotRecord } from "./types.ts";
 import type { SearchFilter } from "./hubspot.ts";
 import type {
   WorkspaceAssignment, WorkspaceCandidate, WorkspaceCandidatesResponse, WorkspaceScope,
-  WorkspaceTask, WorkspaceTasksResponse,
+  WorkspaceTask, WorkspaceTasksResponse, WorkspaceSector,
 } from "./workspace-task-types.ts";
 
 type Crm = Pick<typeof import("./hubspot.ts"),
@@ -22,6 +23,7 @@ const MARKER = "[SDR · Abdullah]";
 const TASK_FIELDS = ["hs_task_subject", "hs_task_status", "hs_task_type", "hs_timestamp", "hubspot_owner_id",
   "hs_task_priority", "hs_task_body"];
 const COMPANY_FIELDS = ["name", "domain", "country", "gtm_country", "notes_next_activity_date"];
+const INDUSTRY_FIELDS = ["gtm_industry", "industry"];
 const BASE_CONTACT = ["firstname", "lastname", "country", "jobtitle", "mobilephone", "phone", "email", "company",
   "company_id", "notes_next_activity_date", "hs_email_optout", "hs_lead_status"];
 const OPTIONAL_CONTACT = [...CONTACT_LINKEDIN_PROPERTIES, ...CONTACT_REVIEW_FIELDS, "hs_email_bounce",
@@ -42,6 +44,32 @@ const single = (ids: string[] = []) => ids.length === 1 ? ids[0] : "";
 const when = (ts: string) => /^\d{13}$/.test(ts) ? Number(ts) : Date.parse(ts);
 const isOpen = (r: HubSpotRecord) => OPEN.includes(value(r, "hs_task_status"));
 const owns = (r: HubSpotRecord, owner: SdrKey) => value(r, "hubspot_owner_id") === SDR_OWNERS[owner].ownerId;
+
+// Match full industry labels and their HubSpot enum spellings. Company names,
+// job titles and free-text notes are not evidence of a sector.
+const industries = new Map<string,WorkspaceSector>([
+  ["airline","airline"], ["airlines","airline"], ["airlines aviation","airline"],
+  ["hospitality","hospitality"], ["hotels","hospitality"], ["hotels resorts","hospitality"],
+  ["retail","retail"], ["retail trade","retail"],
+  ["healthcare","healthcare"], ["health care","healthcare"], ["hospital health care","healthcare"],
+  ["hospitals health care","healthcare"], ["medical practice","healthcare"],
+  ["education","education"], ["education management","education"], ["higher education","education"],
+  ["primary secondary education","education"],
+  ["banking","banking"], ["commercial banking","banking"], ["retail banking","banking"],
+  ["logistics","logistics"], ["logistics supply chain","logistics"], ["warehousing","logistics"],
+  ["technology","technology"], ["computer software","technology"], ["software development","technology"],
+  ["information technology","technology"], ["information technology services","technology"],
+  ["it services it consulting","technology"],
+]);
+function companySector(company:HubSpotRecord|undefined, fields:string[]):WorkspaceSector {
+  const matched=new Set<WorkspaceSector>();
+  for(const field of fields){
+    const label=value(company,field).toLowerCase().replace(/[_/&-]+/g," ").replace(/\band\b/g," ").replace(/\s+/g," ").trim();
+    const sector=industries.get(label);
+    if(sector)matched.add(sector);
+  }
+  return matched.size===1?[...matched][0]:"unknown";
+}
 
 export function riyadhDay(date = new Date()) {
   return new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Riyadh" }).format(date);
@@ -65,9 +93,9 @@ function flags(country:string,contact?: HubSpotRecord) {
   };
 }
 
-function describe(contact?: HubSpotRecord, company?: HubSpotRecord): WorkspaceCandidate {
+function describe(contact?: HubSpotRecord, company?: HubSpotRecord, selectedCountry?:string): WorkspaceCandidate {
   const get = (key: string) => value(contact, key);
-  const country=normalizeCountry(get("country") || value(company, "country") || value(company, "gtm_country"));
+  const country=selectedCountry ?? normalizeCountry(get("country") || value(company, "country") || value(company, "gtm_country"));
   return {
     contactId: contact?.id || "", contactUrl: contact ? hubspotRecordUrl("contact", contact.id) : "",
     companyId: company?.id || "", company: value(company, "name") || get("company"), domain: value(company, "domain"),
@@ -101,27 +129,28 @@ export function createWorkspaceTaskStore(crm: Crm, directory = "/app/data/worksp
     const tasks = records.filter(r => owns(r, owner) && isOpen(r) && !r.archived);
     if (!tasks.length) return [];
     const ids = tasks.map(r => r.id);
-    const [links, companies, fields] = await Promise.all([
+    const [links, companies, fields, industryFields] = await Promise.all([
       crm.readAssociations("tasks", "contacts", ids, ACCOUNTED),
       crm.readAssociations("tasks", "companies", ids, ACCOUNTED), contactFields(),
+      crm.availablePropertyNames("companies").then(known=>INDUSTRY_FIELDS.filter(key=>known.has(key))).catch(()=>[]),
     ]);
     // Never choose an arbitrary person when a task is associated with multiple contacts.
     const people = byId(await crm.batchRead("contacts", unique(ids.map(id => single(links.get(id)))), fields));
     const companyIds = unique([...ids.map(id => single(companies.get(id))), ...[...people.values()].map(companyOf)]);
-    const accounts = byId(await crm.batchRead("companies", companyIds, COMPANY_FIELDS));
+    const accounts = byId(await crm.batchRead("companies", companyIds, [...COMPANY_FIELDS,...industryFields]));
     return tasks.map(task => {
       const contact = people.get(single(links.get(task.id)));
       const company = accounts.get(companyOf(contact) || single(companies.get(task.id)));
       const details = describe(contact, company);
       const subject = value(task, "hs_task_subject");
-        const body = value(task, "hs_task_body");
+      const body = value(task, "hs_task_body");
       const due = when(value(task, "hs_timestamp"));
       return {
         ...details, owner, id: task.id, subject, due: Number.isFinite(due) ? new Date(due).toISOString() : "",
         type: value(task, "hs_task_type"), priority: value(task, "hs_task_priority"), status: value(task, "hs_task_status"),
         assignedByAbdullah: subject.startsWith(MARKER + " "),
-          kind: taskKind(subject, body),
-          context: body.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").slice(0, 800),
+        kind: taskKind(subject, body), sector: companySector(company,industryFields),
+        context: body.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").slice(0, 800),
         taskUrl: details.contactUrl || (company ? hubspotRecordUrl("company", company.id) : hubspotListUrl("task")),
       };
     });
@@ -185,14 +214,39 @@ export function createWorkspaceTaskStore(crm: Crm, directory = "/app/data/worksp
 
   // Assignment is based on the entire company, with no reporting-date or rep filter.
   // A missing association page or an unknown call outcome is never evidence of zero calls.
-  async function review(ids: string[]) {
+  async function review(ids: string[], markets?:Set<string>) {
+    if (!ids.length) return [];
     const fields = await contactFields();
     const contacts = byId(await crm.batchRead("contacts", ids, fields));
-    const companyIds = unique([...contacts.values()].map(companyOf));
-    const [companies, members] = await Promise.all([
-      crm.batchRead("companies", companyIds, COMPANY_FIELDS).then(byId),
-      crm.readAssociations("companies", "contacts", companyIds, ACCOUNTED),
-    ]);
+    const countries=new Map<string,string>();
+    let companyIds = unique([...contacts.values()].map(companyOf));
+    let companies:Map<string,HubSpotRecord>, members:Map<string,string[]>;
+    if (markets?.size) {
+      // Filter the prospective contact only. The full company history below
+      // must include every colleague, even those outside the selected market.
+      const possible=ids.filter(id=>{
+        const country=canonicalCountry(value(contacts.get(id),"country"));
+        return !country || markets.has(country);
+      });
+      const lookup=unique(possible.map(id=>companyOf(contacts.get(id))));
+      if (!lookup.length) return [];
+      companies=byId(await crm.batchRead("companies",lookup,COMPANY_FIELDS));
+      for(const id of possible){
+        const person=contacts.get(id), company=companies.get(companyOf(person));
+        const country=canonicalCountry(value(person,"country")) || canonicalCountry(value(company,"country")) ||
+          canonicalCountry(value(company,"gtm_country"));
+        if (markets.has(country)) countries.set(id,country);
+      }
+      ids=ids.filter(id=>countries.has(id));
+      companyIds=unique(ids.map(id=>companyOf(contacts.get(id))));
+      if (!companyIds.length) return [];
+      members=await crm.readAssociations("companies","contacts",companyIds,ACCOUNTED);
+    } else {
+      [companies, members] = await Promise.all([
+        crm.batchRead("companies", companyIds, COMPANY_FIELDS).then(byId),
+        crm.readAssociations("companies", "contacts", companyIds, ACCOUNTED),
+      ]);
+    }
     const memberIds = idsOf(members);
     const [allPeople, companyCalls, contactCalls, companyTasks, contactTasks] = await Promise.all([
       crm.batchRead("contacts", memberIds.filter(id => !contacts.has(id)), fields),
@@ -210,7 +264,7 @@ export function createWorkspaceTaskStore(crm: Crm, directory = "/app/data/worksp
     const checked = ids.map(contactId => {
       const contact = contacts.get(contactId);
       const company = companies.get(companyOf(contact));
-      const candidate = describe(contact, company);
+      const candidate = describe(contact, company, countries.get(contactId));
       const id = candidate.companyId, associated = members.get(id) || [];
       let reason = eligibilityMessage(candidate);
       if (!reason && (!company || !associated.includes(contactId) || associated.some(i => !people.has(i)))) reason = "Incomplete company history.";
@@ -268,23 +322,32 @@ export function createWorkspaceTaskStore(crm: Crm, directory = "/app/data/worksp
     return checked;
   }
 
-  async function candidates(owner?: SdrKey, after?: string): Promise<WorkspaceCandidatesResponse> {
-    const filters: SearchFilter[] = [{ propertyName: "company_id", operator: "HAS_PROPERTY" }];
+  async function candidates(owner?: SdrKey, after?: string, countries:string[]=[]): Promise<WorkspaceCandidatesResponse> {
+    const markets=new Set(countries);
+    // Neither an exact country filter nor a required custom company_id is
+    // safe for targeted scans. A primary company alone can establish both.
+    const filters: SearchFilter[] = markets.size ? [] : [{ propertyName: "company_id", operator: "HAS_PROPERTY" }];
     if (owner) filters.push({ propertyName: "sdr_owner", operator: "EQ", value: SDR_OWNERS[owner].ownerId });
     // Keyset paging keeps the inventory accessible beyond Search's 10,000 result offset.
-    if (after) filters.push({ propertyName: "hs_object_id", operator: "GT", value: after });
+    if (after || !filters.length) filters.push({ propertyName: "hs_object_id", operator: "GT", value: after || "0" });
     const page = await crm.searchWorkspacePage("contacts", ["hs_object_id"], filters, "hs_object_id", 50);
-    const checked = await review(page.results.map(row => row.id));
+    const checked = await review(page.results.map(row => row.id),markets);
     const seen = new Set<string>();
     const items = checked.flatMap(({ candidate, reason }) => {
       if (reason || seen.has(candidate.companyId)) return [];
       seen.add(candidate.companyId);
-      return [candidate];
+      // Keep eligibility unchanged on untargeted pages while exposing only
+      // canonical labels to the country picker.
+      return [{...candidate,country:canonicalCountry(candidate.country)}];
     });
-    return { items, total: page.total, scanned: checked.length, after: page.paging?.next && page.results.length ? page.results[page.results.length - 1].id : null };
+    return { items, total: page.total, scanned: page.results.length, after: page.paging?.next && page.results.length ? page.results[page.results.length - 1].id : null };
   }
 
-  async function assign(owner: SdrKey, contactIds: string[], due: string, confirm: boolean): Promise<{items: WorkspaceAssignment[]}> {
+  async function assign(owner: SdrKey, contactIds: string[], due: string, confirm: boolean, countries?:Record<string,string>): Promise<{items: WorkspaceAssignment[]}> {
+    if (countries && (Object.keys(countries).length!==contactIds.length || unique(contactIds).length!==contactIds.length ||
+        contactIds.some(id=>!Object.hasOwn(countries,id)||!countries[id]||canonicalCountry(countries[id])!==countries[id]))) {
+      throw new FollowupTaskError("Select a country for every contact.",400);
+    }
     const ownerId = SDR_OWNERS[owner].ownerId;
     if (!(await crm.listOwners()).some(o => o.id === ownerId)) throw new FollowupTaskError("SDR owner not active in HubSpot.", 409);
     if (due < riyadhDay() || !Number.isFinite(Date.parse(due)) || new Date(due).toISOString().slice(0, 10) !== due) {
@@ -292,7 +355,15 @@ export function createWorkspaceTaskStore(crm: Crm, directory = "/app/data/worksp
     }
     await verifyOptions({ hs_task_type: "CALL", hs_task_status: "NOT_STARTED" });
     const seen = new Set<string>();
-    const checked = await review(unique(contactIds));
+    const markets=countries ? new Set(Object.values(countries)) : undefined;
+    const checked = await review(unique(contactIds),markets);
+    // Validate the entire targeted selection before the first write. A
+    // different eligible person or a different country is not a substitute.
+    if (countries && (checked.length!==contactIds.length ||
+        checked.some(row=>row.reason || row.candidate.country!==countries[row.contactId]) ||
+        new Set(checked.map(row=>row.candidate.companyId)).size!==checked.length)) {
+      throw new FollowupTaskError("The selected countries or eligibility changed. Refresh and review the full assignment.");
+    }
     const items: WorkspaceAssignment[] = [];
     for (const { contactId, candidate, reason } of checked) {
       const companyId = candidate.companyId;
@@ -310,9 +381,10 @@ export function createWorkspaceTaskStore(crm: Crm, directory = "/app/data/worksp
         const result = await createJournaledTask({
           key:"intro:"+companyId, lockKey:"company:"+companyId, directory, payload,
           check:async()=>{
-            const [fresh] = await review([contactId]);
-            if (fresh.reason || fresh.candidate.companyId !== companyId || fresh.candidate.phone !== candidate.phone) {
-              throw new FollowupTaskError(fresh.reason || "Contact or company changed. Review again.");
+            const [fresh] = await review([contactId],markets);
+            if (!fresh || fresh.reason || fresh.candidate.companyId !== companyId || fresh.candidate.phone !== candidate.phone ||
+                (countries && fresh.candidate.country!==countries[contactId])) {
+              throw new FollowupTaskError(fresh?.reason || "Contact or company changed. Review again.");
             }
           },
           create:()=>crm.createFollowupTaskOnce(payload),
@@ -331,6 +403,15 @@ export function createWorkspaceTaskStore(crm: Crm, directory = "/app/data/worksp
         items.push({contactId,status:"created",taskId:result.task.id,reused:result.reused});
       } catch (err) {
         const blocked=err instanceof FollowupTaskError && err.status===409;
+        if(countries && blocked) {
+          if(!items.length)throw new FollowupTaskError("Assignment changed. Check HubSpot and review again.");
+          // A concurrent change after a successful external write cannot
+          // undo it. Preserve the journal and report every remaining row.
+          for(const row of checked.slice(items.length)){
+            items.push({contactId:row.contactId,status:"blocked",reason:"Assignment changed. Review again."});
+          }
+          break;
+        }
         items.push({contactId,status:blocked?"blocked":"failed",reason:blocked?"Coverage changed, assignment reserved or already created. Review HubSpot.":"Creation unconfirmed. Check HubSpot before retrying."});
       }
     }

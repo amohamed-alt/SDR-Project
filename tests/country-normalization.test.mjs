@@ -14,6 +14,21 @@ test("normalizes UAE aliases", () => {
   }
 });
 
+test("normalizes Gulf country codes, punctuation and Arabic spellings without combining markets", () => {
+  const cases = {
+    "Saudi Arabia": ["K.S.A.", "SAU", "Saudi", "السعودية", "السعوديه", "المملكة العربية السعودية"],
+    "United Arab Emirates": ["U.A.E.", "aE", "ARE", "الامارات", "الإمارات العربية المتحدة", "دولة الإمارات العربية المتحدة"],
+    Kuwait: ["KW", "KWT", "State of Kuwait", "دولة الكويت"],
+    Bahrain: ["BH", "BHR", "Kingdom of Bahrain", "البحرين"],
+    Qatar: ["qa", "QAT", "State of Qatar", "دولة قطر"],
+    Oman: ["OM", "OMN", "Sultanate of Oman", "سلطنة عُمان"],
+  };
+  for (const [expected,aliases] of Object.entries(cases)) {
+    for (const alias of aliases) assert.equal(normalizeCountry(alias),expected);
+  }
+  assert.equal(normalizeCountry("KSA & UAE"),"KSA & UAE");
+});
+
 test("preserves unknown countries for review", () => {
   assert.equal(normalizeCountry("Qatar"), "Qatar");
   assert.equal(normalizeCountry("G"), "G");

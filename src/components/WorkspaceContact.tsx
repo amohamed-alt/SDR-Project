@@ -4,48 +4,93 @@ import {ArrowRight,CheckCircle2,Copy,ExternalLink,Search,Sparkles} from "lucide-
 import type {WorkspaceTask} from "@/lib/workspace-task-types";
 import {channelUrl,templates,repLabel,repBrand,contactName,type Channel,type DraftSet,type OutreachLanguage} from "@/lib/outreach-copy";
 import {maqsamPhone} from "@/lib/maqsam-phone";
+import {localOpening} from "@/lib/local-opening";
 import {MaqsamCallButton} from "./MaqsamCallButton";
 import {NewsEvidence,type NewsResult} from "./NewsPreview";
 import styles from "./OutreachHome.module.css";
 import action from "./WorkActions.module.css";
+import local from "./ContactOpening.module.css";
 
 const steps: Channel[]=["call","email","whatsapp","linkedin"];
 const names={call:"Call",email:"Email",whatsapp:"WhatsApp",linkedin:"LinkedIn"};
+type Detail={name:string;opening:string};
+type Generation={local?:boolean;localChannels?:Channel[]};
+type Edited=Partial<Record<keyof DraftSet,{text:string;source?:string}>>;
+const empty:Detail={name:"",opening:""};
+function checkDetail(value:Detail,lang:OutreachLanguage) {
+ const name=value.name.trim(),opening=value.opening.trim();
+ const letters=lang==="ar"?/^[\u0621-\u064A\u064B-\u065F'’ -]+$/u:/^[\p{Script=Latin}\p{M}'’ -]+$/u;
+ const correctScript=(text:string)=>[...text].filter(c=>/\p{L}/u.test(c)).every(c=>letters.test(c));
+ const nameError=name&&(!letters.test(name)||!/\p{L}/u.test(name))?"Use the recipient’s first name in "+(lang==="ar"?"Arabic.":"English."):"";
+ const openingError=opening&&(!correctScript(opening)||!/\p{L}/u.test(opening)||
+   /[@:/\\<>#\p{Cf}]|https?|www\.|[.。!?؟…].*\S/iu.test(opening)||(opening.match(/\p{N}/gu)?.length??0)>4)
+   ?"Use one "+(lang==="ar"?"Arabic":"English")+" sentence without links, phone numbers or email addresses.":"";
+ return {name:nameError?"":name,opening:openingError?"":opening,nameError,openingError};
+}
+
+// Reapply only the original, untouched opening. If the rep rewrote that part,
+// keep their exact text until they explicitly choose to restore the draft.
+function formatBody(base:string,edited:Edited[Channel],language:OutreachLanguage,detail:Detail) {
+ const render=(value:string)=>localOpening(value,language,detail.name,detail.opening);
+ if(!edited?.source)return {text:render(edited?.text??base),conflict:false};
+ const next=render(base);
+ if(next===edited.source)return {text:edited.text,conflict:false};
+ let suffix=0;
+ while(suffix<Math.min(next.length,edited.source.length)&&next.at(-1-suffix)===edited.source.at(-1-suffix))suffix++;
+ const prefix=edited.source.slice(0,edited.source.length-suffix);
+ if(!edited.text.startsWith(prefix))return {text:edited.text,conflict:true};
+ return {text:next.slice(0,next.length-suffix)+edited.text.slice(prefix.length),conflict:false};
+}
 export function WorkspaceContact({task,ai,onComplete,canWork}:{task:WorkspaceTask;lang?:OutreachLanguage;ai:boolean;canWork:boolean;onComplete:()=>void}){
  const [step,setStep]=useState<Channel>(task.type==="EMAIL"?"email":task.type==="LINKED_IN_MESSAGE"?"linkedin":"call");
  const [language,setLanguage]=useState<OutreachLanguage>("en");
  const [sets,setSets]=useState({ar:templates(task,"ar"),en:templates(task,"en")});
+ const [inputs,setInputs]=useState({ar:empty,en:empty});
+ const [edited,setEdited]=useState<Record<OutreachLanguage,Edited>>({ar:{},en:{}});
+ const [requestReplace,setRequestReplace]=useState<boolean>();
+ const [origin,setOrigin]=useState<Partial<Record<OutreachLanguage,Generation>>>({});
  const [consent,setConsent]=useState(false);
  const [news,setNews]=useState<Partial<Record<OutreachLanguage,NewsResult>>>({});
  const [message,setMessage]=useState(""),[busy,setBusy]=useState(false),[confirmDone,setConfirmDone]=useState(false);
  const [paused,setPaused]=useState(false);
  const field=useRef<HTMLTextAreaElement>(null);
- const draft=sets[language],source=news[language],pos=steps.indexOf(step);
+ const input=inputs[language],detail=checkDetail(input,language),manual=edited[language];
+ const draft={...sets[language],subject:manual.subject?.text??sets[language].subject};
+ let conflict=false;
+ for(const channel of steps){
+  const body=formatBody(draft[channel],manual[channel],language,detail);
+  draft[channel]=body.text;
+  if(channel===step)conflict=body.conflict;
+ }
+ const generated=origin[language],localChannel=generated?.local||generated?.localChannels?.includes(step);
+ const source=localChannel?undefined:news[language],pos=steps.indexOf(step);
  const label=(k:Channel)=>names[k];
  const declined=("whatsappDeclined" in task&&task.whatsappDeclined===true);
  const allowed=canWork&&!task.doNotContact&&!paused;
  const normalized=maqsamPhone(task.phone,task.country);
  const details={...task,phone:normalized,whatsappOptIn:!declined&&(task.whatsappOptIn||consent)};
  const href=allowed?channelUrl(step,details,draft):"";
- const change=(c:Channel)=>{setStep(c);setMessage("");setConfirmDone(false)};
+ const change=(c:Channel)=>{setStep(c);setMessage("");setConfirmDone(false);setRequestReplace(undefined)};
  const blocked=task.doNotContact||step==="email"&&task.emailOptOut||step==="whatsapp"&&declined;
  async function copy(){
   try{await navigator.clipboard.writeText(draft[step]);setMessage("Copied")}
   catch{field.current?.select();setMessage("Select and copy the text.")}
  }
- async function generate(research:boolean) {
+ async function generate(research:boolean,replace=false) {
   if(busy||!ai||!allowed)return;
+  if(!replace&&Object.values(manual).some(Boolean)){setRequestReplace(research);return}
+  setRequestReplace(undefined);
   setBusy(true);setMessage("Preparing drafts…");
   try{
    const res=await fetch("/api/workspace/draft",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({taskId:task.id,lang:language,research})});
    if(!res.ok)throw Error();
-   const result=await res.json() as NewsResult & {draft:DraftSet;local?:boolean};
-   if(result.local){
-    setMessage("OpenAI is unavailable. Your draft was kept and can still be edited.");
-    return;
-   }
-   setNews(x=>({...x,[language]:research?{source:result.source,newsStatus:result.newsStatus}:undefined}));setSets(x=>({...x,[language]:result.draft}));
-   setMessage("Review your drafts before sending.");
+   const result=await res.json() as NewsResult & Generation & {draft:DraftSet};
+   if(!result.draft)throw Error();
+   setNews(x=>({...x,[language]:research&&!result.local?{source:result.source,newsStatus:result.newsStatus}:undefined}));
+   setOrigin(x=>({...x,[language]:{local:result.local,localChannels:result.localChannels}}));
+   setSets(x=>({...x,[language]:result.draft}));
+   setEdited(x=>({...x,[language]:{}}));
+   setMessage("");
   }catch{setMessage("Generation unavailable. Your draft is unchanged.")}
   finally{setBusy(false)}
  }
@@ -60,7 +105,14 @@ export function WorkspaceContact({task,ai,onComplete,canWork}:{task:WorkspaceTas
   finally{setBusy(false);setConfirmDone(false)}
  }
  const next=steps[pos+1],arrow=<ArrowRight size={16}/>;
- const edit=(key:keyof DraftSet,value:string)=>setSets(x=>({...x,[language]:{...x[language],[key]:value}}));
+ const edit=(key:keyof DraftSet,text:string)=>{
+  const source=key!=="subject"&&(detail.name||detail.opening)
+   ?localOpening(sets[language][key],language,detail.name,detail.opening):undefined;
+  setEdited(x=>({...x,[language]:{...x[language],[key]:{text,source}}}));
+ };
+ const personalize=(patch:Partial<Detail>)=>{
+  setInputs(x=>({...x,[language]:{...x[language],...patch}}));setMessage("");
+ };
  const cp=contactName(task.firstName,"en")||task.firstName||task.company||task.subject;
  return <section className={`${styles.contact} ${action.card}`}>
   <div className={action.header}>
@@ -89,15 +141,44 @@ export function WorkspaceContact({task,ai,onComplete,canWork}:{task:WorkspaceTas
     <div className={styles.row}><strong>{step==="call"?"Call opener":"Review draft"}</strong>
       <div className={action.languages} role="group" aria-label="Draft language">
         {(["en","ar"] as const).map(l=><button key={l} type="button" aria-pressed={language===l} disabled={busy}
-         onClick={()=>{setLanguage(l);setMessage("")}}>{l==="en"?"English":"Arabic"}</button>)}
+         onClick={()=>{setLanguage(l);setMessage("");setRequestReplace(undefined)}}>{l==="en"?"English":"Arabic"}</button>)}
       </div>
     </div>
+    <details className={local.fold}>
+      <summary>Personalize{(detail.name||detail.opening)&&<span>Applied · {language==="ar"?"Arabic":"English"}</span>}</summary>
+      <div className={local.fields}>
+        <label>Recipient first name
+          <input autoComplete="off" spellCheck={false} lang={language} dir={language==="ar"?"rtl":"ltr"} aria-label="Recipient first name"
+            maxLength={40} disabled={busy} value={input.name} placeholder={contactName(task.firstName||"",language)}
+            aria-invalid={!!detail.nameError} onChange={ev=>personalize({name:ev.target.value})}/>
+        </label>
+        <label>Personal opening
+          <input autoComplete="off" spellCheck={false} lang={language} dir={language==="ar"?"rtl":"ltr"} aria-label="Personal opening"
+            maxLength={180} disabled={busy} value={input.opening} aria-invalid={!!detail.openingError}
+            onChange={ev=>personalize({opening:ev.target.value})}/>
+        </label>
+        <small>Optional · Use one detail you know. These fields stay in this task’s {language==="ar"?"Arabic":"English"} drafts and are never sent to AI.</small>
+        {(input.name||input.opening)&&<button type="button" className={styles.light} disabled={busy} onClick={()=>personalize(empty)}>Clear details</button>}
+      </div>
+    </details>
+    {(detail.nameError||detail.openingError)&&<p role="alert" className={styles.warning}>{detail.nameError||detail.openingError}</p>}
+    {conflict&&<div className={local.notice}>Your edited opening is unchanged.
+      <button className={styles.secondary} onClick={()=>setEdited(x=>({...x,[language]:{...x[language],[step]:undefined}}))}>
+        Replace my {label(step)} edits with the personalized draft
+      </button>
+    </div>}
     {step==="email"&&<input lang={language} dir={language==="ar"?"rtl":"ltr"} value={draft.subject} disabled={busy} aria-label="Subject" onChange={ev=>edit("subject",ev.target.value)}/>}
     <textarea lang={language} dir={language==="ar"?"rtl":"ltr"} ref={field} rows={step==="email"?7:4} aria-label="Draft" value={draft[step]} disabled={busy} onChange={ev=>edit(step,ev.target.value)}/>
     <div className={`${styles.inline} ${action.tools}`}>
       <button className={styles.light} disabled={busy||!draft[step].trim()} onClick={copy}><Copy size={14}/>Copy</button>
       {ai?<><button className={styles.light} disabled={busy} onClick={()=>generate(false)}><Sparkles size={15}/>AI draft</button><button className={styles.light} disabled={busy} onClick={()=>generate(true)}><Search size={15}/>Find news & draft</button></>:<small>Free local template</small>}
     </div>
+    {requestReplace!==undefined&&<div className={local.notice}>
+      <span>Replace your edited {language==="ar"?"Arabic":"English"} drafts? Your personal details will stay.</span>
+      <button type="button" className={styles.secondary} onClick={()=>setRequestReplace(undefined)}>Keep edits</button>
+      <button type="button" className={styles.primary} onClick={()=>generate(requestReplace,true)}>Replace drafts</button>
+    </div>}
+    {generated&&<small role="status">{localChannel?"Local draft · review the details":source?.source?"AI draft · company news":"AI draft · no news used"}</small>}
     {source&&<NewsEvidence result={source}/>}
     {step==="call"?<div className={styles.row}>{task.type==="CALL"?<><MaqsamCallButton phone={task.phone} owner={task.owner} country={task.country} taskId={task.id} disabled={busy||!normalized} className={styles.primary}/><small>{normalized?"Keep your Maqsam dialer open and signed in.":"Check the phone number in HubSpot."}</small></>:<small>Maqsam is available for call tasks.</small>}</div>:<>
       {step==="whatsapp"&&!task.whatsappOptIn&&<label className={styles.inline}><input type="checkbox" checked={consent} onChange={e=>setConsent(e.target.checked)}/>Contact consented to WhatsApp messages</label>}

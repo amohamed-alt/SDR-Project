@@ -1,0 +1,44 @@
+.fold {
+  padding: 9px 13px;
+  background: #f3faf7;
+  border: 1px solid var(--line, #cce4dd);
+  border-radius: 11px;
+}
+.fold summary {
+  color: var(--green, #09583b);
+  font-size: 13px;
+  font-weight: 690;
+  cursor: pointer;
+}
+.fold summary span {
+  margin-inline-start: 10px;
+  font-size: 11px;
+  color: #087453;
+}
+.fields {
+  display: grid;
+  grid-template-columns: minmax(125px, 1fr) minmax(0, 2.2fr);
+  align-items: center;
+  gap: 9px 13px;
+  margin-top: 11px;
+}
+.fields label { display: grid; gap: 5px; font-weight: 660; font-size: 12px; }
+.fields label input:not([type=checkbox]) { font-weight: 520; font-size: 14px; }
+.fields label input[aria-invalid=true] { border-color: #ad4b24; }
+.fields small { grid-column: 1 / -1; }
+.fields button { grid-column: 1 / -1; justify-self: start; }
+.notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 9px;
+  background: #fff6dc;
+  border: 1px solid #f2e6c5;
+  padding: 12px;
+  border-radius: 11px;
+  font-size: 13px;
+}
+.notice span { flex: 1 1 230px; }
+@container outreach (max-width: 535px) {
+  .fields { grid-template-columns: minmax(0, 1fr); }
+}

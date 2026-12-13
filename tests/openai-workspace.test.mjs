@@ -71,6 +71,36 @@ test("one OpenAI request covers all channels, names stay local, and both outreac
   assert.equal(requests.length,1);
 });
 
+test("no-news drafts use a fixed role example and a locally spelled employer, with no CRM notes in the prompt",async t=>{
+  await fixture(t);
+  const requests=[];
+  const employer="فنادق الندى";
+  const person={...task,owner:"marita",company:employer,sector:"hospitality",kind:"followup",title:"Recruiter for a confidential team"};
+  globalThis.fetch=async (url,opts)=>{
+    if(String(url).includes("api.tavily.com"))return Response.json({results:[]});
+    requests.push(JSON.parse(opts.body));
+    return completion({...ar,subject:"قرار مقابلة موظف استقبال",
+      email:"لو مدير الفندق اختار مرشح من القائمة عندكم، مين يبلغ المرشح بالموعد؟",
+      whatsapp:"هل يناسبكم التواصل لمناقشة تنظيم مراحل التوظيف ومتابعة المرشحين؟"});
+  };
+  const result=await draftTask(person,"ar",true);
+  assert.equal(result.newsStatus,"empty");
+  assert.deepEqual(result.localChannels,["whatsapp"]);
+  assert.equal(result.draft.whatsapp,templates(person,"ar").whatsapp);
+  assert.doesNotMatch(result.draft.whatsapp,/يناسبكم التواصل|لمناقشة تنظيم/);
+  assert.match(result.draft.email,/في فنادق الندى/);
+  assert.match(result.draft.email,/ماريتا\nتالنتيرا$/);
+  const prompt=JSON.parse(requests[0].messages.find(m=>m.role==="user").content);
+  assert.match(prompt.example,/استقبال/);
+  assert.equal(prompt.headline,null);
+  assert.doesNotMatch(JSON.stringify(requests),/private-notes|not-sent|confidential team|Saud|TestName/);
+  await draftTask({...person,firstName:"Nora"},"ar",false);
+  assert.equal(requests.length,1);
+  await draftTask({...person,sector:"banking"},"ar",false);
+  await draftTask({...person,kind:"new"},"ar",false);
+  assert.equal(requests.length,3);
+});
+
 test("research sends the company domain only and reuses the verified headline",async t=>{
   await fixture(t);
   const searches=[], prompts=[];

@@ -36,6 +36,7 @@ function fixture(count=1){
     }
   }
   const crm={
+    async readAssociations(){return new Map()},
     // Return unfiltered snapshots to exercise ownership/status and date
     // checks independently of the freshness of the HubSpot search index.
     async searchWorkspacePage(kind,fields,filters,sort,limit,after){
@@ -69,6 +70,41 @@ function fixture(count=1){
   return {rows,crm,planner,session,writes,reads,searches,commit,select,preview,apply,
     advance:ms=>{time+=ms}};
 }
+
+function countryFixture(){
+  const f=fixture(10),read=f.crm.batchRead;
+  const countries=new Map([...f.rows.keys()].map(id=>[id,Number(id)<=6?"KSA":"UAE"]));
+  f.crm.readAssociations=async(_from,to,ids)=>new Map(to==="contacts"?ids.map(id=>[id,[id]]):[]);
+  f.crm.batchRead=async(kind,ids,...rest)=>kind==="contacts"
+    ?ids.map(id=>({id,properties:{country:countries.get(id)}})):read(kind,ids,...rest);
+  return {...f,countries};
+}
+
+test("the same country mix is maintained across equal days and excludes previously scheduled work",async()=>{
+  const {planner,preview,writes}=countryFixture();
+  const list=await planner.list(owner,"overdue");
+  const plan=await preview(list.items);
+  for(const date of dates){
+    const moves=plan.moves.filter(m=>m.day===date);
+    assert.equal(moves.filter(m=>m.country==="Saudi Arabia").length,3);
+    assert.equal(moves.filter(m=>m.country==="United Arab Emirates").length,2);
+  }
+  assert.equal(writes.length,0);
+});
+
+test("a country edit after selection blocks preview and an edit after preview skips the affected row",async()=>{
+  const {planner,preview,apply,writes,countries}=countryFixture();
+  const list=await planner.list(owner,"overdue");
+  countries.set("1","UAE");
+  await assert.rejects(preview(list.items),{status:409});
+  countries.set("1","KSA");
+  const plan=await preview(list.items);
+  countries.set("1","");
+  const result=await apply(plan.token);
+  assert.equal(result.results.find(row=>row.id==="1").status,"skipped");
+  assert.equal(writes.flat().length,9);
+  assert.ok(!writes.flat().some(row=>row.id==="1"));
+});
 
 test("list isolates owners, checks open status and uses Riyadh calendar days",async()=>{
   const {rows,planner,searches,writes}=fixture();

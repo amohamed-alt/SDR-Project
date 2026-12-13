@@ -102,6 +102,24 @@ test("company preview reuses one search across two distinct drafts and never con
   assert.doesNotMatch(JSON.stringify(requests),/@|\+\d{8,}|mailto:|wa\.me|hubspot\.com|mock-search|mock-model/i);
 });
 
+test("manager can compare sector examples without any news search or CRM request",async t=>{
+  const requests=await fixture(t,({url})=>{
+    assert.equal(url,"https://api.openai.com/v1/chat/completions");
+    const ask="لو مرشح رد على مسافر فاتته الرحلة، كيف تقيّمون رده؟";
+    const draft={subject:"خدمة المسافرين",call:ask,email:ask,whatsapp:ask,linkedin:ask};
+    return Response.json({choices:[{message:{content:JSON.stringify(draft)},finish_reason:"stop"}]});
+  });
+  const result=await previewCompany("etihad.com","AE","ar",false);
+  assert.equal(result.newsStatus,"skipped");
+  assert.equal(result.source,null);
+  assert.equal(requests.length,2);
+  for(const req of requests){
+    const data=JSON.parse(req.body.messages.find(m=>m.role==="user").content);
+    assert.match(data.example,/المسافرين/);
+    assert.equal(data.headline,null);
+  }
+});
+
 test("only one local signature survives and inline mail-merge fields are refused",()=>{
   const task={firstName:"",country:"AE",owner:"daniel",company:"Example"};
   const email="كيف تختارون المرشحين؟\n\nيناسبك أرسل لك مثال؟";

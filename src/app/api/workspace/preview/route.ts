@@ -10,6 +10,7 @@ const bodySchema = z.object({
   domain: z.string().trim().min(3).max(253).regex(/^[a-z0-9.-]+$/i).transform(newsDomain).refine(Boolean),
   country: z.enum(["AE","SA","EG","KW","QA","BH","OM","JO","LB"]),
   lang: z.enum(["ar","en"]),
+  research: z.boolean().optional(),
 }).strict();
 const reply = (data:unknown,status=200) => NextResponse.json(data,{status,headers:{"Cache-Control":"private, no-store"}});
 
@@ -19,7 +20,7 @@ export async function POST(req:NextRequest) {
   if(!parsed.success) return reply({error:"invalid"},400);
   try {
     const {domain,country,lang}=parsed.data;
-    return reply(await previewCompany(domain,country,lang));
+    return reply(await previewCompany(domain,country,lang,parsed.data.research));
   } catch {
     return reply({error:"unavailable"},503);
   }

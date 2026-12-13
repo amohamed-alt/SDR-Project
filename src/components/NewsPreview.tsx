@@ -2,6 +2,7 @@
 import {useState,type FormEvent} from "react";
 import {ExternalLink,Mail,MessageCircle,Search} from "lucide-react";
 import {repBrand,repLabel,type DraftSet,type OutreachLanguage} from "@/lib/outreach-copy";
+import {localOpening} from "@/lib/local-opening";
 import styles from "./OutreachHome.module.css";
 
 const markets=[
@@ -14,6 +15,7 @@ const triggers={
  expansion:"Expansion",leadership:"Leadership change"
 };
 const noNews={
+ skipped:"News search skipped.",
  empty:"No relevant recent news from the company website.",
  missing_domain:"Add the company's official domain to search.",
  unavailable:"News search is temporarily unavailable.",
@@ -25,14 +27,14 @@ export type NewsResult={
  newsStatus:"found"|keyof typeof noNews;
 };
 type Preview=NewsResult & {
- drafts:Record<"daniel"|"marita",{draft:Pick<DraftSet,"email"|"subject"|"whatsapp">;local:boolean}>;
+ drafts:Record<"daniel"|"marita",{draft:Pick<DraftSet,"email"|"subject"|"whatsapp">;local:boolean;localChannels?:string[]}>;
 };
 
 export function NewsEvidence({result}:{result:NewsResult}){
  const {source,newsStatus}=result;
  if(!source){
    const reason=newsStatus==="found"?noNews.empty:noNews[newsStatus]??noNews.empty;
-   return <p className={styles.warning}>{reason} Drafts use no news.</p>;
+   return <p className={styles.warning}>{reason} The draft uses a work example instead.</p>;
  }
  return <div className={styles.newsEvidence}>
    <strong>{triggers[source.kind]??"Company news"}</strong>
@@ -45,10 +47,14 @@ export function NewsPreview({onChecked}:{lang?:OutreachLanguage;onChecked:()=>vo
  const [domain,setDomain]=useState("");
  const [country,setCountry]=useState("AE");
  const [language,setLanguage]=useState<OutreachLanguage>("en");
+ const [searchNews,setSearchNews]=useState(true);
  const [busy,setBusy]=useState(false);
  const [error,setError]=useState<number>();
  const [result,setResult]=useState<Preview>();
- const clear=()=>{setError(undefined);setResult(undefined)};
+ const [name,setName]=useState("");
+ const validName=!name.trim()||(language==="ar"?/^[\u0621-\u064a\u064b-\u065f -]+$/u:/^[\p{Script=Latin}'’ -]+$/u).test(name.trim());
+ const show=(body:string)=>localOpening(body,language,validName?name.trim():"","");
+ const clear=()=>{setError(undefined);setResult(undefined);setName("")};
  async function preview(event:FormEvent<HTMLFormElement>){
    event.preventDefault();
    if(busy)return;
@@ -58,7 +64,7 @@ export function NewsPreview({onChecked}:{lang?:OutreachLanguage;onChecked:()=>vo
    setBusy(true);
    try{
      const response=await fetch("/api/workspace/preview",{
-       method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({domain:site,country,lang:language})
+       method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({domain:site,country,lang:language,...(searchNews?{}:{research:false})})
      });
      if(!response.ok){setError(response.status);return}
      setResult(await response.json());
@@ -69,7 +75,9 @@ export function NewsPreview({onChecked}:{lang?:OutreachLanguage;onChecked:()=>vo
  return <details className={styles.newsPreview}>
    <summary>Preview without sending · Daniel and Marita’s WhatsApp and email drafts</summary>
    <div className={styles.previewBody}>
-     <small>Up to one search and two draft requests. Preview sends no messages and makes no HubSpot changes.</small>
+     <small>Up to two draft requests. Preview sends no messages and makes no HubSpot changes.</small>
+     <label className={styles.inline}><input type="checkbox" checked={searchNews} disabled={busy}
+       onChange={e=>{setSearchNews(e.target.checked);clear()}}/>Look for a recent announcement on the company website</label>
      <form className={styles.previewForm} onSubmit={preview} onChange={clear}>
        <label>Company domain
          <input dir="ltr" inputMode="url" placeholder="example.com" autoComplete="off" autoCapitalize="none" spellCheck={false}
@@ -86,7 +94,7 @@ export function NewsPreview({onChecked}:{lang?:OutreachLanguage;onChecked:()=>vo
          </select>
        </label>
        <button className={styles.primary} type="submit" disabled={busy||!domain.trim()}>
-         <Search size={16} aria-hidden/>Search & preview
+         <Search size={16} aria-hidden/>{searchNews?"Search & preview":"Preview without news"}
        </button>
      </form>
      {error&&<p role="alert" className={styles.warning}>{
@@ -97,16 +105,25 @@ export function NewsPreview({onChecked}:{lang?:OutreachLanguage;onChecked:()=>vo
      }</p>}
      <div role="status">{busy?"Checking company news and preparing drafts…":
        result?<NewsEvidence result={result}/>:null}</div>
+     {result&&<div className={styles.row}>
+       <label>First name for this preview
+         <input dir={direction} lang={language} value={name} maxLength={40} autoComplete="off"
+           onChange={e=>setName(e.target.value)} placeholder={language==="ar"?"سعود":"Saud"}/>
+       </label>
+       <small>{validName?"Optional · stays in this tab. Editing it uses no credits.":"Enter the first name in "+(language==="ar"?"Arabic.":"English.")}</small>
+     </div>}
      {result&&<div className={styles.previewGrid}>{(["daniel","marita"] as const).map(owner=>{
-       const {draft,local}=result.drafts[owner];
+       const {draft,local,localChannels}=result.drafts[owner];
        return <article key={owner}>
          <h3>{repLabel(owner,"en")} · <bdi>{repBrand(owner,"en")}</bdi></h3>
-         {local&&<p className={styles.warning}>OpenAI drafting unavailable. This is a local template without news.</p>}
+         {local&&<p className={styles.warning}>Local draft using a work example, without news.</p>}
          <strong className={styles.inline}><MessageCircle size={16} aria-hidden/>WhatsApp</strong>
-         <p dir={direction} lang={language}>{draft.whatsapp}</p>
+         {!local&&localChannels?.includes("whatsapp")&&<small>Local draft · no news used</small>}
+         <p dir={direction} lang={language}>{show(draft.whatsapp)}</p>
          <strong className={styles.inline}><Mail size={16} aria-hidden/>Email</strong>
          <b dir={direction} lang={language}>{draft.subject}</b>
-         <p dir={direction} lang={language}>{draft.email}</p>
+         {!local&&localChannels?.includes("email")&&<small>Local draft · no news used</small>}
+         <p dir={direction} lang={language}>{show(draft.email)}</p>
        </article>;
      })}</div>}
    </div>

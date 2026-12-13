@@ -5,6 +5,8 @@ import { ArrowLeft, ArrowRight, CalendarDays, CalendarRange, CheckCircle2, Chevr
 import { SDR_OWNERS, type SdrKey } from "@/lib/sdr-owners";
 import type { TaskKind } from "@/lib/workspace-task-kind";
 import type { PlanItem, PlanList, PlanPreview, PlanResult } from "@/lib/workspace-plan-types";
+import { type CountryRule, defaultRule, matchesCountry, mixSummary, pickByCountry, pickDaily75 } from "@/lib/country-mix";
+import { CountryPicker } from "./CountryPicker";
 import s from "./TaskPlanner.module.css";
 
 type Props = { owner: SdrKey; today: string; onChanged: () => void };
@@ -12,6 +14,7 @@ type Scope = "overdue" | "all";
 type Review = { plan: PlanPreview; expires: number };
 type Change = PlanResult["results"][number];
 type Outcome = Change | { id: string; status: "unknown" | "pending"; reason?: string };
+type PendingSelection = { nextRule: CountryRule } | { picked: PlanItem[]; shortfall: string; daily: boolean };
 
 const endpoint = "/api/workspace/plan";
 const labels: Record<TaskKind, string> = { followup: "Follow-up", new: "New", unknown: "Unclassified" };
@@ -39,7 +42,7 @@ function firstFive(today: string) {
   return Array.from({ length: 7 }, (_, i) => plus(today, i)).filter(day => weekday(day) < 5);
 }
 function daysIn(from: string, to: string, today: string) {
-  if (!from || !to || to < from || from < today || to > plus(today, 89)) return [];
+  if (!from || !to || to < from || from < today || to > plus(today, 90)) return [];
   const days = [];
   for (let day = from; day <= to; day = plus(day, 1)) days.push(day);
   return days;
@@ -53,6 +56,14 @@ async function request<T>(query: string, payload?: unknown, signal?: AbortSignal
   });
   if (!response.ok) throw new Error(String(response.status));
   return response.json();
+}
+
+async function requestPreview(payload: unknown, signal: AbortSignal): Promise<Review> {
+  // Start the countdown when the request leaves so a slow response can't
+  // extend the preview beyond the server's 20-minute lifetime.
+  const expires = Date.now() + 20 * 60_000;
+  const plan = await request<PlanPreview>("", payload, signal);
+  return { plan, expires };
 }
 
 function errorMessage(err: unknown) {
@@ -70,12 +81,16 @@ function Filters({ from, to, today, days, onRange, onDays }: {
   onRange: (from: string, to: string) => void; onDays: (days: string[]) => void;
 }) {
   const dates = daysIn(from, to, today);
-  const end = plus(today, 89);
+  const end = plus(today, 90);
   const first = firstFive(today);
   return <section className={s.panel}>
     <div className={s.row}>
       <h3><CalendarDays size={18}/> Choose dates</h3>
-      <button className={s.text} onClick={() => onRange(first[0], first[4])}>Next 5 workdays</button>
+      <div className={s.segment}>
+        <button aria-pressed={days.length === 1 && days[0] === today}
+          onClick={() => { onRange(today, today); onDays([today]); }}>Today</button>
+        <button aria-pressed={first.join() === days.join()} onClick={() => onRange(first[0], first[4])}>Next 5 workdays</button>
+      </div>
     </div>
     <div className={s.pair}>
       <label>Start date<input type="date" min={today} max={end} value={from} onChange={e => onRange(e.target.value, to)}/></label>
@@ -97,7 +112,7 @@ function Filters({ from, to, today, days, onRange, onDays }: {
           <b>{Number(day.slice(-2))}</b><span>{short(day).split(" ")[1]}</span>
         </button>)}
       </div>
-      <div className={s.row}><b>{days.length} dates selected</b>
+      <div className={s.row}><b>{days.length} {days.length === 1 ? "date" : "dates"} selected</b>
         <button className={s.text} onClick={() => onDays([])} disabled={!days.length}>Clear dates</button></div>
       {days.length > 31 && <p className={s.error}>Remove {days.length - 31} dates to preview the schedule.</p>}
     </>}
@@ -116,6 +131,9 @@ function TaskPlannerDialog({ owner, today, onChanged, close }: Props & { close: 
   const [term, search] = useState("");
   const [page, show] = useState(0);
   const [selected, select] = useState<Set<string>>(new Set());
+  const [rule, setRule] = useState<CountryRule>(() => defaultRule(75));
+  const [pending, setPending] = useState<PendingSelection>();
+  const [selectionNote, setSelectionNote] = useState<string>();
   const [start, startAt] = useState(firstFive(today)[0]);
   const [end, endAt] = useState(firstFive(today)[4]);
   const [days, choose] = useState(firstFive(today));
@@ -131,16 +149,18 @@ function TaskPlannerDialog({ owner, today, onChanged, close }: Props & { close: 
   const rep = SDR_OWNERS[owner];
   const clock = list?.today ?? today;
   const base = "?" + new URLSearchParams({ owner, scope });
-  const matches = (item: PlanItem) => (filter === "all" || item.kind === filter) &&
+  const matchesQuery = (item: PlanItem) => (filter === "all" || item.kind === filter) &&
     (item.subject + " " + item.id).toLowerCase().includes(term.trim().toLowerCase());
+  const matches = (item: PlanItem) => matchesQuery(item) && matchesCountry(rule, item.country);
   const rows = list?.items ?? [];
   const filtered = rows.filter(matches);
   const chosen = rows.filter(item => selected.has(item.id));
   const visible = filtered.slice(page * pageSize, (page + 1) * pageSize);
   const hidden = selected.size - filtered.filter(row => selected.has(row.id)).length;
-  const locked = !!busy || !list;
+  const locked = !!busy || !list || !!pending;
+  const needsMix = rule.mode === "mix" && selectionNote === undefined;
   const readOnly = !!outcomes;
-  const tooMany = filtered.length > maxItems || (!term.trim() && filter === "all" && (list?.total ?? 0) > maxItems);
+  const tooMany = filtered.length > maxItems || (rule.mode === "all" && !term.trim() && filter === "all" && (list?.total ?? 0) > maxItems);
   const area = useRef<HTMLDivElement>(null);
   const tasks = useRef<HTMLDivElement>(null);
 
@@ -182,17 +202,34 @@ function TaskPlannerDialog({ owner, today, onChanged, close }: Props & { close: 
     const timer = setTimeout(() => setExpired(true), Math.max(0, review.expires - Date.now()));
     return () => clearTimeout(timer);
   }, [review, readOnly]);
-  useEffect(() => { tasks.current?.scrollTo(0, 0); }, [page, term, filter]);
+  useEffect(() => { tasks.current?.scrollTo(0, 0); }, [page, term, filter, rule]);
 
   function reset(next: Scope) {
     if (writing.current) return;
     loading.current?.abort();
     setScope(next); reload(value => value + 1); setList(undefined); setError(""); setBusy("");
     select(new Set()); filterBy("all"); search(""); show(0); setReview(undefined); confirm(false);
+    setRule(defaultRule(75)); setPending(undefined); setSelectionNote(undefined);
     save(undefined); setExpired(false); setStop(false); stopping.current = false;
   }
 
-  async function readMore(mode: "all" | "next" | "select") {
+  function changeRule(next: CountryRule) {
+    if (chosen.some(row => !matchesCountry(next, row.country))) {
+      setPending({ nextRule: next });
+      return;
+    }
+    setError(""); setRule(next); show(0); setSelectionNote(undefined);
+  }
+
+  function acceptSelection(picked: PlanItem[], shortfall: string, daily: boolean) {
+    if (daily) {
+      changeRange(clock, clock); choose([clock]); setRule({ ...rule, count: 75 });
+    }
+    select(new Set(picked.map(row => row.id)));
+    setSelectionNote(shortfall); setPending(undefined); show(0); setError("");
+  }
+
+  async function readMore(mode: "all" | "next" | "select" | "country" | "daily") {
     if (locked || !list) return;
     const abort = new AbortController();
     loading.current = abort;
@@ -203,6 +240,13 @@ function TaskPlannerDialog({ owner, today, onChanged, close }: Props & { close: 
       const seen = new Set(rows.map(item => item.id));
       const cursors = new Set<string>();
       while (data.after && (mode !== "select" || matching.length < (tooMany ? maxItems : maxItems + 1))) {
+        if (mode === "daily" && !pickDaily75(rule, matching).missing) break;
+        if (mode === "country") {
+          const { picked, missing } = pickByCountry(rule, matching);
+          // Later pages can still contain a higher-priority follow-up. Within a
+          // task type the API is already ordered by oldest due date first.
+          if (!missing && (filter !== "all" || picked.every(item => item.kind === "followup"))) break;
+        }
         if (cursors.has(data.after)) throw new Error("409");
         cursors.add(data.after);
         const next = await request<PlanList>(base + "&after=" + encodeURIComponent(data.after), undefined, abort.signal);
@@ -218,11 +262,19 @@ function TaskPlannerDialog({ owner, today, onChanged, close }: Props & { close: 
         setBusy("Loaded " + number(data.items.length) + " of " + number(data.total) + " tasks…");
         if (mode === "next") break;
       }
+      if (mode === "country" || mode === "daily") {
+        const daily = mode === "daily";
+        const { picked, missing, shortfall } = daily ? pickDaily75(rule, matching) : pickByCountry(rule, matching);
+        const ids = new Set(picked.map(item => item.id));
+        if (!picked.length) setError(shortfall || "No tasks match your country selection.");
+        else if (missing || chosen.some(item => !ids.has(item.id))) setPending({ picked, shortfall, daily });
+        else acceptSelection(picked, "", daily);
+      }
       if (mode === "select") {
         const ids = new Set(matching.slice(0, maxItems).map(item => item.id));
         if (matching.length > maxItems && !tooMany) setError("More than 500 tasks match. Narrow the filters or select the first 500.");
         else if (new Set([...selected, ...ids]).size > maxItems) setError("This selection would exceed 500 tasks. Clear the existing selection first.");
-        else select(new Set([...selected, ...ids]));
+        else { select(new Set([...selected, ...ids])); setSelectionNote(undefined); }
       }
       if (mode === "next" && matching.length > filtered.length) show(Math.floor(filtered.length / pageSize));
     } catch (err) { if (!abort.signal.aborted) setError(errorMessage(err)); }
@@ -230,20 +282,22 @@ function TaskPlannerDialog({ owner, today, onChanged, close }: Props & { close: 
   }
 
   async function preview() {
-    if (locked || !chosen.length || days.length < 1 || days.length > 31) return;
+    if (locked || needsMix || !chosen.length || chosen.some(row => !matchesCountry(rule, row.country)) ||
+      days.length < 1 || days.length > 31) return;
     const abort = new AbortController();
     loading.current = abort;
     setBusy("Checking the current HubSpot workload…"); setError("");
     try {
-      const plan = await request<PlanPreview>("", {
+      const { plan, expires } = await requestPreview({
         action: "preview", owner, scope, dates: days,
-        items: chosen.map(({ id, due, updated }) => ({ id, due, updated })),
+        items: chosen.map(({ id, due, updated, country }) => ({ id, due, updated, country: country ?? "" })),
       }, abort.signal);
       if (abort.signal.aborted) return;
+      const countries = new Map(chosen.map(row => [row.id, row.country ?? ""]));
       if (!plan.token || plan.moves.length !== chosen.length || new Set(plan.moves.map(move => move.id)).size !== chosen.length ||
-        plan.moves.some(move => !selected.has(move.id) || !days.includes(move.day))) throw new Error("409");
+        plan.moves.some(move => !selected.has(move.id) || !days.includes(move.day) || (move.country ?? "") !== countries.get(move.id))) throw new Error("409");
       setExpired(false); confirm(false);
-      setReview({ plan, expires: Date.now() + 20 * 60_000 });
+      setReview({ plan, expires });
     } catch (err) { if (!abort.signal.aborted) setError(errorMessage(err)); }
     finally { if (!abort.signal.aborted) setBusy(""); }
   }
@@ -306,7 +360,7 @@ function TaskPlannerDialog({ owner, today, onChanged, close }: Props & { close: 
               <h3>Choose tasks</h3>
               <div className={s.segment}>
                 {(["overdue", "all"] as const).map(key => <button key={key} aria-pressed={scope === key}
-                  disabled={!!busy} onClick={() => { if (scope !== key) reset(key); }}>{key === "overdue" ? "Overdue" : "All open"}</button>)}
+                  disabled={!!busy || !!pending} onClick={() => { if (scope !== key) reset(key); }}>{key === "overdue" ? "Overdue" : "All open"}</button>)}
               </div>
             </div>
             <div className={s.filters}>
@@ -317,23 +371,26 @@ function TaskPlannerDialog({ owner, today, onChanged, close }: Props & { close: 
                 {Object.entries(labels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
               </select>
             </div>
+            <CountryPicker rule={rule} onChange={changeRule} onPick={() => readMore("country")} max={maxItems}
+              countries={rows.filter(matchesQuery).map(row => row.country || "")} disabled={locked}/>
             <div className={s.row}>
-              <button className={s.text} disabled={locked || (!filtered.length && !list?.after)} onClick={() => readMore("select")}>
+              {rule.mode === "mix" ? <p>Use “Select by country” to apply both shares.</p> :
+                <button className={s.text} disabled={locked || (!filtered.length && !list?.after)} onClick={() => readMore("select")}>
                 {tooMany ? "Select first 500" : "Select all matching"}
-              </button>
-              <button className={s.text} disabled={locked || !selected.size} onClick={() => { select(new Set()); setError(""); }}>Clear selection</button>
+              </button>}
+              <button className={s.text} disabled={locked || !selected.size} onClick={() => { select(new Set()); setError(""); setSelectionNote(undefined); }}>Clear selection</button>
             </div>
             {!list ? !error && <p role="status">Loading tasks from HubSpot…</p> : <>
               <div className={s.taskList} ref={tasks}>
                 {visible.map(row => <label key={row.id} className={s.task}>
-                  <input type="checkbox" checked={selected.has(row.id)} disabled={locked || (selected.size >= maxItems && !selected.has(row.id))}
+                  <input type="checkbox" checked={selected.has(row.id)} disabled={locked || rule.mode === "mix" || (selected.size >= maxItems && !selected.has(row.id))}
                     onChange={event => {
                       const next = new Set(selected);
                       if (event.target.checked) next.add(row.id); else next.delete(row.id);
-                      select(next); setError("");
+                      select(next); setError(""); setSelectionNote(undefined);
                     }}/>
                   <span><b dir="auto">{row.subject || "Task " + row.id}</b>
-                    <small className={row.overdue ? s.late : undefined}>{row.overdue && "Overdue · "}{due(row.due)}{row.priority === "HIGH" && " · High priority"}</small>
+                    <small><span className={s.country}>{row.country || "Country unknown"}</span> · <span className={row.overdue ? s.late : undefined}>{row.overdue && "Overdue · "}{due(row.due)}</span>{row.priority === "HIGH" && " · High priority"}</small>
                   </span>
                   <span className={s.pill} data-kind={row.kind}>{labels[row.kind]}</span>
                 </label>)}
@@ -354,22 +411,33 @@ function TaskPlannerDialog({ owner, today, onChanged, close }: Props & { close: 
           <div className={s.side}>
             <Filters from={start} to={end} today={clock} days={days} onRange={changeRange} onDays={choose}/>
             <div className={s.tip}>
-              <b>Balance the workload</b>
-              <p>Review daily totals alongside existing tasks. Follow-ups take priority over new outreach. You can review every task before updating HubSpot.</p>
+              <b>Today · 50 New + 25 Follow-up</b>
+              <p>Pick 75 existing tasks using your country split and search. Review today’s other tasks separately in the preview.</p>
+              {filter !== "all" ? <p>Choose All types to use this shortcut.</p> :
+                <button className={s.light} style={{marginTop:10}} disabled={locked || (rule.mode === "mix" &&
+                  (!Number.isInteger(rule.percentage) || rule.percentage <= 0 || rule.percentage >= 100))}
+                  onClick={() => readMore("daily")}>Select 75 for today</button>}
+            </div>
+            <div className={s.tip}>
+              <b>How scheduling works</b>
+              <p>We balance the selected tasks across your dates, allowing for existing work. Within each country, follow-ups come first, then new tasks, oldest due first in each group.</p>
             </div>
           </div>
         </div>
       </> : !readOnly ? <>
         <div className={s.tip}>
-          <b>{count} tasks across {review.plan.days.length} dates · {rep.shortName}</b>
+          <b>{count} {count === 1 ? "task" : "tasks"} · {review.plan.days.length === 1 ? short(review.plan.days[0].day) : review.plan.days.length + " dates"} · {rep.shortName}</b>
+          <div className={s.breakdown}>{mixSummary(review.plan.moves)}</div>
+          {selectionNote && <p className={s.error}>{selectionNote}</p>}
           <p>Only due dates change. Moved tasks are due at 11:59 pm Riyadh time. Owners stay the same and no duplicate tasks are created.</p>
           {unchanged > 0 && <p>{unchanged} already scheduled for the same day will stay unchanged.</p>}
         </div>
         <div className={s.scroll}>
           <table aria-label="Daily workload">
-            <thead><tr><th>Day</th><th>Existing</th><th>Follow-up</th><th>New</th><th>Unclassified</th><th>Total</th></tr></thead>
+            <thead><tr><th>Day</th><th>Selected by country</th><th>Existing</th><th>Follow-up</th><th>New</th><th>Unclassified</th><th>Total</th></tr></thead>
             <tbody>{review.plan.days.map(row => <tr key={row.day}>
               <th>{week[weekday(row.day)]} {short(row.day)}</th>
+              <td className={s.mixCell}>{mixSummary(review.plan.moves.filter(move => move.day === row.day)) || "—"}</td>
               <td>{row.existing}</td><td>{row.followup}</td><td>{row.new}</td><td>{row.unknown}</td>
               <td><b>{row.existing + row.followup + row.new + row.unknown}</b></td>
             </tr>)}</tbody>
@@ -379,9 +447,9 @@ function TaskPlannerDialog({ owner, today, onChanged, close }: Props & { close: 
         {review.plan.days.map(row => {
           const moves = review.plan.moves.filter(move => move.day === row.day);
           return moves.length > 0 && <details key={row.day} className={s.detail}>
-            <summary>{week[weekday(row.day)]} {short(row.day)} · {moves.length} selected</summary>
+            <summary>{week[weekday(row.day)]} {short(row.day)} · {moves.length} selected<span className={s.mobileMix}>{mixSummary(moves)}</span></summary>
             {moves.map(move => <div key={move.id} className={s.entry}>
-              <div><b dir="auto">{move.subject || "Task " + move.id}</b><small>{labels[move.kind]} · #{move.id}</small></div>
+              <div><b dir="auto">{move.subject || "Task " + move.id}</b><small>{move.country || "Country unknown"} · {labels[move.kind]} · #{move.id}</small></div>
               <span>{due(move.due)} → {move.due === move.target ? "Unchanged" : due(move.target)}</span>
             </div>)}
           </details>;
@@ -391,12 +459,29 @@ function TaskPlannerDialog({ owner, today, onChanged, close }: Props & { close: 
     </div>
     <footer>
       {!readOnly && errors}
+      {pending && <div className={s.decision}>
+        {"nextRule" in pending ? <>
+          <p role="alert">Some selected tasks are outside this country filter. Clear the selection to switch?</p>
+          <button className={s.primary} onClick={() => {
+            select(new Set()); setRule(pending.nextRule); setPending(undefined); setSelectionNote(undefined); show(0); setError("");
+          }}>Clear and switch</button>
+        </> : <>
+          <p role="alert">{pending.shortfall && <b>{pending.shortfall} </b>}{selected.size ? "Replace the current selection? " : ""}
+            {pending.picked.length} available · {mixSummary(pending.picked)}</p>
+          <button className={s.primary} onClick={() => acceptSelection(pending.picked, pending.shortfall, pending.daily)}>
+            {selected.size ? "Replace selection" : "Use available tasks"}
+          </button>
+        </>}
+        <button className={s.light} onClick={() => setPending(undefined)}>Cancel</button>
+      </div>}
       {busy && <div className={s.row}><span role="status">{busy}</span>
         <button className={s.text} onClick={() => { loading.current?.abort(); setBusy(""); }}>Cancel loading</button></div>}
       {!review ? <div className={s.row}>
         <div aria-live="polite"><b>{selected.size} of 500 selected</b>
+          {!!chosen.length && rule.mode !== "all" && <p className={s.breakdown}>{mixSummary(chosen)}</p>}
+          {selectionNote && <p>{selectionNote}</p>}
           {hidden > 0 && <p>{hidden} selected outside current filters</p>}</div>
-        <button className={s.primary} onClick={preview} disabled={locked || !selected.size || !days.length || days.length > 31}>Preview schedule <ArrowRight size={16}/></button>
+        <button className={s.primary} onClick={preview} disabled={locked || needsMix || !selected.size || !days.length || days.length > 31}>Preview schedule <ArrowRight size={16}/></button>
       </div> : !readOnly ? <div className={s.row}>
         <button className={s.light} onClick={() => { setReview(undefined); confirm(false); setError(""); }}><ArrowLeft size={16}/> Back to plan</button>
         {expired ? <p className={s.error}>Preview expired. Go back and preview again.</p> :
@@ -429,7 +514,7 @@ function Results({ review, outcomes, updating }: { review: Review; outcomes: Out
         {rows.map(row => {
           const item = moves.get(row.id)!;
           return <div className={s.entry} key={row.id}><div><b dir="auto">{item.subject || "Task " + row.id}</b>
-            <small>#{row.id} · {labels[item.kind]} · Planned for {short(item.day)}</small></div>
+            <small>#{row.id} · {item.country || "Country unknown"} · {labels[item.kind]} · Planned for {short(item.day)}</small></div>
             {row.reason && <span>{row.reason}</span>}
           </div>;
         })}
