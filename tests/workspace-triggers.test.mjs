@@ -4,7 +4,7 @@ import {mkdtemp, rm} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {newsDomain, research, validateNews} from "../src/lib/workspace-news.ts";
-import {previewCompany} from "../src/lib/workspace-copy-ai.ts";
+import {applyCopy,previewCompany} from "../src/lib/workspace-copy-ai.ts";
 
 const domain = "acme.org";
 const ago = days => new Date(Date.now() - days * 86_400_000);
@@ -98,8 +98,32 @@ test("company preview reuses one search across two distinct drafts and never con
   assert.deepEqual(requests.map(x=>x.url),[search,model,model]);
   assert.equal(requests[0].body.topic,"general");
   assert.deepEqual(requests[0].body.include_domains,[domain]);
-  for(const req of requests.slice(1))assert.ok(JSON.stringify(req.body).includes(graduate.title));
+  for(const req of requests.slice(1))assert.ok(JSON.stringify(req.body).includes("إعلان عن برنامج للخريجين"));
   assert.doesNotMatch(JSON.stringify(requests),/@|\+\d{8,}|mailto:|wa\.me|hubspot\.com|mock-search|mock-model/i);
+});
+
+test("only one local signature survives and inline mail-merge fields are refused",()=>{
+  const task={firstName:"",country:"AE",owner:"daniel",company:"Example"};
+  const email="كيف تختارون المرشحين؟\n\nيناسبك أرسل لك مثال؟";
+  const copy={email:email+"\nمع خالص التقدير،\nاسم المرسل\nالتوقيع",whatsapp:"كيف تختارون؟",call:"عندك دقيقة؟",subject:"متابعة الخريجين",linkedin:"ممكن نتواصل؟"};
+  assert.equal(applyCopy(task,"ar",copy,null).email,"هلا،\n\n"+email+"\n\nدانيال\nإيفاليوفاي");
+  assert.throws(()=>applyCopy(task,"ar",{...copy,whatsapp:"أهلاً اسم المستلم كيف حالك؟"},null),/format/);
+});
+
+test("the source keeps a named graduate programme, Arabic text gets only a grounded description",async t=>{
+  const title="Airline invites UAE National Graduates to its BrightStart Programme";
+  const requests=await fixture(t,({url})=>{
+    if(url.includes("api.tavily.com"))return Response.json({results:[{...graduate,title}]});
+    const ask="كيف تتابعون طلبات الخريجين الإماراتيين؟";
+    const draft={email:ask,subject:ask,call:ask,whatsapp:ask,linkedin:ask};
+    return Response.json({choices:[{message:{content:JSON.stringify(draft)},finish_reason:"stop"}]});
+  });
+  const preview=await previewCompany(domain,"AE","ar");
+  assert.equal(preview.source.title,title);
+  for(const req of requests.slice(1)) {
+    assert.doesNotMatch(JSON.stringify(req.body),/BrightStart/);
+    assert.match(JSON.stringify(req.body),/برنامج للخريجين الإماراتيين/);
+  }
 });
 
 test("missing key, bad domain, outage and empty results are distinguishable",async t=>{
