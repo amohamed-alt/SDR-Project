@@ -22,6 +22,7 @@
 /* The launcher lives outside DashboardShell's isolated stacking context.
    Remove it while a record modal owns focus, so it cannot cover pagination.
    The palette itself remains available through Ctrl/Cmd+K above that modal. */
+body:has([data-sdr-workspace="daily"]) .gtm-command-trigger,
 body.drawer-open .gtm-command-trigger,
 body:has([role="dialog"][aria-modal="true"]:not(.gtm-command-palette)) .gtm-command-trigger,
 body:has(.sidebar[data-mobile-open="true"]) .gtm-command-trigger { display: none; }
