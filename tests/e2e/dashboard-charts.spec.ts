@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-const reportingUrl = "/?from=2026-07-01&to=2026-07-19";
+const reportingUrl = "/?acq=marita&from=2026-07-01&to=2026-07-19";
 const series = [
   ["Calls", "39"], ["Connected calls", "10"], ["Meetings created", "1"],
   ["Outgoing email", "1"], ["WhatsApp logged", "1"], ["LinkedIn logged", "1"],
