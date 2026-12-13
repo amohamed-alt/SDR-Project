@@ -139,6 +139,31 @@ test("news can suggest an actual work example without exposing untrusted snippet
   assert.doesNotMatch(JSON.stringify(briefs),/PrivateText/);
 });
 
+test("awkward model text is replaced per channel using the verified programme without retries",async t=>{
+  const requests=await fixture(t,({url})=>{
+    if(url.includes("api.tavily.com"))return Response.json({results:[{...graduate,
+      url:"https://www.etihad.com/news/graduates",title:"Etihad invites UAE national graduates to the Bedayati programme"}]});
+    const draft={subject:"عنوان قديم",call:"كيف تراجع القائمة؟",linkedin:"هل نقدر نتواصل؟",
+      whatsapp:"لفتني الإعلان عن برنامج الخريجين. كيف تختار؟",email:"بما أن الخبر يشير إلى دور افتراضي، كيف تختار؟ وش الأهم؟"};
+    return Response.json({choices:[{message:{content:JSON.stringify(draft)},finish_reason:"stop"}]});
+  });
+  const result=await previewCompany("etihad.com","AE","ar");
+  for(const rep of Object.values(result.drafts)){
+    assert.deepEqual(rep.newsChannels,["email","whatsapp"]);
+    assert.match(rep.draft.email,/بدايتي/);
+    assert.match(rep.draft.whatsapp,/بدايتي/);
+    assert.doesNotMatch(JSON.stringify(rep),/دور افتراضي|لفتني|عنوان قديم/);
+    assert.equal(rep.draft.whatsapp.split("؟").length,2);
+  }
+  assert.match(result.drafts.daniel.draft.whatsapp,/رحلة الربط/);
+  assert.match(result.drafts.marita.draft.whatsapp,/دعوتين/);
+  assert.equal(requests.length,3);
+  const direct=await previewCompany("etihad.com","AE","ar",false);
+  assert.deepEqual(direct.drafts.marita.newsChannels,[]);
+  assert.deepEqual(direct.drafts.marita.localChannels,["email","whatsapp"]);
+  assert.doesNotMatch(JSON.stringify(direct),/دور افتراضي|بدايتي|لفتني|عنوان قديم/);
+});
+
 test("only one local signature survives and inline mail-merge fields are refused",()=>{
   const task={firstName:"",country:"AE",owner:"daniel",company:"Example"};
   const email="كيف تختارون المرشحين؟\n\nيناسبك أرسل لك مثال؟";

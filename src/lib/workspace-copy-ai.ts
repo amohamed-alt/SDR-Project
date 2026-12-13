@@ -43,7 +43,44 @@ function localCompany(text:string,company:string,ar:boolean){
    :text.replace(/\b(?:at your company|on your team)\b/i,(_match,index)=> (index===0?"At ":"at ")+company);
 }
 function tooGeneric(text:string) {
+ if(/(?:دور|منصب|مثال|موقف|سيناريو|وظيفة|حالة)\s+افتراض|بما أن الخبر|(?:يشير|ورد) (?:في )?الخبر|لفتني (?:ال)?إعلان|(?:^|[.؟]\s+)عندكم،|افترض أن|hypothetical (?:role|position|scenario)|as (?:an? )?(?:AI|language model)|according to the headline/i.test(text))return true;
  return /هل يناسبك(?:م)? التواصل|(?:نناقش|لمناقشة|بخصوص) (?:تنظيم مراحل التوظيف|آلية التوظيف|حلول التوظيف)|أود التواصل|يسعدني التواصل معك|نحدد (?:موعد|وقت)|(?:schedule|book|arrange|hop on) (?:a )?(?:quick |brief |short )?(?:demo|call|meeting)|(?:connect|chat|talk) (?:to discuss|about) (?:your )?(?:recruiting|hiring|recruitment) (?:process|needs)|hope (?:you are|you're|this finds you) well/i.test(text);
+}
+function needsReview(key:keyof DraftSet,text:string){
+ return tooGeneric(text)||key==="whatsapp"&&(text.match(/[؟?]/g)?.length??0)>1;
+}
+
+// Compose the reviewed alternative from a verified trigger, job example and
+// product. A graduate programme is not evidence of a specific open vacancy.
+function graduateAlternative(task:DraftContext,source:News|null,hi:string,who:string){
+ if(!source||source.kind!=="graduates"||!/\bgraduates?\b|خريج/i.test(source.title))return null;
+ const market=marketCode(task.country);
+ if(!["SA","AE","KW","BH","OM","QA"].includes(market))return null;
+ const {job,prompt,criterion,role}=outreachExample(task,"ar");
+ const programme=programmeLabel(source);
+ const company=recipientLabel(task,"ar");
+ const label=programme?"«"+programme+"»":/\bprogram(?:me)?s?\b|برنامج/i.test(source.title)?"برنامج الخريجين":"فرص الخريجين";
+ const mention=label+(company?" في "+company:"");
+ const intro="شفت إعلانكم عن "+mention+". ";
+ const owner=task.owner,signature="\n\n"+repLabel(owner,"ar")+"\n"+repBrand(owner,"ar");
+ const qa=market==="AE"?"شو":market==="SA"?"وش":"شنو";
+ const analytics=source.topics?.includes("analytics");
+ const airline=job==="خدمة المسافرين";
+ if(owner==="daniel"){
+   const sample=analytics?"بعض أرقام المبيعات ناقصة. اكتب لمديرك في سطرين ما تقدر تستنتجه وما تحتاج تتأكد منه.":prompt;
+   const question=analytics?"لو طلبت من خريج يحلّل جدول فيه أرقام ناقصة، "+qa+" أول شي تتوقع منه يسويه؟":
+     airline?"لو طلبت من خريج يرد على مسافر فاتته رحلة الربط، "+qa+" أول شي بتدور عليه في ردّه؟":
+       "لو عندك خريجين بنفس المعدل، كيف تختبر قدرتهم على "+criterion+" قبل المقابلة؟";
+   const point=analytics?"هل يفرّق بين اللي تثبته البيانات واللي يحتاج يتأكد منه":airline?
+     "هل يطمن المسافر ويشرح له الخطوة الجاية من غير ما يوعده برحلة ما تأكدت":
+     "كيف يوضح قراره بكلام بسيط، وإيش المعلومة اللي يحتاجها قبل ما يتصرف";
+   return {subject:"تمرين قبل مقابلات "+label,whatsapp:hi+" "+who+intro+question,
+     email:hi+"\n\n"+intro+"لو عندك خريجين معدلاتهم متقاربة، جرّب تعطيهم نفس السؤال قبل المقابلة.\n\n«"+sample+"»\n\nاللي يهمني في الرد، "+point+"؟"+signature};
+ }
+ const whoDecides=role==="manager"?"كيف تنسّق مع مسؤول التوظيف عشان الخريج توصله دعوة واحدة؟":
+   market==="AE"?"كيف تحددون منو بيتواصل معاه عشان ما توصله دعوتين؟":"كيف تحددون مين يتواصل معه عشان ما توصله دعوتين؟";
+ return {subject:"خريج واحد وفريقين مهتمين فيه",whatsapp:hi+" "+who+intro+"لو فريقين اختاروا نفس الخريج، "+whoDecides,
+   email:hi+"\n\n"+intro+"تخيّل إن خريج وصل للقائمة القصيرة عند فريقين، وكل فريق جاهز يحدد له مقابلة.\n\nاقتراحي إن اسم الخريج يظهر مرة وحدة، وجنبه الفريقين المهتمين فيه واسم الشخص اللي بيرسل الدعوة. كذا تقدر تعرف من ملفه إذا أحد تواصل معاه.\n\nأرسل لك مثال يوضح شكل القائمة؟"+signature};
 }
 export function applyCopy(task: DraftContext,lang:OutreachLanguage,raw:unknown,source:News|null){
  const base=templates(task,lang),name=contactName(task.firstName,lang),sender=repLabel(task.owner,lang),brand=repBrand(task.owner,lang);
@@ -53,6 +90,8 @@ export function applyCopy(task: DraftContext,lang:OutreachLanguage,raw:unknown,s
  const who=ar?(marketCode(task.country)==="EG"?"أنا ":"معك ")+sender+" من "+brand+". ":sender+" from "+brand+" here. ";
  const result={...base};
  const company=recipientLabel(task,lang);
+ const alternative=ar?graduateAlternative(task,source,hi,who):null;
+ let replaceSubject=false;
  if(!raw||typeof raw!=="object")throw Error("format");
  for(const k of Object.keys(base) as Array<keyof DraftSet>){
   const field=(raw as Record<string,unknown>)[k];
@@ -63,10 +102,15 @@ export function applyCopy(task: DraftContext,lang:OutreachLanguage,raw:unknown,s
      /talentera|evalufy|تالنتيرا|[اإ]يفاليوفاي/i.test(s)||
      (!source&&/noticed|I saw|read your|congratulat|مبروك|شفت|لاحظت|قرأت|إعلانكم|افتتاح/i.test(s)))throw Error("format");
   // Replace a generic pitch channel by channel, without a second paid call.
-  if(tooGeneric(s))continue;
+  if(needsReview(k,s)){
+    if(k==="email")replaceSubject=true;
+    if(alternative&&(k==="whatsapp"||k==="email"||k==="subject"))result[k]=alternative[k];
+    continue;
+  }
   const line=localCompany(s.trim().replace(/[؛;]/g,ar?"،":","),company,ar);
   result[k]=k==="subject"?line.replace(/\s+/g," "):k==="email"?hi+"\n\n"+line+"\n\n"+sender+"\n"+brand:hi+" "+who+line;
  }
+ if(replaceSubject)result.subject=alternative?.subject??base.subject;
  return result;
 }
 
@@ -183,8 +227,11 @@ async function compose(task:DraftContext,lang:OutreachLanguage,evidence?:NewsRes
      return raw;
    });
    const draft=applyCopy(task,lang,value,source);
-   const localChannels=(["email","whatsapp","linkedin","call"] as const).filter(k=>tooGeneric(value[k]));
-   return {draft,source,local:localChannels.length===4,localChannels,...(evidence?{newsStatus:evidence.newsStatus}:{})};
+   const reviewed=(["email","whatsapp","linkedin","call"] as const).filter(k=>needsReview(k,value[k]));
+   const grounded=lang==="ar"&&reviewed.length&&graduateAlternative(task,source,"","");
+   const newsChannels=reviewed.filter(k=>grounded&&(k==="whatsapp"||k==="email"));
+   const localChannels=reviewed.filter(k=>!newsChannels.includes(k));
+   return {draft,source,local:localChannels.length===4,localChannels,newsChannels,...(evidence?{newsStatus:evidence.newsStatus}:{})};
  } catch (error) {
    const msg=error instanceof Error?error.message:"";
    onFailure?.(msg==="format"?"content validation":/^OpenAI unavailable \(HTTP \d{3}\)\.( [a-z_]+)?$/.test(msg)?msg:"request or cache");
@@ -205,7 +252,8 @@ export async function previewCompany(domain:string,country:string,lang:OutreachL
     const result=await compose(task,lang,evidence);
     const {draft:{subject,email,whatsapp},local}=result;
     const localChannels="localChannels" in result?result.localChannels.filter(c=>c==="whatsapp"||c==="email"):[];
-    return {draft:{subject,email,whatsapp},local,localChannels};
+    const newsChannels="newsChannels" in result?result.newsChannels:[];
+    return {draft:{subject,email,whatsapp},local,localChannels,newsChannels};
   };
   const [daniel,marita]=await Promise.all([forOwner("daniel"),forOwner("marita")]);
   return {...(evidence??{source:null,newsStatus:"skipped"}),drafts:{daniel,marita}};

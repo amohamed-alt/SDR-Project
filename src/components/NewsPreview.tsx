@@ -27,7 +27,7 @@ export type NewsResult={
  newsStatus:"found"|keyof typeof noNews;
 };
 type Preview=NewsResult & {
- drafts:Record<"daniel"|"marita",{draft:Pick<DraftSet,"email"|"subject"|"whatsapp">;local:boolean;localChannels?:string[]}>;
+ drafts:Record<"daniel"|"marita",{draft:Pick<DraftSet,"email"|"subject"|"whatsapp">;local:boolean;localChannels?:string[];newsChannels?:string[]}>;
 };
 
 export function NewsEvidence({result}:{result:NewsResult}){
@@ -113,16 +113,18 @@ export function NewsPreview({onChecked}:{lang?:OutreachLanguage;onChecked:()=>vo
        <small>{validName?"Optional · stays in this tab. Editing it uses no credits.":"Enter the first name in "+(language==="ar"?"Arabic.":"English.")}</small>
      </div>}
      {result&&<div className={styles.previewGrid}>{(["daniel","marita"] as const).map(owner=>{
-       const {draft,local,localChannels}=result.drafts[owner];
+       const {draft,local,localChannels,newsChannels}=result.drafts[owner];
        return <article key={owner}>
          <h3>{repLabel(owner,"en")} · <bdi>{repBrand(owner,"en")}</bdi></h3>
          {local&&<p className={styles.warning}>Local draft using a work example, without news.</p>}
          <strong className={styles.inline}><MessageCircle size={16} aria-hidden/>WhatsApp</strong>
          {!local&&localChannels?.includes("whatsapp")&&<small>Local draft · no news used</small>}
+         {newsChannels?.includes("whatsapp")&&<small>Local draft · company news</small>}
          <p dir={direction} lang={language}>{show(draft.whatsapp)}</p>
          <strong className={styles.inline}><Mail size={16} aria-hidden/>Email</strong>
          <b dir={direction} lang={language}>{draft.subject}</b>
          {!local&&localChannels?.includes("email")&&<small>Local draft · no news used</small>}
+         {newsChannels?.includes("email")&&<small>Local draft · company news</small>}
          <p dir={direction} lang={language}>{show(draft.email)}</p>
        </article>;
      })}</div>}
