@@ -90,6 +90,9 @@ export interface HubSpotPropertyDefinition {
   name: string;
   label: string;
   type: string;
+  calculated?: boolean;
+  archived?: boolean;
+  modificationMetadata?: { readOnlyValue?: boolean };
   options?: Array<{ value: string; label: string; hidden?: boolean }>;
 }
 
@@ -177,6 +180,40 @@ async function cachedReference<T>(key: string, loader: () => Promise<T>, ttlMs =
     inflight,
   });
   return inflight;
+}
+
+type OutreachObject = "calls" | "communications";
+
+// Resolve the direction-specific, unlabeled type in this portal. Never reuse
+// reverse association IDs or attach to a convenient first custom label.
+export async function activityLink(from: OutreachObject | "meetings", to: "contacts" | "companies") {
+  return cachedReference("outreach-link:" + from + ":" + to, async () => {
+    const path = "/crm/v4/associations/" + from + "/" + to + "/labels";
+    const {results} = await hubspotRequest<{results: {category:string; label:string|null; typeId:number}[]}>(path);
+    const defaults = results.filter(r=>r.category==="HUBSPOT_DEFINED" && !r.label && Number.isSafeInteger(r.typeId) && r.typeId>0);
+    if (defaults.length!==1) throw Error("Unverified HubSpot association");
+    return defaults[0].typeId;
+  });
+}
+
+export async function activityIds(from:"contacts"|"tasks", id:string, to:OutreachObject|"companies") {
+  const page=await hubspotRequest<{results:{toObjectId:string|number}[];paging?:{next?:unknown}}>(
+    "/crm/v4/objects/"+from+"/"+id+"/associations/"+to+"?limit=500");
+  if (page.paging?.next) throw Error("Incomplete activity history");
+  return page.results.map(r=>String(r.toObjectId));
+}
+
+export async function createActivityOnce(kind:OutreachObject, properties:Record<string,string>, links:{id:string;typeId:number}[]) {
+  const associations=links.map(({id,typeId})=>({to:{id}, types:[{associationCategory:"HUBSPOT_DEFINED",associationTypeId:typeId}]}));
+  return hubspotRequest<HubSpotRecord>("/crm/v3/objects/"+kind, {
+    method:"POST", body: JSON.stringify({properties,associations}),
+  },0);
+}
+
+export async function readActivity(kind:OutreachObject|"meetings",id:string,fields:string[]) {
+  const query=new URLSearchParams({properties:fields.join(","),associations:"contacts,companies"});
+  return hubspotRequest<HubSpotRecord & {associations?: Record<string,{results:{id:string}[]}>}>(
+    "/crm/v3/objects/"+kind+"/"+id+"?"+query.toString());
 }
 
 function logHubSpotFailure(path: string, response: Response) {
@@ -337,7 +374,7 @@ function onlyMissingAssociationSources(response: AssociationResponse, batch: Ass
 
 // A batch OBJECT_NOT_FOUND is not evidence of zero calls. Check one source
 // directly before accepting an empty history for an assignment.
-export async function confirmEmptyHistory(from:"companies"|"contacts",to:"calls"|"tasks",id:string) {
+export async function confirmEmptyHistory(from:"companies"|"contacts"|"tasks",to:"calls"|"tasks"|"companies"|"contacts",id:string) {
   if (!/^[1-9]\d*$/.test(id)) return false;
   const data = await hubspotRequest<{results?:unknown[]; paging?:unknown; errors?:unknown[]; numErrors?:number; status?:string}>(
     `/crm/v4/objects/${from}/${id}/associations/${to}?limit=1`, {}, 0,
@@ -532,9 +569,10 @@ export interface CreateMeetingInput {
 
 export async function createMeeting(input: CreateMeetingInput): Promise<HubSpotRecord> {
   const contactIds = [...new Set(input.contactIds)];
+  const associationTypeId = contactIds.length ? await activityLink("meetings", "contacts") : undefined;
   const associations = contactIds.map((contactId) => ({
     to: { id: contactId },
-    types: [{ associationCategory: "HUBSPOT_DEFINED", associationTypeId: 200 }],
+    types: [{ associationCategory: "HUBSPOT_DEFINED", associationTypeId }],
   }));
 
   return hubspotRequest<HubSpotRecord>("/crm/v3/objects/meetings", {
@@ -554,7 +592,7 @@ export async function createMeeting(input: CreateMeetingInput): Promise<HubSpotR
       },
       ...(associations.length ? { associations } : {}),
     }),
-  });
+  }, 0); // Retrying an ambiguous create can duplicate a real meeting.
 }
 
 export async function archiveMeeting(meetingId: string): Promise<void> {
@@ -606,6 +644,17 @@ export async function updateTaskDueDatesOnce(changes: {id:string;target:string}[
   }, 0);
 }
 
+// Only the SDR portfolio field moves on CRM records. Sales / RM ownership stays unchanged.
+export async function updatePortfolioOnce(kind:"companies"|"contacts"|"tasks", rows:{id:string;owner:string}[]) {
+  if(!rows.length || rows.length>100 || rows.some(r=>!/^[1-9]\d*$/.test(r.id) || (r.owner!==""&&!/^[1-9]\d*$/.test(r.owner)))) {
+    throw new Error("Invalid portfolio batch");
+  }
+  const field=kind==="tasks"?"hubspot_owner_id":"sdr_owner";
+  await hubspotRequest("/crm/v3/objects/"+kind+"/batch/update", {
+    method:"POST",body:JSON.stringify({inputs:rows.map(({id,owner})=>({id,properties:{[field]:owner}}))})
+  },0);
+}
+
 // Return success only after a fresh CRM read confirms every submitted value.
 export async function updateRecordVerified(objectType: 'deals' | 'meetings' | 'contacts', id: string, properties: Record<string, string>): Promise<HubSpotRecord> {
   await hubspotRequest<HubSpotRecord>(`/crm/v3/objects/${objectType}/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ properties }) });
@@ -615,6 +664,20 @@ export async function updateRecordVerified(objectType: 'deals' | 'meetings' | 'c
     return ['next_step_due_date','rm_next_followup_date'].includes(key) && value ? actual.slice(0, 10) !== value : actual !== value;
   })) throw new Error('HubSpot write could not be verified');
   return record;
+}
+
+// Company research writes are fill-only. A timeout must go to the caller's
+// fresh read, never to a blind PATCH retry after an intervening CRM change.
+export async function updateWorkspaceAtsOnce(id: string, properties: Record<string, string>) {
+  const allowed = new Set(["career_page_url", "career_page_status", "detected_ats", "ats_status",
+    "ats_confidence", "ats_evidence_url", "ats_evidence_reason"]);
+  if (!/^[1-9]\d{0,19}$/.test(id) || !Object.keys(properties).length ||
+      Object.entries(properties).some(([key, value]) => !allowed.has(key) || !value?.trim())) {
+    throw Error("Invalid ATS changes");
+  }
+  await hubspotRequest("/crm/v3/objects/companies/" + id, {
+    method: "PATCH", body: JSON.stringify({ properties }),
+  }, 0);
 }
 
 // Bounded, user-triggered company lookup; candidates never establish meeting identity.

@@ -1,5 +1,6 @@
 import type { SdrKey } from "./sdr-owners";
 import type { TaskKind } from "./workspace-task-kind";
+import type { WorkspaceAtsInfo } from "./workspace-ats-fields";
 
 export interface WorkspaceCandidate {
   contactId: string;
@@ -21,9 +22,10 @@ export interface WorkspaceCandidate {
 }
 
 export type WorkspaceScope = "today" | "overdue" | "all";
-export type WorkspaceSector = "airline" | "hospitality" | "retail" | "healthcare" | "education" |
+export type WorkspaceSector = "sports" | "airline" | "hospitality" | "retail" | "healthcare" | "education" |
   "banking" | "logistics" | "technology" | "unknown";
 export interface WorkspaceTask extends WorkspaceCandidate {
+  ats?: WorkspaceAtsInfo;
   id: string;
   subject: string;
   kind: TaskKind;
@@ -36,6 +38,8 @@ export interface WorkspaceTask extends WorkspaceCandidate {
   taskUrl: string;
   context: string;
   assignedByAbdullah: boolean;
+  managedNew?: boolean;
+  ownershipConflict?: boolean;
 }
 
 export interface WorkspaceTasksResponse {

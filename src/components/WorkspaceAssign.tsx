@@ -7,10 +7,11 @@ import { SDR_OWNERS, type SdrKey } from "@/lib/sdr-owners";
 import { type CountryRule, defaultRule, matchesCountry, mixSummary, pickByCountry } from "@/lib/country-mix";
 import type { WorkspaceAssignment, WorkspaceCandidate, WorkspaceCandidatesResponse } from "@/lib/workspace-task-types";
 import { CountryPicker } from "./CountryPicker";
+import { TaskPlanner } from "./TaskPlanner";
 import styles from "./WorkspaceAssign.module.css";
 
 type Props = { owner:SdrKey; manager:boolean; lang?:"ar"|"en"; today:string; onChanged:()=>void };
-type TaskRequest = { id:string; owner:SdrKey; count:number; filled:number; note:string };
+type TaskRequest = { id:string; owner:SdrKey; count:number; filled:number; note:string; country?:string };
 type AssignmentResult = { items: WorkspaceAssignment[] };
 type Stage = "select"|"review"|"result";
 const owners = Object.keys(SDR_OWNERS) as SdrKey[];
@@ -19,8 +20,8 @@ const contactName = (c:WorkspaceCandidate) => [c.firstName,c.lastName].filter(Bo
 const route = "/api/workspace/";
 const scanPages = 5;
 
-function candidatesUrl(rule:CountryRule, after:string|null) {
-  const params=new URLSearchParams();
+function candidatesUrl(rule:CountryRule, after:string|null, target:SdrKey) {
+  const params=new URLSearchParams({target});
   if (rule.mode!=="all") params.append("countries",rule.primary);
   if (rule.mode==="mix") params.append("countries",rule.secondary);
   if (after) params.set("after",after);
@@ -96,7 +97,7 @@ function WorkspaceAction(props:Props) {
     {manager?<section className={styles.panel}>
       <div className={styles.panelTop}>
         <div><h2>Team requests</h2>
-          <p>Assign call tasks for companies with no connected calls or open follow-ups.</p>
+          <p>Fill requests from each SDR’s own new inventory. Assign tasks creates work for eligible new companies separately.</p>
         </div>
         <button className={styles.trigger} aria-haspopup="dialog" type="button" onClick={()=>launch(props.owner)}>
           <ListChecks size={17} aria-hidden/>Assign tasks
@@ -107,14 +108,15 @@ function WorkspaceAction(props:Props) {
         <div className={styles.openList}>
           {requests.map(r=><article key={r.id}>
             <div className={styles.panelTop}>
-              <strong>{repLabel(r.owner,"en")}</strong>
+              <strong>{repLabel(r.owner,"en")} · {r.country||"All countries"}</strong>
               <small><bdi dir="ltr">{r.filled} / {r.count}</bdi> assigned</small>
             </div>
             <progress value={r.filled} max={r.count} aria-label={repLabel(r.owner,"en")}/>
             {r.note&&<p dir="auto">{r.note}</p>}
-            <button type="button" className={styles.respond} onClick={()=>launch(r.owner)} aria-haspopup="dialog">
+            {r.country!==undefined?<TaskPlanner owner={r.owner} today={props.today} stockRequest={{id:r.id,remaining:remaining(r)}}
+              onChanged={()=>{refresh();props.onChanged()}}/>:<button type="button" className={styles.respond} onClick={()=>launch(r.owner)} aria-haspopup="dialog">
               Fill request · {remaining(r)} left
-            </button>
+            </button>}
           </article>)}
         </div>}
       <button className={styles.reload} type="button" onClick={refresh} disabled={!error&&!requests}><RefreshCw size={15}/>Refresh requests</button>
@@ -132,7 +134,7 @@ function WorkspaceAction(props:Props) {
         <p role="alert" className={styles.error}>{error}</p>
         <button type="button" onClick={refresh}><RefreshCw size={15}/>Retry</button>
       </div>:!requests?<div className={styles.body} role="status">Checking requests…</div>:
-      manager?<ManagerForm {...props} owner={recipient} requests={requests} setWriting={setWriting} refresh={refresh}/>:
+      manager?<ManagerForm {...props} owner={recipient} requests={requests.filter(r=>r.country===undefined)} setWriting={setWriting} refresh={refresh}/>:
       <RequestForm request={pending} writing={writing} setWriting={setWriting} refresh={refresh}
         onCreated={r=>{setRequests([r]); props.onChanged()}}/>)}
     </dialog>
@@ -144,32 +146,49 @@ function RequestForm({request,writing,setWriting,onCreated,refresh}:{
   onCreated:(r:TaskRequest)=>void; refresh:()=>void;
 }) {
   const [error,setError]=useState("");
+  async function cancel(){
+    if(writing||!request)return;
+    setWriting(true);setError("");
+    try{
+      await api("requests",{action:"cancel",id:request.id});
+      refresh();
+    }catch(err){setError(issue(err,"Could not close the request. Refresh to check status."))}
+    finally{setWriting(false)}
+  }
   async function submit(e:FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (writing || request) return;
     const data=new FormData(e.currentTarget);
     setWriting(true);setError("");
     try {
-      onCreated(await api<TaskRequest>("requests",{count:Number(data.get("count")),note:String(data.get("note")||"").trim()}));
+      onCreated(await api<TaskRequest>("requests",{count:Number(data.get("count")),country:String(data.get("country")||""),note:String(data.get("note")||"").trim()}));
     } catch(err) {
       setError(issue(err,"Could not confirm your request. Check its status before retrying."));
     } finally {setWriting(false)}
   }
   if (request) return <div className={styles.body}>
     <div className={styles.notice} role="status">
-      <strong>Abdullah has your request</strong>
+      <strong>Abdullah has your request · {request.country||"All countries"}</strong>
       <progress max={request.count} value={request.filled} aria-label="Assigned tasks"/>
       <p>Assigned <bdi dir="ltr">{request.filled} / {request.count}</bdi> · Remaining {remaining(request)}</p>
       {request.note&&<p dir="auto">{request.note}</p>}
     </div>
-    <button type="button" onClick={refresh}><RefreshCw size={15}/>Refresh status</button>
+    <p>Closing the request keeps all tasks already assigned.</p>
+    {error&&<p role="alert" className={styles.error}>{error}</p>}
+    <button type="button" onClick={refresh} disabled={writing}><RefreshCw size={15}/>Refresh status</button>
+    <button type="button" onClick={cancel} disabled={writing}>Close remaining request</button>
   </div>;
   return <form className={styles.body} onSubmit={submit}>
-    <p>Abdullah will review your request and assign the tasks.</p>
+    <p>Request more work for today from your own new task inventory. Follow-ups stay at their original times.</p>
+    <label>Country<select name="country" disabled={writing}>
+      <option value="">All countries</option>
+      {["Saudi Arabia","United Arab Emirates","Egypt","Kuwait","Qatar","Bahrain","Oman","Jordan","Lebanon"].map(country=>
+        <option value={country} key={country}>{country}</option>)}
+    </select></label>
     <label>Number of tasks<input required type="number" name="count" min={1} max={500} step={1} defaultValue={10} disabled={writing}/></label>
     <label>Note for Abdullah, optional
       <textarea rows={3} name="note" dir="auto" maxLength={320} disabled={writing}
-        placeholder="For example, companies in Saudi Arabia"/>
+        placeholder="For example, prioritize healthcare companies"/>
     </label>
     {error&&<div role="alert" className={styles.error}>{error} <button type="button" onClick={refresh}>Check status</button></div>}
     <button type="submit" className={styles.primary} disabled={writing}>{writing?"Saving request…":"Send request to Abdullah"}</button>
@@ -244,6 +263,7 @@ function ManagerForm({owner,today,onChanged,requests,setWriting,refresh}:Props&{
     if(rule.count>max)setRule({...rule,count:max});
   }
   function changeOwner(next:SdrKey) {
+    setContacts([]);setCursor(null);setScanned(0);setStarted(false);setQuery("");
     const nextRequest=requests.find(r=>r.owner===next);
     fitLimit(nextRequest?Math.min(25,remaining(nextRequest)):25);
     setTarget(next);setLink(true);setSelected([]);setError("");setScanNote("");
@@ -269,7 +289,7 @@ function ManagerForm({owner,today,onChanged,requests,setWriting,refresh}:Props&{
       for(let page=1;page<=max;page++) {
         setProgress({page,max});
         visited.add(after);
-        const data=await api<WorkspaceCandidatesResponse>(candidatesUrl(rule,after),undefined,scan.signal);
+        const data=await api<WorkspaceCandidatesResponse>(candidatesUrl(rule,after,target),undefined,scan.signal);
         if(scan.signal.aborted)return;
         if(data.after&&visited.has(data.after))throw new Error("Repeated cursor");
         pool=mergeCompanies(pool,data.items);

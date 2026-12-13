@@ -6,6 +6,11 @@ import {channelUrl,templates,repLabel,repBrand,contactName,type Channel,type Dra
 import {maqsamPhone} from "@/lib/maqsam-phone";
 import {localOpening} from "@/lib/local-opening";
 import {MaqsamCallButton} from "./MaqsamCallButton";
+import {WorkspaceAts} from "./WorkspaceAts";
+import {WorkspaceLog} from "./WorkspaceLog";
+import {WorkspaceGmail,WorkspaceScheduler} from "./WorkspaceScheduler";
+import {sectorHook} from "@/lib/sector-hooks";
+import {inferSector} from "@/lib/outreach-personal";
 import {NewsEvidence,type NewsResult} from "./NewsPreview";
 import styles from "./OutreachHome.module.css";
 import action from "./WorkActions.module.css";
@@ -41,7 +46,7 @@ function formatBody(base:string,edited:Edited[Channel],language:OutreachLanguage
  if(!edited.text.startsWith(prefix))return {text:edited.text,conflict:true};
  return {text:next.slice(0,next.length-suffix)+edited.text.slice(prefix.length),conflict:false};
 }
-export function WorkspaceContact({task,ai,onComplete,canWork}:{task:WorkspaceTask;lang?:OutreachLanguage;ai:boolean;canWork:boolean;onComplete:()=>void}){
+export function WorkspaceContact({task,ai,onComplete,canWork,onPending,onDirty}:{task:WorkspaceTask;lang?:OutreachLanguage;ai:boolean;canWork:boolean;onComplete:()=>void;onPending?:(value:boolean)=>void;onDirty?:(value:boolean)=>void}){
  const [step,setStep]=useState<Channel>(task.type==="EMAIL"?"email":task.type==="LINKED_IN_MESSAGE"?"linkedin":"call");
  const [language,setLanguage]=useState<OutreachLanguage>("en");
  const [sets,setSets]=useState({ar:templates(task,"ar"),en:templates(task,"en")});
@@ -51,7 +56,11 @@ export function WorkspaceContact({task,ai,onComplete,canWork}:{task:WorkspaceTas
  const [origin,setOrigin]=useState<Partial<Record<OutreachLanguage,Generation>>>({});
  const [consent,setConsent]=useState(false);
  const [news,setNews]=useState<Partial<Record<OutreachLanguage,NewsResult>>>({});
- const [message,setMessage]=useState(""),[busy,setBusy]=useState(false),[confirmDone,setConfirmDone]=useState(false);
+ const [message,setMessage]=useState(""),[busy,updateBusy]=useState(false),[confirmDone,setConfirmDone]=useState(false);
+ const [logged,record]=useState<Channel[]>([]);
+ const [sector,chooseSector]=useState(inferSector(task));
+ const hook=sectorHook(task,language,sector);
+ const setBusy=(value:boolean)=>{updateBusy(value);onPending?.(value)};
  const [paused,setPaused]=useState(false);
  const field=useRef<HTMLTextAreaElement>(null);
  const input=inputs[language],detail=checkDetail(input,language),manual=edited[language];
@@ -106,11 +115,13 @@ export function WorkspaceContact({task,ai,onComplete,canWork}:{task:WorkspaceTas
  }
  const next=steps[pos+1],arrow=<ArrowRight size={16}/>;
  const edit=(key:keyof DraftSet,text:string)=>{
+  onDirty?.(true);
   const source=key!=="subject"&&(detail.name||detail.opening)
    ?localOpening(sets[language][key],language,detail.name,detail.opening):undefined;
   setEdited(x=>({...x,[language]:{...x[language],[key]:{text,source}}}));
  };
  const personalize=(patch:Partial<Detail>)=>{
+  onDirty?.(true);
   setInputs(x=>({...x,[language]:{...x[language],...patch}}));setMessage("");
  };
  const cp=contactName(task.firstName,"en")||task.firstName||task.company||task.subject;
@@ -128,6 +139,7 @@ export function WorkspaceContact({task,ai,onComplete,canWork}:{task:WorkspaceTas
   <div className={styles.inset}>
     <div className={styles.subject}><span dir="auto">{task.subject.replace(/^\[SDR · Abdullah\]\s*/,"")}</span>{task.assignedByAbdullah&&<small>Created by Abdullah</small>}</div>
     {task.context&&<details><summary>Task notes</summary><p dir="auto">{task.context}</p></details>}
+    <WorkspaceAts key={task.id} task={task} canWork={canWork} ai={ai} onPending={setBusy} disabled={busy}/>
     {!canWork?<p>Read only. The assigned rep handles contact and completion.</p>:<>
     <ol className={action.steps} aria-label="Outreach sequence">
       {steps.map((k,i)=><li key={k} aria-current={step===k?"step":undefined}>
@@ -136,7 +148,7 @@ export function WorkspaceContact({task,ai,onComplete,canWork}:{task:WorkspaceTas
         </button>
       </li>)}
     </ol>
-    {blocked?<p className={styles.warning}>Contact blocked by HubSpot preferences. Review the record.</p>:paused?
+    {blocked?<p className={styles.warning}>{task.ownershipConflict?"The contact or company has another SDR. Review ownership with Abdullah before outreach.":"Contact blocked by HubSpot preferences. Review the record."}</p>:paused?
     <button className={styles.secondary} onClick={()=>setPaused(false)}>Resume after reviewing reply</button>:<>
     <div className={styles.row}><strong>{step==="call"?"Call opener":"Review draft"}</strong>
       <div className={action.languages} role="group" aria-label="Draft language">
@@ -173,6 +185,30 @@ export function WorkspaceContact({task,ai,onComplete,canWork}:{task:WorkspaceTas
       <button className={styles.light} disabled={busy||!draft[step].trim()} onClick={copy}><Copy size={14}/>Copy</button>
       {ai?<><button className={styles.light} disabled={busy} onClick={()=>generate(false)}><Sparkles size={15}/>AI draft</button><button className={styles.light} disabled={busy} onClick={()=>generate(true)}><Search size={15}/>Find news & draft</button></>:<small>Free local template</small>}
     </div>
+    <details className={local.fold}>
+      <summary>Industry hook · {hook?.proof?.name||"choose an example"}<span>No AI credits</span></summary>
+      <div className={local.fields}>
+       <label>Industry for this draft
+        <select value={sector} disabled={busy} onChange={e=>chooseSector(e.target.value as typeof sector)}>
+          {!(task.owner==="daniel"?["healthcare","sports","education"]:["healthcare","sports","banking","airline"]).includes(sector)&&<option value={sector}>Choose a verified sector</option>}
+          <option value="healthcare">Healthcare</option><option value="sports">Sports</option>
+          {task.owner==="daniel"?<option value="education">Education</option>:<><option value="banking">Banking</option><option value="airline">Aviation</option></>}
+        </select>
+       </label>
+       {hook&&<>
+        <p dir={language==="ar"?"rtl":"ltr"} style={{whiteSpace:"pre-line"}}>{localOpening(hook.draft[step],language,detail.name,detail.opening)}</p>
+        {hook.proof?<a href={hook.proof.url} target="_blank" rel="noreferrer">{hook.proof.kind} · {hook.proof.name}<ExternalLink size={14}/></a>:<small>Example only · no customer endorsement</small>}
+        <button className={styles.secondary} disabled={busy} onClick={()=>{
+          if((manual[step]||step==="email"&&manual.subject)&&!window.confirm("Replace your edits for this channel with this example?"))return;
+          onDirty?.(true);
+          setSets(s=>({...s,[language]:{...s[language],[step]:hook.draft[step],...(step==="email"?{subject:hook.draft.subject}:{})}}));
+          setEdited(s=>({...s,[language]:{...s[language],[step]:undefined,...(step==="email"?{subject:undefined}:{})}}));
+          setOrigin(s=>({...s,[language]:{...s[language],localChannels:[...(s[language]?.localChannels||[]),step]}}));
+          setMessage("Industry hook applied to "+label(step)+". Review before using.");
+        }}>Use for {label(step)}</button>
+       </>}
+      </div>
+    </details>
     {requestReplace!==undefined&&<div className={local.notice}>
       <span>Replace your edited {language==="ar"?"Arabic":"English"} drafts? Your personal details will stay.</span>
       <button type="button" className={styles.secondary} onClick={()=>setRequestReplace(undefined)}>Keep edits</button>
@@ -183,11 +219,15 @@ export function WorkspaceContact({task,ai,onComplete,canWork}:{task:WorkspaceTas
     {step==="call"?<div className={styles.row}>{task.type==="CALL"?<><MaqsamCallButton phone={task.phone} owner={task.owner} country={task.country} taskId={task.id} disabled={busy||!normalized} className={styles.primary}/><small>{normalized?"Keep your Maqsam dialer open and signed in.":"Check the phone number in HubSpot."}</small></>:<small>Maqsam is available for call tasks.</small>}</div>:<>
       {step==="whatsapp"&&!task.whatsappOptIn&&<label className={styles.inline}><input type="checkbox" checked={consent} onChange={e=>setConsent(e.target.checked)}/>Contact consented to WhatsApp messages</label>}
       <div className={styles.row}><bdi dir="ltr">{step==="whatsapp"?normalized:step==="email"?task.email:task.linkedin}</bdi>
+       {step==="email"&&href&&!busy&&<WorkspaceGmail task={task} draft={draft}/>}
        {href&&!busy?<a className={styles.primary} href={href} target={step==="email"?"_self":"_blank"} rel="noreferrer" onClick={()=>{if(step==="linkedin")void copy()}}>{step==="linkedin"?"Copy & open profile":"Open "+label(step)} <ExternalLink size={16}/></a>:<small>Check the contact details and permissions.</small>}
       </div><small>{step==="linkedin"?"Paste the message into LinkedIn and verify the recipient.":"Review and send in the app."}</small>
     </>}
+    {step!=="email"&&(step==="call"||href)&&<WorkspaceLog key={step} task={task} channel={step} body={draft[step]}
+      consent={details.whatsappOptIn} disabled={busy} lock={setBusy} logged={logged.includes(step)} mark={()=>record(prev=>[...prev,step])}/>}
     </>}
     <div className={styles.row}>
+     {!task.doNotContact&&<WorkspaceScheduler actor={task.owner} task={task}/>}
      {!paused&&<button className={styles.light} disabled={busy} onClick={()=>setPaused(true)}>Reply received · pause</button>}
      {next&&!paused&&<button className={styles.secondary} disabled={busy} onClick={()=>change(next)}>{step==="call"?"No answer · ":"Next · "}{label(next)} {arrow}</button>}
     </div>

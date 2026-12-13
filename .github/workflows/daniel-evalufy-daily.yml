@@ -2,11 +2,6 @@ name: Daniel Queue Manual Audit
 
 on:
   workflow_dispatch:
-    inputs:
-      dry_run:
-        description: Preview the transfer plan without changing HubSpot
-        required: false
-        default: 'true'
 
 permissions:
   contents: read
@@ -22,7 +17,6 @@ jobs:
     env:
       BASE_URL: https://sdr.dashboardtalentera.tech
       OWNER_TOKEN: ${{ secrets.ACQUISITION_OWNER_TOKEN || secrets.DASHBOARD_PASSWORD }}
-      DRY_RUN: ${{ inputs.dry_run || 'true' }}
     steps:
       - name: Validate admin token
         run: |
@@ -32,16 +26,12 @@ jobs:
       - name: Run Daniel transfer plan audit
         run: |
           set -euo pipefail
-          payload=$(jq -n --arg dry "$DRY_RUN" '{dryRun: ($dry == "true")}')
           code=$(curl -sS --connect-timeout 10 --max-time 300 \
             -o /tmp/result.json -w '%{http_code}' \
             -X POST "$BASE_URL/api/daniel-transfer-plan" \
             -H 'Content-Type: application/json' \
             -H "x-acquisition-owner-token: $OWNER_TOKEN" \
-            -d "$payload")
-          cat /tmp/result.json | jq .
-          if [ "$DRY_RUN" = "true" ]; then
-            [ "$code" = 200 ] || [ "$code" = 409 ] || exit 1
-          else
-            [ "$code" = 200 ] || exit 1
-          fi
+            -d '{"dryRun":true}')
+          [ "$code" = 200 ] || [ "$code" = 409 ] || exit 1
+          jq -e '.dryRun == true' /tmp/result.json >/dev/null
+          jq '{dryRun, totalNeeded, success}' /tmp/result.json

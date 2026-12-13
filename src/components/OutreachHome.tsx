@@ -16,6 +16,8 @@ import type {DashboardData} from "@/lib/types";
 import type {WorkspaceActor} from "@/lib/workspace-auth";
 import {WorkspaceAssign} from "./WorkspaceAssign";
 import {WorkspaceContact} from "./WorkspaceContact";
+import {WorkspaceScheduler} from "./WorkspaceScheduler";
+import {TodayQueue} from "./TodayQueue";
 import {NewsPreview} from "./NewsPreview";
 import styles from "./OutreachHome.module.css";
 
@@ -60,6 +62,8 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
  const dialog=useRef<HTMLDialogElement>(null),contact=useRef<HTMLDivElement>(null);
  const actor=session.actor,manager=actor==="manager",logged=!!actor;
  const [usageRevision,refreshUsage]=useState(0);
+ const [validateCrm,checkCrm]=useState(0);
+ const logCheck=useResource<Record<"calls"|"communications",Record<string,boolean>>>(manager&&tab==="assign"&&validateCrm?"/api/workspace/activity":"",validateCrm);
  const aiUsage=useResource<{configured:boolean;model:string;draft:number;dailyLimit:number;news:number;newsLimit:number;research:boolean}>(manager&&tab==="assign"?"/api/workspace/ai-check":"",revision+usageRevision);
  async function verifyAI(){
    setCheck("waiting");
@@ -74,7 +78,7 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
  const end=new Date(Date.UTC(+today.slice(0,4),+today.slice(5,7),0)).toISOString().slice(0,10);
  const summary=useResource<DashboardData>(tab==="today"||showAsk?"/api/dashboard?profile=summary&"+range:"",revision);
  const meetings=useResource<Meetings>((owner==="marita"||owner==="daniel")&&["today","tasks","outreach"].includes(tab)?"/api/dashboard/meeting-sheet?ownerId="+oid+"&from="+month+"&to="+end:"",revision);
- const tasks=useResource<WorkspaceTasksResponse>(logged&&(["tasks","outreach"].includes(tab)||showAsk)?"/api/workspace/tasks?owner="+owner+"&scope="+scope+(after?"&after="+encodeURIComponent(after):""):"",revision);
+ const tasks=useResource<WorkspaceTasksResponse>(logged&&(tab==="tasks"||showAsk&&tab!=="outreach")?"/api/workspace/tasks?owner="+owner+"&scope="+scope+(after?"&after="+encodeURIComponent(after):""):"",revision);
  const days=summary.data?.dailyActivities,loggedToday=days?.find(x=>x.date===today)?.calls??(days?0:undefined);
  const targetLeft=loggedToday===undefined?undefined:Math.max(0,CALL_TARGET-loggedToday);
  const performance=meetings.data?.status==="unavailable"?undefined:meetings.data?.performance;
@@ -150,6 +154,7 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
        <span className={styles.row}><b dir="auto">{x.company||x.firstName||x.subject}</b><small className={overdue?styles.late:""}><Clock3 size={13}/>{overdue?"Overdue":dateOnly(x.due)}</small></span>
        <span dir="auto">{[x.firstName,x.subject.replace(/^\[SDR · Abdullah\]\s*/,"")].filter(Boolean).join(" · ")}</span>
        <small><span className={styles.kind} data-kind={x.kind}>{categories[x.kind??"unknown"]}</span>
+        {x.managedNew?"Managed stock":"Fixed schedule"}
         {[x.assignedByAbdullah?"Created by Abdullah":"",x.country,overdue?dateOnly(x.due):""].filter(Boolean).join(" · ")}</small>
      </button>})}
      {!rows.length&&<div className={styles.empty}><CheckCircle2 size={22}/>{"No matching tasks on this page."}
@@ -184,6 +189,7 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
     <div className={styles.toolbar}>
      <div className={styles.inline}>{chooseOwner}<span><CalendarDays size={15}/>{new Date(today+"T12:00:00Z").toLocaleDateString("en-GB",{weekday:"short",day:"numeric",month:"short",year:"numeric",timeZone:"UTC"})}</span>{session.demo&&<b>Demo</b>}</div>
      <div className={styles.inline}>{manager&&<b>Abdullah · Manager</b>}
+      {actor&&<WorkspaceScheduler key={actor} actor={actor}/>}
       <button className={styles.light} aria-label="Open GTM command palette" title="Search GTM (Ctrl / Cmd + K)" onClick={()=>window.dispatchEvent(new Event("sdr:search"))}><Search size={15}/>Search</button>
       <button className={styles.light} onClick={reload}><RefreshCw size={15}/>Refresh</button>
       <button className={styles.secondary} disabled={busy} onClick={()=>logged?auth("logout"):startLogin(owner)}><ShieldCheck size={16}/>{logged?"Sign out":"Sign in"}</button></div>
@@ -201,11 +207,21 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
     {(tab==="tasks"||tab==="outreach")&&<>
       <div className={styles.row}><h1>{tab==="tasks"?"Worklist":"Outreach"}</h1>
        <p>{tab==="tasks"?"Choose a task to review the contact and next step.":"Call, email, WhatsApp or LinkedIn. You choose when to send."}</p></div>
-      {work}</>}
+      {tab==="outreach"&&logged?<TodayQueue key={owner+":"+revision} owner={owner} today={today} ai={session.ai} manager={manager} refresh={reload}/>:work}</>}
     {tab==="assign"&&manager&&<>
       <div className={styles.row}><h1>Assign tasks</h1>{planner}</div>
       <WorkspaceAssign key={owner} owner={owner} manager={true} today={today} lang="en" onChanged={reload}/>
       <TeamAccess access={session.access} onChange={access=>setSession(s=>({...s,access}))}/>
+      <section className={styles.card}>
+       <div className={styles.row}><h2>HubSpot activity logging</h2>
+        <button className={styles.secondary} onClick={()=>checkCrm(n=>n+1)}>Check CRM fields</button></div>
+       <small>Checks the fields and activity links for calls, WhatsApp and LinkedIn. No activity is created.</small>
+       {validateCrm>0&&<div role="status">{logCheck.error?"CRM check unavailable.":logCheck.data?
+         (["calls","communications"] as const).map(k=>{
+           const failures=Object.entries(logCheck.data?.[k]||{}).filter(([,ok])=>!ok).map(([name])=>name);
+           return <p key={k}>{k==="calls"?"Calls":"WhatsApp & LinkedIn"} · {failures.length?"Review "+failures.join(", "):"Fields and links verified"}</p>;
+         }):"Checking HubSpot…"}</div>}
+      </section>
       <section className={styles.card}>
         <div className={styles.row}><h2>{"Team usage today"} · OpenAI</h2>
         <button className={styles.secondary} disabled={!aiUsage.data?.configured||check==="waiting"} onClick={verifyAI}>

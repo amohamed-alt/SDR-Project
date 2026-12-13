@@ -17,8 +17,10 @@ test("selects Abdullah only through his explicit organizer URL", () => {
   assert.equal(calendarOrganizerId("abdullah"), "abdullah");
 });
 
-test("maps both organizer accounts without changing Marita", () => {
-  assert.deepEqual(CALENDAR_ORGANIZER_IDS, ["marita", "abdullah"]);
+test("adds Daniel's Bayt organizer without changing either Talentera account", () => {
+  assert.deepEqual(CALENDAR_ORGANIZER_IDS, ["marita", "abdullah", "daniel"]);
+  assert.equal(calendarOrganizerId("daniel"), "daniel");
+  assert.equal(calendarOrganizer("daniel").email, "d.beaini@bayt.net");
   assert.equal(calendarOrganizer("marita").email, "m.chedid@talentera.com");
   assert.equal(calendarOrganizer("abdullah").email, "a.mohamed@talentera.com");
 });

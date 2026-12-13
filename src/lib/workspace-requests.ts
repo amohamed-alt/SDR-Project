@@ -5,19 +5,23 @@ import { z } from "zod";
 import { FollowupTaskError } from "./rm-task-journal.ts";
 import { SDR_OWNERS, type SdrKey } from "./sdr-owners.ts";
 import type { WorkspaceAssignment } from "./workspace-task-types.ts";
+import type { PlanResult } from "./workspace-plan-types.ts";
+import { canonicalCountry } from "./workspace-country.ts";
 
 export const requestInput = z.object({
   count: z.number().int().min(1).max(500),
   note: z.string().trim().max(320).optional(),
+  country: z.string().max(80).refine(c=>!c||canonicalCountry(c)===c).optional(),
 }).strict();
 const requestRecord = requestInput.extend({
   id: z.uuid(), owner: z.enum(ownerKeys()), taskIds: z.array(z.string().regex(/^\d+$/)).max(500),
+  cancelled:z.boolean().optional(),
 });
 function ownerKeys() {
   return Object.keys(SDR_OWNERS) as SdrKey[];
 }
 type Entry = z.infer<typeof requestRecord>;
-const summary = (r: Entry) => ({id:r.id,owner:r.owner,count:r.count,filled:r.taskIds.length,note:r.note || ""});
+const summary = (r: Entry) => ({id:r.id,owner:r.owner,count:r.count,filled:r.taskIds.length,note:r.note || "",country:r.country});
 
 export function createWorkspaceRequests(directory = path.join(process.env.SDR_WORKSPACE_DIR || "/app/data/workspace", "requests")) {
   const file = (owner: SdrKey) => path.join(directory, owner + ".json");
@@ -25,7 +29,7 @@ export function createWorkspaceRequests(directory = path.join(process.env.SDR_WO
     try {
       const data = requestRecord.parse(JSON.parse(await readFile(/* turbopackIgnore: true */ file(owner),"utf8")));
       if (data.owner !== owner || new Set(data.taskIds).size !== data.taskIds.length || data.taskIds.length > data.count) throw new Error();
-      return data.taskIds.length < data.count ? data : null;
+      return !data.cancelled && data.taskIds.length < data.count ? data : null;
     } catch(err) {
       if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
       throw new FollowupTaskError("Cannot verify the existing request. Check the task request store.",503);
@@ -64,6 +68,7 @@ export function createWorkspaceRequests(directory = path.join(process.env.SDR_WO
     return locked(owner, async()=>{
       const entry=await load(owner);
       if(!entry || entry.id !== requestId)throw new FollowupTaskError("No matching open request for this SDR.");
+      if(entry.country!==undefined)throw new FollowupTaskError("Fill this request from existing inventory only.");
       if(count > entry.count-entry.taskIds.length)throw new FollowupTaskError("Select no more than the remaining requested quantity.");
       const result=await run();
       if(confirm) {
@@ -76,6 +81,30 @@ export function createWorkspaceRequests(directory = path.join(process.env.SDR_WO
       return result;
     });
   }
-  return {list,request,fulfill};
+  async function fulfillStock(owner:SdrKey, requestId:string, rows:{id:string;country?:string}[], run:()=>Promise<PlanResult>) {
+    return locked(owner, async()=>{
+      const entry=await load(owner);
+      if(!entry || entry.id!==requestId || rows.some(r=>entry.country && entry.country!==r.country) ||
+        rows.length>entry.count-entry.taskIds.length || rows.some(r=>entry.taskIds.includes(r.id))) {
+        throw new FollowupTaskError("The request changed. Review the remaining inventory.");
+      }
+      const result=await run();
+      const confirmed=result.results.filter(r=>r.status==="updated" && rows.some(x=>x.id===r.id));
+      if(confirmed.length){
+        entry.taskIds=[...new Set([...entry.taskIds,...confirmed.map(r=>r.id)])];
+        await store(entry);
+      }
+      return result;
+    });
+  }
+  async function cancel(owner:SdrKey, requestId:string){
+    return locked(owner,async()=>{
+      const entry=await load(owner);
+      if(!entry||entry.id!==requestId)throw new FollowupTaskError("This request has changed.");
+      await store({...entry,cancelled:true});
+      return {cancelled:true};
+    });
+  }
+  return {list,request,fulfill,fulfillStock,locked,cancel};
 }
 export const workspaceRequests = createWorkspaceRequests();

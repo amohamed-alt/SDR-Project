@@ -1,0 +1,195 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { checkWorkspaceAts } from "../src/lib/workspace-ats.ts";
+import { lookupWorkspaceAts, reviewAtsSources } from "../src/lib/workspace-ats-research.ts";
+import { ATS_FIELDS, publicAtsLink, workspaceAtsInfo } from "../src/lib/workspace-ats-fields.ts";
+
+const domain = "example.org";
+const raw = "Interested in joining our growing team? Discover our current careers and apply for open positions. ";
+const page = (link = "", path = "/careers", title = "Careers at Example") => ({
+  title, url: "https://www.example.org" + path, raw_content: raw + link,
+});
+const apply = "[Apply now](https://jobs.lever.co/example)";
+const review = (source) => reviewAtsSources([source], domain).pages[0];
+
+test("only verified public company pages and official apply links can establish a vendor", () => {
+  assert.equal(review(page(apply)).vendor, "Lever");
+  assert.equal(review(page("[تقديم](https://example.wd5.myworkdayjobs.com/en/jobs)")).vendor, "Workday");
+  assert.equal(review(page("[Apply now](https://org.oraclecloud.com/hcmUI/CandidateExperience/en/sites/CX_3)")).vendor, "Oracle Recruiting");
+  for (const bad of ["[Partner](https://jobs.lever.co/example)", "[Apply](https://jobs.lever.co.evil.com/name)",
+    "Workday has partnered with us", "[Jobs](https://workday.com/)", "[Apply](https://jobs.lever.co@attacker.com/example)",
+    "[Apply](http://jobs.lever.co/example)", "[Apply](https://jobs.lever.co:8080/company)",
+    "[Jobs](https://example.oraclecloud.com/marketing)", "[Jobs](https://jobs.lever.co/)"]) {
+    assert.equal(review(page(bad)).vendor, "");
+  }
+  for (const url of ["https://evil.example.org/careers", "https://example.org.attacker.net/jobs",
+    "https://www.example.org/blog/careers", "https://www.example.org/careers/login", "http://www.example.org/jobs"]) {
+    assert.equal(review({ ...page(apply), url }), undefined);
+  }
+  assert.equal(review(page("[Send CV](mailto:jobs@example.org)")).kind, "direct");
+  assert.equal(review(page("[Send CV](mailto:jobs@other.org)")).kind, "career");
+  assert.equal(review(page(apply + " [Careers](https://boards.greenhouse.io/example)")).kind, "career");
+  assert.equal(review({ ...page(), raw_content: "Access denied " + raw }), undefined);
+  assert.equal(review({ ...page(), raw_content: null }), undefined);
+});
+
+test("workspace summary discards credentials, query strings, unsupported links and hidden notes", () => {
+  assert.equal(publicAtsLink("https://careers.example.org/?user=secret#token"), "https://careers.example.org/");
+  for (const value of ["javascript:alert(1)", "https://192.168.1.2/", "http://example.org/", "https://user:pw@example.org/",
+    "https://a.internal/", "https://localhost/"]) assert.equal(publicAtsLink(value), "");
+  const info = workspaceAtsInfo({ detected_ats: "Lever", ats_evidence_reason: "private", career_page_status: "not_found" }, false);
+  assert.equal(info.linked, false);
+  assert.equal(info.careerNotFound, true);
+  assert.equal(info.vendor, "Lever");
+  assert.equal(workspaceAtsInfo({ detected_ats: "Not found" }, true).vendor, "");
+  assert.ok(!JSON.stringify(info).includes("private"));
+});
+
+async function providers(t, results, id = "1") {
+  const dir = await mkdtemp(join(tmpdir(),"ats-lookup-"));
+  const state = join(dir,"usage.json");
+  const env = { TAVILY_API_KEY: "stub", OPENAI_API_KEY: "stub", OPENAI_STATE_PATH: state, OPENAI_DAILY_LIMIT: "1", DEMO_MODE: "false" };
+  const prior = Object.keys(env).map(k => [k, process.env[k]]);
+  Object.assign(process.env, env);
+  const calls = [];
+  t.mock.method(globalThis, "fetch", async (url, opts) => {
+    calls.push({ url, body: JSON.parse(opts.body) });
+    if (url === "https://api.tavily.com/search") return Response.json({ results });
+    assert.equal(url, "https://api.openai.com/v1/chat/completions");
+    return Response.json({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify({ id }) } }] });
+  });
+  t.after(async () => {
+    for (const [name, value] of prior) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+    await rm(dir, { recursive: true, force: true });
+  });
+  return { state, calls };
+}
+
+test("one basic domain search is reused across reps and the AI can only select a verified title", async t => {
+  const { state, calls } = await providers(t, [page(apply), page(apply, "/jobs", "Open positions")]);
+  const [a, b] = await Promise.all([lookupWorkspaceAts(domain), lookupWorkspaceAts("www.example.org")]);
+  assert.ok(b.cached);
+  assert.equal(a.ai, "ranked");
+  assert.equal(a.result.careerUrl, "https://www.example.org/jobs");
+  assert.equal(a.result.vendor, "Lever");
+  assert.equal((await lookupWorkspaceAts(domain)).result.careerUrl, a.result.careerUrl);
+  assert.equal(calls.length, 2);
+  assert.deepEqual(calls[0].body.include_domains, [domain]);
+  assert.equal(calls[0].body.search_depth, "basic");
+  assert.equal(calls[1].body.store, false);
+  assert.equal(calls[1].body.max_completion_tokens, 160);
+  assert.ok(!JSON.stringify(calls[1]).includes("lever.co"));
+  const ledger = JSON.parse(await readFile(state, "utf8"));
+  assert.equal(ledger.draft, 1);
+  assert.equal(ledger.news, 1);
+  assert.ok(!JSON.stringify(ledger).includes(raw));
+});
+
+test("conflicting vendors and invalid AI output cannot invent an ATS, address or credential", async t => {
+  await providers(t, [page(apply), page("[Apply](https://boards.greenhouse.io/example)", "/jobs")], "https://fabricated.com");
+  const { result, ai } = await lookupWorkspaceAts(domain);
+  assert.equal(result.kind, "career");
+  assert.equal(result.vendor, "");
+  assert.equal(result.careerUrl, "https://www.example.org/careers");
+  assert.equal(ai, "unavailable");
+});
+
+test("empty or blocked sources do not assert the employer has no ATS", async t => {
+  const { calls } = await providers(t, []);
+  await assert.rejects(lookupWorkspaceAts("localhost"));
+  await assert.rejects(lookupWorkspaceAts("https://linkedin.com/company/abc"));
+  assert.equal(calls.length, 0);
+  assert.equal((await lookupWorkspaceAts(domain)).result.kind, "inconclusive");
+  assert.equal(calls.length, 1);
+});
+
+test("only a reviewed public search can establish that no verified career URL was found", async t => {
+  const { calls } = await providers(t, [page("", "/about", "About"), page("", "/services", "Services")]);
+  const { result } = await lookupWorkspaceAts(domain);
+  assert.equal(result.kind, "not_found");
+  assert.equal(result.vendor, "");
+  assert.equal(calls.length, 1);
+});
+
+function fixture() {
+  const task = { id: "1", companyId: "2", domain, contactId: "7", status: "NOT_STARTED", owner: "daniel", ats: { linked: true } };
+  const fields = { ...Object.fromEntries(ATS_FIELDS.map(key => [key, null])), domain };
+  const options = { ats_status: ["detected", "not_detected"], career_page_status: ["not_found"], ats_confidence: ["high"] };
+  const schema = ATS_FIELDS.map(name => ({
+    name, type: options[name] ? "enumeration" : "string", options: options[name]?.map(value => ({ value })),
+  }));
+  const writes = [], searches = [];
+  const crm = {
+    batchRead: async () => [{ id: "2", properties: { ...fields } }],
+    getPropertyDefinitions: async () => schema,
+    updateWorkspaceAtsOnce: async (id, patch) => { writes.push({ id, patch }); Object.assign(fields, patch); },
+  };
+  const run = (result = review(page(apply)), onSearch) => checkWorkspaceAts("daniel", "1", "2", async () => ({ ...task }), crm,
+    async host => { searches.push(host); await onSearch?.(); return { result }; });
+  return { task, fields, writes, searches, crm, schema, run };
+}
+
+test("one search fills only empty verified company fields, reads them back and never recreates them", async () => {
+  const { run, writes, searches, fields } = fixture();
+  const first = await run();
+  assert.equal(first.status, "saved");
+  assert.equal(first.info.vendor, "Lever");
+  assert.deepEqual(searches, [domain]);
+  assert.equal(writes[0].id, "2");
+  assert.equal(fields.ats_evidence_url, "https://jobs.lever.co/example");
+  assert.equal(fields.ats_status, "detected");
+  assert.equal(fields.career_page_url, "https://www.example.org/careers");
+  assert.equal((await run()).status, "unchanged");
+  assert.equal(writes.length, 1);
+});
+
+test("inconclusive results, unavailable fields, read-only properties and existing evidence do not write", async () => {
+  for (const edit of [
+    ({ fields }) => delete fields.ats_evidence_url,
+    ({ fields }) => { fields.detected_ats = "Workday"; },
+    ({ fields }) => { fields.career_page_status = "not_found"; },
+    ({ fields }) => { fields.ats_evidence_reason = "User-entered context"; },
+    ({ schema }) => { schema.find(p => p.name === "ats_status").options[0].hidden = true; },
+    ({ schema }) => { schema[0].modificationMetadata = { readOnlyValue: true }; },
+    ({ schema }) => { schema[0].type = "number"; },
+  ]) {
+    const f = fixture();
+    edit(f);
+    assert.match((await f.run()).status, /protected|schema/);
+    assert.equal(f.writes.length, 0);
+  }
+  const f = fixture();
+  assert.equal((await f.run({ kind: "inconclusive" })).status, "insufficient");
+  assert.equal(f.writes.length, 0);
+  assert.equal((await f.run({ kind: "not_found" })).status, "saved");
+  assert.deepEqual(f.writes, [{ id: "2", patch: { career_page_status: "not_found" } }]);
+});
+
+test("no cross-company, completed, suppressed, changed or unowned task can cause an ATS write", async () => {
+  for (const patch of [{ companyId: "99" }, { owner: "marita" }, { status: "COMPLETED" }, { contactId: "" },
+    { domain: "127.0.0.1" }, { doNotContact: true }, { ats: { linked: false } }]) {
+    const f = fixture();
+    Object.assign(f.task, patch);
+    await assert.rejects(f.run(), /could not be verified/);
+    assert.equal(f.writes.length + f.searches.length, 0);
+  }
+  const f = fixture();
+  await assert.rejects(f.run(undefined, () => { f.task.owner = "marita"; }), /could not be verified/);
+  assert.equal(f.writes.length, 0);
+});
+
+test("a timeout is reconciled by a read and cannot silently retry", async () => {
+  const f = fixture();
+  f.crm.updateWorkspaceAtsOnce = async (id, patch) => { f.writes.push(patch); throw Error("timeout"); };
+  assert.equal((await f.run()).status, "unconfirmed");
+  assert.equal(f.writes.length, 1);
+  const g = fixture();
+  g.crm.updateWorkspaceAtsOnce = async (id, patch) => { Object.assign(g.fields, patch); throw Error("timeout"); };
+  assert.equal((await g.run()).status, "saved");
+});

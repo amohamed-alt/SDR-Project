@@ -11,12 +11,14 @@ import { SESSION } from "../src/lib/workspace-auth.ts";
 // Resolve this route's two aliases for Node's TS runner, using the real
 // NextRequest and NextResponse cookie implementation without a running app.
 const aliases=registerHooks({resolve(id,context,next){
-  if(id==="@/lib/hubspot")return {url:"data:text/javascript,export const noop = true",shortCircuit:true};
+  if(id==="@/lib/hubspot" || id==="./hubspot.ts")return {url:"data:text/javascript,export const noop = true",shortCircuit:true};
   if(id.startsWith("@/lib/"))return next("../src/"+id.slice(2)+".ts",{...context,parentURL:import.meta.url});
   return next(id==="next/server"?"next/server.js":id,context);
 }});
 const {GET,POST}=await import("../src/app/api/workspace/session/route.ts");
 const plan=await import("../src/app/api/workspace/plan/route.ts");
+const transfer=await import("../src/app/api/workspace/transfer/route.ts");
+const ats=await import("../src/app/api/workspace/ats/route.ts");
 aliases.deregister();
 
 function setup(t) {
@@ -43,6 +45,21 @@ function request(cookie,body) {
 const login=(actor,code)=>POST(request(null,{action:"login",actor,code}));
 const rotate=(actor,cookie,confirm=true)=>POST(request(cookie,{action:"rotate",actor,confirm}));
 const info=cookie=>GET(request(cookie)).json();
+test("ATS search rejects anonymous users, managers and client-supplied findings before any provider request",async t=>{
+  const {recovery}=setup(t);
+  const manager=session(await login("manager",recovery));
+  const {code}=await (await rotate("daniel",manager)).json();
+  const rep=session(await login("daniel",code));
+  let calls=0;
+  t.mock.method(globalThis,"fetch",async()=>{calls++;throw new Error("No external calls expected")});
+  const body={action:"search",taskId:"14",companyId:"6"};
+  assert.equal((await ats.POST(request(null,body))).status,401);
+  assert.equal((await ats.POST(request(manager,body))).status,403);
+  for(const extra of [{domain:"example.org"},{url:"https://example.org"},{detected_ats:"Lever"},{owner:"marita"},{taskId:""}]){
+    assert.equal((await ats.POST(request(rep,{...body,...extra}))).status,400);
+  }
+  assert.equal(calls,0);
+});
 test("task planning requires manager auth and explicit confirmation before any update",async t=>{
   const {recovery}=setup(t);
   let calls=0;
@@ -54,9 +71,14 @@ test("task planning requires manager auth and explicit confirmation before any u
   for(const cookie of [null,rep]){
     assert.ok([401,403].includes((await plan.GET(request(cookie))).status));
     assert.ok([401,403].includes((await plan.POST(request(cookie,{...body,confirm:true}))).status));
+    assert.ok([401,403].includes((await plan.POST(request(cookie,{action:"fill",owner:"marita"}))).status));
+    assert.ok([401,403].includes((await transfer.POST(request(cookie,{action:"preview",from:"marita",to:"daniel",seeds:["1"]}))).status));
   }
   assert.equal((await plan.POST(request(manager,body))).status,400);
   assert.equal((await plan.POST(request(manager,{...body,confirm:true}))).status,409);
+  assert.equal((await transfer.POST(request(manager,{action:"apply",token:"forged-ticket"}))).status,400);
+  assert.equal((await transfer.POST(request(manager,{action:"apply",token:"forged-ticket",confirm:true}))).status,409);
+  assert.equal((await transfer.POST(request(manager,{action:"preview",from:"marita",to:"daniel",seeds:["1"],companyId:"2"}))).status,400);
   assert.equal(calls,0);
 });
 function session(response) {

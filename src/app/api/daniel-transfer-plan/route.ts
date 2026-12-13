@@ -8,8 +8,6 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 const SOURCE_CUTOFF = "2026-09-13T00:00:00Z";
-const REQUEST_TIMEOUT_MS = 45_000;
-const BATCH_SIZE = 100;
 
 const PLAN = [
   { date: "2026-09-13", target: 100 },
@@ -75,14 +73,6 @@ function unique(values: string[]) {
   return [...new Set(values.map((value) => value.trim()).filter(Boolean))];
 }
 
-function chunks<T>(items: T[], size: number) {
-  const result: T[][] = [];
-  for (let index = 0; index < items.length; index += size) {
-    result.push(items.slice(index, index + size));
-  }
-  return result;
-}
-
 function dueAt(date: string) {
   return `${date}T09:00:00+03:00`;
 }
@@ -140,70 +130,6 @@ function eligibleContact(contact: HubSpotRecord | undefined) {
   return true;
 }
 
-function token() {
-  const value = clean(process.env.HUBSPOT_PRIVATE_APP_TOKEN);
-  if (!value) throw new Error("HUBSPOT_PRIVATE_APP_TOKEN is not configured.");
-  return value;
-}
-
-async function hubspotRequest<T>(path: string, init: RequestInit = {}) {
-  let lastError: unknown;
-
-  for (let attempt = 1; attempt <= 4; attempt += 1) {
-    try {
-      const response = await fetch(`https://api.hubapi.com${path}`, {
-        ...init,
-        headers: {
-          Authorization: `Bearer ${token()}`,
-          "Content-Type": "application/json",
-          ...init.headers,
-        },
-        cache: "no-store",
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-      });
-
-      if (response.ok) {
-        if (response.status === 204) return undefined as T;
-        const text = await response.text();
-        return (text ? JSON.parse(text) : undefined) as T;
-      }
-
-      const text = await response.text();
-      if ((response.status === 429 || response.status >= 500) && attempt < 4) {
-        const retryAfter = Number(response.headers.get("retry-after") || "0");
-        await new Promise((resolve) => setTimeout(resolve, retryAfter > 0 ? retryAfter * 1000 : attempt * 1200));
-        continue;
-      }
-
-      throw new Error(`HubSpot ${path} failed (${response.status}): ${text.slice(0, 700)}`);
-    } catch (error) {
-      lastError = error;
-      if (attempt >= 4) throw error;
-      await new Promise((resolve) => setTimeout(resolve, attempt * 1000));
-    }
-  }
-
-  throw lastError instanceof Error ? lastError : new Error("HubSpot request failed.");
-}
-
-async function batchUpdateTasks(transfers: SelectedTransfer[]) {
-  const batches = chunks(transfers, BATCH_SIZE);
-  for (const batch of batches) {
-    await hubspotRequest("/crm/v3/objects/tasks/batch/update", {
-      method: "POST",
-      body: JSON.stringify({
-        inputs: batch.map((item) => ({
-          id: item.taskId,
-          properties: {
-            hubspot_owner_id: DANIEL_OWNER_ID,
-            hs_timestamp: item.targetDueAt,
-          },
-        })),
-      }),
-    });
-  }
-}
-
 async function readTaskCompanyIds(taskIds: string[]) {
   if (!taskIds.length) return new Set<string>();
   const [direct, contacts] = await Promise.all([
@@ -223,7 +149,8 @@ async function readTaskCompanyIds(taskIds: string[]) {
   return companyIds;
 }
 
-async function executePlan(dryRun: boolean) {
+async function auditSeptemberPlan() {
+  const dryRun = true;
   const planDates = new Set(PLAN.map((item) => item.date));
 
   const [existingDanielTasks, sourceTasks] = await Promise.all([
@@ -366,7 +293,6 @@ async function executePlan(dryRun: boolean) {
     advancePlan();
   }
 
-  if (!dryRun && selected.length) await batchUpdateTasks(selected);
 
   const transferredByDate = new Map<string, number>();
   for (const item of selected) {
@@ -404,7 +330,10 @@ export async function POST(request: NextRequest) {
 
   try {
     const payload = await request.json().catch(() => ({})) as { dryRun?: boolean };
-    const result = await executePlan(payload.dryRun === true);
+    if (payload?.dryRun !== true) {
+      return NextResponse.json({ error: "September transfers are read-only. Use Assign → Plan open tasks → Move whole companies." }, { status: 410 });
+    }
+    const result = await auditSeptemberPlan();
     return NextResponse.json(result, {
       status: result.success ? 200 : 409,
       headers: { "Cache-Control": "no-store" },

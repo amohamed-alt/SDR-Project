@@ -8,6 +8,19 @@ const { outputText } = ts.transpileModule(source,{compilerOptions:{target:ts.Scr
 const sdk = await import("data:text/javascript;base64,"+Buffer.from(outputText).toString("base64"));
 process.env.HUBSPOT_PRIVATE_APP_TOKEN = "mock-only";
 
+test("ATS write-back targets a single company with whitelisted nonempty fields and no retry", async t => {
+  const requests = [];
+  t.mock.method(globalThis, "fetch", async (url, init) => {
+    requests.push({ url, method: init.method, payload: JSON.parse(init.body) });
+    throw Error("timeout");
+  });
+  const properties = { detected_ats: "Lever", career_page_url: "https://example.org/careers" };
+  await assert.rejects(sdk.updateWorkspaceAtsOnce("17", { ...properties, hubspot_owner_id: "9" }));
+  await assert.rejects(sdk.updateWorkspaceAtsOnce("17", { ...properties, detected_ats: "" }));
+  await assert.rejects(sdk.updateWorkspaceAtsOnce("17", properties));
+  assert.deepEqual(requests, [{ url: "https://api.hubapi.com/crm/v3/objects/companies/17", method: "PATCH", payload: { properties } }]);
+});
+
 test("assignment links both records in one create, completion never retries failed writes",async t=>{
   const writes=[];
   t.mock.method(globalThis,"fetch",async (url,init)=>{
@@ -79,4 +92,18 @@ test("planner can only send due dates to existing tasks, with no automatic retry
   assert.equal(sent[0].method,"POST");
   assert.match(sent[0].url,/\/crm\/v3\/objects\/tasks\/batch\/update$/);
   assert.deepEqual(sent[0].body,{inputs:[{id:"17",properties:{hs_timestamp:target}}]});
+});
+
+test("portfolio batches send only the relevant owner field without retries or unrelated CRM writes",async t=>{
+  const sent=[];
+  t.mock.method(globalThis,"fetch",async(url,init)=>{
+    sent.push({url,method:init.method,body:JSON.parse(init.body)});
+    throw new Error("unconfirmed");
+  });
+  for(const kind of ["companies","contacts","tasks"]) {
+    await assert.rejects(sdk.updatePortfolioOnce(kind,[{id:"15",owner:"23",timestamp:"never",company:"ignore"}]));
+    assert.ok(sent.at(-1).url.endsWith("/crm/v3/objects/"+kind+"/batch/update"));
+    assert.deepEqual(sent.at(-1).body,{inputs:[{id:"15",properties:{[kind==="tasks"?"hubspot_owner_id":"sdr_owner"]:"23"}}]});
+  }
+  assert.equal(sent.length,3);
 });

@@ -1,22 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
-import { z } from "zod";
-import { getMaritaPriorityQueue, rescheduleMaritaTasks } from "@/lib/marita-priority";
+import { getMaritaPriorityQueue } from "@/lib/marita-priority";
 import { getMaritaPhoneFirstPriority, mergeMaritaPriorityCompanies } from "@/lib/marita-phone-first-priority";
-import { rescheduleMaritaPhoneFirstTasks } from "@/lib/marita-phone-first-reschedule";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 180;
-
-const rescheduleSchema = z.object({
-  taskIds: z.array(z.string().regex(/^\d+$/)).min(1).max(1000),
-  dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-  dueTime: z.string().regex(/^\d{2}:\d{2}$/).default("09:00"),
-});
-
-function unique(values: string[]) {
-  return [...new Set(values.filter(Boolean))];
-}
 
 export async function GET(request: NextRequest) {
   try {
@@ -61,33 +49,9 @@ export async function GET(request: NextRequest) {
   }
 }
 
-export async function POST(request: NextRequest) {
-  const parsed = rescheduleSchema.safeParse(await request.json().catch(() => ({})));
-  if (!parsed.success) {
-    return NextResponse.json({ error: "Invalid task reschedule request", details: parsed.error.flatten() }, { status: 400 });
-  }
-
-  try {
-    const ids = unique(parsed.data.taskIds);
-    const [extensive, phoneFirst] = await Promise.all([
-      rescheduleMaritaTasks(ids, parsed.data.dueDate, parsed.data.dueTime),
-      rescheduleMaritaPhoneFirstTasks(ids, parsed.data.dueDate, parsed.data.dueTime),
-    ]);
-    const updated = extensive.updated + phoneFirst.updated;
-    return NextResponse.json({
-      ok: true,
-      updated,
-      skipped: Math.max(0, ids.length - updated),
-      bySource: {
-        extensiveLighter: extensive.updated,
-        signalHirePhoneFirst: phoneFirst.updated,
-      },
-    });
-  } catch (error) {
-    console.error("Marita task reschedule failed", error);
-    return NextResponse.json({
-      error: "Unable to reschedule selected Marita tasks",
-      details: error instanceof Error ? error.message : "Unknown error",
-    }, { status: 500 });
-  }
+export function POST() {
+  return Response.json({
+    error: "Use Assign in the manager workspace to plan managed tasks and move whole companies.",
+    workspace: "/?signin=manager",
+  }, { status: 410, headers: { "Cache-Control": "private, no-store" } });
 }

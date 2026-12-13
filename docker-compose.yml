@@ -155,6 +155,7 @@ services:
       GOOGLE_REDIRECT_URI: ${GOOGLE_REDIRECT_URI:-https://sdr.dashboardtalentera.tech/api/google/callback}
       GOOGLE_TOKEN_ENCRYPTION_KEY: ${GOOGLE_TOKEN_ENCRYPTION_KEY:-}
       MARITA_GOOGLE_EMAIL: ${MARITA_GOOGLE_EMAIL:-m.chedid@talentera.com}
+      DANIEL_GOOGLE_EMAIL: ${DANIEL_GOOGLE_EMAIL:-d.beaini@bayt.net}
       ABDULLAH_GOOGLE_EMAIL: ${ABDULLAH_GOOGLE_EMAIL:-a.mohamed@talentera.com}
       HUBSPOT_PRIVATE_APP_TOKEN: ${HUBSPOT_PRIVATE_APP_TOKEN:?HUBSPOT_PRIVATE_APP_TOKEN is required}
       SDR_RUNTIME_ENV_FILE: /run/sdr-env/.env

@@ -1,0 +1,4 @@
+.box{display:grid;gap:8px;padding:12px 14px;background:#f1faf6;border:1px solid var(--line);border-radius:12px}
+.box[role=status]{display:flex;align-items:center;color:var(--green);font-size:.91em}
+.box label{display:flex;gap:9px;align-items:center;flex-wrap:wrap;font-size:.9em}
+.box label select{flex:1 0 154px;max-width:100%}
