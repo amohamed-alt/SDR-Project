@@ -5,19 +5,19 @@ import type {WorkspaceTask} from "@/lib/workspace-task-types";
 import {channelUrl,templates,repLabel,repBrand,contactName,type Channel,type DraftSet,type OutreachLanguage} from "@/lib/outreach-copy";
 import {maqsamPhone} from "@/lib/maqsam-phone";
 import {MaqsamCallButton} from "./MaqsamCallButton";
+import {NewsEvidence,type NewsResult} from "./NewsPreview";
 import styles from "./OutreachHome.module.css";
 
 const steps: Channel[]=["call","email","whatsapp","linkedin"];
 const icons={call:PhoneCall,email:Mail,whatsapp:MessageCircle,linkedin:UsersRound};
 const names={call:["اتصال","Call"],email:["إيميل","Email"],whatsapp:["واتساب","WhatsApp"],linkedin:["لينكدإن","LinkedIn"]};
-type News={url:string;title:string;date:string};
 export function WorkspaceContact({task,lang,ai,onComplete,canWork}:{task:WorkspaceTask;lang:OutreachLanguage;ai:boolean;canWork:boolean;onComplete:()=>void}){
  const ar=lang==="ar",t=(a:string,b:string)=>ar?a:b;
  const [step,setStep]=useState<Channel>(task.type==="EMAIL"?"email":task.type==="LINKED_IN_MESSAGE"?"linkedin":"call");
  const [language,setLanguage]=useState<OutreachLanguage>(lang);
  const [sets,setSets]=useState({ar:templates(task,"ar"),en:templates(task,"en")});
  const [consent,setConsent]=useState(false);
- const [news,setNews]=useState<Partial<Record<OutreachLanguage,News|null>>>({});
+ const [news,setNews]=useState<Partial<Record<OutreachLanguage,NewsResult>>>({});
  const [message,setMessage]=useState(""),[busy,setBusy]=useState(false),[confirmDone,setConfirmDone]=useState(false);
  const [paused,setPaused]=useState(false);
  const field=useRef<HTMLTextAreaElement>(null);
@@ -40,13 +40,13 @@ export function WorkspaceContact({task,lang,ai,onComplete,canWork}:{task:Workspa
   try{
    const res=await fetch("/api/workspace/draft",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({taskId:task.id,lang:language,research})});
    if(!res.ok)throw Error();
-   const result=await res.json() as {draft:DraftSet;source:News|null;local?:boolean};
+   const result=await res.json() as NewsResult & {draft:DraftSet;local?:boolean};
    if(result.local){
     setMessage(t("خدمة OpenAI مش متاحة حاليًا. احتفظنا بمسودتك، وتقدر تكمل يدويًا.","OpenAI is unavailable. Your draft was kept and can still be edited."));
     return;
    }
-   setNews(x=>({...x,[language]:result.source}));setSets(x=>({...x,[language]:result.draft}));
-   setMessage(research&&!result.source?t("مفيش خبر مؤكد. المسودات من غير خبر.","No verified news. Drafts use the role only."):t("المسودات جاهزة للمراجعة.","Review your drafts before sending."));
+   setNews(x=>({...x,[language]:research?{source:result.source,newsStatus:result.newsStatus}:undefined}));setSets(x=>({...x,[language]:result.draft}));
+   setMessage(t("المسودات جاهزة للمراجعة.","Review your drafts before sending."));
   }catch{setMessage(t("التوليد مش متاح دلوقتي. احتفظنا بمسودتك.","Generation unavailable. Your draft is unchanged."))}
   finally{setBusy(false)}
  }
@@ -85,7 +85,7 @@ export function WorkspaceContact({task,lang,ai,onComplete,canWork}:{task:Workspa
       <button className={styles.light} disabled={busy||!draft[step].trim()} onClick={copy}><Copy size={14}/>{t("نسخ","Copy")}</button>
       {ai?<><button className={styles.light} disabled={busy} onClick={()=>generate(false)}><Sparkles size={15}/>{t("صياغة جديدة","AI draft")}</button><button className={styles.light} disabled={busy} onClick={()=>generate(true)}>{t("بحث وصياغة","Find news & draft")}</button></>:<small>{t("مسودة محلية مجانية","Free local template")}</small>}
     </div>
-    {source&&<a href={source.url} target="_blank" rel="noreferrer">{source.title} · {source.date} <ExternalLink size={16}/></a>}
+    {source&&<NewsEvidence result={source} lang={lang}/>}
     {step==="call"?<div className={styles.row}>{task.type==="CALL"?<><MaqsamCallButton phone={task.phone} owner={task.owner} country={task.country} taskId={task.id} disabled={busy||!normalized} className={styles.primary} lang={lang}/><small>{normalized?t("خلّي دايلر مقسم مفتوح ومسجّل دخولك.","Keep your Maqsam dialer open and signed in."):t("راجع رقم العميل في HubSpot.","Check the phone number in HubSpot.")}</small></>:<small>{t("الاتصال من مقسم متاح لمهام المكالمات فقط.","Maqsam is available for call tasks.")}</small>}</div>:<>
       {step==="whatsapp"&&!task.whatsappOptIn&&<label className={styles.inline}><input type="checkbox" checked={consent} onChange={e=>setConsent(e.target.checked)}/>{t("العميل وافق على التواصل معاه على واتساب","Contact consented to WhatsApp messages")}</label>}
       <div className={styles.row}><bdi dir="ltr">{step==="whatsapp"?normalized:step==="email"?task.email:task.linkedin}</bdi>
