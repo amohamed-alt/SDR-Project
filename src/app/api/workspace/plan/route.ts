@@ -9,12 +9,12 @@ export const runtime="nodejs";
 export const maxDuration=60;
 const scope=z.enum(["overdue","all"]);
 const list=z.object({owner:ownerKey,scope,after:cursor}).strict();
-const selection=z.object({id:crmId,updated:z.iso.datetime(),due:z.union([z.iso.datetime(),z.literal("")])}).strict();
+const selection=z.object({id:crmId,updated:z.iso.datetime(),due:z.union([z.iso.datetime(),z.literal("")]),country:z.string().max(100).optional()}).strict();
 const plan=z.discriminatedUnion("action",[
   z.object({action:z.literal("preview"),owner:ownerKey,scope,items:z.array(selection).min(1).max(500),
     dates:z.array(z.iso.date()).min(1).max(31)}).strict(),
   z.object({action:z.literal("apply"),owner:ownerKey,confirm:z.literal(true),
-    token:z.string().min(1).max(150000),offset:z.number().int().min(0).max(499)}).strict()
+    token:z.string().min(1).max(280000),offset:z.number().int().min(0).max(499)}).strict()
 ]);
 const planner=()=>createTaskPlanner(hubspot,(process.env.SDR_ADMIN_PASSWORD||process.env.DASHBOARD_PASSWORD||"").trim());
 

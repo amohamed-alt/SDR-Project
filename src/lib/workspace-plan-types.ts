@@ -4,6 +4,7 @@ import type {TaskKind} from "./workspace-task-kind";
 export type PlanItem = {
   id:string;
   subject:string;
+  country?:string;
   due:string;
   kind:TaskKind;
   priority:string;

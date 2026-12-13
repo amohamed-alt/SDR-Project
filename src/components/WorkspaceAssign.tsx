@@ -4,7 +4,9 @@ import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { Check, ClipboardPlus, ExternalLink, ListChecks, RefreshCw, Search, X } from "lucide-react";
 import { repLabel } from "@/lib/outreach-copy";
 import { SDR_OWNERS, type SdrKey } from "@/lib/sdr-owners";
+import { type CountryRule, defaultRule, matchesCountry, mixSummary, pickByCountry } from "@/lib/country-mix";
 import type { WorkspaceAssignment, WorkspaceCandidate, WorkspaceCandidatesResponse } from "@/lib/workspace-task-types";
+import { CountryPicker } from "./CountryPicker";
 import styles from "./WorkspaceAssign.module.css";
 
 type Props = { owner:SdrKey; manager:boolean; lang?:"ar"|"en"; today:string; onChanged:()=>void };
@@ -15,6 +17,28 @@ const owners = Object.keys(SDR_OWNERS) as SdrKey[];
 const remaining = (r:TaskRequest) => r.count - r.filled;
 const contactName = (c:WorkspaceCandidate) => [c.firstName,c.lastName].filter(Boolean).join(" ") || c.phone;
 const route = "/api/workspace/";
+const scanPages = 5;
+
+function candidatesUrl(rule:CountryRule, after:string|null) {
+  const params=new URLSearchParams();
+  if (rule.mode!=="all") params.append("countries",rule.primary);
+  if (rule.mode==="mix") params.append("countries",rule.secondary);
+  if (after) params.set("after",after);
+  return "candidates"+(params.size?"?"+params.toString():"");
+}
+
+function mergeCompanies(rows:WorkspaceCandidate[], incoming:WorkspaceCandidate[]) {
+  const companies=new Set(rows.map(c=>c.companyId));
+  const people=new Set(rows.map(c=>c.contactId));
+  const merged=[...rows];
+  for(const c of incoming) {
+    if (!c.companyId || !c.contactId || companies.has(c.companyId) || people.has(c.contactId)) continue;
+    companies.add(c.companyId);
+    people.add(c.contactId);
+    merged.push(c);
+  }
+  return merged;
+}
 
 async function api<T>(endpoint:string, payload?:unknown, signal?:AbortSignal):Promise<T> {
   const response = await fetch(route+endpoint, {
@@ -166,56 +190,131 @@ function ManagerForm({owner,today,onChanged,requests,setWriting,refresh}:Props&{
   const [selected,setSelected]=useState<string[]>([]);
   const [stage,setStage]=useState<Stage>("select");
   const [items,setItems]=useState<WorkspaceAssignment[]>([]);
-  const [busy,setBusy]=useState(false);
+  const [working,setBusy]=useState(false);
   const [error,setError]=useState("");
   const request=requests.find(r=>r.owner===target);
   const linked=link&&request;
   const limit=linked?Math.min(25,remaining(linked)):25;
-  const visible=contacts.filter(c=>[c.company,contactName(c),c.country,c.title].join(" ").toLowerCase().includes(query.trim().toLowerCase()));
+  const [rule,setRule]=useState<CountryRule>(()=>defaultRule(Math.min(10,limit)));
+  const [progress,setProgress]=useState<{page:number;max:number}|null>(null);
+  const [scanNote,setScanNote]=useState("");
+  const [stale,setStale]=useState(false);
+  const busy=working||stale;
+  const controller=useRef<AbortController|null>(null);
+  useEffect(()=>()=>controller.current?.abort(),[]);
+
+  const targeted=rule.mode!=="all";
+  const goal=targeted?rule.count:limit;
+  const valid=Number.isInteger(goal)&&goal>0&&goal<=limit&&
+    (rule.mode!=="mix"||Number.isInteger(rule.percentage)&&rule.percentage>0&&rule.percentage<100&&rule.primary!==rule.secondary);
+  const selectedRows=contacts.filter(c=>selected.includes(c.contactId));
+  const inQuery=(c:WorkspaceCandidate)=>[c.company,contactName(c),c.country,c.title].join(" ").toLowerCase().includes(query.trim().toLowerCase());
+  const inScope=(c:WorkspaceCandidate)=>matchesCountry(rule,c.country)&&inQuery(c);
+  const picked=pickByCountry(rule,selectedRows);
+  const conflict=selected.length>goal || targeted&&picked.picked.length!==selected.length;
+  const ready=!stale&&valid&&!conflict&&selected.length>0&&(!targeted||selected.length===goal&&!picked.missing);
+  const visible=contacts.filter(c=>inScope(c)||conflict&&selected.includes(c.contactId));
   const unselected=visible.filter(c=>!selected.includes(c.contactId));
-  const add=unselected.slice(0,limit-selected.length);
+  const add=unselected.slice(0,Math.max(0,limit-selected.length));
   const eligible=items.filter(i=>i.status==="eligible");
   const created=items.filter(i=>i.status==="created"&&!i.reused);
   const rep=repLabel(target,"en");
   const results=stage==="result";
   const selecting=stage==="select";
+  const previewRows=selectedRows.filter(c=>(results?created:eligible).some(i=>i.contactId===c.contactId));
+  const canConfirm=ready&&eligible.length>0&&(!targeted || eligible.length===goal&&previewRows.length===goal);
   const panel=useRef<HTMLDivElement>(null);
 
-  function changeOwner(next:SdrKey) {
-    setTarget(next);setLink(true);setSelected([]);setError("");
+  function editSelection() {
+    const kept=new Set(eligible.map(i=>i.contactId));
+    setContacts(contacts.filter(c=>!selected.includes(c.contactId)||kept.has(c.contactId)));
+    setSelected(selected.filter(id=>kept.has(id)));
+    setError("");setScanNote("");setStage("select");
+    panel.current?.scrollTo(0,0);
   }
-  async function load() {
-    if (busy) return;
-    setBusy(true); setError("");
+  function changeRule(next:CountryRule) {
+    if(busy)return;
+    if(next.mode!==rule.mode||next.primary!==rule.primary||next.secondary!==rule.secondary) {
+      // Each server-side country filter has its own cursor. Keep all manual picks visible.
+      setStarted(false);setCursor(null);setScanned(0);setQuery("");
+    }
+    setScanNote("");setError("");setRule(next);
+  }
+  function fitLimit(max:number) {
+    if(rule.count>max)setRule({...rule,count:max});
+  }
+  function changeOwner(next:SdrKey) {
+    const nextRequest=requests.find(r=>r.owner===next);
+    fitLimit(nextRequest?Math.min(25,remaining(nextRequest)):25);
+    setTarget(next);setLink(true);setSelected([]);setError("");setScanNote("");
+  }
+  async function load(fill=false) {
+    if (busy||controller.current||fill&&(!targeted||!valid||conflict||ready)) return;
+    const scan=new AbortController();
+    controller.current=scan;
+    setBusy(true);setError("");setScanNote("");
+    let pool=contacts, after=cursor;
+    const max=fill?scanPages:1;
+    const visited=new Set<string|null>();
+    function topUp() {
+      // Give manually selected companies priority, even if a search hides them.
+      const extras=pool.filter(c=>!selected.includes(c.contactId)&&inScope(c));
+      const next=pickByCountry(rule,[...selectedRows,...extras]);
+      setSelected([...selected,...next.picked.map(c=>c.contactId).filter(id=>!selected.includes(id))]);
+      return !next.missing;
+    }
     try {
-      const data=await api<WorkspaceCandidatesResponse>("candidates"+(cursor?"?after="+encodeURIComponent(cursor):""));
-      const seen=new Set(contacts.map(c=>c.companyId));
-      setContacts([...contacts,...data.items.filter(c=>!seen.has(c.companyId))]);
-      setCursor(data.after); setScanned(n=>n+data.scanned); setStarted(true);
+      if(fill&&topUp())return;
+      if(started&&!after)return;
+      for(let page=1;page<=max;page++) {
+        setProgress({page,max});
+        visited.add(after);
+        const data=await api<WorkspaceCandidatesResponse>(candidatesUrl(rule,after),undefined,scan.signal);
+        if(scan.signal.aborted)return;
+        if(data.after&&visited.has(data.after))throw new Error("Repeated cursor");
+        pool=mergeCompanies(pool,data.items);
+        after=data.after;
+        setContacts(pool);setCursor(after);setScanned(n=>n+data.scanned);setStarted(true);
+        if(fill&&topUp())return;
+        if(!after)return;
+      }
+      if(fill)setScanNote("More records are available. Select by country again to continue.");
     } catch(err) {
-      setError(issue(err,"Could not verify company history. Please retry."));
-    } finally {setBusy(false)}
+      if(!scan.signal.aborted)setError(issue(err,"Could not verify company history. Please retry."));
+    } finally {
+      if(scan.signal.aborted)setScanNote("Stopped. Your selection is saved in this dialog.");
+      controller.current=null;setProgress(null);setBusy(false);
+    }
   }
   async function run(confirm:boolean) {
     const contactIds=confirm?eligible.map(i=>i.contactId):selected;
-    if (busy||!contactIds.length||contactIds.length>limit||!due||due<today) return;
+    if (busy||!ready||confirm&&!canConfirm||!contactIds.length||contactIds.length>limit||!due||due<today) return;
+    const countries=Object.fromEntries(selectedRows.filter(c=>contactIds.includes(c.contactId)).map(c=>[c.contactId,c.country||""]));
+    if(Object.keys(countries).length!==contactIds.length)return;
     setBusy(true);setWriting(confirm);setError("");
     try {
       const data=await api<AssignmentResult>("assign",{
-        owner:target,due,contactIds,confirm,...(linked?{requestId:linked.id}:{}),
+        owner:target,due,contactIds,confirm,...(linked?{requestId:linked.id}:{}),...(targeted?{countries}:{}),
       });
       setItems(confirm?[...data.items,...items.filter(i=>i.status!=="eligible")]:data.items);
       setStage(confirm?"result":"review");
       panel.current?.scrollTo(0,0);
       if (confirm) onChanged();
     } catch(err) {
-      setError(issue(err,confirm?"Assignment unconfirmed. Check existing tasks before retrying.":
+      if(targeted&&err instanceof Error&&err.message==="409") {
+        setStale(true);
+        panel.current?.scrollTo(0,0);
+      } else setError(issue(err,confirm?"Assignment unconfirmed. Check existing tasks before retrying.":
         "Preview unavailable. Please retry."));
       if (confirm) {setStage("result");setItems([])}
     } finally {setBusy(false);setWriting(false)}
   }
   return <>
     <div ref={panel} className={styles.body}>
+      {stale&&<div role="alert" className={styles.error}>
+        The request, country or eligibility changed. Refresh data to discard this selection and check companies again.
+        <button type="button" onClick={refresh}>Refresh data</button>
+      </div>}
       {selecting ? <>
         {!!requests.length&&<div className={styles.requests}>
           <strong>Open requests</strong>
@@ -231,7 +330,10 @@ function ManagerForm({owner,today,onChanged,requests,setWriting,refresh}:Props&{
           </label>
         </div>
         {request&&<div className={styles.notice}>
-          <label className={styles.inline}><input type="checkbox" checked={link} disabled={busy} onChange={e=>{setLink(e.target.checked);setSelected([])}}/>
+          <label className={styles.inline}><input type="checkbox" checked={link} disabled={busy} onChange={e=>{
+            if(e.target.checked)fitLimit(Math.min(25,remaining(request)));
+            setLink(e.target.checked);setScanNote("");
+          }}/>
             Count toward the request from {rep} · <bdi dir="ltr">{request.filled} / {request.count}</bdi>
           </label>
           {request.note&&<p dir="auto">{request.note}</p>}
@@ -240,26 +342,44 @@ function ManagerForm({owner,today,onChanged,requests,setWriting,refresh}:Props&{
           <h3>Companies with no connected calls or active follow-ups</h3>
           <p>Checks the full history of each company and its linked contacts. One call task per company.</p>
         </div>
-        {started&&<p role="status">{contacts.length} eligible companies after checking {scanned} contacts</p>}
+        <CountryPicker rule={rule} onChange={changeRule} onPick={()=>load(true)} max={limit}
+          countries={contacts.map(c=>c.country||"")} disabled={busy} pickDisabled={conflict||ready||stale}/>
+        <div className={styles.scan} role="status">
+          {targeted&&valid&&!conflict&&!stale&&<p>{ready?"Selection complete. Preview the tasks to check eligibility.":
+            <><strong>{picked.shortfall}.</strong> {started&&!cursor?
+              "All records checked. Adjust the target or choose All countries for a manual batch.":
+              "Select by country keeps your picks and checks up to "+scanPages+" more pages."}</>}</p>}
+          {conflict&&<div className={styles.error}>Your selection exceeds this target or includes another country.
+            Remove the extra companies or choose All countries for a manual batch.</div>}
+          {targeted&&query.trim()&&<p>Automatic selection also uses the search text below.</p>}
+          {started&&<p>{contacts.filter(c=>matchesCountry(rule,c.country)).length} eligible companies loaded · {scanned} contacts checked in this search</p>}
+          {progress?<div className={styles.inline}>
+            <progress aria-label="Pages checked" max={progress.max} value={progress.page-1}/>
+            <span>Checking page {progress.page} of {progress.max}…</span>
+            <button type="button" onClick={()=>controller.current?.abort()}>Stop</button>
+          </div>:scanNote&&<p>{scanNote}</p>}
+        </div>
         {!!contacts.length&&<>
           <div className={styles.toolbar}>
             <label className={styles.search}><Search size={16} aria-hidden/>
-              <input type="search" value={query} onChange={e=>setQuery(e.target.value)}
+              <input type="search" value={query} disabled={busy} onChange={e=>{setQuery(e.target.value);setScanNote("")}}
                 aria-label="Search loaded records" placeholder="Company, name or country"/>
             </label>
-            <button type="button" disabled={!add.length||busy} onClick={()=>setSelected([...selected,...add.map(c=>c.contactId)])}>
+            {!targeted&&<button type="button" disabled={!add.length||busy} onClick={()=>setSelected([...selected,...add.map(c=>c.contactId)])}>
               {add.length<unselected.length&&add.length?"Select first":"Select all"} {add.length||""}
-            </button>
-            <button type="button" disabled={!selected.length||busy} onClick={()=>setSelected([])}>Clear</button>
+            </button>}
+            <button type="button" disabled={!selected.length||busy} onClick={()=>{setSelected([]);setScanNote("")}}>Clear</button>
           </div>
           <div className={styles.list}>
             {visible.map(c=>{
               const checked=selected.includes(c.contactId);
+              const fits=valid&&!conflict&&selected.length<goal&&(!targeted||
+                pickByCountry(rule,[...selectedRows,c]).picked.length===selected.length+1);
               return <div key={c.contactId} className={styles.row} data-selected={checked}>
                 <label className={styles.person}>
-                  <input type="checkbox" checked={checked} disabled={busy||(!checked&&selected.length>=limit)}
-                    onChange={()=>setSelected(checked?selected.filter(id=>id!==c.contactId):[...selected,c.contactId])}/>
-                  <span><strong dir="auto">{c.company}</strong><small dir="auto">{c.country}</small></span>
+                  <input type="checkbox" checked={checked} disabled={busy||(!checked&&!fits)}
+                    onChange={()=>{setSelected(checked?selected.filter(id=>id!==c.contactId):[...selected,c.contactId]);setScanNote("")}}/>
+                  <span><strong dir="auto">{c.company}</strong><small dir="auto">{c.country||"Unknown country"}</small></span>
                   <span><bdi>{contactName(c)}</bdi><small dir="auto">{c.title}</small></span>
                 </label>
                 {c.contactUrl&&<a href={c.contactUrl} target="_blank" rel="noopener noreferrer" aria-label={"Open record for "+contactName(c)}><ExternalLink size={16}/></a>}
@@ -268,7 +388,7 @@ function ManagerForm({owner,today,onChanged,requests,setWriting,refresh}:Props&{
             {!visible.length&&<p>No matches in the loaded records.</p>}
           </div>
         </>}
-        {(!started||cursor)?<button type="button" disabled={busy} onClick={load}>
+        {(!started||cursor)?<button type="button" disabled={busy||!valid} onClick={()=>load()}>
           <Search size={16}/>{started?"Check next batch":"Find eligible companies"}
         </button>:<p>All available records checked.</p>}
       </>:<>
@@ -277,14 +397,17 @@ function ManagerForm({owner,today,onChanged,requests,setWriting,refresh}:Props&{
             "Review before assigning"}</strong>
           <p>{rep} · <bdi>{due}</bdi> · End of day in Riyadh</p>
           <p>Created by Abdullah{linked?" · Linked to open request":""}</p>
+          {!!previewRows.length&&<p>{results?"Assigned":"Eligible"} {previewRows.length} · {mixSummary(previewRows)}</p>}
         </div>
-        {!results&&<p>Confirm to create call tasks for eligible companies only. No messages will be sent.</p>}
+        {!results&&targeted&&!canConfirm?<div role="alert" className={styles.error}>
+          {pickByCountry(rule,previewRows).shortfall}. Edit selection to keep eligible companies and fill the remaining places.
+        </div>:!results&&<p>Confirm to create call tasks for eligible companies only. No messages will be sent.</p>}
         <div className={styles.list}>
           {items.map(item=>{
             const c=contacts.find(x=>x.contactId===item.contactId);
             const warning=item.status==="blocked"||item.status==="failed";
             return <div key={item.contactId} className={styles.row}>
-              <span><strong dir="auto">{c?.company}</strong><small dir="auto">{c&&contactName(c)}</small></span>
+              <span><strong dir="auto">{c?.company}</strong><small>{c&&<bdi>{contactName(c)}</bdi>} · {c?.country||"Unknown country"}</small></span>
               <div className={styles.outcome} data-warning={warning}>
                 {item.status==="eligible"?"Ready to assign":item.status==="created"?
                   (item.reused?"Already exists":"Assigned"):
@@ -295,18 +418,20 @@ function ManagerForm({owner,today,onChanged,requests,setWriting,refresh}:Props&{
           })}
         </div>
       </>}
-      {busy&&<p role="status">{selecting?"Checking records…":"Creating and verifying tasks…"}</p>}
+      {working&&!progress&&<p role="status">{selecting?"Checking records…":"Creating and verifying tasks…"}</p>}
       {error&&<div role="alert" className={styles.error}>{error} <button type="button" onClick={refresh}>Refresh data</button></div>}
     </div>
     <footer className={styles.footer}>
       {selecting?<>
-        <strong>Selected <bdi dir="ltr">{selected.length} / {limit}</bdi></strong>
-        <button type="button" className={styles.primary} disabled={busy||!selected.length||!due||due<today} onClick={()=>run(false)}>
+        <div className={styles.totals}><strong>Selected <bdi dir="ltr">{selected.length} / {goal||limit}</bdi></strong>
+          {!!selected.length&&<small>{mixSummary(selectedRows)}</small>}
+        </div>
+        <button type="button" className={styles.primary} disabled={busy||!ready||!due||due<today} onClick={()=>run(false)}>
           Preview tasks
         </button>
       </>:results?<button type="button" onClick={refresh}><RefreshCw size={15}/>Refresh requests</button>:<>
-        <button type="button" disabled={busy} onClick={()=>{setError("");setStage("select")}}>Edit selection</button>
-        <button type="button" className={styles.primary} disabled={busy||!eligible.length} onClick={()=>run(true)}>
+        <button type="button" disabled={busy} onClick={editSelection}>Edit selection</button>
+        <button type="button" className={styles.primary} disabled={busy||!canConfirm} onClick={()=>run(true)}>
           <Check size={16}/>Confirm assignment ({eligible.length})
         </button>
       </>}

@@ -156,6 +156,113 @@ function addSecondCompany({records,links}) {
   links["companies/contacts"]["21"]=["12"];
 }
 
+const saudi="Saudi Arabia",emirates="United Arab Emirates";
+async function markets(t){
+  const data=await fixture(t);
+  addSecondCompany(data);
+  const {records}=data;
+  records.contacts["10"].properties.country="السعودية";
+  records.contacts["11"].properties.country="Kuwait";
+  const contact=records.contacts["12"].properties;
+  delete contact.company_id;
+  contact.associatedcompanyid="21";
+  Object.assign(records.companies["21"].properties,{country:"",gtm_country:"U.A.E."});
+  return data;
+}
+
+test("country scans keep primary-company fallbacks and check only relevant companies, including all their contacts",async t=>{
+  const {store,queries,crm,links,records}=await markets(t);
+  const history=[];
+  const read=crm.readAssociations;
+  crm.readAssociations=async(from,to,ids,opts)=>{
+    history.push({from,to,ids});
+    return read(from,to,ids,opts);
+  };
+  const page=await store().candidates("marita","9",[saudi]);
+  assert.deepEqual(page.items.map(c=>[c.contactId,c.country]),[["10",saudi]]);
+  assert.equal(page.scanned,3);
+  assert.equal(page.after,"12");
+  assert.ok(queries[0].filters.some(f=>f.propertyName==="sdr_owner"&&f.value===owner));
+  assert.ok(queries[0].filters.some(f=>f.propertyName==="hs_object_id"&&f.value==="9"));
+  assert.ok(!queries[0].filters.some(f=>["country","company_id"].includes(f.propertyName)));
+  assert.deepEqual(history.find(h=>h.to==="contacts").ids,["20"]);
+  assert.deepEqual(history.find(h=>h.from==="contacts"&&h.to==="calls").ids,["10","11"]);
+  history.length=0;
+  const empty=await store().candidates(undefined,undefined,["Bahrain"]);
+  assert.deepEqual(empty.items,[]);
+  assert.equal(empty.after,"12");
+  assert.equal(empty.scanned,3);
+  assert.equal(history.length,0);
+  const mixed=await store().candidates(undefined,undefined,[saudi,emirates]);
+  assert.deepEqual(mixed.items.map(c=>[c.contactId,c.country]),[["10",saudi],["12",emirates]]);
+  links["contacts/calls"]["11"]=["1"];
+  records.calls["1"]={id:"1",properties:{hs_call_disposition:[...CONNECTED_DISPOSITIONS][0]}};
+  assert.deepEqual((await store().candidates(undefined,undefined,[saudi])).items,[]);
+});
+
+test("targeted preview and confirmation reject the entire batch when any country or eligibility changes",async t=>{
+  const {store,records,creates,links}=await markets(t);
+  const pinned={10:saudi,12:emirates};
+  const run=confirm=>store().assign("marita",["10","12"],due,confirm,pinned);
+  assert.deepEqual((await run(false)).items.map(i=>i.status),["eligible","eligible"]);
+  const rejectBoth=async()=>{
+    await assert.rejects(run(false),{status:409});
+    await assert.rejects(run(true),{status:409});
+    assert.equal(creates.length,0);
+  };
+  const company=records.companies["21"].properties;
+  company.country="KSA"; // Still in the selected markets, but wrong for this specific ID.
+  await rejectBoth();
+  company.country="Qatar";
+  await rejectBoth();
+  company.country="";
+  links["companies/tasks"]["21"]=["30"];
+  await rejectBoth();
+  links["companies/tasks"]["21"]=[];
+  delete records.contacts["12"];
+  await rejectBoth();
+});
+
+test("targeted assignment needs exact canonical pins and one eligible contact per company",async t=>{
+  const {store,creates}=await markets(t);
+  for(const invalid of [{},{10:saudi,12:emirates},{11:saudi},{10:"KSA"},{10:"Unknown"}]){
+    await assert.rejects(store().assign("marita",["10"],due,true,invalid),{status:400});
+  }
+  await assert.rejects(store().assign("marita",["10","10"],due,true,{10:saudi}),{status:400});
+  await assert.rejects(store().assign("marita",["10","11"],due,true,{10:saudi,11:"Kuwait"}),{status:409});
+  assert.equal(creates.length,0);
+});
+
+test("the journal rechecks the exact selected market before writing and safe retries reuse the original task",async t=>{
+  const {store,crm,records,creates}=await markets(t);
+  const read=crm.batchRead;
+  let checks=0;
+  crm.batchRead=async(kind,ids)=>{
+    if(kind==="contacts"&&ids.includes("10")&&++checks===2)records.contacts["10"].properties.country="UAE";
+    return read(kind,ids);
+  };
+  const run=()=>store().assign("marita",["10"],due,true,{10:saudi});
+  await assert.rejects(run(),{status:409});
+  assert.equal(creates.length,0);
+  records.contacts["10"].properties.country="KSA";
+  assert.equal((await run()).items[0].reused,false);
+  assert.equal((await run()).items[0].reused,true);
+  assert.equal(creates.length,1);
+});
+
+test("a later concurrent change preserves verified writes and blocks the remaining selection",async t=>{
+  const {store,crm,records,creates}=await markets(t);
+  const create=crm.createFollowupTaskOnce;
+  crm.createFollowupTaskOnce=async payload=>{
+    const result=await create(payload);
+    records.contacts["12"].properties.country="Qatar";
+    return result;
+  };
+  const {items}=await store().assign("marita",["10","12"],due,true,{10:saudi,12:emirates});
+  assert.deepEqual(items.map(i=>[i.contactId,i.status]),[["10","created"],["12","blocked"]]);
+  assert.deepEqual(creates.map(c=>c.contactId),["10"]);
+});
+
 test("mixed association results require direct confirmation of missing history and never infer membership",async t=>{
   const data=await fixture(t);
   addSecondCompany(data);

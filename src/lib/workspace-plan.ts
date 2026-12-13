@@ -2,14 +2,16 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { FollowupTaskError } from "./rm-task-journal.ts";
 import { SDR_OWNERS, type SdrKey } from "./sdr-owners.ts";
 import { taskKind } from "./workspace-task-kind.ts";
+import { taskCountries } from "./workspace-country.ts";
+import { oldestDue } from "./country-mix.ts";
 import { OPEN, riyadhDay } from "./workspace-task-store.ts";
 import type { HubSpotRecord } from "./types.ts";
 import type { SearchFilter } from "./hubspot.ts";
 import type { PlanItem, PlanList, PlanDay, PlanPreview, PlanResult } from "./workspace-plan-types.ts";
 
-type Crm = Pick<typeof import("./hubspot.ts"), "searchWorkspacePage" | "batchRead" | "getPropertyDefinitions" | "updateTaskDueDatesOnce">;
+type Crm = Pick<typeof import("./hubspot.ts"), "searchWorkspacePage" | "batchRead" | "getPropertyDefinitions" | "updateTaskDueDatesOnce" | "readAssociations">;
 type Scope = "overdue" | "all";
-type Selection = Pick<PlanItem,"id"|"due"|"updated">;
+type Selection = Pick<PlanItem,"id"|"due"|"updated"|"country">;
 type SignedRow = Selection & {target:string};
 type Receipt = {owner:SdrKey;expires:number;day:string;rows:SignedRow[]};
 const fields = ["hubspot_owner_id","hs_task_status","hs_timestamp","hs_lastmodifieddate","hs_task_subject","hs_task_body","hs_task_priority"];
@@ -46,10 +48,34 @@ function distribute(items:PlanItem[],days:PlanDay[]){
   // Order by customer commitments first, then the oldest deadlines. Balance
   // workload across selected dates, breaking ties toward the earlier day.
   const rank={followup:0,new:1,unknown:2};
-  const count=(d:PlanDay)=>d.existing+d.followup+d.new+d.unknown;
-  return [...items].sort((a,b)=>rank[a.kind]-rank[b.kind]||
-    (a.due||"~").localeCompare(b.due||"~")||a.id.localeCompare(b.id)).map(item=>{
-      const chosen=days.reduce((light,d)=>count(d)<count(light)?d:light);
+  const ordered=[...items].sort((a,b)=>rank[a.kind]-rank[b.kind]||
+    oldestDue(a,b)||a.id.localeCompare(b.id));
+  const slots=days.map(day=>({day,load:day.existing,places:0}));
+  for(let i=0;i<ordered.length;i++){
+    const light=slots.reduce((a,b)=>a.load<=b.load?a:b);
+    light.load++;
+    light.places++;
+  }
+  // Spread each country's share over the available slots. Carry fractions
+  // forward so that repeated small days also keep the overall split exact.
+  const groups=new Map<string,{size:number;used:number;days:PlanDay[]}>();
+  for(const row of ordered){
+    const key=row.country||"";
+    if(!groups.has(key))groups.set(key,{size:0,used:0,days:[]});
+    groups.get(key)!.size++;
+  }
+  let assigned=0;
+  for(const {day,places} of slots){
+    for(let place=0;place<places;place++){
+      assigned++;
+      const deficit=(g:{size:number;used:number})=>g.size*assigned-g.used*ordered.length;
+      const next=[...groups.values()].filter(g=>g.used<g.size).reduce((a,b)=>deficit(a)>=deficit(b)?a:b);
+      next.used++;
+      next.days.push(day);
+    }
+  }
+  return ordered.map(item=>{
+      const chosen=groups.get(item.country||"")!.days.shift()!;
       chosen[item.kind]++;
       const keep=!!item.due&&!item.overdue&&riyadhDay(new Date(item.due))===chosen.day;
       const target=keep?item.due:new Date(chosen.day+"T23:59:59+03:00").toISOString();
@@ -79,6 +105,8 @@ export function createTaskPlanner(crm:Crm,secret:string,clock:()=>number=Date.no
     if(scope==="overdue") query.push({propertyName:"hs_timestamp",operator:"LT",value:String(now)});
     const page=await crm.searchWorkspacePage("tasks",fields,query,"hs_timestamp",pageSize,after);
     const items=page.results.filter(r=>owned(r,owner)).map(r=>toItem(r,now)).filter(t=>scope==="all"||t.overdue);
+    const countries=await taskCountries(crm,items.map(i=>i.id));
+    for(const item of items)item.country=countries.get(item.id)||"";
     return {owner,today:riyadhDay(new Date(now)),items,total:page.total,after:page.paging?.next?.after?String(page.paging.next.after):null};
   }
   async function current(ids:string[]) {
@@ -128,9 +156,13 @@ export function createTaskPlanner(crm:Crm,secret:string,clock:()=>number=Date.no
       if(!same(input,item)||(scope==="overdue"&&!item.overdue))throw stale();
       return item;
     });
-    const days=await workload(owner,[...dates].sort(),ids);
+    const [days,countries]=await Promise.all([workload(owner,[...dates].sort(),ids),taskCountries(crm,[...ids])]);
+    for(const [index,item] of checked.entries()){
+      item.country=countries.get(item.id)||"";
+      if(items[index].country!==undefined&&items[index].country!==item.country)throw stale();
+    }
     const moves=distribute(checked,days);
-    const receipt:Receipt={owner,day,expires:now+20*60*1000,rows:moves.map(({id,due,updated,target})=>({id,due,updated,target}))};
+    const receipt:Receipt={owner,day,expires:now+20*60*1000,rows:moves.map(({id,due,updated,target,country})=>({id,due,updated,target,country}))};
     const payload=Buffer.from(JSON.stringify(receipt)).toString("base64url");
     return {moves,days,token:payload+"."+sign(payload,session)};
   }
@@ -143,11 +175,13 @@ export function createTaskPlanner(crm:Crm,secret:string,clock:()=>number=Date.no
     chunk.forEach(r=>inFlight.add(r.id));
     try {
       const before=await current(chunk.map(r=>r.id));
+      const countries=await taskCountries(crm,chunk.filter(r=>r.country!==undefined&&owned(before.get(r.id),owner)).map(r=>r.id));
       const results:PlanResult["results"]=chunk.map(entry=>{
         const id=entry.id,record=before.get(id);
         if(!owned(record,owner))return {id,status:"skipped",reason:"Closed, missing or reassigned."};
         const item=toItem(record,now);
         if(item.due===entry.target)return {id,status:"unchanged"};
+        if(entry.country!==undefined&&entry.country!==countries.get(id))return {id,status:"skipped",reason:"Country changed. Review this task again."};
         if(!same(item,entry)||Date.parse(entry.target)<=clock())return {id,status:"skipped",reason:"The task or deadline changed."};
         return {id,status:"failed",reason:"Could not verify the new date. Check HubSpot."};
       });

@@ -67,6 +67,11 @@
 .list b{font-size:1.1em}.list button>span:not(:first-child){font-weight:500}
 .app .late{color:#a13d22;background:#fff1e8;border-radius:9px;padding:3px 8px}
 .categories{display:flex;flex-wrap:wrap;gap:5px}
+.countryFilter,.countryFilter label{display:flex;align-items:center;flex-wrap:wrap;gap:7px 10px;font-size:13px;color:var(--muted)}
+.countryFilter{justify-content:space-between}
+.countryFilter label{font-weight:650;flex:1 1 257px}
+.app .countryFilter select{width:auto;max-width:100%;flex:1 1 125px;padding:7px 9px;font-size:13px;font-weight:650;color:var(--green);border-color:var(--line);background:#f6fcfa;cursor:pointer}
+.countryFilter small{font-variant-numeric:tabular-nums;white-space:nowrap}
 .app .categories button{font-size:.78em;padding:6px 9px;gap:5px;border-radius:18px;border:1px solid var(--line)}
 .categories button b{font-size:.94em;opacity:.85;font-variant-numeric:tabular-nums}
 .app .categories button[aria-pressed=true]{color:#fff;background:#09583b;border-color:#09583b}
