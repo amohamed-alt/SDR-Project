@@ -9,11 +9,23 @@ test.beforeEach(async ({ page }) => {
 });
 
 test("dashboard loads and global command palette opens", async ({ page }) => {
+  // Server-rendered headings can appear before the global keyboard shortcut
+  // is registered. Wait for that registration before sending the keystroke.
+  await page.addInitScript(() => {
+    window.addEventListener = new Proxy(window.addEventListener, {
+      apply(target, receiver, args) {
+        const result = Reflect.apply(target, receiver, args);
+        if (args[0] === "sdr:search") document.documentElement.dataset.keyboardReady = "yes";
+        return result;
+      },
+    });
+  });
   await page.goto("/?acq=marita");
 
   await expect(page.getByText("SDR Command Center").first()).toBeVisible();
   await expect(page.getByText("Demo data").first()).toBeVisible();
 
+  await expect(page.locator("html")).toHaveAttribute("data-keyboard-ready", "yes");
   await page.keyboard.press("Control+K");
   const palette = page.getByRole("dialog", { name: "GTM command palette" });
   await expect(palette).toBeVisible();

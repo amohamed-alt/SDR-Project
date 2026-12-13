@@ -120,6 +120,25 @@ test("manager can compare sector examples without any news search or CRM request
   }
 });
 
+test("news can suggest an actual work example without exposing untrusted snippets or arbitrary programme spellings",async t=>{
+  const title="Etihad invites UAE national graduates to join the Bedayati programme";
+  const content="Teams include engineering, data analytics and human resources. PrivateText outside the headline.";
+  const requests=await fixture(t,({url})=>{
+    if(url.includes("api.tavily.com"))return Response.json({results:[{...graduate,title,content,url:"https://www.etihad.com/news/graduates"}]});
+    const ask="لو اختار قسمان نفس الخريج من برنامج بدايتي، من يتواصل معه؟";
+    const draft={email:ask,subject:"برنامج بدايتي",call:ask,whatsapp:ask,linkedin:ask};
+    return Response.json({choices:[{message:{content:JSON.stringify(draft)},finish_reason:"stop"}]});
+  });
+  const result=await previewCompany("etihad.com","AE","ar");
+  assert.deepEqual(result.source.topics,["analytics","engineering","HR"]);
+  assert.doesNotMatch(JSON.stringify(result),/PrivateText/);
+  const briefs=requests.slice(1).map(req=>JSON.parse(req.body.messages.find(m=>m.role==="user").content));
+  for(const b of briefs)assert.equal(b.verifiedProgramme,"بدايتي");
+  assert.ok(briefs.some(b=>b.workSample?.includes("جدول")));
+  assert.ok(briefs.some(b=>b.shortlistExample?.includes("دعوة")));
+  assert.doesNotMatch(JSON.stringify(briefs),/PrivateText/);
+});
+
 test("only one local signature survives and inline mail-merge fields are refused",()=>{
   const task={firstName:"",country:"AE",owner:"daniel",company:"Example"};
   const email="كيف تختارون المرشحين؟\n\nيناسبك أرسل لك مثال؟";
