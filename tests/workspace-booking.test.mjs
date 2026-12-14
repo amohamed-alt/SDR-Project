@@ -77,7 +77,13 @@ test("Google and HubSpot booking flow verifies the contact, both calendars and t
     if (request.method === "DELETE") { operations.push("remove draft"); return new Response(null, { status:204 }); }
     throw Error("Unexpected external request");
   }
+  const readerCalls = [];
+  let domainStatus = "unavailable";
   const modules = {
+    "@/lib/domain-freebusy": { readHostFreeBusy: async (...args) => {
+      readerCalls.push(args);
+      return domainStatus;
+    } },
     "server-only": {}, "next/cache": { revalidateTag() {} }, "@/lib/calendar-organizers": organizers,
     "@/lib/calendar-token-store": store, "@/lib/calendar-availability": availability, "@/lib/workspace-scheduler": scheduler,
     "@/lib/workspace-auth": { workspaceManagerName },
@@ -246,4 +252,14 @@ test("Google and HubSpot booking flow verifies the contact, both calendars and t
   await api.setAvailabilitySharing("zein", canonical, false);
   assert.equal((await availabilityForZein()).status, "unavailable");
   assert.deepEqual(operations.splice(0), ["freebusy"]);
+  readerCalls.length = 0;
+  domainStatus = "busy";
+  assert.equal((await availabilityForZein()).status, "busy");
+  domainStatus = "available";
+  const recovered = await availabilityForZein();
+  assert.equal(recovered.status, "available");
+  assert.equal(recovered.secondaryStatus, "available");
+  assert.ok(!("busy" in recovered));
+  assert.deepEqual(readerCalls.map(row => row.slice(0,2)), [["31558980",canonical],["31558980",canonical]]);
+  assert.deepEqual(operations.splice(0), ["freebusy","freebusy"]);
 });

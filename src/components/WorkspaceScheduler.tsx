@@ -9,6 +9,7 @@ import type { CalendarAvailabilityStatus } from "@/lib/calendar-availability";
 import type { WorkspaceActor } from "@/lib/workspace-auth";
 import type { WorkspaceTask } from "@/lib/workspace-task-types";
 import { GmailSettings } from "./WorkspaceGmail";
+import { CalendarReaders } from "./CalendarReaders";
 import ui from "./OutreachHome.module.css";
 import styles from "./WorkspaceScheduler.module.css";
 
@@ -28,7 +29,10 @@ const statusUrl = (organizer: CalendarOrganizerId) => "/api/google/status?organi
 
 async function read<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, { cache: "no-store", ...init });
-  const data = await response.json();
+  const data = await response.json().catch(() => null);
+  if (!data) throw new Error(url.endsWith("/meetings")
+    ? "Meeting status unknown. Check Google Calendar and HubSpot before trying again."
+    : "Calendar service is temporarily unavailable. Please check again in a moment.");
   if (!response.ok) throw new Error(data.error || "Could not verify the Google connection.");
   return data;
 }
@@ -80,13 +84,15 @@ export function WorkspaceScheduler({ actor, task, managerMode, managerName }: {
     if (!organizerId || task || managerMode) return;
     const url = new URL(location.href);
     const gmail = url.searchParams.get("gmail");
-    const result = gmail || url.searchParams.get("calendar");
+    const reader = url.searchParams.get("reader");
+    const result = reader || gmail || url.searchParams.get("calendar");
     if (!result || url.searchParams.get("signin") !== actor) return;
     const timer = window.setTimeout(() => {
       url.searchParams.delete("calendar");
       url.searchParams.delete("gmail");
+      url.searchParams.delete("reader");
       history.replaceState(history.state, "", url);
-      setCallback(gmail ? "gmail-" + result : result);
+      setCallback(reader ? "reader-" + result : gmail ? "gmail-" + result : result);
       setOpen(true);
       dialog.current?.showModal();
     }, 0);
@@ -152,7 +158,7 @@ function SchedulerPanel({ organizerId, task, callback, managerMode }: {
   </div>;
   if (!status) return <p className={styles.body} role="status">Checking Google and HubSpot…</p>;
   return <div className={styles.body}>
-    {callback.startsWith("gmail-") ? callback !== "gmail-connected" &&
+    {callback.startsWith("reader-") ? null : callback.startsWith("gmail-") ? callback !== "gmail-connected" &&
       <p role="alert">Gmail connection was not completed. Choose the work account shown below and allow sending.</p> :
       callback && callback !== "connected" && <p role="alert">Google connection was not completed. Use the work account shown below and allow Calendar access.</p>}
     <div className={styles.identity}>
@@ -179,6 +185,7 @@ function SchedulerPanel({ organizerId, task, callback, managerMode }: {
       </div>}
     {!managerMode && !task && organizerId !== "abdullah" && organizerId !== "bassam" &&
       <GmailSettings organizerId={organizerId}/>}
+    {!managerMode && !task && organizerId==="abdullah" && <CalendarReaders callback={callback}/>}
     {!status.salesOwners?.length && <div>
       <p role="alert">No eligible sales calendars returned by HubSpot.</p>
       <button type="button" className={ui.secondary} onClick={refresh}>Retry</button>
