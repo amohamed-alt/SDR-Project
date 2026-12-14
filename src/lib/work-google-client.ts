@@ -13,12 +13,15 @@ function credentials(id: unknown, value: unknown) {
 export function workGoogleClient(email: string, env: NodeJS.ProcessEnv = process.env) {
   if (!schedulerEmail(email)) return null;
   const domain = email.toLowerCase().split("@")[1];
-  if (domain === "bayt.net" || domain === "bayt.com") {
-    if (env.BAYT_GOOGLE_CLIENT_ID !== undefined || env.BAYT_GOOGLE_CLIENT_SECRET !== undefined) {
-      return credentials(env.BAYT_GOOGLE_CLIENT_ID, env.BAYT_GOOGLE_CLIENT_SECRET);
+  if (domain === "bayt.net" || domain === "bayt.com" || domain === "evalufy.com") {
+    const name = domain === "evalufy.com" ? "evalufy" : "bayt";
+    const prefix = name.toUpperCase() + "_GOOGLE_CLIENT_";
+    const id = env[prefix + "ID"], secret = env[prefix + "SECRET"];
+    if (id !== undefined || secret !== undefined) {
+      return credentials(id, secret);
     }
     try {
-      const file = join(env.SDR_WORKSPACE_DIR || "/app/data/workspace", "bayt-oauth.json");
+      const file = join(env.SDR_WORKSPACE_DIR || "/app/data/workspace", name + "-oauth.json");
       const web = JSON.parse(readFileSync(/* turbopackIgnore: true */ file, "utf8"))?.web;
       return credentials(web?.client_id, web?.client_secret);
     } catch (error) {

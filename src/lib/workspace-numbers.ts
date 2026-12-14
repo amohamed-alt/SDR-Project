@@ -23,7 +23,8 @@ export async function phoneCoverage(page:(owner:NumberOwner,after?:string)=>Prom
         const number=phoneKey(row.phone);
         if(!number)continue;
         numbers.add(number);
-        if(!row.doNotContact&&!row.ownershipConflict)callable.add(number);
+        if(!row.doNotContact&&!row.ownershipConflict&&!row.trials?.wrong&&!row.trials?.exhausted&&!row.trials?.replied&&
+          (!row.type||row.type==="CALL"))callable.add(number);
       }
       after=result.after||undefined;
       if(after){

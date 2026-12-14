@@ -2,9 +2,10 @@ import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, 
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { calendarOrganizer } from "./calendar-organizers.ts";
-import { pinnedGoogleEmail } from "./workspace-identities.ts";
+import { danielEvalufyEmail, pinnedGoogleEmail } from "./workspace-identities.ts";
 import { workGoogleClient } from "./work-google-client.ts";
-import { canInvite, schedulerEmail } from "./workspace-scheduler.ts";
+import { schedulerEmail } from "./workspace-scheduler.ts";
+import { checkMailRecipient, requireVerifiedMailbox } from "./workspace-verification.ts";
 import { FollowupTaskError } from "./rm-task-journal.ts";
 import { SDR_OWNERS, type SdrKey } from "./sdr-owners.ts";
 import type { WorkspaceTask } from "./workspace-task-types.ts";
@@ -20,10 +21,11 @@ const file = (owner:SdrKey) => join(dir(),owner+".enc");
 const sha = (s:string) => createHash("sha256").update(s).digest("base64url");
 const conflict = () => new FollowupTaskError("Check Gmail’s Sent folder. A previous send for this task is pending or already recorded.");
 
-function config(owner:SdrKey) {
+function config(owner:SdrKey,evalufy=false) {
   if (!Object.hasOwn(SDR_OWNERS,owner) || process.env.DEMO_MODE==="true") return null;
   const identity = calendarOrganizer(owner);
-  const email = (owner==="zein" || owner==="ursula" ? pinnedGoogleEmail(owner) :
+  const email = evalufy ? (owner==="daniel" ? danielEvalufyEmail() : "") :
+    (owner==="zein" || owner==="ursula" ? pinnedGoogleEmail(owner) :
     process.env[identity.emailEnvironmentVariable]?.trim() || identity.email).toLowerCase();
   const oauth = workGoogleClient(email);
   if (!oauth) return null;
@@ -35,15 +37,15 @@ function config(owner:SdrKey) {
   const url = new URL(redirect);
   if (url.protocol!=="https:" || url.pathname!==gmailCookieOptions.path || url.search || url.hash || url.password || url.username) return null;
   const key = createHmac("sha256",master).update([gmailPrefix,owner,email,client,redirect].join("|")).digest();
-  return { owner,email,client,secret,redirect,key };
+  return { owner,email,client,secret,redirect,key,evalufy };
 }
 type Settings = NonNullable<ReturnType<typeof config>>;
 function signedState(c:Settings, verifier:string, delegate:boolean, expires:string) {
-  const data = gmailPrefix+[c.owner,delegate?"1":"0",expires].join(".");
+  const data = gmailPrefix+[c.evalufy?"daniel-evalufy":c.owner,delegate?"1":"0",expires].join(".");
   return data+"."+createHmac("sha256",c.key).update(data+"|"+verifier).digest("base64url");
 }
-export function startGmail(owner:SdrKey, delegate:boolean) {
-  const c = config(owner);
+export function startGmail(owner:SdrKey, delegate:boolean, evalufy=false) {
+  const c = config(owner,evalufy);
   if (!c) return null;
   const verifier = randomBytes(32).toString("base64url");
   const state = signedState(c,verifier,delegate,String(Date.now()+gmailCookieOptions.maxAge*1000));
@@ -57,12 +59,14 @@ export function startGmail(owner:SdrKey, delegate:boolean) {
 }
 export function gmailGrant(state:string, verifier:string) {
   const [,id,flag,exp] = state.split(".");
-  const owner = (Object.keys(SDR_OWNERS) as SdrKey[]).find(key=>key===id);
+  const evalufy=id==="daniel-evalufy";
+  const owner = evalufy ? "daniel" : (Object.keys(SDR_OWNERS) as SdrKey[]).find(key=>key===id);
   if (!owner || !/^\d{13}$/.test(exp) || Number(exp)<=Date.now() || !/^[\w-]{43}$/.test(verifier)) return null;
-  const c = config(owner);
+  const c = config(owner,evalufy);
   if (!c) return null;
   const expected = Buffer.from(signedState(c,verifier,flag==="1",exp)), given=Buffer.from(state);
-  return given.length===expected.length && timingSafeEqual(given,expected) ? {owner,delegate:flag==="1"} : null;
+  return given.length===expected.length && timingSafeEqual(given,expected)
+    ? {owner,delegate:flag==="1",...(evalufy && {evalufy:true})} : null;
 }
 async function safeJson(url:string, init:RequestInit) {
   const response = await fetch(url,{...init,signal:AbortSignal.timeout(12000),cache:"no-store",redirect:"error"});
@@ -84,7 +88,7 @@ async function atomicWrite(path:string, value:string) {
 }
 export async function connectGmail(state:string, verifier:string, code:string) {
   const grant = gmailGrant(state,verifier);
-  const c = grant && config(grant.owner);
+  const c = grant && config(grant.owner,grant.evalufy);
   if (!grant || !c || !code || code.length>4096) throw Error("Invalid Gmail authorization");
   const {access,refresh} = await token(c,{
     grant_type:"authorization_code",code,redirect_uri:c.redirect,code_verifier:verifier,
@@ -111,8 +115,12 @@ async function readGrant(c:Settings) {
   } catch { return null; }
 }
 export async function gmailStatus(owner:SdrKey, manager:boolean) {
-  const c = config(owner), grant = c && await readGrant(c);
+  const primary=config(owner), alternate=owner==="daniel" ? config(owner,true) : null;
+  const otherGrant=alternate && await readGrant(alternate);
+  const c = otherGrant ? alternate : primary ?? alternate;
+  const grant=otherGrant ?? (c && await readGrant(c));
   return {configured:!!c,email:c?.email || "",connected:!!grant,delegated:!!grant?.delegated,
+    ...(!manager && alternate && {evalufyEmail:alternate.email,primaryEmail:primary?.email}),
     canSend:!!grant && (!manager || grant.delegated)};
 }
 export async function disconnectGmail(owner:SdrKey) {
@@ -134,33 +142,49 @@ function rawMail(m:Message) {
   return Buffer.from(["From: "+m.from,"To: "+m.to,"Subject: "+subject,"MIME-Version: 1.0",
     'Content-Type: text/plain; charset="UTF-8"',"Content-Transfer-Encoding: base64","",body,""].join("\r\n")).toString("base64url");
 }
-type Delivery = {fingerprint:string; messageId?:string; sentAt?:string; logged?:boolean};
+type Delivery = {fingerprint:string; contact?:string; trial?:string; messageId?:string; sentAt?:string; logged?:boolean};
+const trialKey=(t:WorkspaceTask)=>sha([t.owner,t.id,t.contactId,t.companyId,t.phone].join("|"));
+const receiptPath=(owner:SdrKey,taskId:string)=>join(dir(),sha([owner,taskId].join("/"))+".json");
+export async function gmailSentAt(owner:SdrKey,taskId:string,contactId:string,companyId:string):Promise<string|null> {
+  try {
+    const receipt:Delivery=JSON.parse(await readFile(/* turbopackIgnore: true */ receiptPath(owner,taskId),"utf8"));
+    return receipt.contact===sha([contactId,companyId].join("/")) && receipt.messageId &&
+      receipt.sentAt && Number.isFinite(Date.parse(receipt.sentAt)) ? receipt.sentAt : null;
+  } catch(e) {
+    if ((e as NodeJS.ErrnoException).code==="ENOENT") return null;
+    throw new FollowupTaskError("Could not confirm the Gmail receipt. Check Gmail before retrying.");
+  }
+}
 type MailDeps = {
   lookup:(owner:SdrKey,taskId:string)=>Promise<WorkspaceTask|null>;
+  recordTrial?:(task:WorkspaceTask,event:{id:string;kind:"email";at:number})=>Promise<void>;
   log:(email:Omit<Message,"confirm">&{owner:SdrKey;messageId:string;sentAt:string})=>Promise<boolean>;
 };
 export async function sendGmail(owner:SdrKey, manager:boolean, m:Message, deps:MailDeps) {
-  const c=config(owner), grant=c && await readGrant(c);
+  const c=config(owner,owner==="daniel" && m.from===danielEvalufyEmail()), grant=c && await readGrant(c);
   if (!c || !grant || (manager && !grant.delegated) || m.from!==c.email || m.confirm!==true)
     throw new FollowupTaskError("Connect the correct Gmail account and check sender permissions.",403);
   if (![m.taskId,m.contactId,m.companyId].every(id=>/^[1-9]\d{0,19}$/.test(id)) ||
       !m.body.trim() || !m.subject.trim() || /[\r\n\0]/.test(m.subject+m.to+m.from))
     throw new FollowupTaskError("Check the recipient and message.",400);
-  const task=await deps.lookup(owner,m.taskId);
-  if (!task || task.id!==m.taskId || task.companyId!==m.companyId || !canInvite(task,owner,m.contactId,m.to))
-    throw new FollowupTaskError("This task or recipient has changed or cannot be emailed. Refresh the worklist.");
-  const path=join(dir(),sha([owner,m.taskId].join("/"))+".json");
+  let current=await checkMailRecipient(owner,m,deps.lookup);
+  const path=receiptPath(owner,m.taskId);
   const raw=rawMail(m);
   const fingerprint=sha([m.contactId,m.companyId,raw].join("|"));
   let prior:Delivery|undefined;
   try { prior=JSON.parse(await readFile(/* turbopackIgnore: true */ path,"utf8")); }
   catch(e) { if ((e as NodeJS.ErrnoException).code!=="ENOENT") throw conflict(); }
   if (prior && (prior.fingerprint!==fingerprint || !prior.messageId || !prior.sentAt)) throw conflict();
-  if (prior?.logged) return {sent:true,logged:true,reused:true};
-  const result=prior||{fingerprint};
+  const result:Delivery=prior||{fingerprint,contact:sha([m.contactId,m.companyId].join("/"))};
   if (!prior) {
+    const verdict=await requireVerifiedMailbox(m.to);
     const access=await token(c,{grant_type:"refresh_token",refresh_token:grant.refresh}).catch(()=>null);
-    if (!access || (await readGrant(c))?.version!==grant.version)
+    // Verification may take seconds. Recheck the current CRM address and
+    // opt-out flags after any provider round trips, before reserving delivery.
+    current=await checkMailRecipient(owner,m,deps.lookup);
+    result.trial=trialKey(current);
+    if (verdict.expiresAt<=Date.now()) throw new FollowupTaskError("Email verification expired. Review the address again.");
+    if (!access || (await readGrant(c))?.version!==grant.version || config(owner,c.evalufy)?.email!==m.from)
       throw new FollowupTaskError("Gmail authorization changed. Reconnect this mailbox before sending.",409);
     // Persist a single intent before the only non-idempotent network operation.
     try { await writeFile(/* turbopackIgnore: true */ path,JSON.stringify(result),{flag:"wx",mode:0o600}); }
@@ -175,6 +199,11 @@ export async function sendGmail(owner:SdrKey, manager:boolean, m:Message, deps:M
       await atomicWrite(path,JSON.stringify(result));
     } catch { throw conflict(); }
   }
+  // Record only a confirmed Gmail receipt. Event IDs make log retries safe.
+  if (result.messageId && result.sentAt && result.trial===trialKey(current)) {
+    await deps.recordTrial?.(current,{id:"gmail:"+result.messageId,kind:"email",at:Date.parse(result.sentAt)}).catch(()=>undefined);
+  }
+  if (prior?.logged) return {sent:true,logged:true,reused:true};
   const {taskId,companyId,contactId,from,to,subject,body}=m;
   result.logged=await deps.log({owner,taskId,companyId,contactId,from,to,subject,body,
     messageId:result.messageId!,sentAt:result.sentAt!}).catch(()=>false);

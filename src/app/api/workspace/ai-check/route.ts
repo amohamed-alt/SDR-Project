@@ -13,7 +13,7 @@ export function GET(req:NextRequest) {
   if(!permitted(req))return reply({error:"forbidden"},403);
   try {
     const {model,apiKey}=openAIConfig();
-    return reply({configured:!!apiKey && process.env.DEMO_MODE!=="true",model,...outreachUsage()});
+    return reply({verifierConfigured:!!process.env.MILLIONVERIFIER_API_KEY?.trim(),configured:!!apiKey && process.env.DEMO_MODE!=="true",model,...outreachUsage()});
   }catch{return reply({error:"storage"},503)}
 }
 

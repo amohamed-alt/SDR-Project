@@ -40,6 +40,7 @@ function setup(t) {
     DEMO_MODE: "false", SDR_WORKSPACE_DIR: dir, SDR_ADMIN_PASSWORD: randomBytes(32).toString("hex"),
     GOOGLE_CLIENT_ID: "example-client", GOOGLE_CLIENT_SECRET: "example-secret", GOOGLE_REDIRECT_URI: callback,
     MARITA_GOOGLE_EMAIL: expected.marita, DANIEL_GOOGLE_EMAIL: expected.daniel, ABDULLAH_GOOGLE_EMAIL: expected.manager,
+    DANIEL_EVALUFY_EMAIL:"",
     BASSAM_GOOGLE_EMAIL: "", ZEIN_GOOGLE_EMAIL: "", URSULA_GOOGLE_EMAIL: "",
   };
   const prior = { ...process.env };
@@ -85,6 +86,31 @@ function respond({ state, cookie }, extra = "") {
     headers: { cookie: signInCookie + "=" + cookie.value },
   }));
 }
+
+test("Evalufy is a pinned second sign-in for Daniel only and never a domain wildcard",async t=>{
+  const exchange=setup(t);
+  const actor="daniel&account=evalufy";
+  const address="test-daniel@evalufy.com";
+  assert.equal((await start(request(actor))).status,403);
+  process.env.DANIEL_EVALUFY_EMAIL=address;
+  for(const invalid of ["manager&account=evalufy","marita&account=evalufy","daniel&account=fake",actor+"&account=evalufy"]){
+    assert.equal((await start(request(invalid))).status,403);
+  }
+  exchange.claims={email:"other@evalufy.com",hd:"evalufy.com"};
+  assert.equal((await respond(await flow(actor,exchange))).cookies.get(SESSION),undefined);
+  exchange.claims.email=address;
+  assert.equal((await respond(await flow("daniel",exchange))).cookies.get(SESSION),undefined);
+  const login=await flow(actor,exchange);
+  assert.equal((await respond({...login,state:login.state.replace("daniel-evalufy","daniel")})).cookies.get(SESSION),undefined);
+  const result=await respond(login);
+  assert.equal(workspaceActor({cookies:result.cookies}),"daniel");
+  assert.deepEqual(links,[]);
+  process.env.BASSAM_GOOGLE_EMAIL=address;
+  assert.equal((await start(request(actor))).status,403);
+  process.env.BASSAM_GOOGLE_EMAIL="";
+  process.env.DANIEL_EVALUFY_EMAIL="new@evalufy.com";
+  assert.equal((await respond(login)).cookies.get(SESSION),undefined);
+});
 
 test("PIN mode, demo, invalid roles, duplicate identities and misconfigured callbacks fail closed", async t => {
   const exchange = setup(t);
@@ -139,7 +165,7 @@ for (const actor of Object.keys(expected)) {
   });
 }
 
-test("Bassam signs in through Manager with delegated outreach rights and no admin rights", async t => {
+test("Bassam signs in through Manager for reporting only", async t => {
   const exchange=setup(t);
   const address="second-manager@talentera.com";
   process.env.BASSAM_GOOGLE_EMAIL=address;
@@ -155,11 +181,11 @@ test("Bassam signs in through Manager with delegated outreach rights and no admi
   const req=new NextRequest(origin,{headers:{cookie:SESSION+"="+session.value,
     "x-workspace-owner":"daniel","x-workspace-mode":"live","x-workspace-confirm":"dial"}});
   assert.equal(workspaceActor(req),null);
-  assert.equal(outreachActor(req),"manager");
+  assert.equal(outreachActor(req),null);
   assert.equal(workspaceManagerName(req),"Bassam");
-  assert.deepEqual(repScope(req,outreachActor(req),"dial"),{owner:"daniel",preview:false});
+  assert.equal(repScope(req,outreachActor(req),"dial"),null);
   assert.equal((await taskApi(req,"manager",async()=>Response.json({}))).status,401);
-  assert.equal((await taskApi(req,"either",async()=>Response.json({}))).status,200);
+  assert.equal((await taskApi(req,"either",async()=>Response.json({}))).status,401);
   process.env.BASSAM_GOOGLE_EMAIL="replacement@talentera.com";
   assert.equal(outreachActor(req),null);
   process.env.BASSAM_GOOGLE_EMAIL=address;

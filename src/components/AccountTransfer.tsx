@@ -13,8 +13,9 @@ async function submit<T>(payload:unknown):Promise<T> {
   return response.json();
 }
 
-export function AccountTransfer({from,seeds,disabled,onChanged}:{
+export function AccountTransfer({from,seeds,disabled,onChanged,totals}:{
   from:"marita"|"daniel";seeds:string[];disabled:boolean;onChanged:()=>void;
+  totals?:{from:number;to:number};
 }) {
   const to=from==="marita"?"daniel":"marita";
   const title=useId();
@@ -27,6 +28,7 @@ export function AccountTransfer({from,seeds,disabled,onChanged}:{
   const writing=useRef(false);
   const [excluded,setExcluded]=useState<string[]>([]);
   const selected=review?.accounts.filter(row=>!excluded.includes(row.id))||[];
+  const movedTasks=selected.reduce((n,r)=>n+r.tasks,0);
 
   async function preview(){
     if(busy||!seeds.length||seeds.length>25)return;
@@ -62,7 +64,7 @@ export function AccountTransfer({from,seeds,disabled,onChanged}:{
   }
   return <section className={s.panel}>
     <h3><ArrowRightLeft size={16}/>Move whole companies</h3>
-    <p>Choose 1–25 new tasks. We check every linked contact and open task. One protected task or conflicting owner blocks the entire company.</p>
+    <p>Choose 1–25 {totals?"companies":"new tasks"}. We check every linked contact and open task. Any call, even no answer, logged outreach, conflicting owner or follow-up blocks the whole company.</p>
     <button className={s.light} disabled={busy||disabled||!seeds.length||seeds.length>25} onClick={preview}>Preview move to {SDR_OWNERS[to].shortName}</button>
     <dialog ref={modal} className={s.dialog} aria-labelledby={title} onCancel={e=>{if(busy)e.preventDefault()}} onClose={()=>{if(outcomes)onChanged()}}>
       <header className={s.row}>
@@ -75,7 +77,9 @@ export function AccountTransfer({from,seeds,disabled,onChanged}:{
           <b>All linked contacts move together, including contacts outside the selected markets.</b>
           <p>Changes the company and contact SDR owner and all eligible open task owners. Sales ownership, due dates and completed tasks stay unchanged.</p>
         </div>
-        {busy&&<p role="status">{outcomes?"Moving and verifying ownership…":"Checking linked companies, contacts and tasks…"}</p>}
+        {busy&&<p role="status">{outcomes?"Moving and verifying ownership…":"Checking HubSpot and Maqsam for prior attempts…"}</p>}
+        {review&&!busy&&!selected.length&&!outcomes&&<p role="status">No verified company selected. Go back to review other accounts.</p>}
+        {totals&&!!selected.length&&!outcomes&&<p role="status">Estimated after verified moves · {SDR_OWNERS[from].shortName} {totals.from-movedTasks} · {SDR_OWNERS[to].shortName} {totals.to+movedTasks} open tasks</p>}
         {review?.accounts.map(row=>{
           const result=outcomes?.find(r=>r.id===row.id);
           const include=!excluded.includes(row.id);
@@ -97,7 +101,7 @@ export function AccountTransfer({from,seeds,disabled,onChanged}:{
         {!!selected.length&&!outcomes&&<label className={s.check}><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/>
           I confirm moving {selected.length} companies, {selected.reduce((n,r)=>n+r.contacts,0)} contacts and {selected.reduce((n,r)=>n+r.tasks,0)} open tasks</label>}
         <div className={s.row}>
-          <button className={s.light} disabled={busy} onClick={()=>modal.current?.close()}>{outcomes?"Done":"Back to plan"}</button>
+          <button className={s.light} disabled={busy} onClick={()=>modal.current?.close()}>{outcomes?"Done":totals?"Back to inventory":"Back to plan"}</button>
           {outcomes?<b>{outcomes.filter(r=>r.status==="moved").length} of {selected.length} companies moved</b>:
             <button className={s.primary} disabled={!confirmed||busy||!selected.length} onClick={apply}>Move companies</button>}
         </div>

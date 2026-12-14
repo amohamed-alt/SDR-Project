@@ -5,6 +5,9 @@ import { SDR_OWNERS, type SdrKey } from "./sdr-owners.ts";
 import { FollowupTaskError } from "./rm-task-journal.ts";
 import { managedNew, SOURCE_FIELDS } from "./workspace-stock.ts";
 import { canonicalCountry, protectedContact, STOCK_CONTACT_FIELDS } from "./workspace-country.ts";
+import { maqsamPhone } from "./maqsam-phone.ts";
+import { hasRecentDial } from "./maqsam-dial.ts";
+import { hasMaqsamHistory } from "./maqsam-calls.ts";
 import type { HubSpotRecord } from "./types.ts";
 import type { AccountReview, AccountResult } from "./workspace-plan-types.ts";
 
@@ -22,8 +25,21 @@ const flatten=(links:Map<string,string[]>)=>unique([...links.values()].flat());
 const digest=(raw:string)=>createHash("sha256").update(raw).digest("hex");
 const details=["hs_task_subject","hs_task_body","hs_timestamp","hs_task_status","hs_task_type","hs_lastmodifieddate",...SOURCE_FIELDS];
 const kinds:Kind[]=["contacts","companies","tasks"];
+const historyFields=["notes_last_contacted","hs_last_logged_call_date","num_contacted_notes","hs_lead_status","phone"];
+const activityTypes=["calls","communications","emails","meetings"] as const;
+export function hasTouchSignal(row:HubSpotRecord) {
+  return !!(val(row,"notes_last_contacted") || val(row,"hs_last_logged_call_date") || val(row,"hs_last_sales_activity_timestamp") ||
+    val(row,"rm_meeting_outcome") || !/^(?:0+)?$/.test(val(row,"num_contacted_notes")) ||
+    !/^(?:new|none|not[ _-]?contacted|untouched|0)?$/i.test(val(row,"sdr_outreach_outcome")) ||
+    /attempt|^contacted$|^connected$|^called$|no[ _-]?answer|in[ _-]?progress|open[ _-]?deal|unqualified|bad[ _-]?timing/i.test(val(row,"hs_lead_status")) ||
+    /wrong|exhausted|invalid/i.test(val(row,"phone_number_status")));
+}
+async function dialHistory(ids:string[],phones:string[]) {
+  return await hasMaqsamHistory(ids,phones)||hasRecentDial(phones);
+}
 
-export function createAccountTransfer(crm:Crm,secret:string,clock:()=>number=Date.now,directory="/app/data/workspace-tasks") {
+export function createAccountTransfer(crm:Crm,secret:string,clock:()=>number=Date.now,directory="/app/data/workspace-tasks",
+  attempted:typeof dialHistory=dialHistory) {
   function mac(data:string,session:string) {
     if(!secret||!session)fail("Sign in again.");
     return createHmac("sha256",secret).update("sdr-account-v1\0").update(session).update("\0").update(data).digest("base64url");
@@ -40,7 +56,7 @@ export function createAccountTransfer(crm:Crm,secret:string,clock:()=>number=Dat
       }
     }));
   }
-  async function links(from:Kind,to:Kind,ids:string[]) {
+  async function links(from:Kind,to:Kind|typeof activityTypes[number],ids:string[]) {
     const map=await crm.readAssociations(from,to,ids,{complete:true,allowMissingSources:true});
     for(const id of ids)if(!map.has(id)) {
       if(!await crm.confirmEmptyHistory(from,to,id))fail("Missing association history.");
@@ -59,18 +75,20 @@ export function createAccountTransfer(crm:Crm,secret:string,clock:()=>number=Dat
   async function inspect(id:string,from:SdrKey,staged?:{before:State;target:string}) {
     const owner=SDR_OWNERS[from].ownerId;
     const [[company],people,companyTasks]=await Promise.all([
-      read("companies",[id],["name","country","gtm_country"]),
+      read("companies",[id],["name","country","gtm_country",...historyFields]),
       links("companies","contacts",[id]), links("companies","tasks",[id]),
     ]);
     const peopleIds=flatten(people);
     if(!peopleIds.length||peopleIds.length>100)fail("Expected 1–100 linked contacts.");
     const [members,reverse,personTasks]=await Promise.all([
-      read("contacts",peopleIds,["associatedcompanyid","company_id","country",...STOCK_CONTACT_FIELDS]),
+      read("contacts",peopleIds,unique(["associatedcompanyid","company_id","country","mobilephone","phone_number_status",
+        "hs_last_sales_activity_timestamp",...historyFields,...STOCK_CONTACT_FIELDS])),
       links("contacts","companies",peopleIds),links("contacts","tasks",peopleIds)
     ]);
     for(const row of [company,...members]) {
       if(staged?val(row,"sdr_owner")!==staged.target:(val(row,"sdr_owner")&&val(row,"sdr_owner")!==owner))
         fail("Account already has another SDR.");
+      if(hasTouchSignal(row))fail("A contact or company already has an outreach or sales signal.");
     }
     for(const p of members) {
       const bound=reverse.get(p.id)!;
@@ -81,7 +99,12 @@ export function createAccountTransfer(crm:Crm,secret:string,clock:()=>number=Dat
     }
     const all=unique([...flatten(companyTasks),...flatten(personTasks)]);
     if(all.length>1000)fail("Account history needs manual review.");
-    const open=(await read("tasks",all,details)).filter(r=>val(r,"hs_task_status")!=="COMPLETED");
+    const taskHistory=await read("tasks",all,details);
+    if(taskHistory.some(r=>val(r,"hs_task_status")==="COMPLETED" &&
+      (/CALL|EMAIL|LINKED_IN|WHATSAPP/i.test(val(r,"hs_task_type")) ||
+        /\b(?:called|call|whatsapp|email|linked[ -]?in|no answer|follow[ -]?up)\b/i.test(val(r,"hs_task_subject")))))
+      fail("Completed outreach found on the account.");
+    const open=taskHistory.filter(r=>val(r,"hs_task_status")!=="COMPLETED");
     if(!open.length||open.length>100)fail("Expected 1–100 open tasks.");
     if(open.some(row=>val(row,"hubspot_owner_id")!==owner||!managedNew(row)))fail("Follow-up, another owner or protected task on this account.");
     const taskIds=open.map(r=>r.id);
@@ -93,13 +116,26 @@ export function createAccountTransfer(crm:Crm,secret:string,clock:()=>number=Dat
         peopleIds.some(c=>personTasks.get(c)!.includes(task)!==contacts.includes(c)))fail("An open task has ambiguous account links.");
       return [task,direct,unique(contacts)];
     });
+    // A call is an attempt whatever its disposition, duration or direction.
+    // Include activities logged solely to another contact at the same company.
+    for(const channel of activityTypes) {
+      const [accountHistory,personHistory]=await Promise.all([
+        links("companies",channel,[id]),links("contacts",channel,peopleIds)
+      ]);
+      if(flatten(accountHistory).length||flatten(personHistory).length)
+        fail(channel==="calls"?"Prior call found, including unanswered attempts.":"Activity already exists · "+channel+".");
+    }
+    const phones=unique([company,...members].flatMap(row=>["phone","mobilephone"].map(k=>
+      maqsamPhone(val(row,k),val(row,"country")||val(company,"country")||val(company,"gtm_country")))).filter(Boolean));
+    const attemptedCall=await attempted(peopleIds,phones).catch(()=>fail("Maqsam history is unavailable or behind. Try again later."));
+    if(attemptedCall)fail("A recent dial or Maqsam call already exists.");
     const rows={companies:[company],contacts:members,tasks:open};
     const state:State={companies:[],contacts:[],tasks:[]};
     for(const kind of kinds)state[kind]=rows[kind].map(row=>({id:row.id,owner:val(row,field(kind))}));
     const name=val(company,"name")||"Company #"+id;
     const countries=unique(members.map(p=>canonicalCountry(val(p,"country"))||canonicalCountry(val(company,"country"))||canonicalCountry(val(company,"gtm_country"))||"Unknown"));
     const normalized=staged?{...state,companies:staged.before.companies,contacts:staged.before.contacts}:state;
-    const signature=digest(JSON.stringify([normalized,peopleIds,name,countries,edges,open.map(row=>details.map(k=>val(row,k)))]));
+    const signature=digest(JSON.stringify([normalized,peopleIds,phones,name,countries,edges,open.map(row=>details.map(k=>val(row,k)))]));
     return {state,signature,name,countries};
   }
   async function preview(from:SdrKey,to:SdrKey,seeds:string[],session:string):Promise<AccountReview>{

@@ -186,15 +186,13 @@ test("Only live sessions can check accepted calls, scoped to a rep without diali
   assert.equal(calls.length,1);
 });
 
-test("Bassam's own signed session can initiate a confirmed live dial with separate attribution",async t=>{
+test("Bassam's reporting session cannot initiate a dial or act as a rep",async t=>{
   const {calls,logs}=await setup(t);
   process.env.BASSAM_GOOGLE_EMAIL="second-manager@bayt.net";
   setPinsPaused(true);
   const token=issueVerifiedSession("bassam");
   assert.ok(token);
-  assert.equal((await post("call",token,live)).status,403);
-  assert.equal((await post("call",token,dial)).status,200);
-  assert.equal(calls.length,1);
-  assert.equal(calls[0].get("email"),"rep@example.org");
-  assert.ok(logs.some(([,entry])=>entry.manager==="Bassam"&&entry.owner==="daniel"&&entry.action==="dial"));
+  for (const headers of [live,dial,sim]) assert.equal((await post("call",token,headers)).status,401);
+  assert.equal(calls.length,0);
+  assert.equal(logs.length,0);
 });

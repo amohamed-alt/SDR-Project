@@ -1,3 +1,4 @@
+import {recordTrial} from "./workspace-trials.ts";
 import {z} from "zod";
 import type {WorkspaceTask} from "./workspace-task-types.ts";
 import {SDR_OWNERS,type SdrKey} from "./sdr-owners.ts";
@@ -8,7 +9,7 @@ import {maqsamPhone} from "./maqsam-phone.ts";
 const id=z.string().regex(/^[1-9]\d{0,19}$/);
 const shared={taskId:id,contactId:id,companyId:id,confirm:z.literal(true)};
 export const logInput=z.discriminatedUnion("channel",[
-  z.strictObject({...shared,channel:z.literal("call"),outcome:z.enum(["connected","busy","no_answer","voicemail","wrong_number"])}),
+  z.strictObject({...shared,channel:z.literal("call"),attempt:z.number().int().min(1).max(3).optional(),outcome:z.enum(["connected","busy","no_answer","voicemail","wrong_number"])}),
   z.strictObject({...shared,channel:z.enum(["whatsapp","linkedin"]),body:z.string().trim().min(1).max(5000),
     consent:z.boolean().optional()}),
 ]);
@@ -115,6 +116,9 @@ export async function logActivity(owner:SdrKey,input:Input,ctx:Context) {
 async function writeActivity(owner:SdrKey,input:Input,{crm,lookup,directory,now=Date.now,receipt=acceptedDialTime}:Context,verified?:Evidence) {
   const task=await lookup(owner,input.taskId);
   assertTask(owner,input,task);
+  if(!verified && (task.trials?.replied||task.trials?.wrong||task.trials?.exhausted) &&
+     !(input.channel==="call" && input.attempt===task.trials.attempts && task.trials.exhausted))
+    throw new FollowupTaskError("This sequence has stopped. Review the task first.",409);
   const type=input.channel==="call"?"calls":"communications";
   const values=dataFor(input,task);
   if (verified) {
@@ -123,7 +127,22 @@ async function writeActivity(owner:SdrKey,input:Input,{crm,lookup,directory,now=
     values.hs_call_to_number=verified.phone;
   }
   const fields=["hs_timestamp",...Object.keys(values)];
-  const key=[owner,input.taskId,input.channel].join("/");
+  // Preserve the original idempotency key for call one. Retries use a
+  // separate slot only after a confirmed earlier attempt. The latest receipt
+  // maps a re-delivery to the original slot, even after the page was closed.
+  const last=task.trials?.lastAttempt??0, count=task.trials?.attempts??0;
+  const dial=input.channel==="call"?receipt(task):null;
+  const attempt=input.channel!=="call"?1:verified&&count
+    ? count+Number(verified.time>last+15000) : input.attempt??1;
+  if(input.channel==="call"&&attempt>1&&(attempt>3||attempt>count+1||!task.trials||
+      (attempt>count&&(task.trials.connected||task.trials.replied||task.trials.wrong||task.trials.exhausted||
+      (!verified&&(!dial||dial<=last+15000)))))) {
+    throw new FollowupTaskError("Start a new call in Maqsam before logging another attempt.",409);
+  }
+  if(attempt===3&&input.channel==="call"&&["busy","no_answer","voicemail"].includes(input.outcome)){
+    values.hs_call_title="Outbound call · SDR workspace · All trials done";
+  }
+  const key=[owner,input.taskId,input.channel].join("/")+(attempt>1?"/"+attempt:"");
   let links:{id:string;typeId:number}[]=[];
   const journal=await createJournaledTask({
     key, lockKey:[owner,input.contactId,input.channel].join("/"),
@@ -197,5 +216,11 @@ async function writeActivity(owner:SdrKey,input:Input,{crm,lookup,directory,now=
       throw new FollowupTaskError("This activity was already attempted. Check the HubSpot timeline before continuing.");
     throw error;
   });
+  if(task.type==="CALL"){
+    await recordTrial(task,{id:journal.task.id,kind:input.channel==="call"?input.outcome:input.channel,
+      at:timestamp(journal.task.properties.hs_timestamp)},directory).catch(()=>{
+        throw new FollowupTaskError("Logged in HubSpot. Refresh and verify progress before continuing.",502);
+      });
+  }
   return {logged:true,activityId:journal.task.id,reused:journal.reused};
 }

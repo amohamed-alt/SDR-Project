@@ -8,6 +8,7 @@ import type { PlanItem, PlanList, PlanPreview, PlanResult } from "@/lib/workspac
 import { type CountryRule, defaultRule, matchesCountry, mixSummary, pickByCountry } from "@/lib/country-mix";
 import { CountryPicker } from "./CountryPicker";
 import { AccountTransfer } from "./AccountTransfer";
+import { LeadInventory } from "./LeadInventory";
 import s from "./TaskPlanner.module.css";
 
 type Props = { owner: SdrKey; today: string; onChanged: () => void; stockRequest?:{id:string;remaining:number} };
@@ -540,6 +541,7 @@ function Results({ review, outcomes, updating }: { review: Review; outcomes: Out
 export function TaskPlanner(props: Props) {
   const [open, setOpen] = useState<"plan"|"fill">();
   return <>
+    {!props.stockRequest&&<LeadInventory initial={props.owner==="daniel"?"daniel":"marita"} onChanged={props.onChanged}/>}
     {!props.stockRequest&&<button type="button" className={s.trigger} aria-haspopup="dialog" onClick={() => setOpen("plan")}>
       <CalendarRange size={17}/>Plan open tasks
     </button>}

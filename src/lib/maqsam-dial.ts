@@ -7,7 +7,7 @@ import { MAQSAM_AGENT_DEFAULTS, MAQSAM_CALLS_API, maqsamAuthorization } from "./
 import { maqsamPhone } from "./maqsam-phone.ts";
 
 type Environment = Record<string, string | undefined>;
-type CallTask = Pick<WorkspaceTask, "id" | "owner" | "type" | "status" | "contactId" | "phone" | "country" | "doNotContact">;
+type CallTask = Pick<WorkspaceTask, "id" | "owner" | "type" | "status" | "contactId" | "phone" | "country" | "doNotContact" | "trials">;
 type Dependencies = {
   actor: () => SdrKey | "manager" | null;
   lookup: (owner: SdrKey, taskId: string) => Promise<CallTask | null>;
@@ -58,6 +58,16 @@ function history(file:string, now:number):Reservation[] {
     if ((error as NodeJS.ErrnoException).code==="ENOENT")return [];
     throw error;
   }
+}
+
+// A pending dial is enough to hold a company back from redistribution,
+// even before Maqsam has delivered a final call record to the sync worker.
+export function hasRecentDial(phones:string[],env:Environment=process.env,now=Date.now()) {
+  const auth=dialAuth(env);
+  if(!auth||!phones.length)return false;
+  const keys=new Set(phones.map(phone=>phoneKey(phone,auth)));
+  return (Object.keys(SDR_OWNERS) as SdrKey[]).some(owner=>
+    history(journalPath(owner,env),now).some(row=>keys.has(row.fingerprint)));
 }
 
 // Lock only for the synchronous read/modify/rename, never across network I/O.
@@ -204,7 +214,7 @@ export async function dialWorkspaceTaskDetailed(
   if (actor() !== owner) return {code:"forbidden"};
   if (!task || task.id !== input.taskId || task.owner !== owner || task.type !== "CALL" ||
       !["NOT_STARTED", "IN_PROGRESS", "WAITING", "DEFERRED"].includes(task.status) ||
-      !task.contactId || task.doNotContact !== false) return {code:"task"};
+      !task.contactId || task.doNotContact !== false || task.trials?.wrong || task.trials?.replied || task.trials?.exhausted) return {code:"task"};
   const phone = maqsamPhone(task.phone, task.country);
   if (!phone || phone !== input.phone) return {code:"phone"};
 

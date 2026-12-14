@@ -54,7 +54,7 @@ test("one OpenAI request covers all channels, names stay local, and both outreac
   const [a,b]=await Promise.all([draftTask(task,"ar",false),draftTask(other,"ar",false)]);
   assert.equal(a.local,false);
   assert.deepEqual(Object.keys(a.draft).sort(),Object.keys(ar).sort());
-  assert.match(a.draft.whatsapp,/هلا سعود، معك دانيال من إيفاليوفاي/);
+  assert.match(a.draft.whatsapp,/^السلام عليكم أستاذ سعود، معك دانيال من إيفاليوفاي/);
   assert.match(b.draft.email,/هلا عمر،/);
   assert.equal(requests.length,1);
   assert.equal(requests[0].url,"https://api.openai.com/v1/chat/completions");
@@ -160,4 +160,56 @@ test("blocked contacts, disabled usage and demo mode never invoke either paid pr
   delete process.env.OPENAI_API_KEY;
   assert.equal((await draftTask(task,"ar",true)).local,true);
   assert.equal(requests.length,0);
+});
+
+test("vetted sector evidence and short meeting requests are added locally per role without leaking names",async t=>{
+  await fixture(t);
+  const prompts=[];
+  globalThis.fetch=async(_,opts)=>{
+    prompts.push(JSON.parse(JSON.parse(opts.body).messages.find(row=>row.role==="user").content));
+    return completion({...ar,subject:"موعد مقابلة واحد",call:"كيف تمنعون تكرار الدعوة؟",
+      email:"لو فرعين عندكم اختاروا نفس المرشح، ممكن يظهر اسم المسؤول عن دعوته بجانب اسمه.",
+      whatsapp:"لو فرعين عندكم اختاروا نفس الشخص، نقدر نجمع القرار عند مسؤول واحد.",
+      linkedin:"تحديد صاحب القرار عندكم من البداية يمنع تكرار الدعوة."});
+  };
+  const recipient={...task,owner:"marita",sector:"healthcare",company:"مستشفى النور",title:"Recruitment Director",firstName:"Shahad"};
+  const {draft,local}=await draftTask(recipient,"ar",false);
+  assert.equal(local,false);
+  assert.match(draft.email,/مستشفى النور.*\n\n.*رعاية الطبية.*\n\n.*عشر دقايق.*\n\nماريتا\nتالنتيرا$/);
+  assert.match(draft.whatsapp,/^السلام عليكم أستاذة شهد، معك ماريتا من تالنتيرا.*مستشفى النور.*عشر دقايق/);
+  assert.equal(draft.whatsapp.split("؟").length,2);
+  assert.doesNotMatch(draft.linkedin,/من متابعي/);
+  await draftTask({...recipient,title:"Recruitment Specialist",firstName:"Nora"},"ar",false);
+  assert.equal(prompts.length,2);
+  assert.notEqual(prompts[0].roleLens,prompts[1].roleLens);
+  assert.match(prompts[0].scene,/تمريض/);
+  assert.doesNotMatch(JSON.stringify(prompts),/شهد|نورة|Shahad|Nora|رعاية الطبية|Recruitment Director/);
+});
+
+test("Find news keeps grounded work context in all four channels on a search miss",async t=>{
+  await fixture(t);
+  const requests=[];
+  globalThis.fetch=async(url,opts)=>{
+    requests.push(String(url));
+    if(String(url).includes("api.tavily.com"))return Response.json({results:[]});
+    const data=JSON.parse(JSON.parse(opts.body).messages.find(row=>row.role==="user").content);
+    assert.equal(data.headline,null);
+    assert.match(data.workSample,/نزيل/);
+    return completion({subject:"موقف استقبال",call:"لو نزيل حجزه مش ظاهر عندكم، إيه أول رد بتحبوا تسمعوه من المرشح؟",
+      email:"لو نزيل حجزه مش ظاهر عندكم، ممكن تقارنوا أول جملة في رد كل مرشح.",
+      whatsapp:"رد قصير على نزيل عندكم حجزه مش ظاهر يبيّن طريقة المرشح في حل المشكلة.",
+      linkedin:"عندي فكرة لتقييم التعامل مع نزيل عندكم حجزه مش ظاهر."});
+  };
+  const person={...task,firstName:"Khaled",country:"EG",company:"فنادق النيل",sector:"hospitality"};
+  const {draft,source,local,newsStatus}=await draftTask(person,"ar",true);
+  assert.equal(local,false);
+  assert.equal(source,null);
+  assert.equal(newsStatus,"empty");
+  for(const key of ["call","email","whatsapp","linkedin"]){
+    assert.match(draft[key],/خالد/);
+    assert.match(draft[key],/نزيل/);
+    assert.match(draft[key],/في فنادق النيل/);
+    if(key!=="call")assert.match(draft[key],/عشر دقايق/);
+  }
+  assert.equal(requests.length,2);
 });

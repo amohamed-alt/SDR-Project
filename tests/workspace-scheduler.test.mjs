@@ -124,14 +124,14 @@ test("actor sessions are isolated, including simultaneous legacy and workspace c
     const token = issueVerifiedSession(id);
     assert.ok(token);
     const signed = request({ [SESSION]: token, [sdrAdminCookieName()]: admin });
-    assert.equal(calendarAccess(signed, id), id === "bassam" ? "manager" : id);
+    assert.equal(calendarAccess(signed, id), id === "bassam" ? null : id);
     for (const other of ["marita", "daniel", "abdullah", "zein", "ursula", "bassam"].filter(other => other !== id)) {
       assert.equal(calendarAccess(signed, other), null);
     }
     signed.headers.set("x-workspace-owner", "daniel");
     signed.headers.set("x-workspace-mode", "live");
     assert.equal(calendarAccess(signed, "daniel"), null);
-    assert.equal(calendarAccess(signed, "daniel", "calendar"), id === "bassam" ? "daniel" : null);
+    assert.equal(calendarAccess(signed, "daniel", "calendar"), null);
     assert.equal(calendarAccess(manager, id), null);
     assert.equal(calendarAccess(request({ [sdrAdminCookieName()]: admin }), id), null);
     const grant = issueCalendarGrant(id, false);

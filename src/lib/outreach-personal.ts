@@ -3,7 +3,7 @@ import type { WorkspaceSector } from "./workspace-task-types";
 
 export type OutreachRecipient = {
   owner:string; firstName?:string; company?:string; country?:string;
-  title?:string; domain?:string; sector?:WorkspaceSector;
+  title?:string; domain?:string; sector?:WorkspaceSector; kind?:string;
 };
 
 // Local display only. A domain, an initialism or an English name isn't evidence
@@ -30,7 +30,7 @@ type Case = Record<OutreachLanguage,Example>;
 const examples:Record<WorkspaceSector,Case>={
   sports:{
     ar:{job:"تنظيم المباريات",prompt:"مشجع تذكرته صالحة والبوابة ترفضها قبل بداية المباراة. كيف تتصرف؟",criterion:"حل مشكلة دخول مشجع قبل بداية المباراة"},
-    en:{job:"matchday operations",prompt:"A valid ticket fails at the gate just before kick-off. What do you do first?",criterion:"resolve a ticket issue before kick-off"},
+    en:{job:"matchday operations",prompt:"A valid ticket fails at the gate just before kick-off. Describe your first move.",criterion:"resolve a ticket issue before kick-off"},
   },
   airline:{
     ar:{job:"خدمة المسافرين",prompt:"مسافر فاتته رحلة الربط بسبب تأخير الرحلة الأولى. اكتب له أول رد في سطرين.",criterion:"شرح البدائل للمسافر"},
@@ -99,8 +99,35 @@ function audience(title="") {
   return "general";
 }
 
+const roleExamples:[RegExp,Case][]=[
+  [/\b(?:construction|contracting|civil engineering|contractors?)\b|مقاولات|تشييد/i,{
+    ar:{job:"إدارة الموقع",prompt:"المورد أجّل التسليم لبكرة وفريق التركيب في الموقع. اكتب أول خطوة تتخذها.",criterion:"إعادة توزيع فريق الموقع عند تأخر التوريد"},
+    en:{job:"site management",prompt:"A delivery slips a day and the installation crew is on site. What do you do first?",criterion:"reassign a crew after a delivery delay"},
+  }],
+  [/\breal estate\b|العقارات|عقارية/i,{
+    ar:{job:"المبيعات العقارية",prompt:"عميل طلب معاينة وحدة انحجزت اليوم. اكتب له رداً يعرض بديلاً يناسبه.",criterion:"تقديم بديل لوحدة تم حجزها"},
+    en:{job:"property sales",prompt:"A viewing request comes in for a unit just reserved. Offer another option.",criterion:"match a buyer to an alternative unit"},
+  }],
+  [/\b(?:contact cent(?:er|re)|call cent(?:er|re)|outsourcing|bpo)\b|مراكز الاتصال|التعهيد/i,{
+    ar:{job:"خدمة العملاء",prompt:"عميل اتصل مرتين لنفس المشكلة. اكتب أول رد يوفّر عليه إعادة الشرح.",criterion:"متابعة شكوى دون تكرار الأسئلة"},
+    en:{job:"customer service",prompt:"A caller has already explained a problem twice. Write your opening line.",criterion:"pick up an unresolved complaint without making the caller repeat it"},
+  }],
+  [/\b(?:manufacturing|factory|industries)\b|مصانع|للصناعة/i,{
+    ar:{job:"تخطيط الإنتاج",prompt:"طلبية عاجلة وموعد شحن ثابت. اشرح باختصار كيف ترتّب أولويات الوردية.",criterion:"إعادة ترتيب الوردية عند وصول طلب عاجل"},
+    en:{job:"production planning",prompt:"An urgent order comes in before a fixed dispatch. Explain how you would replan the shift.",criterion:"prioritize orders against a dispatch deadline"},
+  }],
+];
+
 export function outreachExample(task:OutreachRecipient,lang:OutreachLanguage) {
-  return {...examples[inferSector(task)][lang],role:audience(task.title)};
+  const sector=inferSector(task);
+  let example=examples[sector][lang];
+  // A role prompt is a suggestion, never a new CRM industry or a reason to
+  // claim a customer reference. Keep distinct from the approved sector list.
+  if(sector==="unknown"){
+    const match=roleExamples.filter(([pattern])=>pattern.test(task.company||""));
+    if(match.length===1)example=match[0][1][lang];
+  }
+  return {...example,role:audience(task.title)};
 }
 
 // Only fixed vocabulary can enter this model hint. Never concatenate CRM text.

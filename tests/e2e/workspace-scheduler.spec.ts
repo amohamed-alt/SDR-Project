@@ -5,7 +5,7 @@ const bassamEmail = "bassam@talentera.com";
 test("scheduler checks both calendars, previews the exact guest and books only after explicit review", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   const task = {
-    id: "77", owner: "daniel", contactId: "21", email: "prospect@example.org", status: "NOT_STARTED",
+    id: "77", owner: "daniel", contactId: "21", companyId: "42", email: "prospect@example.org", status: "NOT_STARTED",
     firstName: "Amir", company: "Practice", subject: "Follow up", country: "UAE", type: "EMAIL",
     due: "2026-12-12T08:00:00Z", phone: "", linkedin: "", kind: "followup",
   };
@@ -23,6 +23,8 @@ test("scheduler checks both calendars, previews the exact guest and books only a
   await page.route("**/api/google/**", route => {
     const url = new URL(route.request().url());
     if (url.pathname.endsWith("/gmail")) {
+      if (route.request().method()==="POST" && route.request().postDataJSON()?.action==="verify")
+        return route.fulfill({json:{result:"ok",checkedAt:Date.now(),expiresAt:Date.now()+60_000}});
       return route.fulfill({ json: { configured: true, connected: false, delegated: false, canSend: false, email } });
     }
     if (url.pathname.endsWith("/status")) {
@@ -66,6 +68,7 @@ test("scheduler checks both calendars, previews the exact guest and books only a
   await dialog.getByRole("button", { name: "Close scheduler" }).click();
   await page.getByRole("button", { name: "Worklist", exact: true }).click();
   const gmail = page.getByRole("link", { name: "Open Gmail" });
+  await page.getByRole("button",{name:"Verify email",exact:true}).click();
   await expect(gmail).toHaveAttribute("href", /^https:\/\/mail\.google\.com/);
   const href = new URL((await gmail.getAttribute("href"))!);
   expect(href.searchParams.get("to")).toBe(task.email);

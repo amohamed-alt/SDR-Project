@@ -3,7 +3,7 @@ import { validActor, issueSession, rotateCode, SESSION, workspaceActor, workspac
 import { openAIConfig } from "@/lib/openai-provider";
 import { googleActor, outreachActor, pinsPaused, setPinsPaused, workspaceManagerName } from "@/lib/workspace-auth";
 import { pinnedGoogleEmail } from "@/lib/workspace-identities";
-import { googleSignInConfigured } from "@/lib/workspace-google";
+import { googleSignInConfigured, evalufySignInConfigured } from "@/lib/workspace-google";
 
 const reply=(body:unknown,status=200)=>NextResponse.json(body,{status,headers:{"Cache-Control":"private, no-store"}});
 const fails=new Map<string, number[]>();
@@ -12,6 +12,7 @@ const cooldown=5*60_000;
 function sessionInfo(actor:WorkspaceActor|null,managerName:"Abdullah"|"Bassam"|null="Abdullah") {
   const demo=process.env.DEMO_MODE==="true";
   return {actor,ai:!demo&&!!openAIConfig().apiKey,demo,pinsPaused:!demo&&pinsPaused(),
+    googleEvalufy:!demo&&pinsPaused()&&evalufySignInConfigured(),
     googleExtra:!demo&&pinsPaused()&&!!pinnedGoogleEmail("zein")&&!!pinnedGoogleEmail("ursula"),
     ...(actor==="manager"&&!demo?{managerName,...(managerName==="Abdullah"?{access:workspaceAccess(),googleReady:googleSignInConfigured()}:{})}:{})};
 }
@@ -21,7 +22,9 @@ function signedIn(req:NextRequest,session:string,body:unknown) {
   return out;
 }
 export function GET(req:NextRequest) {
-  return reply(sessionInfo(outreachActor(req),workspaceManagerName(req)));
+  const name=workspaceManagerName(req);
+  if(name==="Bassam")return reply({actor:"manager",managerName:name,performanceOnly:true,ai:false,demo:false,pinsPaused:true});
+  return reply(sessionInfo(outreachActor(req),name));
 }
 export async function POST(req:NextRequest) {
   const body=await req.json().catch(()=>null);

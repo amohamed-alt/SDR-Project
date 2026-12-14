@@ -1,3 +1,6 @@
+import { contactName } from "./outreach-names.ts";
+export { contactName } from "./outreach-names.ts";
+import { industryExample } from "./outreach-stories.ts";
 import { normalizeCountry } from "./country-normalization.ts";
 import { outreachExample, recipientLabel, type OutreachRecipient } from "./outreach-personal.ts";
 export { recipientLabel, personalAngle } from "./outreach-personal.ts";
@@ -8,25 +11,10 @@ export type DraftSet = Record<Channel | "subject",string>;
 export const CALL_TARGET = 75;
 export const WORK_DAYS = 22;
 export const MONTH_TARGET = CALL_TARGET*WORK_DAYS;
-const names: Record<string,string>={
-  daniel:"دانيال",marita:"ماريتا",ursula:"أورسولا",zein:"زين",abdullah:"عبدالله",abdallah:"عبدالله",saud:"سعود",saoud:"سعود",soud:"سعود",
-  nora:"نورة",noura:"نورة",salma:"سلمى",omar:"عمر",ahmed:"أحمد",mohamed:"محمد",mohammad:"محمد",sara:"سارة",sarah:"سارة",
-  ali:"علي",reem:"ريم",rana:"رنا",reemah:"ريمة",noor:"نور",hamad:"حمد",fahad:"فهد",khalid:"خالد",manar:"منار",
-  maryam:"مريم",maha:"مها",huda:"هدى",faisal:"فيصل",abdulaziz:"عبدالعزيز",fatima:"فاطمة",dana:"دانا",hind:"هند",hani:"هاني",layla:"ليلى"
-};
-const latin:Record<string,string>={"ا":"a","أ":"a","آ":"a","إ":"i","ب":"b","ت":"t","ث":"th","ج":"j","ح":"h","خ":"kh","د":"d","ذ":"dh","ر":"r","ز":"z","س":"s","ش":"sh","ص":"s","ض":"d","ط":"t","ظ":"z","ع":"a","غ":"gh","ف":"f","ق":"q","ك":"k","ل":"l","م":"m","ن":"n","ه":"h","ة":"a","و":"o","ي":"i","ى":"a","ئ":"i","ؤ":"o"};
 const title=(s:string)=>s.slice(0,1).toUpperCase()+s.slice(1);
-export function contactName(raw:string,lang:OutreachLanguage) {
-  const word=raw.trim().split(/\s+/)[0].normalize("NFC").replace(/[\u064B-\u065F\u0640]/g,"").slice(0,40);
-  if (!word) return "";
-  if(lang==="ar")return /^[\u0621-\u064A]+$/.test(word)?word:Object.hasOwn(names,word.toLowerCase())?names[word.toLowerCase()]:"";
-  if(/^[a-zA-ZÀ-ž'-]+$/.test(word))return title(word);
-  if(!/^[\u0621-\u064A]+$/.test(word))return "";
-  return title(Object.keys(names).find(k=>names[k]===word) || [...word].map(x=>latin[x]||"").join(""));
-}
 export function repLabel(owner:string,lang:OutreachLanguage) {
   const key=owner.toLowerCase();
-  return lang==="ar"?names[key]||"عبدالله":["manager","abdallah"].includes(key)?"Abdullah":title(key);
+  return lang==="ar"?contactName(key==="manager"?"abdullah":key,"ar")||"عبدالله":["manager","abdallah"].includes(key)?"Abdullah":title(key);
 }
 export function repBrand(owner:string,lang:OutreachLanguage) {
   return owner.toLowerCase()==="daniel"?(lang==="ar"?"إيفاليوفاي":"Evalufy"):(lang==="ar"?"تالنتيرا":"Talentera");
@@ -35,87 +23,116 @@ export function marketCode(country="") {
   const c=normalizeCountry(country).toLowerCase();
   return (Object.entries({SA:["sa","ksa","saudi arabia","السعودية","المملكة العربية السعودية"],EG:["eg","egypt","مصر"],AE:["ae","uae","united arab emirates","الإمارات"],KW:["kw","kuwait","الكويت"],QA:["qa","qatar","قطر"],BH:["bh","bahrain","البحرين"],OM:["om","oman","عمان"],LB:["lb","lebanon","لبنان"],JO:["jo","jordan","الأردن"]}).find(([,vals])=>vals.includes(c))?.[0])||"OTHER";
 }
+export function greeting(task:OutreachRecipient,lang:OutreachLanguage,channel:Channel){
+  const raw=task.firstName||"", name=contactName(raw,lang);
+  const n=name?" "+name:"",market=marketCode(task.country);
+  if(lang==="en")return "Hi"+n+",";
+  if(channel==="whatsapp"&&market==="SA"){
+    const honorific=/^(?:Dr\.?|د\.?|الدكتور|الدكتورة)\s/i.test(raw)?"د. ":
+      /^(?:Ms\.?|Mrs\.?|الأستاذة|أستاذة)\s/i.test(raw)||/^(?:سارة|سلمى|نورة|هند|ريم|مريم|مها|دينا|ليلى|فاطمة|نوف|هبة|ندى|أسماء|منال|هلا|عبير|شهد|حصة|نهلة|رنا|منى|هدى|لينا|رشا)$/.test(name)?"أستاذة ":
+      /^(?:Mr\.?|الأستاذ|أستاذ)\s/i.test(raw)||/^(?:سعود|محمد|أحمد|عبدالله|عبدالعزيز|عبدالرحمن|خالد|فهد|فيصل|عمر|تركي|سلطان|سلمان|نايف|خليل|ماجد|سعيد|نواف|وليد|حمد|علي|يوسف|بدر|سعد|حسين|طارق|صالح|إبراهيم|ناصر)$/.test(name)?"أستاذ ":"";
+    return "السلام عليكم"+(name?" "+honorific+name:"")+"،";
+  }
+  return (["SA","AE","KW","QA","BH","OM"].includes(market)?"هلا":market==="EG"?"أهلاً":"مرحباً")+n+"،";
+}
+
+// Vary the invitation locally without changing a shared, privacy-safe prompt
+// for two people with the same role at the same employer.
+export function invitation(task:OutreachRecipient,lang:OutreachLanguage,channel:"email"|"whatsapp"|"linkedin"){
+  const ar=lang==="ar",market=marketCode(task.country),eg=market==="EG",gulf=["SA","AE","KW","QA","BH","OM"].includes(market);
+  const assessment=task.owner==="daniel";
+  const {role}=outreachExample(task,lang);
+  const alternate=Array.from([task.firstName,task.company,channel,task.kind].join("|")).reduce((sum,c)=>sum+c.charCodeAt(0),0)%2===0;
+  if(!ar){
+    if(channel==="linkedin")return assessment?"Open to comparing two sample answers in 10 minutes?":"Could I show you a sample shortlist in 10 minutes?";
+    if(channel==="whatsapp")return alternate?"Worth trying that together for 10 minutes this week?":"Could we walk through one example in 10 minutes?";
+    return assessment?"Could we spend 10 minutes comparing two sample answers before deciding whom to interview?":
+      role==="hr"?"Could I take 10 minutes to show you where decisions stall on a sample shortlist?":
+      "Could I walk you through a sample shortlist in 10 minutes this week?";
+  }
+  if(channel==="linkedin")return assessment?(eg?"ينفع نقارن إجابتين سوا في عشر دقايق؟":"يناسبك نقارن إجابتين في عشر دقايق؟"):
+    (eg?"ينفع أوريك شكل القائمة في عشر دقايق؟":"يناسبك أعرض لك القائمة في عشر دقايق؟");
+  if(channel==="whatsapp"){
+    if(eg)return alternate?"ينفع نجرّبها سوا في عشر دقايق الأسبوع ده؟":"إيه رأيك نشوف مثال سوا في عشر دقايق؟";
+    if(gulf)return alternate?"يناسبك نجرّبها سوا في عشر دقايق هالأسبوع؟":"عندك عشر دقايق هالأسبوع نشوف مثال سوا؟";
+    return "ممكن نراجع مثال مع بعض في عشر دقايق هالأسبوع؟";
+  }
+  const demo=assessment?(role==="hr"?"نقارن إجابتين بنفس معيار التقييم":"نقارن إجابتين ونختار مين يستاهل مقابلة"):
+    role==="manager"?"نجرّب إرسال قرار المقابلة لفريق التوظيف":
+    eg?"نشوف شكل القرار ده جنب اسم المرشح":"نشوف كيف يظهر القرار بجانب اسم المرشح";
+  return (eg?"ينفع ناخد عشر دقايق الأسبوع ده ":gulf?"يناسبك ناخذ عشر دقايق هالأسبوع ":"ممكن نخصّص عشر دقائق هذا الأسبوع ")+demo+"؟";
+}
+
 export function templates(x:OutreachRecipient,lang:OutreachLanguage):DraftSet {
-  const name=contactName(x.firstName||"",lang), sender=repLabel(x.owner,lang), brand=repBrand(x.owner,lang);
+  const sender=repLabel(x.owner,lang),brand=repBrand(x.owner,lang);
   const company=recipientLabel(x,lang);
   const {job,prompt,criterion,role}=outreachExample(x,lang);
-  const assessment=x.owner.toLowerCase()==="daniel";
-  const n=name?" "+name:"",signature="\n\n"+sender+"\n"+brand;
-  if(lang==="en") {
-    const hi="Hi"+n+",", who=hi+" "+sender+" here from "+brand+". ";
-    const intro=hi+" it’s "+sender+" from "+brand+". ";
-    const at=company?" at "+company:"";
+  const ar=lang==="ar",assessment=x.owner.toLowerCase()==="daniel",market=marketCode(x.country);
+  const eg=market==="EG",ae=market==="AE",sa=market==="SA";
+  const at=company?(ar?" في ":" at ")+company:"";
+  const angle=industryExample(x);
+  const proof=angle?.proof?.[lang];
+  const intro=(channel:Channel)=>greeting(x,lang,channel)+" "+(ar?(eg?"أنا ":"معك ")+sender+" من "+brand:
+    channel==="call"?"it’s "+sender+" from "+brand:sender+" here from "+brand)+". ";
+  const email=(example:string)=>[greeting(x,lang,"email"),example,proof,invitation(x,lang,"email"),sender+"\n"+brand].filter(Boolean).join("\n\n");
+  const message=(k:"whatsapp"|"linkedin",line:string)=>intro(k)+line+" "+invitation(x,lang,k);
+  if(!ar) {
     const position=job?job+" ":"";
-    const shortlist="the "+position+"shortlist"+at;
     const person=(/^[aeiou]/.test(position)?"an ":"a ")+position+"candidate"+at;
+    const shortlist="the "+position+"shortlist"+at;
     if(assessment) {
-      const check=role==="manager"?"what would you ask the recruiter to check":role==="recruiter"?"what would you check before shortlisting":
-        role==="hr"?"what would you ask every interviewer to check":"what would you look for in a work sample";
-      const compare="two "+position+"candidates"+at;
+      const point=role==="manager"?"before you choose whom to interview":role==="recruiter"?"while shortlisting":
+        role==="hr"?"with one shared scoring rule":"before interviews";
       return {
-        call:intro+"Would you test whether "+person+" can "+criterion+" before the interview or during it?",
+        call:intro("call")+"Would you test whether "+person+" can "+criterion+" before the interview or during it?",
         subject:"A short "+position+"exercise"+at,
-        email:hi+"\n\nHere’s a short exercise you could give "+compare+" before interviewing them.\n\n“"+prompt+"”\n\nWhat would earn a candidate an interview based on that answer?"+signature,
-        whatsapp:who+"If you needed "+person+" who could "+criterion+", "+check+"?",
-        linkedin:who+"What would you want to learn about "+person+" from a short work sample?",
+        email:email("If two "+position+"candidates"+at+" look equally strong on paper, I’d give both the same task.\n\n“"+prompt+"”\n\nYou could compare how they "+criterion+" "+point+"."),
+        whatsapp:message("whatsapp","For "+person+", a short reply could show how they "+criterion+" "+point+"."),
+        linkedin:message("linkedin","I’d like to share a way to check how "+position+"applicants"+at+" "+criterion+"."),
       };
     }
-    const question=role==="recruiter"?"where do hiring managers leave a decision on each name":
-      role==="manager"?"how do you let the recruiter know who to invite":
-      role==="hr"?"how do you spot candidates still waiting for a manager’s review":
-      "where do you compare notes before deciding who to interview";
+    const decision=role==="recruiter"?"which hiring managers still owe you feedback":
+      role==="manager"?"which names you want the recruiter to invite":
+      role==="hr"?"which decisions are holding up interviews":"who should follow up on each name";
     return {
-      call:intro+"Who checks that everyone on "+shortlist+" has a next step?",
+      call:intro("call")+"Who checks that everyone on "+shortlist+" has a next step?",
       subject:"Interview notes"+at,
-      email:hi+"\n\nSuppose two people interview "+person+". One is confident the candidate can "+criterion+". The other wants another example.\n\nI’d keep both comments beside the candidate’s name and tag the person who decides what happens next. Who would that be on your team?"+signature,
-      whatsapp:who+"When reviewing "+shortlist+", "+question+"?",
-      linkedin:who+"Where does your team keep interview notes for "+person+" so the next interviewer can use them?",
+      email:email("Suppose two people interview "+person+". One is confident the candidate can "+criterion+". The other wants another example.\n\nPutting both notes next to the name on the shortlist would show "+decision+"."),
+      whatsapp:message("whatsapp","One column on "+shortlist+" could show "+decision+"."),
+      linkedin:message("linkedin","I’d like to share a way to keep feedback on "+position+"candidates"+at+" with the next interviewer."),
     };
   }
-
-  const code=marketCode(x.country);
-  const eg=code==="EG",sa=code==="SA",ae=code==="AE",gulf=sa||ae||["KW","QA","OM","BH"].includes(code);
-  const hi=(gulf?"هلا":eg?"أهلاً":"مرحباً")+n+"،";
-  const who=hi+(eg?" أنا ":" معك ")+sender+" من "+brand+". ";
-  const at=company?" في "+company:"";
   const forRole=job?" ل"+job.replace(/^ال/,"ل"):"";
   const person="مرشح"+forRole+at;
-  const pair="مرشحين"+forRole+at;
-  const what=sa?"وش":ae?"شو":eg?"إيه":"ما";
-  if(assessment) {
-    const intro=eg?"لو بتقارنوا بين "+pair:ae?"يوم تقارنون بين "+pair:"لو تقارنون بين "+pair;
-    const stage=role==="recruiter"?"وقت الفرز":role==="manager"?(eg?"قبل ما تختاروا مين تقابلوا":"قبل ما تختارون مين تقابلون"):
+  const review=eg?"وإنتوا بتراجعوا ":ae?"يوم تراجعون ":sa?"إذا راجعتوا ":"لما تراجعون ";
+  const list="قائمة مرشحين"+forRole+at;
+  if(assessment){
+    const compare=eg?"لو قدامك سيرتين شبه بعض":"لو عندك سيرتين متشابهتين";
+    const stage=role==="recruiter"?"وقت الفرز":role==="manager"?"قبل اختيار المرشحين للمقابلة":
       role==="hr"?"بنفس المعيار لكل المرشحين":"قبل المقابلة";
-    const question=eg?"إيه أول حاجة تبصّوا عليها في الإجابة عشان تختاروا مين يكمل للمقابلة؟":
-      what+" أول نقطة في الإجابة ترجّح عندكم مرشح على الثاني؟";
-    const screening=eg?"إزاي بتختبروا قدرة المرشح على ":"كيف تختبرون قدرة المرشح على ";
-    const concrete=eg?"إيه الأهم عندكم في تمرين ترتيب الأولويات، المهمة اللي اختاروها ولا سبب اختيارهم؟":
-      what+" الأهم عندكم في تمرين ترتيب الأولويات، المهمة اللي اختاروها أو سبب اختيارهم؟";
     return {
-      call:who+(eg?"لو قدامكم ":"لو عندكم ")+person+(eg?"، بتقيّموا إزاي قدرته على ":"، كيف تقيّمون قدرته على ")+criterion+"؟",
+      call:intro("call")+(eg?"لو قدامكم ":"لو عندكم ")+person+(eg?"، بتقيّموا إزاي قدرته على ":"، كيف تقيّمون قدرته على ")+criterion+"؟",
       subject:"تمرين قصير"+(job?forRole:" قبل المقابلة")+at,
-      email:hi+"\n\n"+intro+(eg?"، ممكن تجرّبوا معاهم نفس التمرين قبل المقابلة.": "، ممكن تعطونهم نفس التمرين قبل المقابلة.")+
-        "\n\n«"+prompt+"»\n\n"+question+signature,
-      whatsapp:who+intro+"، "+(job||role!=="general"?screening+criterion+" "+stage+"؟":concrete),
-      linkedin:who+(eg?"لو بتختاروا ":"لو بتختارون ")+person+"، "+what+" أول مهارة "+(eg?"تحبوا تشوفوها":"ودّكم تشوفونها")+" في تمرين قصير؟",
+      email:email(compare+forRole+at+(eg?"، جرّبوا تبعتوا للاتنين نفس الموقف.":"، ممكن تعرضون نفس الموقف على المرشحين.")+
+        "\n\n«"+prompt+"»\n\n"+(eg?"كده هتشوفوا الفرق في ":ae?"من الرد يبان شو يميّز كل مرشح في ":sa?"من الرد يبان وش يميّز كل مرشح في ":"من الرد يبان الفرق في ")+criterion+" "+stage+"."),
+      whatsapp:message("whatsapp",compare+forRole+at+"، "+(eg?"رد قصير على موقف من الشغل يبيّن لك الفرق في ":"رد قصير على موقف من العمل يبيّن لك الفرق في ")+criterion+" "+stage+"."),
+      linkedin:message("linkedin",(eg?"عندي فكرة لفريق التوظيف":"حبيت أشاركك فكرة لفريق التوظيف")+at+(eg?" تخليكم تشوفوا":" تبيّن لكم")+" مهارة المرشح في "+criterion+" قبل المقابلة."),
     };
   }
-  const list="قائمة مرشحين"+forRole+at;
-  const review=eg?"وإنتوا بتراجعوا ":ae?"يوم تراجعون ":sa?"إذا راجعتوا ":"لما تراجعون ";
-  const question=role==="recruiter"?(eg?"رد مدير القسم بيوصلك على كل اسم في نفس القائمة ولا بتجمعه من الرسايل":"رد مدير القسم يوصلك على كل اسم في نفس القائمة ولا تحتاج ترجع للرسائل"):
-    role==="manager"?(eg?"بتبلّغوا فريق التوظيف إزاي بمين هيكمل للمقابلة":"كيف تبلّغون فريق التوظيف بمين اخترتوا للمقابلة"):
-    role==="hr"?(eg?"بتعرفوا إزاي مين لسه مستني رد مدير القسم":"كيف تعرفون مين باقي ينتظر رد مدير القسم"):
-    eg?"بتجمعوا ملاحظات الفريق فين قبل ما تختاروا مين تقابلوا":"وين تجمعون ملاحظات الفريق قبل ما تختارون مين تقابلون";
-  const feedback=eg?"لو مدير القسم قال لك «خلّينا نشوف حد تاني» بعد مقابلة "+person+"، بتعرف منين إيه اللي كان ناقصه؟":
-    "لو قال لك مدير القسم «خلّنا نشوف غيره» بعد مقابلة "+person+"، هل يوصلك سبب القرار مع الرد؟";
-  const example=eg?"ممكن يكتب ملاحظة واحدة جنب اسم المرشح عن "+criterion+". كده اللي بيرشّح الاسم الجاي هيعرف يركّز على إيه.":
-    "مثلاً، يكتب المدير ملاحظة جنب اسم المرشح عن "+criterion+". كذا تكون النقطة اللي تحتاج تركز عليها في الترشيح الجاي واضحة من نفس القائمة.";
+  const next=role==="recruiter"?(eg?"ممكن تعرفوا من أول نظرة مين لسه مستني رد مدير القسم":"ممكن تعرفون من أول نظرة مين باقي ينتظر رد مدير القسم"):
+    role==="manager"?(eg?"ممكن فريق التوظيف يشوف اختياركم فورًا ويبعت الدعوة":"ممكن يشوف فريق التوظيف اختياركم فورًا ويرسل الدعوة"):
+    role==="hr"?(eg?"ممكن تعرفوا أنهي مقابلات واقفة على قرار":"ممكن تعرفون أي مقابلات تنتظر قرار"):
+    (eg?"ممكن يظهر جنب كل اسم مين عليه الخطوة الجاية":"ممكن يظهر بجانب كل اسم مين مسؤول عن الخطوة الجاية");
+  const feedback=eg?"لو مدير القسم طلب حد تاني بعد مقابلة "+person+"، كلمة «مرفوض» لوحدها مش هتوضح السبب.":
+    "لو طلب مدير القسم اسم ثاني بعد مقابلة "+person+"، كلمة «مرفوض» ما توضّح لك السبب.";
+  const example=eg?"لو المدير كتب ملاحظة عن "+criterion+" جنب اسم المرشح، الفريق هيعرف يركّز على إيه في الترشيح الجاي.":
+    "لو كتب المدير ملاحظة عن "+criterion+" بجانب اسم المرشح، الفريق بيعرف وش يركّز عليه في الترشيح الجاي.";
   return {
-    call:who+review+list+(eg?"، مين بيتابع الأسماء اللي لسه ما اتاخدش فيها قرار؟":"، مين يتابع الأسماء اللي ما صدر فيها قرار؟"),
+    call:intro("call")+review+list+(eg?"، مين بيتابع الأسماء اللي لسه ما اتاخدش فيها قرار؟":"، مين يتابع الأسماء اللي ما صدر فيها قرار؟"),
     subject:"ملاحظات المقابلة"+forRole+at,
-    email:hi+"\n\n"+feedback+"\n\n"+example+signature,
-    whatsapp:who+review+list+"، "+question+"؟",
-    linkedin:who+"لو قابلتوا "+person+(eg?"، إيه من ملاحظاتكم بيوصل للي هيقابله بعدكم؟":"، "+what+" أهم ملاحظة توصل للي بيقابله بعدكم؟"),
+    email:email(feedback+"\n\n"+example.replace("وش",ae?"شو":sa?"وش":"إيش")),
+    whatsapp:message("whatsapp",review+list+"، "+next+"."),
+    linkedin:message("linkedin",(eg?"عندي فكرة لفريق التوظيف":"حبيت أشارك فريق التوظيف")+at+(eg?" تخلي":" فكرة تخلي")+" ملاحظات مقابلات "+(job||"المرشحين")+" توصل للي بيقابل المرشح بعدكم."),
   };
 }
 export function channelUrl(channel:Channel,x:{phone:string;email:string;linkedin:string;emailOptOut:boolean;whatsappOptIn:boolean;doNotContact:boolean},draft:DraftSet){

@@ -13,7 +13,7 @@ import type { DailyActivityDatum } from "@/lib/types";
 import s from "./WorkspaceReports.module.css";
 
 type Range = { from: string; to: string };
-type Props = Range & { tab: "goals" | "performance" | "team"; owner: SdrKey; today: string; revision: number };
+type Props = Range & { readOnly?:boolean; tab: "goals" | "performance" | "team"; owner: SdrKey; today: string; revision: number };
 type TeamRow = { key: SdrKey; data: SdrSummary | null; refreshing: boolean };
 type Report = SdrSummary | { results: TeamRow[] };
 const number = (value?: number) => value == null ? "—" : value.toLocaleString("en-US");
@@ -40,6 +40,8 @@ function useReport(url: string, revision: number) {
         const response = await fetch(url, { signal: controller.signal, cache: "no-store" });
         if (!response.ok) throw new Error();
         const data: Report = await response.json();
+        if (!data || ("results" in data ? !Array.isArray(data.results) :
+          !data.meta || !data.kpis || !Array.isArray(data.dailyActivities))) throw new Error();
         if (active) setState({ key, data, refreshing: response.headers.get("X-Dashboard-Refreshing") === "1" });
       } catch {
         if (active) setState({ key, error: "We couldn't load this report. Check the dates or try again." });
@@ -82,7 +84,7 @@ function Metric({ icon: Icon, label, value, caption, target }: {
   </section>;
 }
 
-function DailyCalls({ days, owner }: { days: DailyActivityDatum[]; owner: SdrKey }) {
+function DailyCalls({ days, owner, readOnly }: { readOnly?:boolean; days: DailyActivityDatum[]; owner: SdrKey }) {
   const [page, setPage] = useState(0);
   const [selected, select] = useState("");
   const end = days.length - page * 14;
@@ -115,12 +117,12 @@ function DailyCalls({ days, owner }: { days: DailyActivityDatum[]; owner: SdrKey
     <div className={s.highlight} aria-live="polite">
       <div><b>{dateLabel(current.date, { weekday: "long", day: "numeric", month: "short" })}</b>
         <p>{number(current.calls)} calls · {number(current.connected)} connected · {percent(current.connected, current.calls)} connection rate</p></div>
-      <a className={s.link} href={details(owner, { from: current.date, to: current.date })}>Day report <ArrowUpRight size={15}/></a>
+      {!readOnly&&<a className={s.link} href={details(owner, { from: current.date, to: current.date })}>Day report <ArrowUpRight size={15}/></a>}
     </div>
   </section>;
 }
 
-function Performance({ data, owner, range }: { data: SdrSummary; owner: SdrKey; range: Range }) {
+function Performance({ data, owner, range, readOnly }: { readOnly?:boolean; data: SdrSummary; owner: SdrKey; range: Range }) {
   const { kpis: k } = data;
   const m = meeting(data);
   const days = [...data.dailyActivities].sort((a, b) => a.date.localeCompare(b.date));
@@ -133,7 +135,7 @@ function Performance({ data, owner, range }: { data: SdrSummary; owner: SdrKey; 
       <Metric icon={TrendingUp} label="Connection rate" value={percent(k.connectedCalls, k.calls)} caption={k.connectedCalls ? "One connection every " + (k.calls / k.connectedCalls).toFixed(1) + " calls" : "Connected calls divided by logged calls"}/>
     </div>
     <div className={s.split}>
-      <DailyCalls days={days} owner={owner}/>
+      <DailyCalls days={days} owner={owner} readOnly={readOnly}/>
       <section className={s.card}>
         <div className={s.row}><h2>Meetings</h2><span className={s.pill}>{data.meetingSheet ? "Meeting tracker" : "HubSpot"}</span></div>
         {m ? <>
@@ -147,7 +149,7 @@ function Performance({ data, owner, range }: { data: SdrSummary; owner: SdrKey; 
           </dl>
           <p>{data.meetingSheet ? "Bookings use meeting dates. Inbound and outbound totals exclude cancellations and reschedules." : "Attendance covers meetings that have already taken place or were due."}</p>
         </> : <p>Meeting data is unavailable for this period. Call totals are still visible.</p>}
-        <a href={details(owner, range)} className={s.link}>Open full report <ArrowUpRight size={15}/></a>
+        {!readOnly&&<a href={details(owner, range)} className={s.link}>Open full report <ArrowUpRight size={15}/></a>}
       </section>
     </div>
     <div className={s.takeaway}><b>Next step</b><span>{best?.connected
@@ -350,7 +352,7 @@ function Goals({ data, owner, today, revision }: { data: SdrSummary; owner: SdrK
   </>;
 }
 
-export function WorkspaceReports({ tab, owner, today, from, to, revision }: Props) {
+export function WorkspaceReports({ tab, owner, today, from, to, revision, readOnly }: Props) {
   const [custom, apply] = useState<Range>({ from, to });
   const range = tab === "goals" ? { from: today.slice(0, 7) + "-01", to: today } : custom;
   const rep = SDR_OWNERS[owner];
@@ -375,7 +377,7 @@ export function WorkspaceReports({ tab, owner, today, from, to, revision }: Prop
           <div className={s.highlight}>Showing saved results while HubSpot updates.<button className={s.button} onClick={retry}>Check again</button></div>}
         {"results" in data ? <Team rows={data.results} range={range} retry={retry}/> : tab === "goals"
           ? <Goals key={owner + today} owner={owner} today={today} data={data} revision={revision}/>
-          : <Performance key={url} owner={owner} data={data} range={range}/>}
+          : <Performance readOnly={readOnly} key={url} owner={owner} data={data} range={range}/>}
       </>}
   </div>;
 }

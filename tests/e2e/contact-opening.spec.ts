@@ -22,6 +22,8 @@ async function openContact(page: Page) {
       } });
       return route.fulfill({ status: 503, json: {} });
     }
+    if (path === "/api/google/gmail" && req.postDataJSON()?.action==="verify")
+      return route.fulfill({json:{result:"ok",checkedAt:Date.now(),expiresAt:Date.now()+60_000}});
     if (path === "/api/workspace/draft" && req.method() === "POST") {
       calls.push(req.postDataJSON());
       const body = "Hi Jordan, Daniel here from Evalufy. Would you like an example?";
@@ -59,6 +61,7 @@ test("a local detail follows the editable body across channels, without leaking 
     expect(text).toMatch(/^Hi Jamie,/);
     expect(text.split(sentence)).toHaveLength(2);
     if (channel === "Email" || channel === "WhatsApp") {
+      if (channel==="Email") await page.getByRole("button",{name:"Verify email",exact:true}).click();
       const link = await page.getByRole("link", { name: channel==="Email"?"Open Gmail":"Open WhatsApp" }).getAttribute("href");
       expect(new URL(link!).searchParams.get(channel === "Email" ? "body" : "text")).toBe(text);
     }

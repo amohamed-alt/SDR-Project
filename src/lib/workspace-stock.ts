@@ -32,6 +32,7 @@ export function managedNew(row:HubSpotRecord):boolean {
   const subject=text(field("hs_task_subject")), body=text(field("hs_task_body"));
   if(!subject || /^(?:data qa|phone review|review|internal|new phone|verify|check number)\b/i.test(subject))return false;
   const kind=taskKind(field("hs_task_subject"), field("hs_task_body"));
+  if(/\b(?:no[ _-]?answer|wrong[ _-]?number|left (?:a )?voicemail|call attempted|attempted (?:to )?(?:call|contact)|all trials|already contacted|email sent|whatsapp sent)\b|لم يرد|لا يوجد رد|بدون رد|رقم (?:غلط|خاطئ)/i.test(subject+" "+body))return false;
   if(/\b(?:spoke|promised|agreed to|prior conversation|reserved (?:a )?slot|asked (?:me |us )?to|talked (?:to|with)|previous (?:call|conversation)|ring (?:back|tomorrow))\b|بعد المكالم[ةه]|طلب التواصل|اتفقنا|تواصلنا|كلمت[هة]/i.test(subject+" "+body))return false;
   if(kind==="followup" || /\b(?:follow[\s-]*up|call[\s-]*back|call (?:again|later)|re[\s-]*schedule|retry|second (?:call|attempt)|already (?:met|called|spoke)|requested (?:a )?call|reconnect|reactivation|promised|spoke (?:with|to)|do not (?:contact|call))\b|متابع[ةه]|فولو\s*[اأ]ب|معاودة|اتصل تاني/i.test(subject+" "+body))return false;
   if(kind==="new")return true;
