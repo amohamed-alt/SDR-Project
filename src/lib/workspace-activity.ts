@@ -2,7 +2,8 @@ import {z} from "zod";
 import type {WorkspaceTask} from "./workspace-task-types.ts";
 import {SDR_OWNERS,type SdrKey} from "./sdr-owners.ts";
 import {createJournaledTask,FollowupTaskError} from "./rm-task-journal.ts";
-import {acceptedDialTime} from "./maqsam-dial.ts";
+import {acceptedDialReceipt,acceptedDialTime} from "./maqsam-dial.ts";
+import {maqsamPhone} from "./maqsam-phone.ts";
 
 const id=z.string().regex(/^[1-9]\d{0,19}$/);
 const shared={taskId:id,contactId:id,companyId:id,confirm:z.literal(true)};
@@ -15,6 +16,12 @@ type Input=z.infer<typeof logInput>;
 type Crm=Pick<typeof import("./hubspot.ts"),"activityIds"|"activityLink"|"readActivity"|"batchRead"|"getPropertyDefinitions"|"createActivityOnce">;
 type Context={crm:Crm; lookup:(owner:SdrKey,id:string)=>Promise<WorkspaceTask|null>; directory?:string; now?:()=>number;
   receipt?:typeof acceptedDialTime};
+const verifiedResult=z.strictObject({
+  time:z.number().int().positive(),outcome:z.enum(["no_answer","busy","connected"]),
+  durationSeconds:z.number().nonnegative().max(30*60),
+});
+type VerifiedResult=z.infer<typeof verifiedResult>;
+type Evidence=VerifiedResult & {phone:string;started:number};
 const dispositions={
   connected:"f240bbac-87c9-4f6e-bf70-924b57d47db7", busy:"9d9162e7-6cf3-4944-bf63-4dff82258764",
   no_answer:"73a0d17f-1163-4015-bdd5-ec830791da20", voicemail:"b2cf5968-551e-4856-9783-52b3da59a7d0",
@@ -22,7 +29,7 @@ const dispositions={
 };
 function assertTask(owner:SdrKey,input:Input,t:WorkspaceTask|null): asserts t is WorkspaceTask {
   if (!t || t.owner!==owner || t.id!==input.taskId || t.contactId!==input.contactId || t.companyId!==input.companyId ||
-      !["NOT_STARTED","IN_PROGRESS","WAITING","DEFERRED"].includes(t.status) || t.doNotContact ||
+      !["NOT_STARTED","IN_PROGRESS","WAITING","DEFERRED"].includes(t.status) || t.doNotContact || t.ownershipConflict ||
       (input.channel==="linkedin"&&!t.linkedin) ||
       (input.channel==="call"&&(t.type!=="CALL"||!t.phone)) ||
       (input.channel==="whatsapp"&&(!t.phone||t.whatsappDeclined||(!t.whatsappOptIn&&!input.consent)))) {
@@ -64,27 +71,74 @@ export async function activityReadiness(crm:Crm) {
   return {calls,communications};
 }
 
-// One confirmed event per task and channel. Only this explicit action writes
-// anything. The dialer and external compose links never establish an outcome.
-export async function logActivity(owner:SdrKey,input:Input,{crm,lookup,directory,now=Date.now,receipt=acceptedDialTime}:Context) {
+function timestamp(value:unknown) {
+  const stamp=String(value??"");
+  return /^\d{13}$/.test(stamp)?Number(stamp):Date.parse(stamp);
+}
+
+function assertEvidence(task:WorkspaceTask,verified:Evidence,receipt:typeof acceptedDialTime,now:number) {
+  const {started,time,phone,durationSeconds}=verified;
+  if (!phone || task.doNotContact!==false || task.ownershipConflict || maqsamPhone(task.phone,task.country)!==phone ||
+      !Number.isSafeInteger(started) || started<=0 || started>now || now-started>30*60_000 ||
+      time<started-1_000 || time>started+15_000 || time>now || now-time>30*60_000 ||
+      time+Math.round(durationSeconds*1000)>now+1_000 || receipt(task)!==started) {
+    throw new FollowupTaskError("The verified call no longer matches this task or dial request. Check the contact timeline.");
+  }
+}
+
+// Only the provider reconciliation path may supply a timestamp. Its task
+// snapshot carries the destination that matched the final provider record.
+export async function logVerifiedCall(owner:SdrKey,task:WorkspaceTask,result:VerifiedResult,ctx:Context) {
+  if (!Object.hasOwn(SDR_OWNERS,owner)) throw new FollowupTaskError("Invalid workspace owner.",403);
+  const final=verifiedResult.parse(result);
+  const input=logInput.parse({taskId:task.id,contactId:task.contactId,companyId:task.companyId,
+    channel:"call",outcome:final.outcome,confirm:true});
+  assertTask(owner,input,task);
+  // Legacy reservations have no provider reference and can only help
+  // deduplicate a manual report. Keep the same sealed receipt through lookup.
+  const proof=ctx.receipt?null:acceptedDialReceipt(task);
+  const receipt:typeof acceptedDialTime=ctx.receipt??(candidate=>{
+    const current=acceptedDialReceipt(candidate);
+    return current?.referenceId && current.referenceId===proof?.referenceId ? current.time : null;
+  });
+  const verified={...final,phone:maqsamPhone(task.phone,task.country),started:proof?.time??receipt(task)??0};
+  assertEvidence(task,verified,receipt,(ctx.now??Date.now)());
+  return writeActivity(owner,input,{...ctx,receipt},verified);
+}
+
+export async function logActivity(owner:SdrKey,input:Input,ctx:Context) {
+  return writeActivity(owner,input,ctx);
+}
+
+// Manual reports and verified calls share the same per-task journal and
+// contact lock. An accepted dial by itself never establishes a call outcome.
+async function writeActivity(owner:SdrKey,input:Input,{crm,lookup,directory,now=Date.now,receipt=acceptedDialTime}:Context,verified?:Evidence) {
   const task=await lookup(owner,input.taskId);
   assertTask(owner,input,task);
   const type=input.channel==="call"?"calls":"communications";
   const values=dataFor(input,task);
+  if (verified) {
+    assertEvidence(task,verified,receipt,now());
+    values.hs_call_duration=String(Math.round(verified.durationSeconds*1000));
+    values.hs_call_to_number=verified.phone;
+  }
   const fields=["hs_timestamp",...Object.keys(values)];
   const key=[owner,input.taskId,input.channel].join("/");
   let links:{id:string;typeId:number}[]=[];
   const journal=await createJournaledTask({
     key, lockKey:[owner,input.contactId,input.channel].join("/"),
     directory:directory||"/app/data/workspace-activities",
-    payload:{values,company:input.companyId,contact:input.contactId},
+    payload:{values,company:input.companyId,contact:input.contactId,...(verified && {time:verified.time})},
     async check(){
-      const [defs,contactLink,companyLink,companyIds,contactCompanies,history]=await Promise.all([
+      const [defs,contactLink,companyLink,companyIds,contactCompanies,history,taskContacts]=await Promise.all([
         crm.getPropertyDefinitions(type,fields),crm.activityLink(type,"contacts"),crm.activityLink(type,"companies"),
         crm.activityIds("tasks",input.taskId,"companies"),crm.activityIds("contacts",input.contactId,"companies"),
         crm.activityIds("contacts",input.contactId,type),
+        verified ? crm.activityIds("tasks",input.taskId,"contacts") : undefined,
       ]);
-      if (companyIds.length>1 || (companyIds.length===1&&companyIds[0]!==input.companyId) || !contactCompanies.includes(input.companyId)) {
+      if (companyIds.length>1 || (companyIds.length===1&&companyIds[0]!==input.companyId) || !contactCompanies.includes(input.companyId)
+          || (verified && (taskContacts?.length!==1 || taskContacts[0]!==input.contactId ||
+              (!companyIds.length && contactCompanies.length!==1)))) {
         throw new FollowupTaskError("Verify the task and company associations in HubSpot.");
       }
       for(const name of fields) {
@@ -96,14 +150,19 @@ export async function logActivity(owner:SdrKey,input:Input,{crm,lookup,directory
       }
       links=[{id:input.contactId,typeId:contactLink},{id:input.companyId,typeId:companyLink}];
       const recent=await crm.batchRead(type,history,fields);
-      if (new Set(recent.filter(r=>!r.archived).map(r=>r.id)).size!==new Set(history).size) throw new FollowupTaskError("Activity history is incomplete. Check HubSpot.");
+      const active=new Set(recent.filter(r=>!r.archived).map(r=>r.id));
+      if (active.size!==new Set(history).size || history.some(id=>!active.has(id)) ||
+          (verified && recent.length!==active.size)) throw new FollowupTaskError("Activity history is incomplete. Check HubSpot.");
       // For longer calls the native log may carry the start time, well before
       // the rep confirms an outcome. Include the entire accepted dial window.
-      const start=input.channel==="call"?receipt(task):null;
+      const start=verified?Math.min(verified.started,verified.time):input.channel==="call"?receipt(task):null;
       for (const {properties:p} of recent) {
-        const stamp=String(p.hs_timestamp||"");
-        const at=/^\d{13}$/.test(stamp)?Number(stamp):Date.parse(stamp);
-        const duringDial=start!==null&&at>=start-1_000&&at<=now()+1_000;
+        const at=timestamp(p.hs_timestamp);
+        const length=verified ? Number(p.hs_call_duration??0) : 0;
+        if (verified && p.hs_call_direction!=="INBOUND" && (!Number.isFinite(at)||!Number.isFinite(length)||length<0)) {
+          throw new FollowupTaskError("Activity history is incomplete. Check HubSpot.");
+        }
+        const duringDial=start!==null&&at+length>=start-1_000&&at<=now()+1_000;
         if (!Number.isFinite(at)||(!duringDial&&Math.abs(now()-at)>15*60_000)) continue;
         if (input.channel==="call"?p.hs_call_direction!=="INBOUND":
             p.hs_communication_channel_type===values.hs_communication_channel_type) {
@@ -113,11 +172,19 @@ export async function logActivity(owner:SdrKey,input:Input,{crm,lookup,directory
       const fresh=await lookup(owner,input.taskId);
       assertTask(owner,input,fresh);
       if(fresh.phone!==task.phone||fresh.linkedin!==task.linkedin)throw new FollowupTaskError("Contact details changed. Refresh first.");
+      if (verified) {
+        const latest=await crm.activityIds("contacts",input.contactId,"calls");
+        if(latest.length!==history.length || latest.some(id=>!active.has(id))) {
+          throw new FollowupTaskError("Call history changed. Check the contact timeline before logging.");
+        }
+        assertEvidence(fresh,verified,receipt,now());
+      }
     },
-    create:()=>crm.createActivityOnce(type,{...values,hs_timestamp:new Date(now()).toISOString()},links),
+    create:()=>crm.createActivityOnce(type,{...values,hs_timestamp:new Date(verified?.time??now()).toISOString()},links),
     async verify(id) {
       const record=await crm.readActivity(type,id,fields);
       if(record.id!==id || record.archived || !record.properties.hs_timestamp ||
+        (verified && timestamp(record.properties.hs_timestamp)!==verified.time) ||
         Object.entries(values).some(([k,v])=>record.properties[k]!==v) ||
         !record.associations?.contacts?.results.some(r=>r.id===input.contactId) ||
         !record.associations?.companies?.results.some(r=>r.id===input.companyId)) {

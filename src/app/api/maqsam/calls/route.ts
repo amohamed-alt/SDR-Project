@@ -4,6 +4,10 @@ import { z } from "zod";
 import { listMaqsamCalls, maqsamDanielCandidates, maqsamHistoryStatus, upsertMaqsamCall } from "@/lib/maqsam-calls";
 import { maqsamAgentKey } from "@/lib/maqsam-agent.mjs";
 import type { MaqsamCallRecord } from "@/lib/maqsam-types";
+import { reconcileProviderCall } from "@/lib/workspace-provider-call";
+import { logVerifiedCall } from "@/lib/workspace-activity";
+import { getWorkspaceTask } from "@/lib/workspace-tasks";
+import * as crm from "@/lib/hubspot";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -160,5 +164,11 @@ export async function POST(request: NextRequest) {
   }
 
   const record = await upsertMaqsamCall(parsed.data);
+  // Require every provider field on this signed-in ingestion request. Never
+  // fill missing evidence from an older cached version of the record.
+  await reconcileProviderCall(parsed.data,{
+    lookup:getWorkspaceTask,
+    log:(owner,task,result)=>logVerifiedCall(owner,task,result,{crm,lookup:getWorkspaceTask}),
+  }).catch(()=>console.warn("Workspace call needs HubSpot verification"));
   return NextResponse.json({ status: "upserted", call: record });
 }

@@ -3,6 +3,7 @@ import { actorOrganizer, calendarOrganizer } from "./calendar-organizers.ts";
 import { sdrAdminSecret } from "./sdr-admin-auth.ts";
 import { schedulerEmail } from "./workspace-scheduler.ts";
 import { pinnedGoogleEmail } from "./workspace-identities.ts";
+import { workGoogleClient } from "./work-google-client.ts";
 
 // This flow authenticates the workspace. Calendar consent and storage stay separate.
 const roles = ["manager", "marita", "daniel", "zein", "ursula"] as const;
@@ -21,23 +22,24 @@ function expectedEmail(role: Role) {
   return (process.env[organizer.emailEnvironmentVariable]?.trim() || organizer.email).toLowerCase();
 }
 
-function config() {
-  const client = process.env.GOOGLE_CLIENT_ID?.trim();
-  const secret = process.env.GOOGLE_CLIENT_SECRET?.trim();
+function config(actor: Role) {
   const redirect = process.env.GOOGLE_REDIRECT_URI?.trim();
   const key = sdrAdminSecret();
-  if (process.env.DEMO_MODE === "true" || !client || !secret || !redirect || !key) return null;
+  if (process.env.DEMO_MODE === "true" || !redirect || !key) return null;
   if (!URL.canParse(redirect)) return null;
   const url = new URL(redirect);
   if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash ||
       url.pathname !== signInCookieOptions.path) return null;
   const emails = roles.slice(0,3).map(expectedEmail);
   if (!emails.every(schedulerEmail) || new Set(emails).size !== emails.length) return null;
-  return { client, secret, redirect, key };
+  const oauth = workGoogleClient(expectedEmail(actor));
+  if (!oauth) return null;
+  const stateKey = createHmac("sha256", key).update([prefix, oauth.client, redirect].join("|")).digest("base64url");
+  return { ...oauth, redirect, key: stateKey };
 }
 
 export function googleSignInConfigured() {
-  return !!config();
+  return roles.slice(0, 3).every(role => !!config(role));
 }
 
 const digest = (raw: string) => createHash("sha256").update(raw).digest("base64url");
@@ -51,8 +53,9 @@ function stateFor(key: string, actor: Role, expires: string, verifier: string) {
 
 export function startGoogleSignIn(input: string | null) {
   const actor = roleOf(input);
-  const settings = config();
-  if (!actor || !settings || !expectedEmail(actor)) return null;
+  if (!actor) return null;
+  const settings = config(actor);
+  if (!settings) return null;
   const verifier = randomBytes(32).toString("base64url");
   const expires = String(Date.now() + lifetime * 1000);
   const state = stateFor(settings.key, actor, expires, verifier);
@@ -68,11 +71,12 @@ export function startGoogleSignIn(input: string | null) {
 export const isSignInState = (state: string) => state.startsWith(prefix + ".");
 
 export function signInRole(state: string, verifier: string) {
-  const settings = config();
-  if (!settings || !isSignInState(state) || state.length > 160 || !/^[\w-]{43}$/.test(verifier)) return null;
+  if (!isSignInState(state) || state.length > 160 || !/^[\w-]{43}$/.test(verifier)) return null;
   const [, input, expires] = state.split(".");
   const actor = roleOf(input);
   if (!actor || !/^\d{13}$/.test(expires) || Number(expires) <= Date.now()) return null;
+  const settings = config(actor);
+  if (!settings) return null;
   const expected = Buffer.from(stateFor(settings.key, actor, expires, verifier));
   const received = Buffer.from(state);
   return received.length === expected.length && timingSafeEqual(received, expected) ? actor : null;
@@ -99,8 +103,9 @@ async function claimsOf(token: string) {
 
 export async function verifyGoogleSignIn(state: string, verifier: string, code: string) {
   const actor = signInRole(state, verifier);
-  const settings = config();
-  if (!settings || !actor || !code || code.length > 4096) return null;
+  if (!actor || !code || code.length > 4096) return null;
+  const settings = config(actor);
+  if (!settings) return null;
   try {
     const res = await fetch("https://oauth2.googleapis.com/token", {
       method: "POST", cache: "no-store", redirect: "error", signal: AbortSignal.timeout(10_000),

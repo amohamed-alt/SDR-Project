@@ -3,6 +3,7 @@ import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { calendarOrganizer } from "./calendar-organizers.ts";
 import { pinnedGoogleEmail } from "./workspace-identities.ts";
+import { workGoogleClient } from "./work-google-client.ts";
 import { canInvite, schedulerEmail } from "./workspace-scheduler.ts";
 import { FollowupTaskError } from "./rm-task-journal.ts";
 import { SDR_OWNERS, type SdrKey } from "./sdr-owners.ts";
@@ -24,11 +25,13 @@ function config(owner:SdrKey) {
   const identity = calendarOrganizer(owner);
   const email = (owner==="zein" || owner==="ursula" ? pinnedGoogleEmail(owner) :
     process.env[identity.emailEnvironmentVariable]?.trim() || identity.email).toLowerCase();
-  const client = process.env.GOOGLE_CLIENT_ID?.trim(), secret = process.env.GOOGLE_CLIENT_SECRET?.trim();
+  const oauth = workGoogleClient(email);
+  if (!oauth) return null;
+  const { client, secret } = oauth;
   const redirect = process.env.GOOGLE_REDIRECT_URI?.trim();
   const raw = process.env.GOOGLE_TOKEN_ENCRYPTION_KEY?.trim() || "";
   const master = Buffer.from(raw,/^[a-f0-9]{64}$/i.test(raw)?"hex":"base64");
-  if (!schedulerEmail(email) || !client || !secret || !redirect || master.length!==32 || !URL.canParse(redirect)) return null;
+  if (!schedulerEmail(email) || !redirect || master.length!==32 || !URL.canParse(redirect)) return null;
   const url = new URL(redirect);
   if (url.protocol!=="https:" || url.pathname!==gmailCookieOptions.path || url.search || url.hash || url.password || url.username) return null;
   const key = createHmac("sha256",master).update([gmailPrefix,owner,email,client,redirect].join("|")).digest();

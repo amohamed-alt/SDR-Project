@@ -15,6 +15,7 @@ const fake={
     'export const getWorkspaceTask=async(owner,id)=>({owner:id==="2"?"marita":owner,id,company:"Example",'+
     'contactId:"3",type:"CALL",status:"NOT_STARTED",phone:"+12025550125",email:"",doNotContact:false});',
   "hubspot":"export const activityIds=async()=>[];",
+  "maqsam-calls":"export const listMaqsamCalls=async()=>[];",
   "workspace-copy-ai":"export const draftTask=async task=>({owner:task.owner});",
   "workspace-ats":"export const checkWorkspaceAts=async(owner,id,company,lookup,crm,search,preview)=>({owner,preview});",
   "workspace-activity":"export const activityReadiness=async()=>({}),logInput={parse:x=>x},logActivity=async owner=>({owner});",
@@ -152,7 +153,18 @@ test("a live manager call needs the explicit dial confirmation and an exact curr
   assert.equal((await post("call",manager,dial,{...bodies.call,taskId:"2"})).status,409);
   assert.equal((await post("call",manager,dial,{...bodies.call,phone:"+12025550126"})).status,409);
   assert.equal(calls.length,0);
-  assert.equal((await post("call",manager,dial)).status,200);
+  const accepted=await post("call",manager,dial);
+  assert.equal(accepted.status,200);
+  const first=await accepted.json();
+  assert.equal(first.code,"accepted");
+  assert.ok(first.retryAfterSeconds>0&&first.retryAfterSeconds<=90);
+  const recent=await post("call",manager,dial);
+  const blocked=await recent.json();
+  assert.equal(recent.status,429);
+  assert.equal(recent.headers.get("Retry-After"),String(blocked.retryAfterSeconds));
+  assert.equal(blocked.prior,"accepted");
+  assert.equal(blocked.code,"recent");
+  assert.ok(blocked.retryAfterSeconds>0&&blocked.retryAfterSeconds<=first.retryAfterSeconds);
   assert.equal(calls.length,1);
   assert.equal(calls[0].get("email"),"rep@example.org");
   assert.equal(calls[0].get("phone"),"12025550125");

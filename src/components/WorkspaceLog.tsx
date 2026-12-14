@@ -19,6 +19,7 @@ export function WorkspaceLog({task,channel,body,consent,disabled,lock,logged,mar
   const simulate=managerMode==="simulate";
   const reconcile=call&&!simulate&&!logged&&!!dialedAt&&!!task.contactId&&!!task.companyId;
   const [sync,setSync]=useState<"waiting"|"checking"|"pending"|"unknown">("waiting");
+  const [provider,setProvider]=useState("");
   const [retry,recheck]=useState(0);
   const matched=useEffectEvent(()=>mark());
   useEffect(()=>{
@@ -36,6 +37,10 @@ export function WorkspaceLog({task,channel,body,consent,disabled,lock,logged,mar
         });
         const result=await response.json();
         if(signal.aborted)return;
+        if(response.ok && ["connected","no_answer","busy"].includes(result.outcome)){
+          setProvider(result.outcome==="no_answer"?"No answer":result.outcome==="busy"?"Busy":"Connected");
+          choose(previous=>previous||result.outcome);
+        }
         if(response.ok&&result.status==="logged")matched();
         else setSync(response.ok&&result.status==="pending"?"pending":"unknown");
       }catch{if(!signal.aborted)setSync("unknown");}
@@ -44,13 +49,13 @@ export function WorkspaceLog({task,channel,body,consent,disabled,lock,logged,mar
     // Bounded checks while the call panel is visible. Never post an inferred
     // outcome, automatically re-dial, or poll the contact's entire history indefinitely.
     const age=Date.now()-dialedAt;
-    const delays=[12_000,60_000].filter(at=>at>age).map(at=>at-age);
+    const delays=[12_000,60_000,180_000,660_000].filter(at=>at>age).map(at=>at-age);
     if(retry||age>=12_000)delays.unshift(0);
     const timers=delays.map(delay=>window.setTimeout(check,delay));
     return ()=>{controller.abort();timers.forEach(timer=>window.clearTimeout(timer));};
   },[reconcile,dialedAt,task.id,task.owner,managerMode,retry]);
   if(!task.companyId||!task.contactId||(call&&(task.type!=="CALL"||!task.phone)))return null;
-  if(logged)return <div className={s.box} role="status"><CheckCircle2 size={16}/> {call?"Call":names[channel]} {simulate?"log simulated. HubSpot is unchanged.":"logged in HubSpot"}</div>;
+  if(logged)return <div className={s.box} role="status"><CheckCircle2 size={16}/> {call?"Call":names[channel]} {simulate?"log simulated. HubSpot is unchanged.":"logged in HubSpot"}{call&&provider&&<strong> · Maqsam · {provider}</strong>}</div>;
   const ready=call?!!outcome&&sync!=="checking":!!body.trim()&&body.length<=5000&&(channel!=="whatsapp"||consent);
   async function submit(){
     if(pending.current||disabled||!ready)return;
@@ -69,6 +74,7 @@ export function WorkspaceLog({task,channel,body,consent,disabled,lock,logged,mar
   }
   return <div className={s.box}>
     {reconcile&&<div className={ui.row}>
+      {provider&&<strong>Maqsam · {provider}</strong>}
       <small role="status">{sync==="checking"?"Checking HubSpot…":sync==="unknown"?"Could not verify the call. Review the contact timeline.":
         sync==="pending"?"No matching HubSpot call yet.":"Watching HubSpot for this call."}</small>
       <button className={ui.light} type="button" disabled={disabled||sync==="checking"} onClick={()=>recheck(n=>n+1)}>Check HubSpot</button>
