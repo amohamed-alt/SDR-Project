@@ -316,4 +316,36 @@ test("Google and HubSpot booking flow verifies the contact, both calendars and t
   assert.ok(!("busy" in recovered));
   assert.deepEqual(readerCalls.map(row => row.slice(0,2)), [["31558980",canonical],["31558980",canonical]]);
   assert.deepEqual(operations.splice(0), ["freebusy","freebusy"]);
+
+  // The disconnected rep has no calendar token. An authenticated manager
+  // can still ask about the configured host pair, never a third address.
+  await api.disconnectGoogleCalendar("daniel");
+  readerCalls.length = 0;
+  const checkHost = {salesOwnerId:"31558980",hostOnly:true,salesHostBooking:undefined};
+  for (const owner of ["daniel","marita"]) {
+    const response = await calendarApi.POST(request("live",{...checkHost,organizerId:owner},owner));
+    assert.equal(response.status,200);
+    const result = await response.json();
+    assert.equal(result.status,"available");
+    assert.equal(result.hostStatus,"skipped");
+    assert.equal(result.hostOnly,true);
+    assert.equal(result.canHost,false);
+    assert.equal(result.salesStatus,"available");
+    assert.equal(result.secondaryStatus,"available");
+    assert.ok(!("busy" in result));
+  }
+  assert.deepEqual(readerCalls.map(r=>r[1]).sort(),[canonical,secondary,canonical,secondary].sort());
+  readerCalls.length=0;
+  assert.equal((await calendarApi.POST(request("live",{...checkHost,secondaryEmail:"stranger@bayt.net"}))).status,400);
+  assert.equal((await calendarApi.POST(request("live",{...checkHost,salesHostBooking:true}))).status,400);
+  assert.equal((await calendarApi.POST(request("live",checkHost,"marita"))).status,403);
+  assert.equal((await calendarApi.POST(request("live",checkHost,"daniel",""))).status,403);
+  assert.equal((await calendarApi.POST(request("live",{...checkHost,salesOwnerId:"123"}))).status,400);
+  assert.equal((await bookingApi.POST(request("live",checkHost))).status,403);
+  assert.deepEqual(readerCalls,[]);
+  domainStatus="busy";
+  assert.equal((await (await calendarApi.POST(request("live",checkHost))).json()).status,"busy");
+  domainStatus="unavailable";
+  assert.equal((await (await calendarApi.POST(request("live",checkHost))).json()).status,"unavailable");
+  assert.deepEqual(operations,[]);
 });
