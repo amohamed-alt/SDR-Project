@@ -8,6 +8,24 @@ const { outputText } = ts.transpileModule(source,{compilerOptions:{target:ts.Scr
 const sdk = await import("data:text/javascript;base64,"+Buffer.from(outputText).toString("base64"));
 process.env.HUBSPOT_PRIVATE_APP_TOKEN = "mock-only";
 
+test("resolve external call dispositions from active calling outcomes and cache them",async t=>{
+  const paths=[];
+  t.mock.method(globalThis,"fetch",async(url,init)=>{
+    assert.equal(init.method??"GET","GET");
+    const p=new URL(url).pathname;
+    paths.push(p);
+    if(p==="/calling/v1/dispositions")return Response.json([
+      {id:"active",label:"Connected",deleted:false},{id:"inactive",label:"Expired",deleted:true},
+    ]);
+    return Response.json({name:"hs_call_disposition",type:"enumeration",externalOptions:true,options:[]});
+  });
+  const read=()=>sdk.getPropertyDefinitions("calls",["hs_call_disposition"]);
+  const [record]=await read();
+  assert.deepEqual(record.options,[{label:"Connected",value:"active",hidden:false}]);
+  await read();
+  assert.deepEqual(paths,["/crm/v3/properties/calls/hs_call_disposition","/calling/v1/dispositions"]);
+});
+
 test("ATS write-back targets a single company with whitelisted nonempty fields and no retry", async t => {
   const requests = [];
   t.mock.method(globalThis, "fetch", async (url, init) => {

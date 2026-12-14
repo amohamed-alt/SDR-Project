@@ -4,6 +4,7 @@
 
 Choose a rep, then open **Assign**.
 
+* Open **Compare team inventory** to check both reps on demand. Set the Saudi share of the gap up to 75. The UAE gets the remaining share. Changing the slider recalculates locally. For each shortage, preview up to ten companies from the other rep after reserving their own quota. Some suggestions may be blocked by the full account review. Recheck the inventory after transfers, then fill today or plan future dates.
 * **Fill today to 75** prepares a preview. It counts all open work due today, keeps existing appointments and draws the gap from that rep's managed new inventory outside today. One company is selected at most once per fill preview. The target counts tasks, separately from the 75 logged calls KPI. Re-running this after tasks are completed can surface more work.
 * **Plan open tasks** lets you change the target, choose a market or mix, or select tasks and dates manually. Shares apply to the added tasks. The next five workdays use Sunday through Thursday and the Riyadh calendar. Check the preview and confirm before changing HubSpot dates.
 * **Team requests** shows the market and unfilled amount. **Fill from stock** adds that amount to today from the requesting rep's own inventory. A partial fill remains open. The requester may cancel the rest. **Assign tasks** is the separate path for eligible new companies.

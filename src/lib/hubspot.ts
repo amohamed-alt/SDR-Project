@@ -90,6 +90,7 @@ export interface HubSpotPropertyDefinition {
   name: string;
   label: string;
   type: string;
+  externalOptions?: boolean;
   calculated?: boolean;
   archived?: boolean;
   modificationMetadata?: { readOnlyValue?: boolean };
@@ -538,9 +539,20 @@ export async function getPropertyDefinitions(
     mapConcurrent(
       names,
       BATCH_CONCURRENCY,
-      (propertyName) => hubspotRequest<HubSpotPropertyDefinition>(
-        `/crm/v3/properties/${objectType}/${encodeURIComponent(propertyName)}`,
-      ),
+        async (propertyName) => {
+          const field = await hubspotRequest<HubSpotPropertyDefinition>(
+            `/crm/v3/properties/${objectType}/${encodeURIComponent(propertyName)}`,
+          );
+          // Calls use external disposition IDs. The property definition can
+          // legitimately have zero inline options even for an active outcome.
+          if (objectType !== "calls" || propertyName !== "hs_call_disposition" ||
+              field.name !== propertyName || !field.externalOptions) return field;
+          const rows = await hubspotRequest<Array<{id:string;label:string;deleted:boolean}>>("/calling/v1/dispositions");
+          if (!Array.isArray(rows)) throw Error("Unable to verify call outcomes");
+          const options = rows.filter(r => r.deleted === false && typeof r.id === "string" && typeof r.label === "string")
+            .map(r => ({value:r.id, label:r.label, hidden:false}));
+          return {...field,options};
+        },
     ),
   );
 }
