@@ -1,0 +1,180 @@
+import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { calendarOrganizer } from "./calendar-organizers.ts";
+import { pinnedGoogleEmail } from "./workspace-identities.ts";
+import { canInvite, schedulerEmail } from "./workspace-scheduler.ts";
+import { FollowupTaskError } from "./rm-task-journal.ts";
+import { SDR_OWNERS, type SdrKey } from "./sdr-owners.ts";
+import type { WorkspaceTask } from "./workspace-task-types.ts";
+
+export const gmailCookie = "sdr_gmail_grant";
+export const gmailCookieOptions = {
+  sameSite:"lax", secure:true, httpOnly:true, path:"/api/google/callback", maxAge:600,
+} as const;
+export const gmailPrefix = "sdr-gmail-v1.";
+const scope = "https://www.googleapis.com/auth/gmail.send";
+const dir = () => join(process.env.SDR_WORKSPACE_DIR || "/app/data/workspace","gmail");
+const file = (owner:SdrKey) => join(dir(),owner+".enc");
+const sha = (s:string) => createHash("sha256").update(s).digest("base64url");
+const conflict = () => new FollowupTaskError("Check Gmail’s Sent folder. A previous send for this task is pending or already recorded.");
+
+function config(owner:SdrKey) {
+  if (!Object.hasOwn(SDR_OWNERS,owner) || process.env.DEMO_MODE==="true") return null;
+  const identity = calendarOrganizer(owner);
+  const email = (owner==="zein" || owner==="ursula" ? pinnedGoogleEmail(owner) :
+    process.env[identity.emailEnvironmentVariable]?.trim() || identity.email).toLowerCase();
+  const client = process.env.GOOGLE_CLIENT_ID?.trim(), secret = process.env.GOOGLE_CLIENT_SECRET?.trim();
+  const redirect = process.env.GOOGLE_REDIRECT_URI?.trim();
+  const raw = process.env.GOOGLE_TOKEN_ENCRYPTION_KEY?.trim() || "";
+  const master = Buffer.from(raw,/^[a-f0-9]{64}$/i.test(raw)?"hex":"base64");
+  if (!schedulerEmail(email) || !client || !secret || !redirect || master.length!==32 || !URL.canParse(redirect)) return null;
+  const url = new URL(redirect);
+  if (url.protocol!=="https:" || url.pathname!==gmailCookieOptions.path || url.search || url.hash || url.password || url.username) return null;
+  const key = createHmac("sha256",master).update([gmailPrefix,owner,email,client,redirect].join("|")).digest();
+  return { owner,email,client,secret,redirect,key };
+}
+type Settings = NonNullable<ReturnType<typeof config>>;
+function signedState(c:Settings, verifier:string, delegate:boolean, expires:string) {
+  const data = gmailPrefix+[c.owner,delegate?"1":"0",expires].join(".");
+  return data+"."+createHmac("sha256",c.key).update(data+"|"+verifier).digest("base64url");
+}
+export function startGmail(owner:SdrKey, delegate:boolean) {
+  const c = config(owner);
+  if (!c) return null;
+  const verifier = randomBytes(32).toString("base64url");
+  const state = signedState(c,verifier,delegate,String(Date.now()+gmailCookieOptions.maxAge*1000));
+  const url = new URL("https://accounts.google.com/o/oauth2/v2/auth");
+  url.search = new URLSearchParams({
+    client_id:c.client, redirect_uri:c.redirect, response_type:"code", state, scope:"openid email "+scope,
+    login_hint:c.email, access_type:"offline", prompt:"consent select_account",
+    code_challenge:sha(verifier), code_challenge_method:"S256",
+  }).toString();
+  return { url, verifier };
+}
+export function gmailGrant(state:string, verifier:string) {
+  const [,id,flag,exp] = state.split(".");
+  const owner = (Object.keys(SDR_OWNERS) as SdrKey[]).find(key=>key===id);
+  if (!owner || !/^\d{13}$/.test(exp) || Number(exp)<=Date.now() || !/^[\w-]{43}$/.test(verifier)) return null;
+  const c = config(owner);
+  if (!c) return null;
+  const expected = Buffer.from(signedState(c,verifier,flag==="1",exp)), given=Buffer.from(state);
+  return given.length===expected.length && timingSafeEqual(given,expected) ? {owner,delegate:flag==="1"} : null;
+}
+async function safeJson(url:string, init:RequestInit) {
+  const response = await fetch(url,{...init,signal:AbortSignal.timeout(12000),cache:"no-store",redirect:"error"});
+  if (!response.ok) throw Error("Google request unsuccessful");
+  return await response.json() as Record<string,unknown>;
+}
+async function token(c:Settings, fields:Record<string,string>) {
+  const data = await safeJson("https://oauth2.googleapis.com/token", {
+    method:"POST", body:new URLSearchParams({client_id:c.client,client_secret:c.secret,...fields}),
+  });
+  if (typeof data.access_token!=="string" || !data.access_token ||
+      typeof data.scope!=="string" || !data.scope.split(/\s+/).includes(scope)) throw Error("Gmail consent required");
+  return { access:data.access_token, refresh:data.refresh_token };
+}
+async function atomicWrite(path:string, value:string) {
+  const tmp = path+"."+randomBytes(12).toString("hex");
+  await writeFile(/* turbopackIgnore: true */ tmp,value,{flag:"wx",mode:0o600});
+  await rename(/* turbopackIgnore: true */ tmp,/* turbopackIgnore: true */ path);
+}
+export async function connectGmail(state:string, verifier:string, code:string) {
+  const grant = gmailGrant(state,verifier);
+  const c = grant && config(grant.owner);
+  if (!grant || !c || !code || code.length>4096) throw Error("Invalid Gmail authorization");
+  const {access,refresh} = await token(c,{
+    grant_type:"authorization_code",code,redirect_uri:c.redirect,code_verifier:verifier,
+  });
+  const user = await safeJson("https://www.googleapis.com/oauth2/v2/userinfo",{headers:{Authorization:"Bearer "+access}});
+  if (user.verified_email!==true || typeof user.email!=="string" || user.email.toLowerCase()!==c.email ||
+      typeof refresh!=="string" || !refresh || !gmailGrant(state,verifier)) throw Error("Account verification failed");
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm",c.key,iv);
+  const encrypted = Buffer.concat([cipher.update(JSON.stringify({refresh,delegated:grant.delegate})),cipher.final()]);
+  await mkdir(/* turbopackIgnore: true */ dir(),{recursive:true,mode:0o700});
+  await atomicWrite(file(c.owner),[iv,cipher.getAuthTag(),encrypted].map(x=>x.toString("base64url")).join("."));
+}
+async function readGrant(c:Settings) {
+  try {
+    const raw = await readFile(/* turbopackIgnore: true */ file(c.owner),"utf8");
+    const [iv,tag,data] = raw.split(".").map(x=>Buffer.from(x,"base64url"));
+    if (tag.length!==16 || iv.length!==12) return null;
+    const cipher = createDecipheriv("aes-256-gcm",c.key,iv);
+    cipher.setAuthTag(tag);
+    const {refresh,delegated} = JSON.parse(Buffer.concat([cipher.update(data),cipher.final()]).toString());
+    if (typeof refresh!=="string" || !refresh || typeof delegated!=="boolean") return null;
+    return {refresh,delegated,version:sha(raw)};
+  } catch { return null; }
+}
+export async function gmailStatus(owner:SdrKey, manager:boolean) {
+  const c = config(owner), grant = c && await readGrant(c);
+  return {configured:!!c,email:c?.email || "",connected:!!grant,delegated:!!grant?.delegated,
+    canSend:!!grant && (!manager || grant.delegated)};
+}
+export async function disconnectGmail(owner:SdrKey) {
+  await rm(/* turbopackIgnore: true */ file(owner),{force:true});
+}
+
+type Message = {taskId:string;contactId:string;companyId:string;from:string;to:string;subject:string;body:string;confirm:true};
+function rawMail(m:Message) {
+  // Fold long Unicode subjects on code point boundaries, keeping encoded words under 75 bytes.
+  const chunks:string[]=[];
+  let current="";
+  for (const character of m.subject) {
+    if (Buffer.byteLength(current+character)>42) {chunks.push(current);current="";}
+    current+=character;
+  }
+  chunks.push(current);
+  const subject=chunks.map(part=>"=?UTF-8?B?"+Buffer.from(part).toString("base64")+"?=").join("\r\n ");
+  const body=Buffer.from(m.body.replace(/\r\n?|\n/g,"\r\n")).toString("base64").match(/.{1,76}/g)?.join("\r\n");
+  return Buffer.from(["From: "+m.from,"To: "+m.to,"Subject: "+subject,"MIME-Version: 1.0",
+    'Content-Type: text/plain; charset="UTF-8"',"Content-Transfer-Encoding: base64","",body,""].join("\r\n")).toString("base64url");
+}
+type Delivery = {fingerprint:string; messageId?:string; sentAt?:string; logged?:boolean};
+type MailDeps = {
+  lookup:(owner:SdrKey,taskId:string)=>Promise<WorkspaceTask|null>;
+  log:(email:Omit<Message,"confirm">&{owner:SdrKey;messageId:string;sentAt:string})=>Promise<boolean>;
+};
+export async function sendGmail(owner:SdrKey, manager:boolean, m:Message, deps:MailDeps) {
+  const c=config(owner), grant=c && await readGrant(c);
+  if (!c || !grant || (manager && !grant.delegated) || m.from!==c.email || m.confirm!==true)
+    throw new FollowupTaskError("Connect the correct Gmail account and check sender permissions.",403);
+  if (![m.taskId,m.contactId,m.companyId].every(id=>/^[1-9]\d{0,19}$/.test(id)) ||
+      !m.body.trim() || !m.subject.trim() || /[\r\n\0]/.test(m.subject+m.to+m.from))
+    throw new FollowupTaskError("Check the recipient and message.",400);
+  const task=await deps.lookup(owner,m.taskId);
+  if (!task || task.id!==m.taskId || task.companyId!==m.companyId || !canInvite(task,owner,m.contactId,m.to))
+    throw new FollowupTaskError("This task or recipient has changed or cannot be emailed. Refresh the worklist.");
+  const path=join(dir(),sha([owner,m.taskId].join("/"))+".json");
+  const raw=rawMail(m);
+  const fingerprint=sha([m.contactId,m.companyId,raw].join("|"));
+  let prior:Delivery|undefined;
+  try { prior=JSON.parse(await readFile(/* turbopackIgnore: true */ path,"utf8")); }
+  catch(e) { if ((e as NodeJS.ErrnoException).code!=="ENOENT") throw conflict(); }
+  if (prior && (prior.fingerprint!==fingerprint || !prior.messageId || !prior.sentAt)) throw conflict();
+  if (prior?.logged) return {sent:true,logged:true,reused:true};
+  const result=prior||{fingerprint};
+  if (!prior) {
+    const access=await token(c,{grant_type:"refresh_token",refresh_token:grant.refresh}).catch(()=>null);
+    if (!access || (await readGrant(c))?.version!==grant.version)
+      throw new FollowupTaskError("Gmail authorization changed. Reconnect this mailbox before sending.",409);
+    // Persist a single intent before the only non-idempotent network operation.
+    try { await writeFile(/* turbopackIgnore: true */ path,JSON.stringify(result),{flag:"wx",mode:0o600}); }
+    catch { throw conflict(); }
+    try {
+      const data=await safeJson("https://gmail.googleapis.com/gmail/v1/users/me/messages/send",{
+        method:"POST",headers:{Authorization:"Bearer "+access.access,"Content-Type":"application/json"},body:JSON.stringify({raw}),
+      });
+      if (typeof data.id!=="string" || !data.id) throw conflict();
+      result.messageId=data.id;
+      result.sentAt=new Date().toISOString();
+      await atomicWrite(path,JSON.stringify(result));
+    } catch { throw conflict(); }
+  }
+  const {taskId,companyId,contactId,from,to,subject,body}=m;
+  result.logged=await deps.log({owner,taskId,companyId,contactId,from,to,subject,body,
+    messageId:result.messageId!,sentAt:result.sentAt!}).catch(()=>false);
+  if (result.logged) await atomicWrite(path,JSON.stringify(result)).catch(()=>undefined);
+  return {sent:true,logged:result.logged,reused:!!prior};
+}

@@ -2,8 +2,12 @@ import "server-only";
 
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
+import { listOwners } from "@/lib/hubspot";
+import type { HubSpotOwner } from "@/lib/types";
+import { organizerSalesIds, salesCalendars, schedulerEmail, validCalendarPair } from "@/lib/workspace-scheduler";
 import {
+  classifyFreeBusyResponse,
   classifyMeetingAvailability,
   type GoogleFreeBusyResponse,
 } from "@/lib/calendar-availability";
@@ -53,6 +57,7 @@ export interface CalendarConnectionStatus {
   connected: boolean;
   email?: string;
   connectedAt?: string;
+  shareOwnAvailability?: boolean;
 }
 
 export interface GoogleCalendarEvent {
@@ -79,6 +84,8 @@ export interface CalendarDraftInput {
 
 export interface CalendarAvailabilityInput {
   calendarId: string;
+  ownerId: string;
+  secondaryCalendarId?: string;
   timeMin: string;
   timeMax: string;
   timeZone: string;
@@ -97,17 +104,57 @@ function required(name: string) {
   return value;
 }
 
-export function expectedGoogleEmail(organizerId: CalendarOrganizerId) {
-  const organizer = calendarOrganizer(organizerId);
-  return process.env[organizer.emailEnvironmentVariable]?.trim().toLowerCase() || organizer.email;
+async function privateMap(filename: "calendar-pairs.json" | "google-identities.json", override?: string): Promise<Record<string, unknown>> {
+  const path = join(process.env.SDR_WORKSPACE_DIR || "/app/data/workspace", filename);
+  try {
+    const map: unknown = JSON.parse(override?.trim() || await readFile(/* turbopackIgnore: true */ path, "utf8"));
+    if (map && typeof map === "object" && !Array.isArray(map)) return map as Record<string, unknown>;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
+  }
+  throw new GoogleCalendarError("The Google work account directory could not be verified.", 503);
 }
 
-function config(organizerId: CalendarOrganizerId): GoogleConfig {
+export async function expectedGoogleEmail(organizerId: CalendarOrganizerId) {
+  const organizer = calendarOrganizer(organizerId);
+  let email = process.env[organizer.emailEnvironmentVariable]?.trim().toLowerCase() || organizer.email;
+  if (!email && (organizerId === "zein" || organizerId === "ursula" || organizerId === "bassam")) {
+    const configured = (await privateMap("google-identities.json"))[organizerId];
+    if (configured === undefined) {
+      const ownerId = organizerSalesIds[organizerId];
+      email = salesCalendars(await listOwners()).find(owner => owner.id === ownerId)?.email ?? "";
+    } else if (typeof configured === "string") {
+      email = configured.trim().toLowerCase();
+    }
+  }
+  if (!schedulerEmail(email)) throw new GoogleCalendarError("This work account could not be verified.", 503);
+  return email;
+}
+
+export async function configuredSalesCalendars(owners: HubSpotOwner[], organizerId: CalendarOrganizerId) {
+  const pairs = await privateMap("calendar-pairs.json", process.env.GOOGLE_CALENDAR_PAIRS);
+  const ownId = organizerId === "zein" || organizerId === "ursula" || organizerId === "bassam"
+    ? organizerSalesIds[organizerId] : undefined;
+  return salesCalendars(owners, pairs).filter(owner => owner.id !== ownId);
+}
+
+export function calendarSelection(
+  owner: Awaited<ReturnType<typeof configuredSalesCalendars>>[number], organizerEmail: string, secondary?: string,
+) {
+  const secondaryCalendarId = owner.secondaryEmail || secondary;
+  const calendarId = owner.calendarEmail ?? owner.email;
+  if (owner.pairInvalid || owner.email === organizerEmail || calendarId === organizerEmail || secondaryCalendarId === organizerEmail
+    || (owner.secondaryEmail && secondary && owner.secondaryEmail !== secondary)
+    || (secondaryCalendarId && !validCalendarPair(calendarId, secondaryCalendarId))) return null;
+  return { calendarId, ownerId: owner.id, secondaryCalendarId };
+}
+
+async function config(organizerId: CalendarOrganizerId): Promise<GoogleConfig> {
   return {
     clientId: required("GOOGLE_CLIENT_ID"),
     clientSecret: required("GOOGLE_CLIENT_SECRET"),
     redirectUri: required("GOOGLE_REDIRECT_URI"),
-    expectedEmail: expectedGoogleEmail(organizerId),
+    expectedEmail: await expectedGoogleEmail(organizerId),
   };
 }
 
@@ -170,9 +217,9 @@ function updateStore(change: (store: CalendarTokenStore) => void) {
   return writeQueue;
 }
 
-export function isGoogleCalendarConfigured(organizerId: CalendarOrganizerId) {
+export async function isGoogleCalendarConfigured(organizerId: CalendarOrganizerId) {
   try {
-    config(organizerId);
+    await config(organizerId);
     encryptionKey();
     return true;
   } catch {
@@ -183,18 +230,19 @@ export function isGoogleCalendarConfigured(organizerId: CalendarOrganizerId) {
 export async function calendarConnectionStatus(
   organizerId: CalendarOrganizerId,
 ): Promise<CalendarConnectionStatus> {
-  if (!isGoogleCalendarConfigured(organizerId)) {
+  if (!await isGoogleCalendarConfigured(organizerId)) {
     return { configured: false, connected: false };
   }
   const store = await readStore();
   const connection = store.connections[organizerId];
-  return connection?.email === expectedGoogleEmail(organizerId)
-    ? { configured: true, connected: true, email: connection.email, connectedAt: connection.connectedAt }
+  return connection && connection.email === await expectedGoogleEmail(organizerId)
+    ? { configured: true, connected: true, email: connection.email, connectedAt: connection.connectedAt,
+      shareOwnAvailability: connection.shareOwnAvailability === true }
     : { configured: true, connected: false };
 }
 
-export function googleAuthorizationUrl(state: string, organizerId: CalendarOrganizerId) {
-  const settings = config(organizerId);
+export async function googleAuthorizationUrl(state: string, organizerId: CalendarOrganizerId) {
+  const settings = await config(organizerId);
   const query = new URLSearchParams({
     client_id: settings.clientId,
     redirect_uri: settings.redirectUri,
@@ -202,7 +250,7 @@ export function googleAuthorizationUrl(state: string, organizerId: CalendarOrgan
     scope: SCOPES.join(" "),
     access_type: "offline",
     prompt: "consent",
-    include_granted_scopes: "true",
+    include_granted_scopes: "false",
     state,
   });
   if (settings.expectedEmail) query.set("login_hint", settings.expectedEmail);
@@ -224,7 +272,7 @@ async function tokenRequest(body: URLSearchParams) {
 }
 
 export async function connectGoogleCalendar(code: string, organizerId: CalendarOrganizerId) {
-  const settings = config(organizerId);
+  const settings = await config(organizerId);
   const organizer = calendarOrganizer(organizerId);
   const tokens = await tokenRequest(new URLSearchParams({
     code,
@@ -242,7 +290,7 @@ export async function connectGoogleCalendar(code: string, organizerId: CalendarO
     throw new GoogleCalendarError("Unable to verify the connected Google account", 502);
   }
   const email = user.email.toLowerCase();
-  if (settings.expectedEmail && email !== settings.expectedEmail) {
+  if (email !== settings.expectedEmail) {
     throw new GoogleCalendarError(
       `Connect the configured ${organizer.shortName} account (${settings.expectedEmail})`,
       403,
@@ -268,12 +316,25 @@ export async function disconnectGoogleCalendar(organizerId: CalendarOrganizerId)
   await updateStore(store => { delete store.connections[organizerId]; });
 }
 
-async function accessToken(organizerId: CalendarOrganizerId) {
-  const settings = config(organizerId);
+export async function setAvailabilitySharing(organizerId: CalendarOrganizerId, email: string, enabled: boolean) {
+  if (!Object.hasOwn(organizerSalesIds, organizerId) || email !== await expectedGoogleEmail(organizerId)) {
+    throw new GoogleCalendarError("Confirm the sales calendar before sharing.", 403);
+  }
+  await updateStore(store => {
+    const connection = store.connections[organizerId];
+    if (connection?.email !== email) throw new GoogleCalendarError("Reconnect this work calendar.", 409);
+    connection.shareOwnAvailability = enabled;
+    connection.updatedAt = new Date().toISOString();
+  });
+}
+
+async function accessToken(organizerId: CalendarOrganizerId, sharedCalendar?: string) {
+  const settings = await config(organizerId);
   const organizer = calendarOrganizer(organizerId);
   const store = await readStore();
   const connection = store.connections[organizerId];
-  if (!connection || connection.email !== settings.expectedEmail) {
+  if (!connection || connection.email !== settings.expectedEmail
+      || (sharedCalendar && (connection.email !== sharedCalendar || connection.shareOwnAvailability !== true))) {
     throw new GoogleCalendarError(
       `${organizer.shortName} Google Calendar is not connected`,
       409,
@@ -318,21 +379,46 @@ export async function checkCalendarAvailability(
   organizerId: CalendarOrganizerId,
 ) {
   const token = await accessToken(organizerId);
-  const host = expectedGoogleEmail(organizerId);
-  const payload = await calendarRequest<GoogleFreeBusyResponse>(
+  const host = await expectedGoogleEmail(organizerId);
+  const calendars = input.secondaryCalendarId ? [input.calendarId, input.secondaryCalendarId] : [input.calendarId];
+  const query = (credential: string, ids: string[]) => calendarRequest<GoogleFreeBusyResponse>(
     "/freeBusy",
-    token,
+    credential,
     {
       method: "POST",
       body: JSON.stringify({
         timeMin: input.timeMin,
         timeMax: input.timeMax,
         timeZone: input.timeZone,
-        items: [{ id: host }, { id: input.calendarId }],
+        items: ids.map(id => ({ id })),
       }),
     },
   );
-  return classifyMeetingAvailability(host, input.calendarId, payload);
+  const payload = await query(token, [host, ...calendars]);
+  // A host may opt into sharing their own availability across domains. Only
+  // ask that account about itself and never forward its busy intervals.
+  const rep = (Object.keys(organizerSalesIds) as Array<keyof typeof organizerSalesIds>)
+    .find(key => organizerSalesIds[key] === input.ownerId);
+  if (rep && rep !== organizerId) {
+    const shared = (await readStore()).connections[rep];
+    if (shared?.shareOwnAvailability === true && calendars.includes(shared.email)
+      && classifyFreeBusyResponse(shared.email, payload).status === "unavailable") {
+      try {
+        const ownToken = await accessToken(rep, shared.email);
+        const own = classifyFreeBusyResponse(shared.email, await query(ownToken, [shared.email]));
+        if (own.status !== "unavailable") {
+          payload.calendars ??= {};
+          payload.calendars[shared.email] = {
+            busy: own.status === "busy" ? [{ start: input.timeMin, end: input.timeMax }] : [],
+          };
+        }
+      } catch {
+        // A revoked or inaccessible sales credential must leave this calendar
+        // unavailable without invalidating the organizer's own connection.
+      }
+    }
+  }
+  return classifyMeetingAvailability(host, input.calendarId, payload, input.secondaryCalendarId);
 }
 
 export async function createCalendarDraft(

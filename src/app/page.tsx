@@ -41,7 +41,10 @@ export default async function Home({
   const search = serializedSearch(params);
   // Keep bookmarked reports, presentation mode and operational tools on their
   // own explicit routes. A date range by itself opens the daily workspace.
-  const report = ["acq","view","studio","tab","present","workspace","tier","country","persona","mode","ownerId"].some(k=>!!params[k]);
+  // A worklist link cannot set execution mode or switch into the report app.
+  const workLink = params.screen==="worklist" || params.screen==="outreach";
+  const report = ["acq","view","studio","tab","present","workspace","tier","country","persona","ownerId"].some(k=>!!params[k])
+    || (!!params.mode && !workLink);
   if(!report){
     const range=dashboardMonthRange();
     const valid=(x:unknown):x is string=>typeof x==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&Number.isFinite(Date.parse(x));

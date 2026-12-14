@@ -1,7 +1,7 @@
 import type { NextRequest } from "next/server";
 import { z } from "zod";
 import { FollowupTaskError } from "./rm-task-journal.ts";
-import { workspaceActor, type WorkspaceActor } from "./workspace-auth.ts";
+import { outreachActor, workspaceActor, type WorkspaceActor } from "./workspace-auth.ts";
 
 export const ownerKey = z.enum(["marita", "daniel", "ursula", "zein"]);
 export const crmId = z.string().regex(/^[1-9]\d{0,19}$/);
@@ -11,7 +11,7 @@ export function taskJson(value: unknown, status = 200) {
   return Response.json(value, {status, headers:{"Cache-Control":"private, no-store", Vary:"Cookie"}});
 }
 export async function taskApi(req: NextRequest, role: "manager" | "sdr" | "either", action:(actor: WorkspaceActor)=>Promise<Response>) {
-  const actor = workspaceActor(req);
+  const actor = role==="either" ? outreachActor(req) : workspaceActor(req);
   if (!actor) return taskJson({error:"Sign in to the SDR workspace."},401);
   if ((role === "manager" && actor !== "manager") || (role === "sdr" && actor === "manager")) {
     return taskJson({error:"This operation is not available for your role."},403);

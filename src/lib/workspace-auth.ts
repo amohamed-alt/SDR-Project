@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import type { NextRequest } from "next/server";
 import { SDR_OWNERS, type SdrKey } from "./sdr-owners.ts";
+import { extraIdentities, pinnedGoogleEmail, type ExtraIdentity } from "./workspace-identities.ts";
 
 export type WorkspaceActor = "manager" | SdrKey;
 export const SESSION = "sdr_workspace";
@@ -87,7 +88,13 @@ export function issueSession(actor:WorkspaceActor,password:string) {
   return signSession(actor,verifier);
 }
 // Called only after the sign-in callback verifies the preconfigured identity.
-export function issueVerifiedSession(actor:WorkspaceActor):string|null {
+export function issueVerifiedSession(actor:WorkspaceActor|"bassam"):string|null {
+  if(actor==="bassam"||actor==="zein"||actor==="ursula"){
+    const email=pinnedGoogleEmail(actor);
+    if(!email || !managerSecret() || !pinsPaused() || process.env.DEMO_MODE==="true")return null;
+    const exp=String(Date.now()+8*3600000);
+    return ["work", actor, exp, workSignature(actor,exp,email)].join(".");
+  }
   if(!validActor(actor)||!googleActor(actor)||!managerSecret()||!pinsPaused()||process.env.DEMO_MODE==="true")return null;
   return signSession(actor,fingerprint(actor));
 }
@@ -97,8 +104,34 @@ function signSession(actor:WorkspaceActor,verifier:string) {
   return [actor,exp,signature(actor,exp,verifier)].join(".");
 }
 export function workspaceActor(request:NextRequest): WorkspaceActor|null {
+  const principal=extraPrincipal(request);
+  if(principal)return principal==="bassam"?null:principal;
   const [actor,exp,sig,extra]=(request.cookies.get(SESSION)?.value||"").split(".");
   if(!validActor(actor)||!managerSecret()||!sig||extra!==undefined||!/^\d{13}$/.test(exp)||Number(exp)<=Date.now())return null;
   const verifier=fingerprint(actor);
   return verifier && equal(signature(actor,exp,verifier),sig) ? actor : null;
+}
+
+function workSignature(actor:ExtraIdentity, exp:string, email:string) {
+  return createHmac("sha256",managerSecret()).update(["workspace-work-v1",actor,exp,email,fingerprint(actor==="bassam"?"manager":actor)].join("|")).digest("base64url");
+}
+function extraPrincipal(request: NextRequest) {
+  const raw=request.cookies?.get(SESSION)?.value;
+  if(!raw?.startsWith("work."))return null;
+  const [,id,exp,sig,extra]=raw.split(".");
+  const role=extraIdentities.find(value=>value===id);
+  if(!role||!managerSecret()||!sig||extra!==undefined||!/^\d{13}$/.test(exp)||Number(exp)<=Date.now()||
+    !pinsPaused()||process.env.DEMO_MODE==="true")return null;
+  const email=pinnedGoogleEmail(role);
+  return email && equal(workSignature(role,exp,email),sig) ? role : null;
+}
+
+// Only explicit outreach, scheduling and rep-view routes accept the second
+// manager. PIN administration and inventory mutations still use workspaceActor.
+export function outreachActor(request:NextRequest):WorkspaceActor|null {
+  return extraPrincipal(request)==="bassam"?"manager":workspaceActor(request);
+}
+export function workspaceManagerName(request:NextRequest) {
+  if(extraPrincipal(request)==="bassam")return "Bassam" as const;
+  return workspaceActor(request)==="manager"?"Abdullah" as const:null;
 }

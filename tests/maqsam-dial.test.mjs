@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
-import { dialWorkspaceTask } from "../src/lib/maqsam-dial.ts";
+import { acceptedDialTime, dialWorkspaceTask } from "../src/lib/maqsam-dial.ts";
 import { maqsamPhone } from "../src/lib/maqsam-phone.ts";
 import { maqsamAuthorization } from "../src/lib/maqsam-agent.mjs";
 
@@ -65,6 +65,21 @@ test("Maqsam receives only the authenticated SDR email and CRM destination on a 
   assert.deepEqual([...new URLSearchParams(opts.body)], [["email", "first@example.test"], ["phone", "12025550123"]]);
   const record = readFileSync(path.join(env.SDR_WORKSPACE_DIR, "marita.dial"), "utf8");
   assert.doesNotMatch(record, /12025550123|example|synthetic-reference|@|Basic/);
+});
+
+test("Only an accepted dial for the same task, owner, contact and destination can be reconciled", async t => {
+  const {deps,env}=mock(t);
+  assert.equal(acceptedDialTime(task,env),null);
+  assert.equal(await dialWorkspaceTask(input,deps),"accepted");
+  const at=acceptedDialTime(task,env);
+  assert.ok(Number.isSafeInteger(at));
+  assert.equal(acceptedDialTime(task,env,at+30*60_000+1),null);
+  for(const patch of [{id:"45"},{owner:"daniel"},{contactId:"111"},{phone:"+12025550124"}]) {
+    assert.equal(acceptedDialTime({...task,...patch},env),null);
+  }
+  const unsure=mock(t,()=>new Response("bad"));
+  assert.equal(await dialWorkspaceTask(input,unsure.deps),"uncertain");
+  assert.equal(acceptedDialTime(task,unsure.env),null);
 });
 
 test("Each other SDR uses their own configured identity, never the sync target", async t => {

@@ -2,6 +2,7 @@ import {z} from "zod";
 import type {WorkspaceTask} from "./workspace-task-types.ts";
 import {SDR_OWNERS,type SdrKey} from "./sdr-owners.ts";
 import {createJournaledTask,FollowupTaskError} from "./rm-task-journal.ts";
+import {acceptedDialTime} from "./maqsam-dial.ts";
 
 const id=z.string().regex(/^[1-9]\d{0,19}$/);
 const shared={taskId:id,contactId:id,companyId:id,confirm:z.literal(true)};
@@ -12,7 +13,8 @@ export const logInput=z.discriminatedUnion("channel",[
 ]);
 type Input=z.infer<typeof logInput>;
 type Crm=Pick<typeof import("./hubspot.ts"),"activityIds"|"activityLink"|"readActivity"|"batchRead"|"getPropertyDefinitions"|"createActivityOnce">;
-type Context={crm:Crm; lookup:(owner:SdrKey,id:string)=>Promise<WorkspaceTask|null>; directory?:string; now?:()=>number};
+type Context={crm:Crm; lookup:(owner:SdrKey,id:string)=>Promise<WorkspaceTask|null>; directory?:string; now?:()=>number;
+  receipt?:typeof acceptedDialTime};
 const dispositions={
   connected:"f240bbac-87c9-4f6e-bf70-924b57d47db7", busy:"9d9162e7-6cf3-4944-bf63-4dff82258764",
   no_answer:"73a0d17f-1163-4015-bdd5-ec830791da20", voicemail:"b2cf5968-551e-4856-9783-52b3da59a7d0",
@@ -64,7 +66,7 @@ export async function activityReadiness(crm:Crm) {
 
 // One confirmed event per task and channel. Only this explicit action writes
 // anything. The dialer and external compose links never establish an outcome.
-export async function logActivity(owner:SdrKey,input:Input,{crm,lookup,directory,now=Date.now}:Context) {
+export async function logActivity(owner:SdrKey,input:Input,{crm,lookup,directory,now=Date.now,receipt=acceptedDialTime}:Context) {
   const task=await lookup(owner,input.taskId);
   assertTask(owner,input,task);
   const type=input.channel==="call"?"calls":"communications";
@@ -95,10 +97,14 @@ export async function logActivity(owner:SdrKey,input:Input,{crm,lookup,directory
       links=[{id:input.contactId,typeId:contactLink},{id:input.companyId,typeId:companyLink}];
       const recent=await crm.batchRead(type,history,fields);
       if (new Set(recent.filter(r=>!r.archived).map(r=>r.id)).size!==new Set(history).size) throw new FollowupTaskError("Activity history is incomplete. Check HubSpot.");
+      // For longer calls the native log may carry the start time, well before
+      // the rep confirms an outcome. Include the entire accepted dial window.
+      const start=input.channel==="call"?receipt(task):null;
       for (const {properties:p} of recent) {
         const stamp=String(p.hs_timestamp||"");
         const at=/^\d{13}$/.test(stamp)?Number(stamp):Date.parse(stamp);
-        if (!Number.isFinite(at)||Math.abs(now()-at)>15*60_000) continue;
+        const duringDial=start!==null&&at>=start-1_000&&at<=now()+1_000;
+        if (!Number.isFinite(at)||(!duringDial&&Math.abs(now()-at)>15*60_000)) continue;
         if (input.channel==="call"?p.hs_call_direction!=="INBOUND":
             p.hs_communication_channel_type===values.hs_communication_channel_type) {
           throw new FollowupTaskError("A recent activity on this channel is already in HubSpot. Check the contact timeline before logging again.");

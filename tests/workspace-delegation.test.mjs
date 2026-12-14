@@ -6,7 +6,7 @@ import {tmpdir} from "node:os";
 import {join} from "node:path";
 import test from "node:test";
 import {NextRequest} from "next/server.js";
-import {SESSION,issueSession,rotateCode,workspaceActor} from "../src/lib/workspace-auth.ts";
+import {SESSION,issueSession,issueVerifiedSession,rotateCode,setPinsPaused,workspaceActor} from "../src/lib/workspace-auth.ts";
 
 // Run the real route authorization, signed session, request store and dial
 // guards. No CRM, model, Google or telephony connection is used here.
@@ -14,7 +14,7 @@ const fake={
   "workspace-tasks": 'export const workspaceTasks={list:async owner=>({owner}),complete:async(owner,id)=>({owner,id})};'+
     'export const getWorkspaceTask=async(owner,id)=>({owner:id==="2"?"marita":owner,id,company:"Example",'+
     'contactId:"3",type:"CALL",status:"NOT_STARTED",phone:"+12025550125",email:"",doNotContact:false});',
-  "hubspot":"export const noop=true;",
+  "hubspot":"export const activityIds=async()=>[];",
   "workspace-copy-ai":"export const draftTask=async task=>({owner:task.owner});",
   "workspace-ats":"export const checkWorkspaceAts=async(owner,id,company,lookup,crm,search,preview)=>({owner,preview});",
   "workspace-activity":"export const activityReadiness=async()=>({}),logInput={parse:x=>x},logActivity=async owner=>({owner});",
@@ -119,7 +119,8 @@ test("live delegation preserves caller identity, requires confirmation and audit
   }
   assert.equal((await (await post("ats",manager,live)).json()).preview,false);
   assert.ok(logs.some(([,entry])=>entry.actor==="manager"&&entry.owner==="marita"&&entry.action==="complete"&&entry.mode==="live"));
-  assert.ok(logs.every(([,entry])=>Object.keys(entry).sort().join(",")==="action,actor,mode,owner"));
+  assert.ok(logs.every(([,entry])=>entry.manager==="Abdullah" &&
+    Object.keys(entry).sort().join(",")==="action,actor,manager,mode,owner"));
   assert.equal(workspaceActor(request(manager,marita)),"manager");
   process.env.DEMO_MODE="true";
   assert.equal((await post("tasks",manager,live)).status,503);
@@ -155,4 +156,33 @@ test("a live manager call needs the explicit dial confirmation and an exact curr
   assert.equal(calls.length,1);
   assert.equal(calls[0].get("email"),"rep@example.org");
   assert.equal(calls[0].get("phone"),"12025550125");
+});
+
+test("Only live sessions can check accepted calls, scoped to a rep without dialing again",async t=>{
+  const {manager,rep,calls}=await setup(t);
+  const check=(actor,headers,id="1")=>routes.call.GET(request(actor,headers,null,"?taskId="+id));
+  assert.equal((await check(null,live)).status,401);
+  assert.equal((await check(manager,sim)).status,403);
+  assert.equal((await check(rep,live)).status,403);
+  assert.equal((await check(manager,live,"2")).status,403);
+  assert.equal((await check(manager,live,"bad")).status,400);
+  assert.deepEqual(await (await check(manager,live)).json(),{status:"unknown"});
+  assert.equal((await post("call",manager,dial)).status,200);
+  assert.deepEqual(await (await check(manager,live)).json(),{status:"pending"});
+  assert.deepEqual(await (await check(rep)).json(),{status:"pending"});
+  assert.deepEqual(await (await check(manager,scope("live","marita"))).json(),{status:"unknown"});
+  assert.equal(calls.length,1);
+});
+
+test("Bassam's own signed session can initiate a confirmed live dial with separate attribution",async t=>{
+  const {calls,logs}=await setup(t);
+  process.env.BASSAM_GOOGLE_EMAIL="second-manager@bayt.net";
+  setPinsPaused(true);
+  const token=issueVerifiedSession("bassam");
+  assert.ok(token);
+  assert.equal((await post("call",token,live)).status,403);
+  assert.equal((await post("call",token,dial)).status,200);
+  assert.equal(calls.length,1);
+  assert.equal(calls[0].get("email"),"rep@example.org");
+  assert.ok(logs.some(([,entry])=>entry.manager==="Bassam"&&entry.owner==="daniel"&&entry.action==="dial"));
 });

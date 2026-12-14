@@ -6,7 +6,9 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { NextRequest } from "next/server.js";
-import { SESSION, setPinsPaused, rotateCode, workspaceActor } from "../src/lib/workspace-auth.ts";
+import { SESSION, setPinsPaused, rotateCode, workspaceActor, outreachActor, workspaceManagerName } from "../src/lib/workspace-auth.ts";
+import { repScope } from "../src/lib/workspace-delegation.ts";
+import { taskApi } from "../src/lib/workspace-task-api.ts";
 import { googleSignInConfigured, signInCookie } from "../src/lib/workspace-google.ts";
 import { issueCalendarGrant } from "../src/lib/calendar-access.ts";
 
@@ -38,6 +40,7 @@ function setup(t) {
     DEMO_MODE: "false", SDR_WORKSPACE_DIR: dir, SDR_ADMIN_PASSWORD: randomBytes(32).toString("hex"),
     GOOGLE_CLIENT_ID: "example-client", GOOGLE_CLIENT_SECRET: "example-secret", GOOGLE_REDIRECT_URI: callback,
     MARITA_GOOGLE_EMAIL: expected.marita, DANIEL_GOOGLE_EMAIL: expected.daniel, ABDULLAH_GOOGLE_EMAIL: expected.manager,
+    BASSAM_GOOGLE_EMAIL: "", ZEIN_GOOGLE_EMAIL: "", URSULA_GOOGLE_EMAIL: "",
   };
   const prior = { ...process.env };
   Object.assign(process.env, config);
@@ -135,6 +138,67 @@ for (const actor of Object.keys(expected)) {
     assert.equal(post.redirect, "error");
   });
 }
+
+test("Bassam signs in through Manager with delegated outreach rights and no admin rights", async t => {
+  const exchange=setup(t);
+  const address="second-manager@talentera.com";
+  process.env.BASSAM_GOOGLE_EMAIL=address;
+  exchange.claims={email:address.toUpperCase(),hd:"talentera.com"};
+  assert.equal((await start(request("bassam"))).status,403);
+  assert.equal((await respond(await flow("daniel",exchange))).cookies.get(SESSION),undefined);
+  const login=await flow("manager",exchange);
+  assert.ok(!login.url.href.includes(address));
+  const result=await respond(login);
+  assert.equal(result.headers.get("location"),origin+"/?signin=manager&login=success");
+  const session=result.cookies.get(SESSION);
+  assert.ok(session && !session.value.includes(address));
+  const req=new NextRequest(origin,{headers:{cookie:SESSION+"="+session.value,
+    "x-workspace-owner":"daniel","x-workspace-mode":"live","x-workspace-confirm":"dial"}});
+  assert.equal(workspaceActor(req),null);
+  assert.equal(outreachActor(req),"manager");
+  assert.equal(workspaceManagerName(req),"Bassam");
+  assert.deepEqual(repScope(req,outreachActor(req),"dial"),{owner:"daniel",preview:false});
+  assert.equal((await taskApi(req,"manager",async()=>Response.json({}))).status,401);
+  assert.equal((await taskApi(req,"either",async()=>Response.json({}))).status,200);
+  process.env.BASSAM_GOOGLE_EMAIL="replacement@talentera.com";
+  assert.equal(outreachActor(req),null);
+  process.env.BASSAM_GOOGLE_EMAIL=address;
+  setPinsPaused(false);
+  assert.equal(outreachActor(req),null);
+  rotateCode("manager");
+  setPinsPaused(true);
+  assert.equal(outreachActor(req),null);
+  assert.deepEqual(links,[]);
+});
+
+test("Zein requires an explicit unique work identity and receives only rep permissions",async t=>{
+  const exchange=setup(t);
+  const address="extra-rep@bayt.net";
+  for(const invalid of ["",expected.daniel.toUpperCase(),"rep@external.example"]){
+    process.env.ZEIN_GOOGLE_EMAIL=invalid;
+    assert.equal((await start(request("zein"))).status,403);
+  }
+  process.env.ZEIN_GOOGLE_EMAIL=address;
+  process.env.BASSAM_GOOGLE_EMAIL=address.toUpperCase();
+  assert.equal((await start(request("zein"))).status,403);
+  exchange.claims={email:address,hd:"bayt.net"};
+  assert.equal((await respond(await flow("manager",exchange))).cookies.get(SESSION),undefined);
+  process.env.BASSAM_GOOGLE_EMAIL="";
+  const result=await respond(await flow("zein",exchange));
+  assert.equal(result.headers.get("location"),origin+"/?signin=zein&login=success");
+  const session=result.cookies.get(SESSION);
+  assert.ok(session && !session.value.includes(address));
+  const req=new NextRequest(origin,{headers:{cookie:SESSION+"="+session.value}});
+  assert.equal(workspaceActor(req),"zein");
+  assert.equal(outreachActor(req),"zein");
+  assert.equal(workspaceManagerName(req),null);
+  assert.deepEqual(repScope(req,outreachActor(req),"mail"),{owner:"zein",preview:false});
+  req.headers.set("x-workspace-owner","daniel");
+  assert.equal(repScope(req,outreachActor(req),"mail"),null);
+  process.env.ZEIN_GOOGLE_EMAIL="";
+  assert.equal(outreachActor(req),null);
+  assert.deepEqual(links,[]);
+});
 
 test("mismatched, denied, expired or cancelled flows cannot exchange a code", async t => {
   const exchange = setup(t);

@@ -1,0 +1,18 @@
+.settings, .action {
+  display: grid;
+  min-width: 0;
+  gap: 9px;
+  overflow-wrap: anywhere;
+}
+.settings {
+  border-block: 1px solid var(--line);
+  padding-block: 13px;
+}
+.settings .consent {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  cursor: pointer;
+}
+.consent input { margin-top: 3px; }
+.action { justify-items: start; gap: 5px; }

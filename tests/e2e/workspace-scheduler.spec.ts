@@ -7,7 +7,7 @@ test("scheduler checks both calendars, previews the exact guest and books only a
     firstName: "Amir", company: "Practice", subject: "Follow up", country: "UAE", type: "EMAIL",
     due: "2026-12-12T08:00:00Z", phone: "", linkedin: "", kind: "followup",
   };
-  const sales = { id: "76369995", name: "Sales One", email: "sales@talentera.com" };
+  const sales = { id: "76369995", name: "Sales One", email: "sales@talentera.com", secondaryEmail: "sales@bayt.net" };
   const email = "test@bayt.net";
   let busy = true, bookings = 0;
   await page.route("**/api/workspace/**", route => {
@@ -18,6 +18,9 @@ test("scheduler checks both calendars, previews the exact guest and books only a
   });
   await page.route("**/api/google/**", route => {
     const url = new URL(route.request().url());
+    if (url.pathname.endsWith("/gmail")) {
+      return route.fulfill({ json: { configured: true, connected: false, delegated: false, canSend: false, email } });
+    }
     if (url.pathname.endsWith("/status")) {
       expect(url.searchParams.get("organizer")).toBe("daniel");
       return route.fulfill({ json: {
@@ -26,16 +29,16 @@ test("scheduler checks both calendars, previews the exact guest and books only a
       } });
     }
     if (url.pathname.endsWith("/availability")) {
-      expect(route.request().postDataJSON()).toMatchObject({ organizerId: "daniel", salesOwnerId: sales.id, durationMinutes: 45 });
+      expect(route.request().postDataJSON()).toMatchObject({ organizerId: "daniel", salesOwnerId: sales.id, durationMinutes: 45, secondaryEmail: sales.secondaryEmail });
       return route.fulfill({ json: {
-        hostStatus: busy ? "busy" : "available", salesStatus: "available", salesOwner: sales,
-        status: busy ? "busy" : "available", message: busy ? "Daniel is busy." : "Both calendars are free.",
+        hostStatus: "available", salesStatus: "available", secondaryStatus: busy ? "busy" : "available", salesOwner: sales,
+        status: busy ? "busy" : "available", message: busy ? "Bayt calendar is busy." : "All calendars are free.",
       } });
     }
     if (url.pathname.endsWith("/meetings")) {
       expect(route.request().postDataJSON()).toMatchObject({
         organizerId: "daniel", salesOwnerId: sales.id, durationMinutes: 45, taskId: task.id, contactIds: [task.contactId],
-        reviewed: { invitationConfirmed: true, contactEmail: task.email, organizerEmail: email, salesEmail: sales.email },
+        reviewed: { invitationConfirmed: true, contactEmail: task.email, organizerEmail: email, salesEmail: sales.email, secondaryEmail: sales.secondaryEmail },
       });
       bookings++;
       return route.fulfill({ json: {
@@ -64,7 +67,8 @@ test("scheduler checks both calendars, previews the exact guest and books only a
   const check = dialog.getByRole("button", { name: "Check availability & preview" });
   const send = dialog.getByRole("button", { name: "Send invitations & log in HubSpot" });
   await check.click();
-  await expect(dialog.getByText("Daniel is busy.")).toBeVisible();
+  await expect(dialog.getByText("Bayt calendar is busy.")).toBeVisible();
+  await expect(dialog.getByText(/Second calendar · sales@bayt.net/)).toBeVisible();
   await expect(send).toHaveCount(0);
   busy = false;
   await check.click();

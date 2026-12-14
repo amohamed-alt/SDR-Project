@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 
 async function openContact(page: Page) {
   const task = {
-    id: "123", firstName: "Jordan", subject: "Follow up with the recruiting team", owner: "daniel",
+    id: "123", contactId:"41",companyId:"52",status:"NOT_STARTED",firstName: "Jordan", subject: "Follow up with the recruiting team", owner: "daniel",
     company: "Example Group", country: "Saudi Arabia", type: "CALL", due: "2026-12-14T09:00:00Z",
     phone: "+966500000000", email: "test@example.invalid", linkedin: "https://www.linkedin.com/in/example-test/",
     whatsappOptIn: true, assignedByAbdullah: false, kind: "followup",
@@ -13,6 +13,7 @@ async function openContact(page: Page) {
     const req = route.request();
     const path = new URL(req.url()).pathname;
     if (req.method() === "GET") {
+      if (path === "/api/google/gmail") return route.fulfill({json:{configured:true,connected:false,email:"demo@bayt.net"}});
       if (path === "/api/workspace/session") return route.fulfill({ json: { actor: "daniel", demo: false, ai: true } });
       if (path === "/api/workspace/requests") return route.fulfill({ json: { items: [] } });
       if (path === "/api/workspace/tasks") return route.fulfill({ json: {
@@ -58,7 +59,7 @@ test("a local detail follows the editable body across channels, without leaking 
     expect(text).toMatch(/^Hi Jamie,/);
     expect(text.split(sentence)).toHaveLength(2);
     if (channel === "Email" || channel === "WhatsApp") {
-      const link = await page.getByRole("link", { name: "Open " + channel }).getAttribute("href");
+      const link = await page.getByRole("link", { name: channel==="Email"?"Open Gmail":"Open WhatsApp" }).getAttribute("href");
       expect(new URL(link!).searchParams.get(channel === "Email" ? "body" : "text")).toBe(text);
     }
   }

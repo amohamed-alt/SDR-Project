@@ -1,24 +1,25 @@
 "use client";
 
 import { useEffect, useId, useRef, useState } from "react";
-import { CalendarDays, ExternalLink, Mail, Settings2, X } from "lucide-react";
+import { CalendarDays, ExternalLink, Settings2, X } from "lucide-react";
 import { actorOrganizer, calendarOrganizer, type CalendarOrganizerId } from "@/lib/calendar-organizers";
-import { canInvite, gmailCompose, type SchedulerStatus } from "@/lib/workspace-scheduler";
+import { canInvite, organizerSalesIds, validCalendarPair, type SchedulerStatus } from "@/lib/workspace-scheduler";
 import { repHeaders, type ManagerMode } from "@/lib/rep-view";
 import type { CalendarAvailabilityStatus } from "@/lib/calendar-availability";
 import type { WorkspaceActor } from "@/lib/workspace-auth";
 import type { WorkspaceTask } from "@/lib/workspace-task-types";
-import type { DraftSet } from "@/lib/outreach-copy";
+import { GmailSettings } from "./WorkspaceGmail";
 import ui from "./OutreachHome.module.css";
 import styles from "./WorkspaceScheduler.module.css";
 
-type Slot = { date: string; time: string; durationMinutes: number; salesOwnerId: string };
+type Slot = { date: string; time: string; durationMinutes: number; salesOwnerId: string; secondaryEmail?: string };
 type Check = {
   status: CalendarAvailabilityStatus;
   message: string;
   hostStatus?: CalendarAvailabilityStatus;
   salesStatus?: CalendarAvailabilityStatus;
-  salesOwner?: { email: string };
+  secondaryStatus?: CalendarAvailabilityStatus;
+  salesOwner?: { email: string; calendarEmail?: string; secondaryEmail?: string };
   reconnectRequired?: boolean;
 };
 type Booking = { success: true; hubspotMeetingId: string; calendarUrl: string; hubspotContactUrl: string };
@@ -37,19 +38,18 @@ function post<T>(url: string, body: { organizerId: CalendarOrganizerId } & Recor
     headers: { "Content-Type": "application/json", ...repHeaders(body.organizerId, mode) }, body: JSON.stringify(body) });
 }
 
-function useConnection(organizerId: CalendarOrganizerId | null, options: boolean, managerMode?: ManagerMode) {
+function useConnection(organizerId: CalendarOrganizerId, managerMode?: ManagerMode) {
   const [status, setStatus] = useState<SchedulerStatus>();
   const [error, setError] = useState("");
   useEffect(() => {
-    if (!organizerId) return;
     let version = 0;
     async function load() {
       const request = ++version;
       setStatus(undefined);
       setError("");
       try {
-        const data = await read<SchedulerStatus>(statusUrl(organizerId!) + (options ? "&options=1" : ""), {
-          headers: repHeaders(organizerId!, managerMode),
+        const data = await read<SchedulerStatus>(statusUrl(organizerId) + "&options=1", {
+          headers: repHeaders(organizerId, managerMode),
         });
         if (request !== version) return;
         if (data.organizerId !== organizerId) throw new Error("Confirm your workspace sign-in and try again.");
@@ -60,48 +60,33 @@ function useConnection(organizerId: CalendarOrganizerId | null, options: boolean
     }
     void load();
     window.addEventListener(changed, load);
-    if (!options) window.addEventListener("focus", load);
     return () => {
       version++;
       window.removeEventListener(changed, load);
-      window.removeEventListener("focus", load);
     };
-  }, [organizerId, options, managerMode]);
+  }, [organizerId, managerMode]);
   return { status: status?.organizerId === organizerId ? status : undefined, error };
 }
 
-export function WorkspaceGmail({ task, draft, managerMode }: { task: WorkspaceTask; draft: DraftSet; managerMode?: ManagerMode }) {
-  const organizer = managerMode === "simulate" ? null : actorOrganizer(managerMode ? "manager" : task.owner);
-  const { status, error } = useConnection(organizer, false);
-  if (!organizer) return null;
-  if (error) return <small>Gmail unavailable · Check Scheduler</small>;
-  if (!status) return <small>Checking Gmail…</small>;
-  // A delegated task never opens a rep's mailbox. The manager reviews and
-  // sends manually from their own work account, independent of Calendar OAuth.
-  const account = managerMode ? status.expectedEmail : status.connected ? status.email : "";
-  const href = account ? gmailCompose(task, draft, account) : "";
-  if (!href) return <small>{status.connected ? "Review the email and recipient." : "Connect Gmail in Scheduler."}</small>;
-  return <div className={styles.gmail}>
-    <a href={href} target="_blank" rel="noreferrer" className={ui.secondary}><Mail size={15}/>Open Gmail <ExternalLink size={14}/></a>
-    <small>{managerMode ? "Your Gmail · Check From and the draft signature" : "Verify From in Gmail"} · {account}</small>
-  </div>;
-}
-
-export function WorkspaceScheduler({ actor, task, managerMode }: { actor: WorkspaceActor; task?: WorkspaceTask; managerMode?: ManagerMode }) {
+export function WorkspaceScheduler({ actor, task, managerMode, managerName }: {
+  actor: WorkspaceActor; task?: WorkspaceTask; managerMode?: ManagerMode; managerName?: "Abdullah" | "Bassam";
+}) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [open, setOpen] = useState(false);
   const id = useId();
-  const organizerId = actorOrganizer(actor);
+  const organizerId = actorOrganizer(actor, managerName);
   const [callback, setCallback] = useState("");
   useEffect(() => {
     if (!organizerId || task || managerMode) return;
     const url = new URL(location.href);
-    const result = url.searchParams.get("calendar");
+    const gmail = url.searchParams.get("gmail");
+    const result = gmail || url.searchParams.get("calendar");
     if (!result || url.searchParams.get("signin") !== actor) return;
     const timer = window.setTimeout(() => {
       url.searchParams.delete("calendar");
+      url.searchParams.delete("gmail");
       history.replaceState(history.state, "", url);
-      setCallback(result);
+      setCallback(gmail ? "gmail-" + result : result);
       setOpen(true);
       dialog.current?.showModal();
     }, 0);
@@ -133,14 +118,14 @@ export function WorkspaceScheduler({ actor, task, managerMode }: { actor: Worksp
 function SchedulerPanel({ organizerId, task, callback, managerMode }: {
   organizerId: CalendarOrganizerId; task?: WorkspaceTask; callback: string; managerMode?: ManagerMode;
 }) {
-  const { status, error } = useConnection(organizerId, true, managerMode);
+  const { status, error } = useConnection(organizerId, managerMode);
   const [disconnecting, setDisconnecting] = useState(false);
   const [issue, setIssue] = useState("");
   const refresh = () => window.dispatchEvent(new Event(changed));
   const organizer = calendarOrganizer(organizerId);
   async function disconnect() {
     if (managerMode) return;
-    if (!window.confirm("Disconnect your Google account from this workspace? Existing meetings will stay on your calendar.")) return;
+    if (!window.confirm("Disconnect Google Calendar? Existing meetings and your Gmail settings will stay in place.")) return;
     setDisconnecting(true);
     setIssue("");
     try {
@@ -149,12 +134,27 @@ function SchedulerPanel({ organizerId, task, callback, managerMode }: {
     } catch { setIssue("Could not disconnect. Refresh to verify your connection."); }
     finally { setDisconnecting(false); }
   }
+  async function setSharing(enabled: boolean) {
+    if (managerMode || task || !status?.email) return;
+    setDisconnecting(true);
+    setIssue("");
+    try {
+      await read(statusUrl(organizerId), {
+        method: "PATCH", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ shareOwnAvailability: enabled, email: status.email }),
+      });
+      refresh();
+    } catch { setIssue("Could not confirm sharing. Refresh to check your settings."); }
+    finally { setDisconnecting(false); }
+  }
   if (error) return <div className={styles.body}>
     <p role="alert">{error}</p><button type="button" className={ui.secondary} onClick={refresh}>Retry</button>
   </div>;
   if (!status) return <p className={styles.body} role="status">Checking Google and HubSpot…</p>;
   return <div className={styles.body}>
-    {callback && callback !== "connected" && <p role="alert">Google connection was not completed. Use the work account shown below and allow Calendar access.</p>}
+    {callback.startsWith("gmail-") ? callback !== "gmail-connected" &&
+      <p role="alert">Gmail connection was not completed. Choose the work account shown below and allow sending.</p> :
+      callback && callback !== "connected" && <p role="alert">Google connection was not completed. Use the work account shown below and allow Calendar access.</p>}
     <div className={styles.identity}>
       <div><strong>{organizer.shortName} · Google organizer</strong>
         <p>{status.email || status.expectedEmail}</p></div>
@@ -162,13 +162,23 @@ function SchedulerPanel({ organizerId, task, callback, managerMode }: {
       {status.connected && !task && !managerMode && <button type="button" disabled={disconnecting} className={ui.light} onClick={disconnect}>Disconnect</button>}
     </div>
     {managerMode && <div className={managerMode === "simulate" ? styles.identity : styles.notice}>
-      <strong>{managerMode === "simulate" ? "Simulation · No invitations or HubSpot changes" : "Live · Abdullah managing " + organizer.shortName + "’s calendar"}</strong>
+      <strong>{managerMode === "simulate" ? "Simulation · No invitations or HubSpot changes" : "Live · Managing " + organizer.shortName + "’s calendar"}</strong>
       {!status.connected && <p>{organizer.shortName} must connect their own work calendar for live availability and invitations.</p>}
     </div>}
     {issue && <p role="alert">{issue}</p>}
     {!status.configured && <p role="alert">Google OAuth is unavailable. Ask your administrator to check the server configuration.</p>}
     {!managerMode && status.configured && !status.connected && <a className={ui.primary} href={"/api/google/connect?organizer=" + organizerId}>Connect Google account <ExternalLink size={15}/></a>}
-    {!managerMode && (!task || !status.connected) && <p>Calendar access lets you check busy times and book meetings. Email opens in Gmail for review and sending. The dashboard has no inbox or mail sending permission.</p>}
+    {!managerMode && status.configured && !status.connected && <p>Connect Calendar to check availability and schedule meetings.</p>}
+    {!managerMode && !task && status.connected && Object.hasOwn(organizerSalesIds, organizerId) &&
+      <div className={styles.identity}>
+        <div><strong>Share my free/busy status with the team</strong>
+          <p>When Google blocks a cross-domain check, the scheduler can check this calendar directly. Event details stay private.</p>
+        </div>
+        <button type="button" className={ui.secondary} onClick={() => setSharing(!status.shareOwnAvailability)}
+          disabled={disconnecting}>{status.shareOwnAvailability ? "Stop sharing" : "Share availability"}</button>
+      </div>}
+    {!managerMode && !task && organizerId !== "abdullah" && organizerId !== "bassam" &&
+      <GmailSettings organizerId={organizerId}/>}
     {!status.salesOwners?.length && <div>
       <p role="alert">No eligible sales calendars returned by HubSpot.</p>
       <button type="button" className={ui.secondary} onClick={refresh}>Retry</button>
@@ -188,12 +198,22 @@ function ScheduleForm({ connection, task, managerMode }: { connection: Scheduler
   const simulate = managerMode === "simulate";
   const storageKey = "sdr-scheduler-defaults-" + (managerMode ? "manager-" : "") + organizerId;
   const durations = [15, 30, 45, 60];
+  function calendarFor(id: string) {
+    const row = sales.find(owner => owner.id === id);
+    if (!row || row.pairInvalid) return undefined;
+    if (row.secondaryEmail) return row.secondaryEmail;
+    try {
+      const saved = localStorage.getItem(storageKey + "-pair-" + id);
+      return saved && validCalendarPair(row.email, saved) ? saved : undefined;
+    } catch { return undefined; }
+  }
   const [slot, setSlot] = useState<Slot>(() => {
     let saved: Partial<Slot> = {};
     try { saved = JSON.parse(localStorage.getItem(storageKey) || "{}") || {}; } catch {}
+    const salesOwnerId = sales.find(owner => owner.id === saved.salesOwnerId)?.id ?? "";
     return {
       date: localDay(timeZone), time: "",
-      salesOwnerId: sales.find(owner => owner.id === saved.salesOwnerId)?.id ?? "",
+      salesOwnerId, secondaryEmail: calendarFor(salesOwnerId),
       durationMinutes: durations.find(v => v === saved.durationMinutes) ?? 30,
     };
   });
@@ -206,6 +226,9 @@ function ScheduleForm({ connection, task, managerMode }: { connection: Scheduler
   const [booking, setBooking] = useState<Booking>();
   const bookingId = useRef("");
   const owner = sales.find(row => row.id === slot.salesOwnerId);
+  const secondaryEmail = slot.secondaryEmail?.trim().toLowerCase() || undefined;
+  const invalidPair = !!owner && (owner.pairInvalid || (!!secondaryEmail &&
+    (secondaryEmail === connection.email || !validCalendarPair(owner.email, secondaryEmail))));
   const allowed = !task || canInvite(task, organizerId, task.contactId, task.email);
   function invalidate(change?: Partial<Slot>) {
     setCheck(undefined); setIssue("");
@@ -213,7 +236,11 @@ function ScheduleForm({ connection, task, managerMode }: { connection: Scheduler
     if (change) { setSaved(false); setSlot(current => ({ ...current, ...change })); }
   }
   function saveSettings() {
+    if (!owner || invalidPair) return;
     try {
+      const pairKey = storageKey + "-pair-" + owner.id;
+      if (secondaryEmail && !owner.secondaryEmail) localStorage.setItem(pairKey, secondaryEmail);
+      else localStorage.removeItem(pairKey);
       localStorage.setItem(storageKey, JSON.stringify({ salesOwnerId: slot.salesOwnerId, durationMinutes: slot.durationMinutes }));
       setSaved(true);
     } catch { setIssue("Browser storage is unavailable."); }
@@ -225,13 +252,16 @@ function ScheduleForm({ connection, task, managerMode }: { connection: Scheduler
       setIssue("");
       return;
     }
-    if (!connection.connected || !owner) return;
+    if (!connection.connected || !owner || invalidPair) return;
     setBusy(true);
     setCheck(undefined);
     setIssue("");
     try {
-      const result = await post<Check>("/api/google/availability", { ...slot, organizerId }, managerMode);
+      const result = await post<Check>("/api/google/availability", { ...slot, secondaryEmail, organizerId }, managerMode);
       if (result.status === "available" && (result.salesOwner?.email !== owner.email
+        || result.salesOwner.calendarEmail !== owner.calendarEmail
+        || result.salesOwner.secondaryEmail !== secondaryEmail
+        || (secondaryEmail && result.secondaryStatus !== "available")
         || result.hostStatus !== "available" || result.salesStatus !== "available")) {
         throw Error("Calendar data changed. Reopen Scheduler to check again.");
       }
@@ -247,8 +277,9 @@ function ScheduleForm({ connection, task, managerMode }: { connection: Scheduler
     try {
       const result = await post<Booking>("/api/google/meetings", {
         requestId: bookingId.current, organizerId, taskId: task.id, contactIds: [task.contactId],
-        ...slot, title, agenda, meetingType: "google-meet",
-        reviewed: { invitationConfirmed: true, contactEmail: task.email, salesEmail: owner.email, organizerEmail: connection.email },
+        ...slot, secondaryEmail, title, agenda, meetingType: "google-meet",
+        reviewed: { invitationConfirmed: true, contactEmail: task.email, salesEmail: owner.email,
+          secondaryEmail, calendarEmail: owner.calendarEmail, organizerEmail: connection.email },
       }, managerMode);
       if (!result.success || !result.hubspotMeetingId) throw Error("Meeting confirmation missing.");
       setBooking(result);
@@ -268,12 +299,27 @@ function ScheduleForm({ connection, task, managerMode }: { connection: Scheduler
   return <>
     <fieldset disabled={busy} className={styles.fields}>
       <label>Sales host · HubSpot meeting owner
-        <select value={slot.salesOwnerId} onChange={e => invalidate({ salesOwnerId: e.target.value })}>
+        <select value={slot.salesOwnerId} onChange={e => invalidate({
+          salesOwnerId: e.target.value, secondaryEmail: calendarFor(e.target.value),
+        })}>
           <option value="">Select a sales host</option>
           {sales.map(row => <option key={row.id} value={row.id}>{row.name} · {row.email}</option>)}
         </select>
       </label>
-      <p>{owner ? owner.email : "Talentera and Bayt calendars use the work addresses listed in HubSpot."}</p>
+      {!owner ? <p>Choose a host to check their Talentera and Bayt calendars.</p> : owner.pairInvalid ?
+        <p role="alert">The configured work addresses do not match this host. Ask the manager to verify them.</p> :
+        <div className={styles.calendars}>
+          <p><strong>Host calendar</strong> · {owner.calendarEmail ?? owner.email}</p>
+          {owner.secondaryEmail ? <p><strong>Also check</strong> · {owner.secondaryEmail}</p> :
+            !owner.email.endsWith("@evalufy.com") && <label>
+              {owner.name}’s {owner.email.endsWith("@talentera.com") ? "Bayt" : "Talentera"} address · optional
+              <input type="email" autoComplete="off" maxLength={254} value={slot.secondaryEmail ?? ""}
+                placeholder="Add a second work calendar" onChange={e => invalidate({ secondaryEmail: e.target.value })}/>
+            </label>}
+          {invalidPair ? <p role="alert">Enter this host’s work address on the other domain.</p> :
+            secondaryEmail ? <small>Both must be free. Only the HubSpot address receives an invitation.</small> :
+            <small>Checking the organizer and one host calendar.</small>}
+        </div>}
       <div className={styles.interval}>
         <label>Date<input type="date" min={localDay(timeZone)} value={slot.date} onChange={e => invalidate({ date: e.target.value })}/></label>
         <label>Start time<input type="time" value={slot.time} onChange={e => invalidate({ time: e.target.value })}/></label>
@@ -287,20 +333,24 @@ function ScheduleForm({ connection, task, managerMode }: { connection: Scheduler
         <label>Meeting title<input value={title} maxLength={180} onChange={e => { invalidate(); setTitle(e.target.value); }}/></label>
         <label>Agenda · visible to guests<textarea rows={2} maxLength={2000} value={agenda} onChange={e => { invalidate(); setAgenda(e.target.value); }}/></label>
       </> : !simulate && <div className={ui.inline}>
-        <button type="button" className={ui.secondary} disabled={!owner} onClick={saveSettings}>Save host & duration</button>
+        <button type="button" className={ui.secondary} disabled={!owner || invalidPair} onClick={saveSettings}>Save host & duration</button>
         <small>{saved ? "Saved in this browser." : "Used when scheduling from a task on this device."}</small>
       </div>}
       {simulate && task && <button type="button" className={ui.primary}
         disabled={!slot.time || !slot.date || title.trim().length < 3} onClick={() => preview(true)}>Preview meeting</button>}
       {(!simulate || connection.connected) && <button type="button" className={simulate ? ui.secondary : ui.primary}
-        disabled={!connection.connected || !owner || !slot.time || !slot.date || (!!task && title.trim().length < 3)} onClick={() => preview(false)}>
+        disabled={!connection.connected || !owner || invalidPair || !slot.time || !slot.date || (!!task && title.trim().length < 3)} onClick={() => preview(false)}>
         <CalendarDays size={16}/>{busy ? "Checking…" : task && !simulate ? "Check availability & preview" : "Check availability"}
       </button>}
     </fieldset>
     {issue && <p role="alert">{issue}</p>}
     {check && <div role="status" className={check.status === "available" ? styles.review : styles.notice}>
       <strong>{check.message}</strong>
-      {check.hostStatus && check.salesStatus && <p>Organizer · {check.hostStatus} / Sales host · {check.salesStatus}</p>}
+      {check.hostStatus && check.salesStatus && <div className={styles.calendars}>
+        <p>Organizer · {connection.email} · <strong>{check.hostStatus}</strong></p>
+        <p>Sales host · {check.salesOwner?.calendarEmail ?? check.salesOwner?.email} · <strong>{check.salesStatus}</strong></p>
+        {check.secondaryStatus && <p>Second calendar · {check.salesOwner?.secondaryEmail} · <strong>{check.secondaryStatus}</strong></p>}
+      </div>}
       {check.reconnectRequired && !managerMode && <a href={"/api/google/connect?organizer=" + organizerId}>Reconnect Google account</a>}
       {task && (simulate || (owner && check.status === "available")) && <>
         <strong>{title}</strong>

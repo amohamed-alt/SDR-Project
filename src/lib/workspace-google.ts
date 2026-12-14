@@ -2,9 +2,10 @@ import { createHash, createHmac, createPublicKey, randomBytes, timingSafeEqual, 
 import { actorOrganizer, calendarOrganizer } from "./calendar-organizers.ts";
 import { sdrAdminSecret } from "./sdr-admin-auth.ts";
 import { schedulerEmail } from "./workspace-scheduler.ts";
+import { pinnedGoogleEmail } from "./workspace-identities.ts";
 
 // This flow authenticates the workspace. Calendar consent and storage stay separate.
-const roles = ["manager", "marita", "daniel"] as const;
+const roles = ["manager", "marita", "daniel", "zein", "ursula"] as const;
 type Role = typeof roles[number];
 const prefix = "workspace-login-v1";
 const lifetime = 600;
@@ -15,6 +16,7 @@ export const signInCookieOptions = {
 } as const;
 
 function expectedEmail(role: Role) {
+  if (role === "zein" || role === "ursula") return pinnedGoogleEmail(role);
   const organizer = calendarOrganizer(actorOrganizer(role)!);
   return (process.env[organizer.emailEnvironmentVariable]?.trim() || organizer.email).toLowerCase();
 }
@@ -29,8 +31,8 @@ function config() {
   const url = new URL(redirect);
   if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash ||
       url.pathname !== signInCookieOptions.path) return null;
-  const emails = roles.map(expectedEmail);
-  if (!emails.every(schedulerEmail) || new Set(emails).size !== roles.length) return null;
+  const emails = roles.slice(0,3).map(expectedEmail);
+  if (!emails.every(schedulerEmail) || new Set(emails).size !== emails.length) return null;
   return { client, secret, redirect, key };
 }
 
@@ -43,14 +45,14 @@ const roleOf = (actor: string | null) => roles.find(role => role === actor);
 const nonce = (state: string) => digest("nonce|" + state);
 function stateFor(key: string, actor: Role, expires: string, verifier: string) {
   const data = [prefix, actor, expires].join(".");
-  const mac = createHmac("sha256", key).update([data, verifier, expectedEmail(actor)].join("|")).digest("base64url");
+  const mac = createHmac("sha256", key).update([data, verifier, expectedEmail(actor),actor==="manager"?pinnedGoogleEmail("bassam"):""].join("|")).digest("base64url");
   return data + "." + mac;
 }
 
 export function startGoogleSignIn(input: string | null) {
   const actor = roleOf(input);
   const settings = config();
-  if (!actor || !settings) return null;
+  if (!actor || !settings || !expectedEmail(actor)) return null;
   const verifier = randomBytes(32).toString("base64url");
   const expires = String(Date.now() + lifetime * 1000);
   const state = stateFor(settings.key, actor, expires, verifier);
@@ -115,9 +117,11 @@ export async function verifyGoogleSignIn(state: string, verifier: string, code: 
         !Number.isInteger(claims.exp) || claims.exp <= now || !Number.isInteger(claims.iat) ||
         claims.iat > now + 60 || claims.iat < now - lifetime - 60 || claims.nonce !== nonce(state) ||
         typeof claims.sub !== "string" || !claims.sub || claims.email_verified !== true ||
-        typeof claims.email !== "string" || claims.email.toLowerCase() !== expectedEmail(actor) ||
+        typeof claims.email !== "string" || !claims.email ||
         typeof claims.hd !== "string" || !schedulerEmail("user@" + claims.hd)) return null;
-    return signInRole(state, verifier);
+    if(signInRole(state,verifier)!==actor)return null;
+    if(claims.email.toLowerCase()===expectedEmail(actor))return actor;
+    return actor==="manager" && claims.email.toLowerCase()===pinnedGoogleEmail("bassam") ? "bassam" : null;
   } catch {
     // OAuth failures, malformed replies and invalid signatures must not log any tokens.
     return null;

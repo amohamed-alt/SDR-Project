@@ -32,6 +32,28 @@ function agentEmail(owner: SdrKey, env: Environment) {
   return email;
 }
 
+function attemptKey(task: CallTask, phone: string, authorization: string) {
+  return createHmac("sha256",authorization).update(JSON.stringify([task.owner,task.id,task.contactId,phone])).digest("hex");
+}
+
+// Only reconcile the most recent accepted request on this exact task. The
+// caller supplies neither an agent, a CRM owner nor a timestamp for matching.
+export function acceptedDialTime(task: CallTask, env: Environment = process.env, now = Date.now()) {
+  if (!Object.hasOwn(SDR_OWNERS,task.owner)) return null;
+  const auth = maqsamAuthorization(env.MAQSAM_BASIC_AUTH?.trim(), env.MAQSAM_ACCESS_KEY?.trim(), env.MAQSAM_ACCESS_SECRET?.trim());
+  const phone = maqsamPhone(task.phone,task.country);
+  if (!auth || !phone || !task.contactId) return null;
+  try {
+    const file = path.join(env.SDR_WORKSPACE_DIR || "/app/data/workspace", task.owner + ".dial");
+    const prior = JSON.parse(readFileSync(/* turbopackIgnore: true */ file,"utf8"));
+    if (prior?.accepted === true && Number.isSafeInteger(prior.time) && prior.time <= now &&
+        now-prior.time <= 30*60_000 && prior.attempt === attemptKey(task,phone,auth)) {
+      return prior.time as number;
+    }
+  } catch { /* No verifiable receipt. A dial request alone is not a call. */ }
+  return null;
+}
+
 // Keep one short-lived reservation per agent in the persistent workspace.
 // A timeout may mean a real call was already initiated. Never auto-retry it
 // or log a CRM outcome. A signed fingerprint avoids storing the phone number.
@@ -51,8 +73,8 @@ function reserve(directory: string, actor: SdrKey, phone: string, authorization:
   const entry = { time: Date.now(), fingerprint };
   writeFileSync(/* turbopackIgnore: true */ file, JSON.stringify(entry), { mode: 0o600, flag: "wx" });
   return {
-    accepted() {
-      writeFileSync(/* turbopackIgnore: true */ file, JSON.stringify({ ...entry, accepted: true }), { mode: 0o600 });
+    accepted(task: CallTask) {
+      writeFileSync(/* turbopackIgnore: true */ file, JSON.stringify({ ...entry, accepted: true, attempt: attemptKey(task,phone,authorization) }), { mode: 0o600 });
     },
     rejected() { unlinkSync(/* turbopackIgnore: true */ file); },
   };
@@ -111,7 +133,7 @@ export async function dialWorkspaceTask(
     const reference = payload?.call?.referenceId;
     if (response.status !== 200 || payload?.error || payload?.message !== "success" ||
         !((typeof reference === "string" && reference.trim()) || (Number.isSafeInteger(reference) && reference > 0))) return "uncertain";
-    intent.accepted();
+    intent.accepted(task);
     return "accepted";
   } catch {
     return "uncertain";
