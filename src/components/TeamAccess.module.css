@@ -23,6 +23,7 @@
 .count{margin-left:auto;color:#44665d;font-size:.75em;font-weight:600}
 .toggle[aria-expanded=true] .chevron{transform:rotate(180deg)}
 .body{padding:0 var(--access-space) 8px}
+.mode{margin-top:12px}
 .access .body p,.identity small{color:#47665c;font-size:.9em;margin:0}
 .body ul{margin:12px 0 0;padding:0;list-style:none}
 .body li{margin:0;border-top:1px solid var(--access-line);padding:10px 0}

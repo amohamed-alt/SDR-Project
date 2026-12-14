@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import path from "node:path";
 import { tmpdir } from "node:os";
-import { createWorkspaceTaskStore } from "../src/lib/workspace-task-store.ts";
+import { createWorkspaceTaskStore, riyadhDay } from "../src/lib/workspace-task-store.ts";
 import { SDR_OWNERS } from "../src/lib/sdr-owners.ts";
 import { CONNECTED_DISPOSITIONS, WRONG_NUMBER_DISPOSITION } from "../src/lib/meeting-creator-queue.ts";
 
@@ -86,6 +86,51 @@ test("another SDR's contact blocks an entire company even when the selected cont
   records.contacts["11"].properties.sdr_owner=other;
   assert.equal((await store().candidates(undefined,undefined,[],"marita")).items.length,0);
   assert.equal((await store().assign("marita",["10"],due,true)).items[0].status,"blocked");
+  assert.deepEqual(creates,[]);
+});
+
+test("guarded assignment verifies both queues, a matching phone and ownership for today before creating",async t=>{
+  const {store,crm,records,creates}=await fixture(t);
+  const today=riyadhDay(),numbers={10:"201000000000"},owners=[];
+  crm.searchWorkspacePage=async(kind,props,filters)=>{
+    owners.push(filters.find(f=>f.propertyName==="hubspot_owner_id").value);
+    return {results:[],total:0};
+  };
+  const assign=(newNumbers,confirm=true,date=today)=>store().assign("marita",["10"],date,confirm,undefined,newNumbers);
+  await assert.rejects(assign(numbers),/number or account changed/i);
+  records.contacts["10"].properties.sdr_owner=owner;
+  await assert.rejects(assign(numbers,true,due),/number or account changed/i);
+  for(const bad of [{},{10:"201000000001"},{11:numbers[10]},{...numbers,11:"201000000001"}]){
+    await assert.rejects(assign(bad),/number or account changed/i);
+  }
+  assert.equal((await assign(numbers,false)).items[0].status,"eligible");
+  assert.deepEqual(owners,[owner,other]);
+  assert.equal(creates.length,0);
+  assert.equal((await assign(numbers)).items[0].status,"created");
+  assert.deepEqual(owners,[owner,other,owner,other]);
+  assert.equal(creates.length,1);
+  assert.equal(creates[0].ownerId,owner);
+  assert.equal(creates[0].dueAt,today+"T20:59:59.000Z");
+});
+
+test("a matching number appearing on another rep's queue after preview blocks confirmation",async t=>{
+  const {store,crm,records,creates,links}=await fixture(t);
+  const numbers={10:"201000000000"},today=riyadhDay();
+  records.contacts["10"].properties.sdr_owner=owner;
+  records.companies["21"]={id:"21",properties:{name:"Other company",country:"Egypt"}};
+  records.contacts["12"]={id:"12",properties:{company_id:"21",mobilephone:"+201000000000",sdr_owner:other}};
+  records.tasks["33"]=task("33",today+"T10:00:00Z",other);
+  links["tasks/contacts"]["33"]=["12"];
+  links["tasks/companies"]["33"]=["21"];
+  let added=false;
+  crm.searchWorkspacePage=async(kind,props,filters)=>{
+    const results=added&&filters.some(f=>f.propertyName==="hubspot_owner_id"&&f.value===other)?[records.tasks["33"]]:[];
+    return {results,total:results.length};
+  };
+  const assign=confirm=>store().assign("marita",["10"],today,confirm,undefined,numbers);
+  assert.equal((await assign(false)).items[0].status,"eligible");
+  added=true;
+  await assert.rejects(assign(true),/already appears/i);
   assert.deepEqual(creates,[]);
 });
 

@@ -68,3 +68,16 @@ test("assignment accepts exact country maps on preview and confirmation while re
   assert.equal((await post({...body,contactIds:["10","10"],countries})).status,400);
   assert.equal((await post({...body,countries,extra:true})).status,400);
 });
+
+test("guarded assignments pass the contact-to-number map intact and reject malformed values",async t=>{
+  const {post}=await manager(t);
+  const body={owner:"daniel",contactIds:["10"],due:"2026-12-14",countries:{10:"Saudi Arabia"}};
+  const newNumbers={10:"966500000001"};
+  for(const confirm of [false,true]){
+    const response=await post({...body,confirm,newNumbers});
+    assert.deepEqual(await response.json(),[body.owner,body.contactIds,body.due,confirm,body.countries,newNumbers]);
+  }
+  for(const invalid of [{10:123456789},{10:"1234567"},{10:"1234567890123456"},{10:"+966500000001"},{ten:"966500000001"}]){
+    assert.equal((await post({...body,confirm:true,newNumbers:invalid})).status,400);
+  }
+});
