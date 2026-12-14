@@ -1,3 +1,4 @@
+import { getTrials } from "./workspace-trials.ts";
 import { SDR_OWNERS, type SdrKey } from "./sdr-owners.ts";
 import { CONTACT_LINKEDIN_PROPERTIES, contactLinkedInProfile } from "./linkedin-profile.ts";
 import { normalizeCountry } from "./country-normalization.ts";
@@ -143,7 +144,7 @@ export function createWorkspaceTaskStore(crm: Crm, directory = "/app/data/worksp
     const companyIds = unique([...ids.map(id => single(companies.get(id))), ...[...people.values()].map(companyOf)]);
     const industryFields = INDUSTRY_FIELDS.filter(key => companyFields.includes(key));
     const accounts = byId(await crm.batchRead("companies", companyIds, [...COMPANY_FIELDS,...companyFields,"sdr_owner"]));
-    return tasks.map(task => {
+    return Promise.all(tasks.map(async (task): Promise<WorkspaceTask> => {
       const contact = people.get(single(links.get(task.id)));
       const company = accounts.get(companyOf(contact) || single(companies.get(task.id)));
       // A task with competing account links cannot authorize an account update.
@@ -158,7 +159,10 @@ export function createWorkspaceTaskStore(crm: Crm, directory = "/app/data/worksp
       if(ownershipConflict)details.doNotContact=true;
       const body = value(task, "hs_task_body");
       const due = when(value(task, "hs_timestamp"));
+      const trials = details.contactId && details.companyId && value(task,"hs_task_type")==="CALL"
+        ? await getTrials({...details,id:task.id,owner}) : undefined;
       return {
+        ...(trials && (trials.attempts||trials.wrong||trials.connected||trials.replied||trials.email||trials.linkedin||trials.whatsapp) ? {trials}:{}),
         ...details, ownershipConflict, owner, id: task.id, subject, due: Number.isFinite(due) ? new Date(due).toISOString() : "",
         ats: company ? workspaceAtsInfo(company.properties, linked) : undefined,
         type: value(task, "hs_task_type"), priority: value(task, "hs_task_priority"), status: value(task, "hs_task_status"),
@@ -167,7 +171,7 @@ export function createWorkspaceTaskStore(crm: Crm, directory = "/app/data/worksp
         context: body.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").slice(0, 800),
         taskUrl: details.contactUrl || (company ? hubspotRecordUrl("company", company.id) : hubspotListUrl("task")),
       };
-    });
+    }));
   }
 
   async function list(owner: SdrKey, scope: WorkspaceScope, after?: string, now = new Date()): Promise<WorkspaceTasksResponse> {

@@ -46,6 +46,7 @@ async function mock(page:Page,actor="manager",managerName="Abdullah") {
       return send({organizerId:id,configured:true,connected:false,timeZone:"Asia/Riyadh",expectedEmail:"demo-"+id+"@talentera.com",
         bassamEmail:"bassam@talentera.com",salesOwners:[{name:"Sample host",id:"115",email:"host@talentera.com"}]});
     }
+    if(path.endsWith("/dashboard"))return send({meta:{},kpis:{calls:0,connectedCalls:0},dailyActivities:[]});
     if(path.endsWith("/team"))return send({results:[]});
     if(path.endsWith("/morning"))return send({enabled:false});
     return send({items:[],dailyActivities:[],status:"unavailable"});
@@ -299,26 +300,16 @@ test("a rep sees an uncertain request pause without a second dial or a premature
  expect(calls).toBe(1);
 });
 
-test("Bassam can open the team's live worklists without administrator controls",async({page})=>{
+test("Bassam sees only performance even from an administrator worklist deep link",async({page})=>{
  const posts=await mock(page,"manager","Bassam");
- await page.goto("/?signin=manager&login=success&managerName=Abdullah");
- await expect(page.getByRole("heading",{name:"Worklist",exact:true})).toBeVisible();
- await expect(page.locator("b").filter({hasText:"Bassam · Manager"})).toBeVisible();
- await expect(button(page,"Assign")).toHaveCount(0);
- await expect(button(page,"Team access")).toHaveCount(0);
- await button(page,"Team").click();
- await button(page,"Open Daniel’s worklist").click();
- const controls=page.getByRole("region",{name:"Manager controls"});
- await expect(controls).toContainText("signed in as Bassam");
- await expect(button(page,"Plan open tasks")).toHaveCount(0);
- await expect(button(page,"Scheduler")).toBeVisible();
- await expect(page.getByRole("button",{name:/Call via Maqsam/})).toBeEnabled();
- await button(page,"Outreach").click();
- await expect(button(page,"Ready · 5")).toBeVisible();
- await button(page,"Start simulation").click();
- await button(page,"Enable live actions").click();
- await expect(page.getByRole("dialog",{name:/Enable live actions/})).toContainText("signed in as Bassam");
- await button(page,"Stay in simulation").click();
+ await page.goto("/?signin=manager&rep=daniel&screen=worklist&managerName=Abdullah");
+ await expect(page.getByText("Bassam · Performance only")).toBeVisible();
+ await expect(page.getByRole("heading",{name:"Call performance"})).toBeVisible();
+ for(const name of ["Assign","Team","Worklist","Outreach","Ask Talentera","Scheduler","Open GTM command palette"])
+   await expect(button(page,name)).toHaveCount(0);
+ await page.keyboard.press("Control+k");
+ await expect(page.getByRole("dialog")).toHaveCount(0);
+ await expect(page.getByRole("region",{name:"Manager controls"})).toHaveCount(0);
  expect(posts).toEqual([]);
 });
 

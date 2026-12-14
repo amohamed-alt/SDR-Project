@@ -53,6 +53,7 @@ export function GtmCommandPalette() {
   }, [query]);
 
   function openPalette() {
+    if (document.querySelector('[data-performance-only="true"]')) return;
     setQuery("");
     setActiveIndex(0);
     setOpen(true);
@@ -60,7 +61,18 @@ export function GtmCommandPalette() {
   }
 
   useEffect(() => {
+    if (!open) return;
+    // Close any dialog opened before the workspace session finished loading.
+    const viewer = () => { if (document.querySelector('[data-performance-only="true"]')) setOpen(false); };
+    const observer = new MutationObserver(viewer);
+    observer.observe(document.body, { subtree: true, attributes: true, attributeFilter: ["data-performance-only"], childList: true });
+    viewer();
+    return () => observer.disconnect();
+  }, [open]);
+
+  useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
+      if (document.querySelector('[data-performance-only="true"]')) return;
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
         setOpen((value) => {
@@ -81,6 +93,7 @@ export function GtmCommandPalette() {
 
   function run(command: Command) {
     setOpen(false);
+    if (document.querySelector('[data-performance-only="true"]')) return;
     router.push(command.href);
   }
 

@@ -31,7 +31,7 @@ async function fixture(t) {
     getPropertyDefinitions:async(_kind,[name])=>[{name,type:"enumeration"}],
     readAssociations:async(from,to,ids,opts)=>{
       assert.equal(opts.complete,true);
-      return new Map(ids.map(id=>[id,paths[from+"/"+to][id]||[]]));
+      return new Map(ids.map(id=>[id,paths[from+"/"+to]?.[id]||[]]));
     },
     batchRead:async(kind,ids)=>ids.filter(i=>db[kind][i]).map(id=>({id,properties:{...db[kind][id]}})),
     updatePortfolioOnce:async(kind,rows)=>{
@@ -40,8 +40,9 @@ async function fixture(t) {
     }
   };
   let now=100;
-  const api=createAccountTransfer(crm,"secret",()=>now,dir);
-  return {db,paths,writes,crm,api,advance:()=>{now+=1200000},preview:(seeds=["4"])=>api.preview("marita","daniel",seeds,"session"),
+  const provider={attempted:async()=>false};
+  const api=createAccountTransfer(crm,"secret",()=>now,dir,(ids,phones)=>provider.attempted(ids,phones));
+  return {db,paths,writes,crm,api,provider,advance:()=>{now+=1200000},preview:(seeds=["4"])=>api.preview("marita","daniel",seeds,"session"),
     apply:token=>api.apply(token,"session")};
 }
 
@@ -85,6 +86,53 @@ test("a protected task on a colleague, a split owner or ambiguous linked compani
     assert.equal((await f.apply(token)).status,"blocked");
     assert.equal(f.writes.length,0);
   }
+});
+
+test("even a single attempt elsewhere at the company disqualifies it before any write",async t=>{
+  for(const edit of [
+    ({paths})=>paths["contacts/calls"]={3:["900"]},
+    ({paths})=>paths["companies/calls"]={1:["901"]},
+    ({paths})=>paths["contacts/emails"]={3:["902"]},
+    ({paths})=>paths["companies/communications"]={1:["903"]},
+    ({paths})=>paths["contacts/meetings"]={2:["904"]},
+    ({db})=>db.contacts[3].sdr_outreach_outcome="NO_ANSWER",
+    ({db})=>db.contacts[3].hs_lead_status="ATTEMPTED_TO_CONTACT",
+    ({db})=>db.companies[1].notes_last_contacted="2026-10-01",
+    ({db})=>db.tasks[5].hs_task_body="No answer",
+    ({db})=>db.tasks[6].hs_task_type="CALL",
+    ({provider})=>provider.attempted=async ids=>ids.includes("3"),
+    ({provider})=>provider.attempted=async()=>{throw Error("sync is behind")},
+    ({crm})=>{const read=crm.readAssociations;crm.readAssociations=(from,to,...args)=>to==="calls"?new Map():read(from,to,...args)},
+  ]){
+    const f=await fixture(t);
+    const {token}=(await f.preview()).accounts[0];
+    edit(f);
+    assert.equal((await f.preview()).accounts.length,0);
+    assert.equal((await f.apply(token)).status,"blocked");
+    assert.equal(f.writes.length,0);
+  }
+});
+
+test("a pending dial on a sibling phone blocks the move, even if HubSpot has no call yet",async t=>{
+  const f=await fixture(t);
+  f.db.contacts[3].mobilephone="+971500000111";
+  const {token}=(await f.preview()).accounts[0];
+  f.provider.attempted=async(ids,phones)=>phones.includes("+971500000111");
+  assert.equal((await f.apply(token)).status,"blocked");
+  assert.equal(f.writes.length,0);
+});
+
+test("attempt between the company and task writes triggers rollback instead of splitting a company",async t=>{
+  const f=await fixture(t);
+  const {token}=(await f.preview()).accounts[0];
+  const write=f.crm.updatePortfolioOnce;
+  f.crm.updatePortfolioOnce=async(kind,rows)=>{
+    await write(kind,rows);
+    if(kind==="companies")f.paths["contacts/calls"]={3:["999"]};
+  };
+  assert.notEqual((await f.apply(token)).status,"moved");
+  assert.equal(f.writes.some(([kind])=>kind==="tasks"),false);
+  assert.equal(f.db.companies[1].sdr_owner,source);
 });
 
 test("signed account previews expire, are session-bound and reject tampering",async t=>{

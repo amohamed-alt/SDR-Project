@@ -94,6 +94,7 @@ export function TodayQueue({owner,managerMode,today,ai,refresh,simulationDone,si
         </div>}
       </section>
       {current?<WorkspaceContact key={current.id} task={current} ai={ai} canWork={current.owner===owner} managerMode={managerMode}
+        onProgress={trials=>setPages(prev=>prev.map(row=>row.id===current.id?{...row,trials}:row))}
         onDirty={value=>{setDirty(value);onDirty?.(value)}} onPending={value=>{setPending(value);onPending?.(value)}} onComplete={()=>{
         setFocus("");setPending(false);setDirty(false);onDirty?.(false);onPending?.(false);
         if(simulate)simulateDone(current.id);

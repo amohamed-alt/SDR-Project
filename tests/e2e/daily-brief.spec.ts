@@ -46,10 +46,11 @@ test("daily brief opens real queue selections, separates goals and keeps sign-in
 
 test("the English workspace opens each report and keeps search in the toolbar",async({page})=>{
  await page.goto("/");
+ await expect(page.getByRole("button",{name:"Team",exact:true})).toHaveCount(0);
  await page.getByRole("button",{name:"Open GTM command palette"}).click();
  await expect(page.getByRole("dialog",{name:"GTM command palette"})).toBeVisible();
  await page.keyboard.press("Escape");
- for(const [tab,heading] of [["Goals",/ goals$/i],["Performance",/Call performance/i],["Team",/Team review/i]] as const){
+ for(const [tab,heading] of [["Goals",/ goals$/i],["Performance",/Call performance/i]] as const){
   await page.getByRole("button",{name:tab,exact:true}).click();
   await expect(page.getByRole("heading",{name:heading,level:1})).toBeVisible();
   await expect(page.locator("main h2").first()).toBeVisible();

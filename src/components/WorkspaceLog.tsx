@@ -11,7 +11,7 @@ const names={whatsapp:"WhatsApp",linkedin:"LinkedIn",call:"call"};
 export function WorkspaceLog({task,channel,body,consent,disabled,lock,logged,mark,managerMode,dialedAt=0}:{
   task:WorkspaceTask;channel:Exclude<Channel,"email">;body:string;consent:boolean;
   managerMode?:ManagerMode;dialedAt?:number;
-  disabled:boolean;lock:(pending:boolean)=>void;logged:boolean;mark:()=>void;
+  disabled:boolean;lock:(pending:boolean)=>void;logged:boolean;mark:(outcome?:string,reused?:boolean)=>void;
 }){
   const [outcome,choose]=useState(""),[error,report]=useState("");
   const pending=useRef(false);
@@ -21,7 +21,7 @@ export function WorkspaceLog({task,channel,body,consent,disabled,lock,logged,mar
   const [sync,setSync]=useState<"waiting"|"checking"|"pending"|"unknown">("waiting");
   const [provider,setProvider]=useState("");
   const [retry,recheck]=useState(0);
-  const matched=useEffectEvent(()=>mark());
+  const matched=useEffectEvent((outcome?:string)=>mark(outcome));
   useEffect(()=>{
     if(!reconcile)return;
     const controller=new AbortController();
@@ -37,11 +37,11 @@ export function WorkspaceLog({task,channel,body,consent,disabled,lock,logged,mar
         });
         const result=await response.json();
         if(signal.aborted)return;
-        if(response.ok && ["connected","no_answer","busy"].includes(result.outcome)){
-          setProvider(result.outcome==="no_answer"?"No answer":result.outcome==="busy"?"Busy":"Connected");
+        if(response.ok && ["connected","no_answer","busy","voicemail","wrong_number"].includes(result.outcome)){
+          setProvider(result.outcome==="no_answer"?"No answer":result.outcome==="busy"?"Busy":result.outcome==="wrong_number"?"Wrong number":result.outcome==="voicemail"?"Voicemail":"Connected");
           choose(previous=>previous||result.outcome);
         }
-        if(response.ok&&result.status==="logged")matched();
+        if(response.ok&&result.status==="logged")matched(result.outcome);
         else setSync(response.ok&&result.status==="pending"?"pending":"unknown");
       }catch{if(!signal.aborted)setSync("unknown");}
       finally{checking=false;}
@@ -59,15 +59,15 @@ export function WorkspaceLog({task,channel,body,consent,disabled,lock,logged,mar
   const ready=call?!!outcome&&sync!=="checking":!!body.trim()&&body.length<=5000&&(channel!=="whatsapp"||consent);
   async function submit(){
     if(pending.current||disabled||!ready)return;
-    if(simulate){mark();return;}
+    if(simulate){mark(outcome);return;}
     pending.current=true;
     lock(true);report("");
     const payload={taskId:task.id,companyId:task.companyId,contactId:task.contactId,channel,confirm:true,
-      ...(call?{outcome}:{body,consent})};
+      ...(call?{outcome,...(task.trials?.attempts?{attempt:task.trials.attempts+1}:{})}:{body,consent})};
     try{
       const r=await fetch("/api/workspace/activity",{method:"POST",headers:{"Content-Type":"application/json",...repHeaders(task.owner,managerMode)},body:JSON.stringify(payload)});
       const data=await r.json();
-      if(r.ok&&data.logged)mark();
+      if(r.ok&&data.logged)mark(outcome,data.reused);
       else report(data.error||"Check the HubSpot timeline. Logging was not confirmed.");
     }catch{report("Connection interrupted. Check the HubSpot timeline before retrying.")}
     finally{pending.current=false;lock(false)}

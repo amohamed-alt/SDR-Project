@@ -5,7 +5,7 @@ import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  connectGmail, disconnectGmail, gmailCookieOptions, gmailGrant, gmailStatus, sendGmail, startGmail,
+  connectGmail, disconnectGmail, gmailCookieOptions, gmailGrant, gmailStatus, sendGmail, startGmail, gmailSentAt,
 } from "../src/lib/workspace-gmail.ts";
 
 const sender = "mock-daniel@bayt.net";
@@ -29,6 +29,7 @@ async function fixture(t) {
     GOOGLE_CLIENT_ID: "mock-client", GOOGLE_CLIENT_SECRET: "mock-secret", GOOGLE_REDIRECT_URI: callback,
     DEMO_MODE: "false", SDR_WORKSPACE_DIR: directory, GOOGLE_TOKEN_ENCRYPTION_KEY: randomBytes(32).toString("hex"),
     DANIEL_GOOGLE_EMAIL: sender, MARITA_GOOGLE_EMAIL: other,
+    DANIEL_EVALUFY_EMAIL: "", MILLIONVERIFIER_API_KEY:"mock-verifier",
     ZEIN_GOOGLE_EMAIL: "mock-zein@bayt.net", URSULA_GOOGLE_EMAIL: "mock-ursula@talentera.com",
     BASSAM_GOOGLE_EMAIL: "mock-manager@bayt.net", ABDULLAH_GOOGLE_EMAIL: "mock-admin@talentera.com",
   };
@@ -44,12 +45,20 @@ async function fixture(t) {
   const x = {
     dir: join(directory, "gmail"), tokens: [], raw: [], logs: [], scope, task: verified,
     identity: { verified_email: true, email: sender }, refresh: "mock-persistent-credential",
-    failDelivery: false, failLog: false, revokeOnRefresh: false,
+    failDelivery: false, failLog: false, revokeOnRefresh: false, checks:0, trials:new Map(),
+    verification:{email:message.to,livemode:true,result:"ok",quality:"good",error:""},
   };
   // Every Google endpoint is intercepted. Any other request fails locally.
   t.mock.method(globalThis, "fetch", async (url, options) => {
     assert.equal(options.redirect, "error");
     assert.equal(options.cache, "no-store");
+    if (url instanceof URL && url.origin==="https://api.millionverifier.com") {
+      x.checks++;
+      assert.equal(url.searchParams.get("email"), message.to);
+      assert.equal(url.searchParams.get("api"), "mock-verifier");
+      if (x.changeDuringVerification) x.task={...x.task,...x.changeDuringVerification};
+      return Response.json(x.verification);
+    }
     if (url === "https://oauth2.googleapis.com/token") {
       assert.equal(options.method, "POST");
       const fields = Object.fromEntries(options.body);
@@ -90,6 +99,10 @@ async function fixture(t) {
       x.logs.push(entry);
       if (x.failLog) throw Error("CRM unavailable");
       return true;
+    },
+    async recordTrial(task,event) {
+      x.trials.set(event.id,{id:task.id,kind:event.kind,at:event.at});
+      if (x.failTrial) throw Error("Trial storage unavailable");
     },
   });
   return x;
@@ -199,6 +212,7 @@ test("sender confirmation, ownership, CRM associations and opt-outs are rechecke
     await assert.rejects(x.send(), /task or recipient/);
   }
   assert.equal(x.tokens.length, 1);
+  assert.equal(x.checks,0);
   assert.deepEqual(x.raw, []);
   assert.deepEqual(x.logs, []);
 });
@@ -216,6 +230,7 @@ test("reviewed Unicode email is sent once as UTF-8 MIME and only failed HubSpot 
   const x = await fixture(t);
   await x.connect();
   x.failLog = true;
+  x.failTrial = true;
   assert.deepEqual(await x.send(), { sent: true, logged: false, reused: false });
   const [raw] = x.raw;
   assert.match(raw, /^[\w-]+$/);
@@ -239,6 +254,12 @@ test("reviewed Unicode email is sent once as UTF-8 MIME and only failed HubSpot 
   assert.equal(x.raw.length, 1);
   assert.equal(x.tokens.length, 2);
   assert.equal(x.logs.length, 2);
+  assert.equal(x.checks,1);
+  assert.equal(x.trials.size,1);
+  assert.deepEqual(x.trials.get("gmail:mock-gmail-message-id"),{id:message.taskId,kind:"email",at:Date.parse(x.logs[0].sentAt)});
+  assert.equal(await gmailSentAt("daniel","101","202","303"),x.logs[0].sentAt);
+  assert.equal(await gmailSentAt("daniel","101","201","303"),null);
+  assert.equal(await gmailSentAt("marita","101","202","303"),null);
   assert.deepEqual(x.logs[1], x.logs[0]);
   const logFile = (await readdir(x.dir)).find(file => file.endsWith(".json"));
   const stored = await readFile(join(x.dir, logFile), "utf8");
@@ -256,6 +277,7 @@ test("an ambiguous delivery leaves a durable intent and no second Gmail request 
   assert.equal(x.raw.length, 1);
   assert.equal(x.tokens.length, 2);
   assert.deepEqual(x.logs, []);
+  assert.equal(x.trials.size,0);
 });
 
 test("simultaneous confirmations for the same task produce one delivery", async t => {
@@ -264,4 +286,51 @@ test("simultaneous confirmations for the same task produce one delivery", async 
   const results = await Promise.allSettled([x.send(), x.send()]);
   assert.ok(results.some(r => r.status === "fulfilled" && r.value.sent));
   assert.equal(x.raw.length, 1);
+  assert.equal(x.checks,1);
+});
+
+test("Gmail never sends on an unconfirmed, stale or changed recipient",async t=>{
+  const x=await fixture(t);
+  await x.connect();
+  process.env.MILLIONVERIFIER_API_KEY="";
+  await assert.rejects(x.send(),/MillionVerifier unavailable/);
+  assert.equal(x.checks,0);
+  process.env.MILLIONVERIFIER_API_KEY="mock-verifier";
+  x.verification.result="catch_all";
+  await assert.rejects(x.send(),/catch all/);
+  await assert.rejects(x.send(),/catch all/);
+  assert.equal(x.checks,1);
+  const afterExpiry=Date.now()+3*3600_000;
+  t.mock.method(Date,"now",()=>afterExpiry);
+  x.verification.result="ok";
+  x.changeDuringVerification={emailOptOut:true};
+  await assert.rejects(x.send(),/task or recipient/);
+  assert.equal(x.checks,2);
+  assert.deepEqual(x.raw,[]);
+  assert.deepEqual(x.logs,[]);
+  assert.equal(await gmailSentAt("daniel","101","202","303"),null);
+});
+
+test("only Daniel can switch to an exact pinned Evalufy grant and the old identity no longer sends",async t=>{
+  const x=await fixture(t);
+  const alt="alternate@evalufy.com";
+  assert.equal(startGmail("daniel",true,true),null);
+  process.env.DANIEL_EVALUFY_EMAIL=alt;
+  assert.equal(startGmail("marita",true,true),null);
+  await x.connect();
+  const {url,verifier}=startGmail("daniel",true,true);
+  assert.equal(url.searchParams.get("login_hint"),alt);
+  const state=url.searchParams.get("state");
+  assert.deepEqual(gmailGrant(state,verifier),{owner:"daniel",delegate:true,evalufy:true});
+  assert.equal(gmailGrant(state.replace("daniel-evalufy","daniel"),verifier),null);
+  await assert.rejects(connectGmail(state,verifier,"mock"),/verification failed/);
+  x.identity.email=alt;
+  await connectGmail(state,verifier,"mock");
+  assert.equal((await gmailStatus("daniel",true)).email,alt);
+  await assert.rejects(x.send(),{status:403});
+  assert.equal((await x.send({from:alt})).sent,true);
+  process.env.DANIEL_EVALUFY_EMAIL="replacement@evalufy.com";
+  assert.equal((await gmailStatus("daniel",true)).connected,false);
+  assert.equal(gmailGrant(state,verifier),null);
+  await assert.rejects(x.send({from:alt}),{status:403});
 });

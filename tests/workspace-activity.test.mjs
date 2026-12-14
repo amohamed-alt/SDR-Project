@@ -4,6 +4,7 @@ import {mkdtemp,readFile,rm,writeFile} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {activityReadiness,logActivity,logInput,logVerifiedCall} from "../src/lib/workspace-activity.ts";
+import {getTrials} from "../src/lib/workspace-trials.ts";
 import {dialWorkspaceTask} from "../src/lib/maqsam-dial.ts";
 
 const base={taskId:"11",contactId:"22",companyId:"33",confirm:true};
@@ -37,6 +38,32 @@ async function setup(t){
      {lookup:async()=>t1,crm,directory,now:()=>time,receipt:()=>accepted,...extra}),
    post:(input=message,start=null)=>logActivity("marita",logInput.parse(input),{lookup:async()=>t1,crm,directory,now:()=>time,receipt:()=>start})};
 }
+test("each successive call needs new evidence and the third unsuccessful call marks all trials",async t=>{
+ const x=await setup(t),records=[];
+ const create=x.crm.createActivityOnce;
+ x.crm.createActivityOnce=async(...args)=>{
+   const row=await create(...args);
+   row.id=String(101+records.length);
+   records.push(row);
+   return row;
+ };
+ x.crm.readActivity=async(type,id)=>records.find(r=>r.id===id);
+ let now=time;
+ const post=(attempt,stamp)=>logActivity("marita",logInput.parse({...call,attempt}),{
+   lookup:async()=>({...x.t1,trials:await getTrials(x.t1,x.directory)}),crm:x.crm,directory:x.directory,now:()=>now,receipt:()=>stamp
+ });
+ await assert.rejects(post(2,time),/new call/);
+ for(let i=1;i<=3;i++){
+   if(i>1)await assert.rejects(post(i,null),/new call/);
+   assert.equal((await post(i,now-4000)).reused,false);
+   assert.equal((await post(i,now-4000)).reused,true);
+   assert.equal((await getTrials(x.t1,x.directory)).attempts,i);
+   now+=3600000;
+ }
+ assert.equal(x.count(),3);
+ assert.match(records.at(-1).properties.hs_call_title,/All trials done/);
+ assert.equal((await getTrials(x.t1,x.directory)).exhausted,true);
+});
 test("CRM readiness distinguishes unsupported fields and links without writing",async t=>{
  const x=await setup(t);
  x.crm.activityLink=async(kind,link)=>{

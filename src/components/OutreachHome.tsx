@@ -1,5 +1,6 @@
 "use client";
 import Image from "next/image";
+import {AskTalentera} from "./AskTalentera";
 import {DailyBrief} from "./DailyBrief";
 import {WorkspaceReports} from "./WorkspaceReports";
 import {TeamAccess,usesWorkGoogle} from "./TeamAccess";
@@ -26,7 +27,7 @@ import {NewsPreview} from "./NewsPreview";
 import styles from "./OutreachHome.module.css";
 
 type ManagerName="Abdullah"|"Bassam";
-type Session={actor:WorkspaceActor|null;managerName?:ManagerName;ai:boolean;demo:boolean;access?:Record<WorkspaceActor,boolean>;pinsPaused?:boolean;googleReady?:boolean;googleExtra?:boolean};
+type Session={actor:WorkspaceActor|null;managerName?:ManagerName;ai:boolean;demo:boolean;access?:Record<WorkspaceActor,boolean>;pinsPaused?:boolean;googleReady?:boolean;googleEvalufy?:boolean;googleExtra?:boolean};
 type Tab="today"|"tasks"|"outreach"|"goals"|"performance"|"team"|"assign";
 const reps=Object.keys(SDR_OWNERS) as SdrKey[];
 const returnKey="sdr-manager-return";
@@ -62,7 +63,7 @@ const request=async(url:string,body?:unknown)=>{
  if(!res.ok)throw Error(String(res.status));
  return res.json();
 };
-function useResource<T>(url:string,revision:number):RequestState<T>{
+function useResource<T>(url:string,revision:number):RequestState<T>&{update:(change:(data:T)=>T)=>void}{
  const [item,set]=useState<{key:string;state:RequestState<T>}>();
  const key=url+"|"+revision;
  useEffect(()=>{
@@ -70,7 +71,8 @@ function useResource<T>(url:string,revision:number):RequestState<T>{
   if(url)request(url).then(data=>{if(on)set({key,state:{data}})}).catch(()=>{if(on)set({key,state:{error:true}})});
   return ()=>{on=false};
  },[url,key]);
- return item?.key===key?item.state:{};
+ return {...(item?.key===key?item.state:{}),update:change=>set(prev=>
+   prev?.key===key&&prev.state.data?{key,state:{data:change(prev.state.data)}}:prev)};
 }
 const fmt=(n?:number)=>n===undefined?"—":n.toLocaleString("en-US");
 const dateOnly=(value:string)=>value?new Intl.DateTimeFormat("sv-SE",{timeZone:"Asia/Riyadh"}).format(new Date(value)):"—";
@@ -127,13 +129,14 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
  const dialog=useRef<HTMLDialogElement>(null),contact=useRef<HTMLDivElement>(null);
  const actor=session.actor,manager=actor==="manager",logged=!!actor;
  const managerName=session.managerName??"Abdullah";
- const administrator=manager&&managerName==="Abdullah";
+ const viewer=manager&&managerName==="Bassam";
+ const administrator=manager&&!viewer;
  const [workMode,setWorkMode]=useState<ManagerMode>("live");
  const [simDone,setSimDone]=useState<string[]>([]);
  const [simulation,setSimulation]=useState(0);
  const [working,setWorking]=useState(false);
  const [draftDirty,setDraftDirty]=useState(false);
- const mode:ManagerMode|undefined=manager&&(tab==="tasks"||tab==="outreach")?workMode:undefined;
+ const mode:ManagerMode|undefined=administrator&&(tab==="tasks"||tab==="outreach")?workMode:undefined;
  const canLeave=()=>!working&&(!draftDirty||window.confirm("Leave this draft? Unsaved edits will be lost."));
  const resetSimulation=()=>{setSimDone([]);setDraftDirty(false);setWorking(false);setSimulation(n=>n+1);setStatus("")};
  const changeMode=(next:ManagerMode)=>{
@@ -148,7 +151,7 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
  const [usageRevision,refreshUsage]=useState(0);
  const [validateCrm,checkCrm]=useState(0);
  const logCheck=useResource<Record<"calls"|"communications",Record<string,boolean>>>(administrator&&tab==="assign"&&validateCrm?"/api/workspace/activity":"",validateCrm);
- const aiUsage=useResource<{configured:boolean;model:string;draft:number;dailyLimit:number;news:number;newsLimit:number;research:boolean}>(administrator&&tab==="assign"?"/api/workspace/ai-check":"",revision+usageRevision);
+ const aiUsage=useResource<{verifierConfigured?:boolean;configured:boolean;model:string;draft:number;dailyLimit:number;news:number;newsLimit:number;research:boolean}>(administrator&&tab==="assign"?"/api/workspace/ai-check":"",revision+usageRevision);
  async function verifyAI(){
    setCheck("waiting");
    try{
@@ -160,9 +163,9 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
  const range="ownerId="+oid+"&from="+month+"&to="+today;
 
  const end=new Date(Date.UTC(+today.slice(0,4),+today.slice(5,7),0)).toISOString().slice(0,10);
- const summary=useResource<DashboardData>(tab==="today"||showAsk?"/api/dashboard?profile=summary&"+range:"",revision);
- const meetings=useResource<Meetings>((owner==="marita"||owner==="daniel")&&["today","tasks","outreach"].includes(tab)?"/api/dashboard/meeting-sheet?ownerId="+oid+"&from="+month+"&to="+end:"",revision);
- const tasks=useResource<WorkspaceTasksResponse>(logged&&(tab==="tasks"||showAsk&&tab!=="outreach")?"/api/workspace/tasks?owner="+owner+"&scope="+scope+(after?"&after="+encodeURIComponent(after):""):"",revision);
+ const summary=useResource<DashboardData>(checked&&!viewer&&(tab==="today"||showAsk)?"/api/dashboard?profile=summary&"+range:"",revision);
+ const meetings=useResource<Meetings>(checked&&!viewer&&(owner==="marita"||owner==="daniel")&&["today","tasks","outreach"].includes(tab)?"/api/dashboard/meeting-sheet?ownerId="+oid+"&from="+month+"&to="+end:"",revision);
+ const tasks=useResource<WorkspaceTasksResponse>(logged&&!viewer&&(tab==="tasks"||showAsk&&tab!=="outreach")?"/api/workspace/tasks?owner="+owner+"&scope="+scope+(after?"&after="+encodeURIComponent(after):""):"",revision);
  const days=summary.data?.dailyActivities,loggedToday=days?.find(x=>x.date===today)?.calls??(days?0:undefined);
  const targetLeft=loggedToday===undefined?undefined:Math.max(0,CALL_TARGET-loggedToday);
  const performance=meetings.data?.status==="unavailable"?undefined:meetings.data?.performance;
@@ -207,6 +210,7 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
     if(open){setClock(Date.now());setWorkMode(managerModeFor(s));setSession(s);setChecked(true);if(s.actor&&s.actor!=="manager")setOwner(s.actor);
       const result=new URLSearchParams(window.location.search).get("login");
       const target=s.actor==="manager"?managerDestination():undefined;
+      if(s.managerName==="Bassam"){setTab("performance");ask(false);return;}
       if(s.actor==="manager"&&(target||initialLogin&&initialLogin!=="manager")){
         setOwner(target?.owner||initialOwner);
         setTab(target?.tab||"tasks");
@@ -221,8 +225,7 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
         dialog.current?.showModal();
       }else if(result==="error")setStatus("Google sign-in failed. Your current account is still signed in.");
       else if(s.actor==="manager"&&initialLogin==="manager"){
-        if(s.managerName==="Bassam")setTab("tasks");
-        else if(result==="success")setTab("assign");
+        if(result==="success")setTab("assign");
       }
     }
   }).catch(()=>{if(open){
@@ -242,7 +245,7 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
    const data=await request("/api/workspace/session",{action,actor:loginAs,code});
    clear();resetSimulation();ask(false);setCheck("idle");setWorkMode(managerModeFor(data));setSession({...data,ai:data.ai??session.ai,demo:data.demo??session.demo,pinsPaused:data.pinsPaused??session.pinsPaused});
    if(data.actor&&data.actor!=="manager")setOwner(data.actor);
-   const dest=data.actor&&returnTab!=="assign"?returnTab:data.actor==="manager"?(data.managerName==="Bassam"?"tasks":"assign"):"today";
+   const dest=data.actor&&returnTab!=="assign"?returnTab:data.actor==="manager"?(data.managerName==="Bassam"?"performance":"assign"):"today";
    const target=data.actor==="manager"?managerDestination():undefined;
    if(target)setOwner(target.owner);
    setTab(target?.tab||dest);dialog.current?.close();reload();
@@ -250,10 +253,25 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
   finally{setBusy(false)}
  }
  const nav:[Tab,string,typeof Target][]=[
-  ["today","My day",LayoutDashboard],["tasks","Worklist",ListChecks],["outreach","Outreach",Send],["goals","Goals",Target],["performance","Performance",ChartNoAxesCombined],["team","Team",UsersRound]
+  ["today","My day",LayoutDashboard],["tasks","Worklist",ListChecks],["outreach","Outreach",Send],["goals","Goals",Target],["performance","Performance",ChartNoAxesCombined]
  ];
+ if(administrator)nav.push(["team","Team",UsersRound]);
  if(administrator||!actor)nav.push(["assign","Assign",Inbox]);
- const chooseOwner=<label className={styles.selector}><UsersRound size={16}/>{manager&&<small>View as</small>}<select aria-label={"SDR"} value={owner} disabled={working||logged&&!manager} onChange={e=>switchOwner(e.target.value as SdrKey)}>{reps.map(v=><option key={v} value={v}>{repLabel(v,lang)} · {repBrand(v,lang)}</option>)}</select><ChevronDown size={13}/></label>;
+ const chooseOwner=<label className={styles.selector}><UsersRound size={16}/>{manager&&<small>{viewer?"Report for":"View as"}</small>}<select aria-label={"SDR"} value={owner} disabled={working||logged&&!manager} onChange={e=>switchOwner(e.target.value as SdrKey)}>{reps.map(v=><option key={v} value={v}>{repLabel(v,lang)} · {repBrand(v,lang)}</option>)}</select><ChevronDown size={13}/></label>;
+ if(viewer)return <div className={styles.app} data-sdr-workspace="daily" data-performance-only="true" lang="en" dir="ltr">
+   <header className={styles.bar}><div className={styles.wrap}>
+     <Image src="/talentera-logo-light.svg" alt="Talentera" width={123} height={35} priority/>
+     <b>Bassam · Performance only</b>
+   </div></header>
+   <main className={styles.wrap}>
+     <div className={styles.toolbar}>{chooseOwner}<div className={styles.inline}>
+      <button className={styles.light} onClick={reload}>Refresh</button>
+      <button className={styles.secondary} disabled={busy} onClick={()=>auth("logout")}>Sign out</button>
+     </div></div>
+     {status&&<div role="status">{status}</div>}
+     <WorkspaceReports readOnly tab="performance" owner={owner} today={today} from={from} to={to} revision={revision}/>
+   </main>
+ </div>;
  const goal=(title:string,value:number|undefined,limit:number)=><div className={styles.goal}><div className={styles.row}><strong>{title}</strong><bdi dir="ltr">{fmt(value)} / {fmt(limit)}</bdi></div><progress max={limit} value={Math.min(limit,value??0)}/></div>;
  const work=<div className={styles.work}>
   <section className={styles.card} inert={manager&&working}>
@@ -303,6 +321,7 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
   <div ref={contact} className={styles.side}>
    {active?<WorkspaceContact key={[owner,active.id,mode,simulation].join(":")} task={active} lang={lang} ai={session.ai} canWork={manager||actor===active.owner}
     managerMode={mode} onPending={manager?setWorking:undefined} onDirty={manager?setDraftDirty:undefined}
+    onProgress={trials=>tasks.update(data=>({...data,tasks:data.tasks.map(row=>row.id===active.id?{...row,trials}:row)}))}
     onComplete={()=>{
       select("");setDraftDirty(false);
       if(mode==="simulate"){setSimDone(ids=>[...ids,active.id]);setStatus("Simulated completion · HubSpot is unchanged.");return;}
@@ -322,7 +341,7 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
   <header className={styles.bar}><div className={styles.wrap}>
     <button className={styles.brand} onClick={()=>navigate("today")}><Image src="/talentera-logo-light.svg" alt="Talentera" width={123} height={35} unoptimized priority/></button>
     <nav aria-label="Workspace">{nav.map(([k,text,Icon])=><button key={k} aria-current={tab===k?"page":undefined} onClick={()=>k==="assign"&&!manager?startLogin("manager","assign"):navigate(k)}><Icon size={16}/>{text}</button>)}</nav>
-    <div className={styles.inline}><button aria-expanded={showAsk} onClick={()=>ask(!showAsk)}><Sparkles size={16}/>Ask Talentera</button></div>
+    <div className={styles.inline}><button disabled={!checked} aria-expanded={showAsk} onClick={()=>ask(!showAsk)}><Sparkles size={16}/>Ask Talentera</button></div>
   </div></header>
   <main className={styles.wrap}>
     <div className={styles.toolbar}>
@@ -337,10 +356,11 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
     {mode&&<ManagerView key={owner} owner={owner} mode={mode} managerName={managerName} disabled={working}
       reset={()=>{if(canLeave())resetSimulation()}}
       setMode={changeMode}/>}
-    {manager&&(tab==="team"||tab==="assign")&&<RepShortcuts onOpen={openRep}/>}
+    {administrator&&(tab==="team"||tab==="assign")&&<RepShortcuts onOpen={openRep}/>}
     {status&&<div className={styles.hint} role="status">{status}</div>}
     {summary.error&&<p className={styles.warning}>HubSpot data is unavailable. Refresh to try again.</p>}
     {showAsk&&<section className={styles.card}><div className={styles.row}><h2>Ask Talentera</h2><button aria-label="Close" className={styles.light} onClick={()=>ask(false)}><X size={18}/></button></div>
+     {logged?<AskTalentera key={actor+":"+owner} owner={owner} enabled={session.ai}/>:<button className={styles.secondary} onClick={()=>startLogin(owner)}>Sign in to ask about performance</button>}
      <details><summary>How many calls are left?</summary><p>{targetLeft==null?"Waiting for logged calls.":fmt(targetLeft)+" left today based on calls logged in HubSpot."}</p></details>
      <details><summary>Who is next?</summary><p>{active?active.company||active.subject:"Review overdue tasks first."}</p><button className={styles.secondary} onClick={()=>worklist("overdue")}>Review overdue tasks</button></details>
      <details><summary>How do I draft a message?</summary><p>Choose a task and a channel, then edit the draft in English or Arabic. Review it in the app before sending.</p><button className={styles.secondary} onClick={()=>navigate("outreach")}>Open outreach</button></details></section>}
@@ -375,6 +395,7 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
         <button className={styles.secondary} disabled={!aiUsage.data?.configured||check==="waiting"} onClick={verifyAI}>
         {check==="waiting"?loading:"Test connection"}</button></div>
         {aiUsage.data?<><p><bdi>{aiUsage.data.model}</bdi> · {aiUsage.data.configured?"Key configured":"Not configured"}</p>
+        <p>MillionVerifier · {aiUsage.data.verifierConfigured?"Key configured · safe addresses only":"Unavailable · email sending blocked"}</p>
         {goal("Draft requests",aiUsage.data.draft,aiUsage.data.dailyLimit)}
         {aiUsage.data.research?goal("News searches",aiUsage.data.news,aiUsage.data.newsLimit):<p>{"News lookup is disabled"}</p>}</>:<p>{aiUsage.error?"Could not load usage":loading}</p>}
         <small role="status">{check==="ok"?"Live OpenAI request passed.":check==="cached"?"Verified today using the cached check.":check==="error"?"Check failed. Review key access and credit.":"A brief test uses no customer data. Counts include failed attempts."}</small>
@@ -401,6 +422,7 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
            if(loginAs==="manager"&&target)sessionStorage.setItem(returnKey,JSON.stringify({rep:target.owner,screen:target.tab==="tasks"?"worklist":"outreach",expires:Date.now()+600_000}));
          }catch{ /* Continue sign-in even if browser storage is disabled. */ }
        }}><ShieldCheck size={17}/>Continue with Google</a>
+       {loginAs==="daniel"&&session.googleEvalufy&&<a className={styles.secondary} href="/api/workspace/google?actor=daniel&account=evalufy">Continue with Evalufy</a>}
        {loginAs==="manager"&&<button type="button" className={styles.light} aria-expanded={recovery} disabled={busy}
          onClick={()=>{setError("");setRecovery(!recovery)}}>Manager recovery</button>}
        {loginAs==="manager"&&recovery&&<label>Admin password<input type="password" name="code" autoComplete="current-password" required disabled={busy}/></label>}

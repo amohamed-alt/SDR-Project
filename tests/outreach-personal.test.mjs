@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { personalAngle, recipientLabel, templates } from "../src/lib/outreach-copy.ts";
+import { contactName, personalAngle, recipientLabel, templates } from "../src/lib/outreach-copy.ts";
 
 const daniel={
   owner:"daniel", country:"Saudi Arabia", firstName:"Saud", title:"Senior Recruiter",
@@ -49,14 +49,14 @@ test("an industry category wins over a domain hint and ambiguous evidence stays 
 test("local drafts sound different across markets, actual audiences and brands",()=>{
   const gcc=templates(daniel,"ar");
   assert.match(gcc.call,/هلا سعود، معك دانيال من إيفاليوفاي/);
-  assert.match(gcc.email,/فنادق الواحة.*\n\n«نزيل.*\n\nوش.*\n\nدانيال\nإيفاليوفاي$/);
+  assert.match(gcc.email,/فنادق الواحة.*\n\n«نزيل.*\n\n.*وش.*\n\nيناسبك.*عشر دقايق.*\n\nدانيال\nإيفاليوفاي$/);
   assert.match(gcc.whatsapp,/حجز مفقود وقت الفرز/);
-  assert.match(templates({...daniel,country:"UAE"},"ar").email,/شو أول/);
+  assert.match(templates({...daniel,country:"UAE"},"ar").email,/شو يميّز/);
   assert.match(templates({...marita,country:"Egypt"},"ar").whatsapp,/أهلاً سعود، أنا ماريتا من تالنتيرا.*مدير القسم/);
   assert.match(templates({...marita,country:"AE"},"ar").whatsapp,/يوم تراجعون/);
   assert.match(templates({...marita,title:"Hiring Manager"},"ar").whatsapp,/فريق التوظيف/);
   const english=templates({...marita,firstName:"سعود"},"en");
-  assert.match(english.email,/Hi Saud,\n\n.*hotel reception candidate at Oasis Hotels.*\n\n.*\n\nMarita\nTalentera$/);
+  assert.match(english.email,/Hi Saud,\n\n.*hotel reception candidate at Oasis Hotels.*\n\n.*\n\nRotana.*\n\n.*10 minutes.*\n\nMarita\nTalentera$/);
   assert.match(english.whatsapp,/hiring managers/);
   assert.doesNotMatch(english.email,/handled handling/);
 });
@@ -73,4 +73,35 @@ test("channel copy asks one practical question and never invents news or a prior
       }
     }
   }
+});
+
+test("first names use local spellings, honorifics and an editable phonetic fallback",()=>{
+  for(const [input,expected] of [["Mohammed","محمد"],["Dr. Khaled Ahmed","خالد"],["Abdul Rahman","عبدالرحمن"],["عبد الله","عبدالله"],["Ms. Nouf","نوف"],["Abd Al Aziz","عبدالعزيز"],["Nahla","نهلة"],["Rohan","روهان"]]){
+    assert.equal(contactName(input,"ar"),expected,input);
+  }
+  for(const bad of ["","HR Team","Unknown","sales@example.org","Mr. 123","<invalid>","J.","N/A","M"]) {
+    assert.equal(contactName(bad,"ar"),"");
+  }
+  assert.equal(contactName("تركي","en"),"Turki");
+  assert.equal(contactName("عبد الرحمن","en"),"Abdelrahman");
+  assert.match(templates({...marita,firstName:"Nouf"},"ar").whatsapp,/^السلام عليكم أستاذة نوف،/);
+  assert.match(templates({...marita,firstName:"Dr. Khaled"},"ar").whatsapp,/^السلام عليكم د. خالد،/);
+  assert.match(templates({...marita,firstName:"Rohan"},"ar").whatsapp,/^السلام عليكم روهان،/);
+});
+
+test("practical meeting invitations differ by work, market, channel and product",()=>{
+  const task={...daniel,company:"شركة الأفق للمقاولات",country:"Kuwait",sector:"unknown",firstName:"Mohammed"};
+  const kw=templates(task,"ar");
+  assert.match(kw.whatsapp,/هلا محمد،.*إدارة الموقع في شركة الأفق للمقاولات.*تأخر التوريد.*عشر دقايق/);
+  assert.match(kw.email,/فريق التركيب/);
+  const eg=templates({...marita,country:"Egypt",firstName:"Heba"},"ar");
+  assert.match(eg.whatsapp,/^أهلاً هبة، أنا ماريتا من تالنتيرا.*فنادق الواحة.*سوا.*عشر دقايق/);
+  assert.match(eg.linkedin,/فريق التوظيف في فنادق الواحة.*ينفع/);
+  assert.doesNotMatch(eg.linkedin,/متابع|شفت|هالأسبوع/);
+  assert.notEqual(eg.linkedin,eg.whatsapp);
+  assert.match(eg.email,/روتانا/);
+  assert.doesNotMatch(templates({...marita,company:"Rotana Hotels"},"ar").email,/روتانا/);
+  assert.doesNotMatch(templates({...daniel,company:"Oasis Hotels"},"ar").email,/روتانا/);
+  assert.match(templates({...marita,sector:"sports"},"en").email,/Ittihad Club/);
+  assert.doesNotMatch(templates({...marita,sector:"sports",company:"نادي الاتحاد"},"ar").email,/تعمل على تالنتيرا/);
 });

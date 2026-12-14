@@ -1,4 +1,4 @@
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { MaqsamCallRecord } from "@/lib/maqsam-types";
 
@@ -66,6 +66,28 @@ function prune(store: MaqsamStore) {
     .slice(0, MAX_RECORDS);
 
   store.calls = Object.fromEntries(rows);
+}
+
+// Keep only the matching keys between inspections. An unavailable sync or a
+// missing store is never evidence that a company has no call attempts.
+let exclusions:{version:string; contacts:Set<string>; phones:Set<string>} | undefined;
+export async function hasMaqsamHistory(contacts:string[],phones:string[]) {
+  const status=await maqsamHistoryStatus();
+  if(!status?.caughtUp)throw Error("Maqsam history is not current");
+  const info=await stat(/* turbopackIgnore: true */ STORE_PATH);
+  const version=[info.ino,info.size,info.mtimeMs].join(":");
+  if(exclusions?.version!==version) {
+    const store=await readStoreUnsafe();
+    if(!Object.keys(store.calls).length)throw Error("Missing Maqsam history");
+    const ids=new Set<string>(),numbers=new Set<string>();
+    for(const record of Object.values(store.calls)){
+      if(record.hubspotContactId)ids.add(String(record.hubspotContactId));
+      if(record.phone)numbers.add(record.phone.replace(/\D/g,"").replace(/^00/,""));
+    }
+    exclusions={version,contacts:ids,phones:numbers};
+  }
+  const snapshot=exclusions;
+  return contacts.some(id=>snapshot.contacts.has(id)) || phones.some(phone=>snapshot.phones.has(phone.replace(/^\+/,"")));
 }
 
 export async function listMaqsamCalls() {

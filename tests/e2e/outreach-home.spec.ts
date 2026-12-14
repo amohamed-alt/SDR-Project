@@ -5,7 +5,9 @@ test("the default landing keeps manual contact channels independent and confirms
   country:"Saudi Arabia",type:"CALL",due:"2026-11-23T14:00:00Z",phone:"+966500000000",email:"mock@example.invalid",
   linkedin:"https://www.linkedin.com/in/example-test/",whatsappOptIn:true,assignedByAbdullah:true};
  let completions=0, calls=0;
- await page.route("**/api/google/gmail?*",route=>route.fulfill({json:{configured:true,connected:false,delegated:false,canSend:false,email:"demo@bayt.net"}}));
+ await page.route("**/api/google/gmail?*",route=>route.fulfill({json:route.request().method()==="GET" ?
+   {configured:true,connected:false,delegated:false,canSend:false,email:"demo@bayt.net"} :
+   {result:"ok",checkedAt:Date.now(),expiresAt:Date.now()+60_000}}));
  await page.route("**/api/workspace/**",route=>{
   const {pathname}=new URL(route.request().url());
   if(pathname.endsWith("/session"))return route.fulfill({json:{actor:"daniel",demo:false,ai:false}});
@@ -37,6 +39,7 @@ test("the default landing keeps manual contact channels independent and confirms
  await channel("LinkedIn").click();
  await expect(page.getByRole("link",{name:"Copy & open profile"})).toHaveAttribute("href",task.linkedin);
  await channel("Email").click();
+ await page.getByRole("button",{name:"Verify email",exact:true}).click();
  await expect(page.getByRole("link",{name:"Open Gmail"})).toHaveAttribute("href",/^https:\/\/mail\.google\.com\/mail\/.*to=mock%40example\.invalid/);
  await expect(page.locator('a[href^="mailto:"]')).toHaveCount(0);
  expect(calls).toBe(0);

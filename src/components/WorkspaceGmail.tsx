@@ -16,6 +16,8 @@ type GmailStatus = {
   connected: boolean;
   delegated: boolean;
   email: string;
+  evalufyEmail?: string;
+  primaryEmail?: string;
   canSend: boolean;
 };
 type Props = {
@@ -23,6 +25,7 @@ type Props = {
   draft: DraftSet;
   managerMode?: ManagerMode;
   onPending?: (value: boolean) => void;
+  onSent?: () => void;
   disabled?: boolean;
 };
 const url = (organizerId: CalendarOrganizerId) => "/api/google/gmail?organizer=" + organizerId;
@@ -92,18 +95,22 @@ function OwnGmail({ organizerId }: { organizerId: CalendarOrganizerId }) {
       !status.configured || !schedulerEmail(status.email) ? <small>Ask your administrator to configure Gmail for your work account.</small> : <>
         <bdi dir="ltr">{status.email}</bdi>
         <small>Send individual emails after review. This connection does not read your inbox.</small>
-        {status.connected && <small>{status.delegated ? "Abdullah and Bassam can currently send on your behalf." : "Only you can currently send."}</small>}
+        {status.connected && <small>{status.delegated ? "Abdullah can currently send on your behalf." : "Only you can currently send."}</small>}
         <label className={styles.consent}>
           <input type="checkbox" disabled={busy} checked={delegate} onChange={event => setDelegate(event.target.checked)}/>
-          <span>Allow Abdullah and Bassam to send individual work emails on my behalf after reviewing each message.</span>
+          <span>Allow Abdullah to send individual work emails on my behalf after reviewing each message.</span>
         </label>
         {status.connected && status.delegated && !delegate && <small>Reconnecting with this box unchecked removes manager access.</small>}
         <div className={ui.inline}>
-          {!busy && <a className={ui.secondary} href={"/api/google/gmail/connect?organizer=" + organizerId + "&delegate=" + (delegate ? "1" : "0")}>
-            {status.connected ? "Reconnect Gmail" : "Connect Gmail"} <ExternalLink size={15} aria-hidden/>
+          {!busy && (!status.evalufyEmail || status.primaryEmail) && <a className={ui.secondary} href={"/api/google/gmail/connect?organizer=" + organizerId + "&delegate=" + (delegate ? "1" : "0")}>
+            {status.connected ? "Reconnect Gmail" : "Connect Gmail"}{status.evalufyEmail ? " · Bayt" : ""} <ExternalLink size={15} aria-hidden/>
+          </a>}
+          {!busy && status.evalufyEmail && <a className={ui.secondary} href={"/api/google/gmail/connect?organizer=daniel&account=evalufy&delegate=" + (delegate ? "1" : "0")}>
+            Connect Evalufy Gmail <ExternalLink size={15} aria-hidden/>
           </a>}
           {status.connected && <button type="button" className={ui.light} disabled={busy} onClick={disconnect}>Disconnect Gmail</button>}
         </div>
+        {status.evalufyEmail && <small>Connecting {status.evalufyEmail} replaces the current sending account. Your calendar stays the same.</small>}
       </>}
     {message && <small role="status">{message}</small>}
   </section>;
@@ -115,7 +122,12 @@ export function WorkspaceGmail(props: Props) {
   return <GmailAction key={[task.owner, task.id, task.contactId, task.companyId, task.email, managerMode].join("/")} {...props}/>;
 }
 
-function GmailAction({ task, draft, managerMode, onPending, disabled }: Props) {
+const verificationLabels = {
+  ok:"Verified", catch_all:"Catch-all", unknown:"Unknown", disposable:"Disposable", invalid:"Invalid", error:"Check failed",
+};
+type Verification = {result:keyof typeof verificationLabels; checkedAt:number; expiresAt:number};
+
+function GmailAction({ task, draft, managerMode, onPending, onSent, disabled }: Props) {
   const status = useGmail(task.owner, managerMode);
   const name = calendarOrganizer(task.owner).shortName;
   const dialog = useRef<HTMLDialogElement>(null);
@@ -123,14 +135,55 @@ function GmailAction({ task, draft, managerMode, onPending, disabled }: Props) {
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState("");
   const [error, setError] = useState("");
+  const [reviewing,setReviewing]=useState(false);
+  const [verifying,setVerifying]=useState(false);
+  const [verification,setVerification]=useState<Verification>();
+  useEffect(()=>{
+    if (!verification) return;
+    const id=window.setTimeout(()=>setVerification(undefined),Math.max(0,verification.expiresAt-Date.now()));
+    return ()=>window.clearTimeout(id);
+  },[verification]);
+  const verified=verification?.result==="ok";
+  const verdict=verifying ? <small role="status">Checking with MillionVerifier…</small> :
+    verification ? <small role="status" className={verified ? undefined : ui.warning}>
+      MillionVerifier · {verificationLabels[verification.result]} · {new Date(verification.checkedAt).toLocaleString("en-GB")}
+      {!verified && " · Sending blocked. Check the address in HubSpot."}
+    </small> : null;
+  async function checkEmail() {
+    if (verifying || disabled || locked.current || (verification && verification.expiresAt>Date.now())) return;
+    setError(""); setVerifying(true); setVerification(undefined);
+    try {
+      const response=await fetch(url(task.owner),{
+        method:"POST",headers:{"Content-Type":"application/json",...repHeaders(task.owner,managerMode)},
+        body:JSON.stringify({action:"verify",taskId:task.id,contactId:task.contactId,companyId:task.companyId,to:task.email}),
+      });
+      const data=await response.json();
+      if (!response.ok || !Object.hasOwn(verificationLabels,data.result) || !Number.isFinite(data.expiresAt)
+        || !Number.isFinite(data.checkedAt) || data.expiresAt<=Date.now()) {
+        setError(data.error || "Could not verify this address. No email sent.");
+      } else {
+        // Reopen the CRM gate on older tabs even when the address-level
+        // verdict is still reusable. No new vendor credit for a fresh result.
+        setVerification({...data,expiresAt:Math.min(data.expiresAt,Date.now()+5*60_000)});
+      }
+    } catch {
+      setError("Could not verify this address. No email sent.");
+    } finally { setVerifying(false); }
+  }
   if (result) return <small role="status">{result}</small>;
   if (status === undefined) return <small>Checking Gmail…</small>;
   if (!status || !status.configured || !schedulerEmail(status.email)) return <small>Gmail unavailable · Check Scheduler settings.</small>;
   if (!status.connected) {
-    if (managerMode) return <small>{name} must connect Gmail in Scheduler and allow managers to send.</small>;
-    const href = !disabled && gmailCompose(task, draft, status.email);
+    if (managerMode) return <small>{name} must connect Gmail in Scheduler and allow Abdullah to send.</small>;
+    if (!task.companyId || !canInvite(task,task.owner,task.contactId,task.email)) return <small>Check the contact, company and task ownership in HubSpot.</small>;
+    const href = verified && !disabled && gmailCompose(task, draft, status.email);
     return <div className={styles.action}>
-      {href && <a className={ui.secondary} href={href} target="_blank" rel="noreferrer">
+      {verdict}
+      {error && <small role="alert" className={ui.warning}>{error}</small>}
+      {!verification && <button type="button" className={ui.secondary} disabled={disabled||verifying}
+        onClick={checkEmail}>Verify email</button>}
+      {href && <a className={ui.secondary} href={href} target="_blank" rel="noreferrer"
+        onClick={event=>{if (!verification || verification.expiresAt<=Date.now()) {event.preventDefault();setVerification(undefined);}}}>
         <Mail size={15} aria-hidden/>Open Gmail <ExternalLink size={14} aria-hidden/>
       </a>}
       <small>Connect Gmail in Scheduler to send from here.</small>
@@ -145,7 +198,7 @@ function GmailAction({ task, draft, managerMode, onPending, disabled }: Props) {
     from, to: task.email, subject: draft.subject, body: draft.email, confirm: true,
   };
   async function send() {
-    if (locked.current || disabled || !dialog.current?.open) return;
+    if (locked.current || disabled || !dialog.current?.open || !verified || verification.expiresAt<=Date.now()) return;
     locked.current = true;
     setBusy(true);
     onPending?.(true);
@@ -158,6 +211,7 @@ function GmailAction({ task, draft, managerMode, onPending, disabled }: Props) {
       if (response.ok && data.sent === true) {
         setResult((data.reused ? "Already sent" : "Email sent") + " from " + from +
           (data.logged ? " · Logged in HubSpot." : " · HubSpot logging unconfirmed. Do not resend."));
+        onSent?.();
       } else {
         setError(data.error || "Delivery unconfirmed. Check Gmail’s Sent folder before trying again.");
       }
@@ -171,12 +225,16 @@ function GmailAction({ task, draft, managerMode, onPending, disabled }: Props) {
     }
   }
   return <div className={styles.action}>
-    <button type="button" className={ui.primary} disabled={disabled || busy} onClick={() => dialog.current?.showModal()}>
+    <button type="button" className={ui.primary} disabled={disabled || busy} onClick={() => {
+      dialog.current?.showModal(); setReviewing(true); void checkEmail();
+    }}>
       <Mail size={16} aria-hidden/>Review email
     </button>
     <small>From {name} · <bdi dir="ltr">{from}</bdi></small>
-    {error && <small className={ui.warning} role="alert">{error}</small>}
+    {!reviewing && verdict}
+    {!reviewing && error && <small className={ui.warning} role="alert">{error}</small>}
     <dialog className={ui.dialog + " " + preview.modal} ref={dialog} aria-label="Review email"
+      onClose={()=>setReviewing(false)}
       onCancel={event => { if (locked.current) event.preventDefault(); }}>
       <div className={ui.card}>
         <div className={ui.row}><h2>Review email</h2><strong>Live · {name}</strong></div>
@@ -186,10 +244,13 @@ function GmailAction({ task, draft, managerMode, onPending, disabled }: Props) {
           <small>Subject</small><strong dir="auto">{message.subject}</strong>
         </div>
         <div className={preview.message} dir="auto">{message.body}</div>
+        {reviewing && verdict}
+        {reviewing && error && <small className={ui.warning} role="alert">{error}</small>}
+        {!verification && !verifying && <button type="button" className={ui.secondary} onClick={checkEmail}>Verify email</button>}
         <small>This sends one email from {name}’s Gmail and logs it in HubSpot.</small>
         <div className={ui.row}>
           <button type="button" className={ui.secondary} disabled={busy} onClick={() => dialog.current?.close()}>Back to draft</button>
-          <button type="button" className={ui.primary} disabled={busy || disabled} onClick={send}>
+          <button type="button" className={ui.primary} disabled={busy || disabled || !verified} onClick={send}>
             <Send size={16} aria-hidden/>{busy ? "Sending…" : "Send email"}
           </button>
         </div>

@@ -1,3 +1,5 @@
+import { workspaceManagerName } from "@/lib/workspace-auth";
+import { SDR_OWNERS } from "@/lib/sdr-owners";
 import { buildDashboardMotion } from "@/lib/dashboard-motion";
 import { NextRequest, NextResponse } from "next/server";
 import { parseDashboardFilters } from "@/lib/dashboard-query";
@@ -25,6 +27,10 @@ export async function GET(request: NextRequest) {
   if (!parsed.success) return NextResponse.json({ error: "Invalid dashboard filters", details: parsed.error.flatten() }, { status: 400 });
   if (parsed.data.from > parsed.data.to) return NextResponse.json({ error: "The start date must be before the end date" }, { status: 400 });
 
+  const viewer = workspaceManagerName(request)==="Bassam";
+  if (viewer && (params.get("profile")!=="summary" || !Object.values(SDR_OWNERS).some(o=>o.ownerId===parsed.data.ownerId))) {
+    return NextResponse.json({error:"Performance access only."},{status:403});
+  }
   try {
     const filters: DashboardFilters = parsed.data;
     const isDemo = process.env.DEMO_MODE === "true";
@@ -37,6 +43,17 @@ export async function GET(request: NextRequest) {
         }
       : await getDashboardSnapshot(filters, params.get("refresh") === "1");
 
+    if (viewer) {
+      const {meta,kpis,dailyActivities,meetingSheet,meetingPerformance} = projectDashboardSummary(snapshot.data);
+      const {booked,held,inbound,outbound,missingOutcomes,upcoming,elapsed} = meetingPerformance ?? {};
+      return NextResponse.json({
+        meta:{from:meta.from,to:meta.to,ownerId:meta.ownerId,generatedAt:meta.generatedAt,warnings:meta.warnings?.length?["Check source freshness."]:[]},
+        kpis:{calls:kpis.calls,connectedCalls:kpis.connectedCalls},
+        dailyActivities:dailyActivities.map(({date,calls,connected})=>({date,calls,connected})),
+        meetingSheet:meetingSheet?{status:meetingSheet.status}:undefined,
+        meetingPerformance:meetingPerformance?{booked,held,inbound,outbound,missingOutcomes,upcoming,elapsed}:undefined,
+      },{headers:{"Cache-Control":"private, no-store",Vary:"Cookie","X-Dashboard-Refreshing":snapshot.refreshing?"1":"0"}});
+    }
     const requestedProfile = params.get("profile");
     if (requestedProfile === "motion") {
       return compressedJsonResponse(request, { meta: snapshot.data.meta, motion: buildDashboardMotion(snapshot.data) }, {

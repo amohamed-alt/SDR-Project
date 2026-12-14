@@ -1,3 +1,4 @@
+import { workspaceActor } from "@/lib/workspace-auth";
 import { NextRequest, NextResponse } from "next/server";
 import { parseDashboardFilters } from "@/lib/dashboard-query";
 import { SDR_OWNERS, SDR_COMPARISON_KEYS } from "@/lib/sdr-owners";
@@ -8,6 +9,9 @@ import { compressedJsonResponse } from "@/lib/compressed-json";
 
 export const runtime = "nodejs";
 export async function GET(request: NextRequest) {
+  if(process.env.DEMO_MODE!=="true" && workspaceActor(request)!=="manager") {
+    return NextResponse.json({error:"Team review is restricted to the administrator."},{status:403,headers:{"Cache-Control":"private, no-store"}});
+  }
   const params = request.nextUrl.searchParams;
   const parsed = parseDashboardFilters(params, SDR_OWNERS.marita.ownerId);
   if (!parsed.success) return NextResponse.json({ error: "Choose a valid reporting period" }, { status: 400 });

@@ -30,8 +30,5 @@ for (const ownerId of ['31644369', '37624223', '76369997', '31558980']) {
 }
 const start = performance.now();
 const response = await fetch(`${base}/api/dashboard/team?${new URLSearchParams(range)}`, { signal: AbortSignal.timeout(10_000) });
-const body = await response.text();
-if (!response.ok) throw new Error(`Team endpoint: HTTP ${response.status}`);
-const team = JSON.parse(body);
-if (team.results?.length !== 2 || team.results.some(entry => !entry.data)) throw new Error('Team comparison is incomplete');
-console.log(JSON.stringify({ endpoint: 'team', durationMs: Math.round(performance.now() - start), bodyBytes: Buffer.byteLength(body), owners: team.results.map(entry => entry.data.meta.ownerId), warnings: team.results.map(entry => ({ ownerId: entry.data.meta.ownerId, count: entry.data.meta.warnings.length })) }));
+if (response.status !== 403) throw new Error(`Unexpected anonymous team response: HTTP ${response.status}`);
+console.log(JSON.stringify({ endpoint: 'team', durationMs: Math.round(performance.now() - start), anonymousAccess: 'denied' }));

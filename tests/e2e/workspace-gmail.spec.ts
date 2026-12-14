@@ -17,11 +17,14 @@ async function workspace(page: Page, options: {
   logged?: boolean;
   duplicate?: boolean;
   fail?: boolean;
+  verification?: string;
+  evalufy?: boolean;
 } = {}) {
   const actor = options.actor ?? "manager";
   let connected = options.connected ?? true;
   const delegated = options.delegated ?? true;
   const sends: unknown[] = [];
+  const checks: unknown[] = [];
   const reads: string[] = [];
   const deletes: string[] = [];
   await page.route("**/api/**", async route => {
@@ -29,7 +32,7 @@ async function workspace(page: Page, options: {
     const url = new URL(request.url());
     const path = url.pathname;
     const send = (json: unknown) => route.fulfill({ json });
-    if (path.endsWith("/session")) return send({ actor, managerName: actor === "manager" ? "Bassam" : undefined, demo: false, ai: false });
+    if (path.endsWith("/session")) return send({ actor, managerName: actor === "manager" ? "Abdullah" : undefined, demo: false, ai: false });
     if (path.endsWith("/tasks")) {
       const owner = url.searchParams.get("owner") || "daniel";
       return send({ tasks: [{ ...task, owner }], owner, total: 1, after: null });
@@ -46,7 +49,8 @@ async function workspace(page: Page, options: {
       expect(headers["x-workspace-owner"]).toBe(actor === "manager" ? owner : undefined);
       if (request.method() === "GET") {
         reads.push(owner);
-        return send({ configured: true, connected, delegated, email: account(owner), canSend: connected && (actor !== "manager" || delegated) });
+        return send({ configured: true, connected, delegated, email: account(owner), canSend: connected && (actor !== "manager" || delegated),
+          ...(options.evalufy && {evalufyEmail:"test@evalufy.com",primaryEmail:account(owner)}) });
       }
       if (request.method() === "DELETE") {
         deletes.push(owner);
@@ -54,6 +58,10 @@ async function workspace(page: Page, options: {
         return send({ disconnected: true });
       }
       if (request.method() === "POST") {
+        if (request.postDataJSON().action === "verify") {
+          checks.push(request.postDataJSON());
+          return send({result:options.verification || "ok",checkedAt:Date.now(),expiresAt:Date.now()+3_600_000});
+        }
         sends.push(request.postDataJSON());
         if (options.fail) return route.abort();
         return send({ sent: true, logged: options.logged ?? true, reused: options.duplicate ?? false });
@@ -63,12 +71,12 @@ async function workspace(page: Page, options: {
   });
   await page.goto(actor === "manager" ? "/?signin=daniel" : "/");
   if (actor !== "manager") await button(page, "Worklist").click();
-  return { sends, reads, deletes };
+  return { sends, reads, deletes, checks };
 }
 
 test("a live manager reviews the rep sender and final draft before one Gmail send", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 845 });
-  const { sends, reads } = await workspace(page);
+  const { sends, reads, checks } = await workspace(page);
   const review = button(page, "Review email");
   await expect(review).toBeEnabled();
   await expect(page.locator(mailLinks)).toHaveCount(0);
@@ -76,6 +84,7 @@ test("a live manager reviews the rep sender and final draft before one Gmail sen
   const dialog = page.getByRole("dialog", { name: "Review email" });
   await expect(dialog).toContainText(account("daniel"));
   await expect(dialog).toContainText(task.email);
+  await expect(dialog).toContainText("MillionVerifier · Verified");
   await button(page, "Back to draft").click();
   expect(sends).toEqual([]);
   const subject = "Review hiring";
@@ -91,6 +100,7 @@ test("a live manager reviews the rep sender and final draft before one Gmail sen
   await expect(page.getByText(/Email sent from .*Logged in HubSpot/)).toBeVisible();
   await expect(review).toHaveCount(0);
   expect(reads.every(owner => owner === "daniel")).toBe(true);
+  expect(checks).toEqual([{action:"verify",taskId:task.id,contactId:task.contactId,companyId:task.companyId,to:task.email}]);
   expect(sends).toEqual([{ taskId: task.id, contactId: task.contactId, companyId: task.companyId,
     from: account("daniel"), to: task.email, subject, body, confirm: true }]);
 });
@@ -122,7 +132,7 @@ test("the rep can send privately and must explicitly opt in to manager access", 
   expect(sends).toHaveLength(1);
   await button(page, "Scheduler").click();
   const settings = page.getByRole("region", { name: "Gmail sending" });
-  const consent = settings.getByRole("checkbox", { name: /Allow Abdullah and Bassam/ });
+  const consent = settings.getByRole("checkbox", { name: /Allow Abdullah to send/ });
   const reconnect = settings.getByRole("link", { name: "Reconnect Gmail" });
   await expect(consent).not.toBeChecked();
   await expect(reconnect).toHaveAttribute("href", "/api/google/gmail/connect?organizer=daniel&delegate=0");
@@ -147,4 +157,28 @@ test("unknown email delivery requires verification and is never retried automati
   await button(page, "Review email").click();
   await button(page, "Back to draft").click();
   expect(sends).toHaveLength(1);
+});
+
+test("risky addresses cannot open a compose link or pass final send confirmation",async({page})=>{
+  const {sends,checks}=await workspace(page,{verification:"catch_all"});
+  await button(page,"Review email").click();
+  await expect(page.getByRole("dialog",{name:"Review email"})).toContainText("MillionVerifier · Catch-all");
+  await expect(button(page,"Send email")).toBeDisabled();
+  await button(page,"Back to draft").click();
+  await expect(page.locator(mailLinks)).toHaveCount(0);
+  expect(sends).toHaveLength(0);
+  expect(checks).toHaveLength(1);
+});
+
+test("Daniel can switch to his own Evalufy mailbox without sharing it or opening unverified Gmail",async({page})=>{
+  const {sends,checks}=await workspace(page,{actor:"daniel",connected:false,verification:"invalid",evalufy:true});
+  await expect(button(page,"Verify email")).toBeVisible();
+  expect(checks).toHaveLength(0);
+  await button(page,"Verify email").click();
+  await expect(page.getByText(/MillionVerifier · Invalid/)).toBeVisible();
+  await expect(page.locator(mailLinks)).toHaveCount(0);
+  await button(page,"Scheduler").click();
+  const settings=page.getByRole("region",{name:"Gmail sending"});
+  await expect(settings.getByRole("link",{name:"Connect Evalufy Gmail"})).toHaveAttribute("href","/api/google/gmail/connect?organizer=daniel&account=evalufy&delegate=0");
+  expect(sends).toHaveLength(0);
 });

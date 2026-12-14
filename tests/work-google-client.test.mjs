@@ -25,6 +25,9 @@ function setup(t) {
   };
   delete process.env.BAYT_GOOGLE_CLIENT_ID;
   delete process.env.BAYT_GOOGLE_CLIENT_SECRET;
+  delete process.env.EVALUFY_GOOGLE_CLIENT_ID;
+  delete process.env.EVALUFY_GOOGLE_CLIENT_SECRET;
+  delete process.env.DANIEL_EVALUFY_EMAIL;
   t.after(() => {
     process.env = prior;
     rmSync(dir, { recursive: true, force: true });
@@ -76,6 +79,24 @@ test("a private Google Web client file cannot change the callback or override an
   assert.equal(workGoogleClient(daniel), null);
   process.env.BAYT_GOOGLE_CLIENT_SECRET = "explicit-secret";
   assert.deepEqual(workGoogleClient(daniel), { client: "explicit-client", secret: "explicit-secret" });
+});
+
+test("Daniel's Evalufy mailbox can use an isolated OAuth client without changing Bayt or Talentera",t=>{
+  setup(t);
+  process.env.DANIEL_EVALUFY_EMAIL="test-daniel@evalufy.com";
+  process.env.EVALUFY_GOOGLE_CLIENT_ID="separate";
+  assert.equal(startGoogleSignIn("daniel",true),null);
+  assert.equal(startGmail("daniel",false,true),null);
+  process.env.EVALUFY_GOOGLE_CLIENT_SECRET="private";
+  for(const flow of [startGoogleSignIn("daniel",true),startGmail("daniel",false,true)]){
+    assert.equal(flow.url.searchParams.get("client_id"),"separate");
+    assert.equal(flow.url.searchParams.get("redirect_uri"),redirect);
+    assert.ok(!flow.url.href.includes("private"));
+  }
+  assert.equal(startGoogleSignIn("marita",true),null);
+  assert.equal(startGoogleSignIn("daniel").url.searchParams.get("client_id"),primary.client);
+  assert.deepEqual(workGoogleClient(marita),primary);
+  assert.equal(startReader("bayt").url.searchParams.get("client_id"),primary.client);
 });
 
 test("workspace, Gmail and free/busy OAuth states are bound to the selected work client", t => {

@@ -126,11 +126,8 @@ function extraPrincipal(request: NextRequest) {
   return email && equal(workSignature(role,exp,email),sig) ? role : null;
 }
 
-// Only explicit outreach, scheduling and rep-view routes accept the second
-// manager. PIN administration and inventory mutations still use workspaceActor.
-export function outreachActor(request:NextRequest):WorkspaceActor|null {
-  return extraPrincipal(request)==="bassam"?"manager":workspaceActor(request);
-}
+// A reporting session has no delegated workspace or organizer privileges.
+export const outreachActor = workspaceActor;
 export function workspaceManagerName(request:NextRequest) {
   if(extraPrincipal(request)==="bassam")return "Bassam" as const;
   return workspaceActor(request)==="manager"?"Abdullah" as const:null;
