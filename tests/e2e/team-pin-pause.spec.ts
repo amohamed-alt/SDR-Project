@@ -1,0 +1,127 @@
+import {expect,test,type Page} from "@playwright/test";
+
+async function workspace(page:Page,options:{paused:boolean;manager?:boolean;configured?:boolean}) {
+  let paused=options.paused;
+  let manager=!!options.manager;
+  const writes:unknown[]=[];
+  const access={manager:true,marita:true,daniel:true,ursula:false,zein:false};
+  const session=()=>({actor:manager?"manager":null,pinsPaused:paused,demo:false,ai:false,
+    ...(manager?{googleReady:options.configured??true,access}:{})});
+
+  await page.route("**/api/**",route=>{
+    const req=route.request();
+    const path=new URL(req.url()).pathname;
+    if(req.method()==="GET"){
+      if(path==="/api/workspace/session")return route.fulfill({json:session()});
+      if(path==="/api/workspace/requests")return route.fulfill({json:{items:[]}});
+      return route.fulfill({status:503,json:{}});
+    }
+    const data=req.postDataJSON();
+    writes.push(data);
+    if(path==="/api/workspace/session"){
+      if(data.action==="logout"){
+        manager=false;
+        return route.fulfill({json:{actor:null}});
+      }
+      if(manager&&data.action==="pause-pins"&&data.confirm===true){
+        paused=data.paused;
+        return route.fulfill({json:session()});
+      }
+    }
+    return route.fulfill({status:403,json:{}});
+  });
+  return writes;
+}
+
+test("paused accounts use work sign-in, with recovery only for Abdullah",async({page})=>{
+  await page.setViewportSize({width:390,height:850});
+  const writes=await workspace(page,{paused:true});
+  await page.goto("/?signin=daniel&login=error");
+  const dialog=page.getByRole("dialog",{name:"Sign in"});
+  const choice=dialog.getByRole("combobox",{name:"Account"});
+  const google=dialog.getByRole("link",{name:"Continue with Google"});
+  const recovery=dialog.getByRole("button",{name:"Manager recovery"});
+  await expect(dialog.getByRole("alert")).toContainText("Google sign-in failed");
+  await expect(choice).toHaveValue("daniel");
+  for(const key of ["daniel","marita","manager"]){
+    await choice.selectOption(key);
+    await expect(google).toHaveAttribute("href","/api/workspace/google?actor="+key);
+    await expect(dialog.locator("input")).toHaveCount(0);
+    await expect(recovery).toHaveCount(key==="manager"?1:0);
+  }
+  await recovery.click();
+  await expect(dialog.getByLabel("Admin password")).toHaveAttribute("type","password");
+  await choice.selectOption("ursula");
+  await expect(google).toHaveCount(0);
+  await expect(dialog.getByLabel("Personal code")).toBeVisible();
+  await choice.selectOption("manager");
+  await expect(dialog.locator("input")).toHaveCount(0);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBeTruthy();
+  expect(writes).toEqual([]);
+});
+
+test("team access requires confirmation to pause or restore codes",async({page})=>{
+  const writes=await workspace(page,{paused:false,manager:true});
+  await page.goto("/?signin=manager");
+  await expect(page.getByRole("button",{name:"Sign out"})).toBeVisible();
+  await page.getByRole("button",{name:"Assign",exact:true}).click();
+  const panel=page.getByRole("region",{name:"Team sign-in codes"});
+  const button=(name:string)=>panel.getByRole("button",{name,exact:true});
+  await button("Team access").click();
+  await button("Pause codes and use Google").click();
+  await expect(button("Replace code for Marita")).toBeDisabled();
+  await button("Cancel").click();
+  expect(writes).toHaveLength(0);
+  await button("Pause codes and use Google").click();
+  await button("Confirm pause").click();
+  const change={action:"pause-pins",actor:"manager",confirm:true};
+  await expect(button("Restore codes")).toBeEnabled();
+  expect(writes).toEqual([{...change,paused:true}]);
+  for(const name of ["Abdullah","Marita","Daniel"])await expect(button("Replace code for "+name)).toHaveCount(0);
+  await expect(button("Issue code for Ursula")).toBeEnabled();
+  await button("Restore codes").click();
+  await button("Confirm restore").click();
+  await expect(button("Replace code for Daniel")).toBeEnabled();
+  expect(writes).toEqual([{...change,paused:true},{...change,paused:false}]);
+});
+
+test("Google return uses the verified manager session and sign-out preserves Google sign-in",async({page})=>{
+  const writes=await workspace(page,{paused:true,manager:true});
+  await page.goto("/?signin=manager&login=success");
+  await expect(page.getByRole("button",{name:"Team access"})).toBeVisible();
+  await page.getByRole("button",{name:"Sign out"}).click();
+  await page.getByRole("button",{name:"Assign",exact:true}).click();
+  await expect(page.getByRole("link",{name:"Continue with Google"})).toHaveAttribute("href","/api/workspace/google?actor=manager");
+  await expect(page.getByLabel("Manager code")).toHaveCount(0);
+  expect(writes).toHaveLength(1);
+});
+
+test("a Google return URL alone grants no manager access",async({page})=>{
+  const writes=await workspace(page,{paused:true});
+  await page.goto("/?signin=manager&login=success");
+  await expect(page.getByRole("dialog",{name:"Sign in"})).toBeVisible();
+  await expect(page.getByRole("button",{name:"Team access"})).toHaveCount(0);
+  expect(writes).toHaveLength(0);
+});
+
+test("expired Google links without an account allow a fresh selection",async({page})=>{
+  const writes=await workspace(page,{paused:true});
+  await page.goto("/?login=error");
+  const dialog=page.getByRole("dialog",{name:"Sign in"});
+  await expect(dialog.getByRole("alert")).toContainText("expired");
+  await dialog.getByRole("combobox",{name:"Account"}).selectOption("marita");
+  await expect(dialog.getByRole("link",{name:"Continue with Google"})).toHaveAttribute("href","/api/workspace/google?actor=marita");
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
+  expect(writes).toHaveLength(0);
+});
+
+test("the manager can restore codes when Google is unavailable",async({page})=>{
+  const writes=await workspace(page,{paused:true,manager:true,configured:false});
+  await page.goto("/?signin=manager&login=success");
+  await page.getByRole("button",{name:"Team access"}).click();
+  await page.getByRole("button",{name:"Restore codes"}).click();
+  await page.getByRole("button",{name:"Confirm restore"}).click();
+  await expect(page.getByRole("button",{name:"Replace code for Daniel"})).toBeEnabled();
+  await expect(page.getByRole("button",{name:"Pause codes and use Google"})).toBeDisabled();
+  expect(writes).toEqual([{action:"pause-pins",actor:"manager",confirm:true,paused:false}]);
+});

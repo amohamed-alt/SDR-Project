@@ -8,9 +8,10 @@ import { type CountryRule, defaultRule, matchesCountry, mixSummary, pickByCountr
 import type { WorkspaceAssignment, WorkspaceCandidate, WorkspaceCandidatesResponse } from "@/lib/workspace-task-types";
 import { CountryPicker } from "./CountryPicker";
 import { TaskPlanner } from "./TaskPlanner";
+import {isNumberOwner,newPhones,phoneCoverage,phoneKey,type Coverage} from "@/lib/workspace-numbers";
 import styles from "./WorkspaceAssign.module.css";
 
-type Props = { owner:SdrKey; manager:boolean; lang?:"ar"|"en"; today:string; onChanged:()=>void };
+type Props = { owner:SdrKey; manager:boolean; lang?:"ar"|"en"; today:string; onChanged:()=>void; fresh?:boolean };
 type TaskRequest = { id:string; owner:SdrKey; count:number; filled:number; note:string; country?:string };
 type AssignmentResult = { items: WorkspaceAssignment[] };
 type Stage = "select"|"review"|"result";
@@ -20,8 +21,9 @@ const contactName = (c:WorkspaceCandidate) => [c.firstName,c.lastName].filter(Bo
 const route = "/api/workspace/";
 const scanPages = 5;
 
-function candidatesUrl(rule:CountryRule, after:string|null, target:SdrKey) {
+function candidatesUrl(rule:CountryRule, after:string|null, target:SdrKey, fresh=false) {
   const params=new URLSearchParams({target});
+  if(fresh)params.set("owner",target);
   if (rule.mode!=="all") params.append("countries",rule.primary);
   if (rule.mode==="mix") params.append("countries",rule.secondary);
   if (after) params.set("after",after);
@@ -71,6 +73,7 @@ function WorkspaceAction(props:Props) {
   const [revision,setRevision]=useState(0);
   const [requests,setRequests]=useState<TaskRequest[] | null>(null);
   const [recipient,setRecipient]=useState(props.owner);
+  const [fresh,setFresh]=useState(false);
   const [error,setError]=useState("");
   const [writing,setWriting]=useState(false);
 
@@ -89,7 +92,8 @@ function WorkspaceAction(props:Props) {
   function refresh() {
     setError(""); setRequests(null); setRevision(n=>n+1);
   }
-  function launch(target:SdrKey) {
+  function launch(target:SdrKey,onlyNew=false) {
+    setFresh(onlyNew);
     setRecipient(target); refresh(); setOpen(true); dialog.current?.showModal();
   }
   const pending=requests?.[0];
@@ -99,6 +103,9 @@ function WorkspaceAction(props:Props) {
         <div><h2>Team requests</h2>
           <p>Fill requests from each SDR’s own new inventory. Assign tasks creates work for eligible new companies separately.</p>
         </div>
+        {isNumberOwner(props.owner)&&<button className={styles.trigger} aria-haspopup="dialog" type="button" onClick={()=>launch(props.owner,true)}>
+          <ClipboardPlus size={17} aria-hidden/>Add new numbers
+        </button>}
         <button className={styles.trigger} aria-haspopup="dialog" type="button" onClick={()=>launch(props.owner)}>
           <ListChecks size={17} aria-hidden/>Assign tasks
         </button>
@@ -127,14 +134,14 @@ function WorkspaceAction(props:Props) {
     <dialog ref={dialog} className={styles.modal} data-wide={manager} aria-labelledby={title} lang="en"
       dir="ltr" onCancel={e=>{if(writing)e.preventDefault()}} onClose={()=>{setOpen(false);if(manager)refresh()}}>
       <header className={styles.header}>
-        <h2 id={title}>{manager?"Assign call tasks":"Request more tasks"}</h2>
+        <h2 id={title}>{manager?fresh?"Add new numbers":"Assign call tasks":"Request more tasks"}</h2>
         <button type="button" className={styles.close} aria-label="Close" disabled={writing} onClick={()=>dialog.current?.close()}><X size={19}/></button>
       </header>
       {open && (error?<div className={styles.body}>
         <p role="alert" className={styles.error}>{error}</p>
         <button type="button" onClick={refresh}><RefreshCw size={15}/>Retry</button>
       </div>:!requests?<div className={styles.body} role="status">Checking requests…</div>:
-      manager?<ManagerForm {...props} owner={recipient} requests={requests.filter(r=>r.country===undefined)} setWriting={setWriting} refresh={refresh}/>:
+      manager?<ManagerForm {...props} fresh={fresh} owner={recipient} requests={fresh?[]:requests.filter(r=>r.country===undefined)} setWriting={setWriting} refresh={refresh}/>:
       <RequestForm request={pending} writing={writing} setWriting={setWriting} refresh={refresh}
         onCreated={r=>{setRequests([r]); props.onChanged()}}/>)}
     </dialog>
@@ -195,7 +202,7 @@ function RequestForm({request,writing,setWriting,onCreated,refresh}:{
   </form>;
 }
 
-function ManagerForm({owner,today,onChanged,requests,setWriting,refresh}:Props&{
+function ManagerForm({owner,today,onChanged,requests,setWriting,refresh,fresh=false}:Props&{
   requests:TaskRequest[]; setWriting:(v:boolean)=>void; refresh:()=>void;
 }) {
   const [target,setTarget]=useState(owner);
@@ -214,13 +221,27 @@ function ManagerForm({owner,today,onChanged,requests,setWriting,refresh}:Props&{
   const request=requests.find(r=>r.owner===target);
   const linked=link&&request;
   const limit=linked?Math.min(25,remaining(linked)):25;
-  const [rule,setRule]=useState<CountryRule>(()=>defaultRule(Math.min(10,limit)));
+  const [rule,setRule]=useState<CountryRule>(()=>fresh?{...defaultRule(10),mode:"mix",percentage:60}:defaultRule(Math.min(10,limit)));
+  const [coverage,setCoverage]=useState<Coverage>();
   const [progress,setProgress]=useState<{page:number;max:number}|null>(null);
   const [scanNote,setScanNote]=useState("");
   const [stale,setStale]=useState(false);
-  const busy=working||stale;
+  const busy=working||stale||(fresh&&!coverage);
   const controller=useRef<AbortController|null>(null);
   useEffect(()=>()=>controller.current?.abort(),[]);
+  useEffect(()=>{
+    if(!fresh||!isNumberOwner(owner))return;
+    const scan=new AbortController();
+    phoneCoverage((rep,after)=>api("tasks?owner="+rep+"&scope=today"+(after?"&after="+encodeURIComponent(after):""),undefined,scan.signal))
+      .then(data=>{
+        if(scan.signal.aborted)return;
+        setCoverage(data);
+        const gap=75-data.byOwner[owner].callable;
+        if(gap>0)setRule(current=>({...current,count:Math.min(gap,25)}));
+      })
+      .catch(()=>{if(!scan.signal.aborted)setError("Could not verify both queues. Refresh and try again.")});
+    return ()=>scan.abort();
+  },[fresh,owner]);
 
   const targeted=rule.mode!=="all";
   const goal=targeted?rule.count:limit;
@@ -274,7 +295,7 @@ function ManagerForm({owner,today,onChanged,requests,setWriting,refresh}:Props&{
     controller.current=scan;
     setBusy(true);setError("");setScanNote("");
     let pool=contacts, after=cursor;
-    const max=fill?scanPages:1;
+    const max=fill?(fresh?80:scanPages):1;
     const visited=new Set<string|null>();
     function topUp() {
       // Give manually selected companies priority, even if a search hides them.
@@ -289,10 +310,11 @@ function ManagerForm({owner,today,onChanged,requests,setWriting,refresh}:Props&{
       for(let page=1;page<=max;page++) {
         setProgress({page,max});
         visited.add(after);
-        const data=await api<WorkspaceCandidatesResponse>(candidatesUrl(rule,after,target),undefined,scan.signal);
+        const data=await api<WorkspaceCandidatesResponse>(candidatesUrl(rule,after,target,fresh),undefined,scan.signal);
         if(scan.signal.aborted)return;
         if(data.after&&visited.has(data.after))throw new Error("Repeated cursor");
         pool=mergeCompanies(pool,data.items);
+        if(fresh&&coverage)pool=newPhones(coverage,pool);
         after=data.after;
         setContacts(pool);setCursor(after);setScanned(n=>n+data.scanned);setStarted(true);
         if(fill&&topUp())return;
@@ -315,13 +337,14 @@ function ManagerForm({owner,today,onChanged,requests,setWriting,refresh}:Props&{
     try {
       const data=await api<AssignmentResult>("assign",{
         owner:target,due,contactIds,confirm,...(linked?{requestId:linked.id}:{}),...(targeted?{countries}:{}),
+        ...(fresh?{newNumbers:Object.fromEntries(selectedRows.filter(c=>contactIds.includes(c.contactId)).map(c=>[c.contactId,phoneKey(c.phone)]))}:{}),
       });
       setItems(confirm?[...data.items,...items.filter(i=>i.status!=="eligible")]:data.items);
       setStage(confirm?"result":"review");
       panel.current?.scrollTo(0,0);
       if (confirm) onChanged();
     } catch(err) {
-      if(targeted&&err instanceof Error&&err.message==="409") {
+      if((targeted||fresh)&&err instanceof Error&&err.message==="409") {
         setStale(true);
         panel.current?.scrollTo(0,0);
       } else setError(issue(err,confirm?"Assignment unconfirmed. Check existing tasks before retrying.":
@@ -341,12 +364,17 @@ function ManagerForm({owner,today,onChanged,requests,setWriting,refresh}:Props&{
           {requests.map(r=><button key={r.id} type="button" aria-pressed={!!linked&&linked.id===r.id} disabled={busy||target===r.owner&&link}
             onClick={()=>changeOwner(r.owner)}>{repLabel(r.owner,"en")} · {remaining(r)} left</button>)}
         </div>}
+        {fresh&&isNumberOwner(owner)&&<div className={styles.notice} role="status">
+          {coverage?<><strong>{rep} · {coverage.byOwner[owner].open} open today · {coverage.byOwner[owner].callable} distinct callable numbers</strong>
+            <p>Search {rep}’s accounts only. Skip numbers and companies in either queue today. New tasks leave existing follow-ups in place.</p></>:
+            error?"Queue check unavailable":"Checking today’s tasks for Marita and Daniel…"}
+        </div>}
         <div className={styles.fields}>
-          <label>Assign to<select value={target} onChange={e=>changeOwner(e.target.value as SdrKey)} disabled={busy}>
+          <label>Assign to<select value={target} onChange={e=>changeOwner(e.target.value as SdrKey)} disabled={busy||fresh}>
             {owners.map(o=><option value={o} key={o}>{repLabel(o,"en")} · {SDR_OWNERS[o].brand}</option>)}
           </select></label>
           <label>Due at end of day in Riyadh
-            <input type="date" dir="ltr" value={due} min={today} max="9999-12-31" required disabled={busy} onChange={e=>setDue(e.target.value)}/>
+            <input type="date" dir="ltr" value={due} min={today} max="9999-12-31" required disabled={busy||fresh} onChange={e=>setDue(e.target.value)}/>
           </label>
         </div>
         {request&&<div className={styles.notice}>
@@ -368,7 +396,7 @@ function ManagerForm({owner,today,onChanged,requests,setWriting,refresh}:Props&{
           {targeted&&valid&&!conflict&&!stale&&<p>{ready?"Selection complete. Preview the tasks to check eligibility.":
             <><strong>{picked.shortfall}.</strong> {started&&!cursor?
               "All records checked. Adjust the target or choose All countries for a manual batch.":
-              "Select by country keeps your picks and checks up to "+scanPages+" more pages."}</>}</p>}
+              "Select by country keeps your picks and checks up to "+(fresh?80:scanPages)+" more pages."}</>}</p>}
           {conflict&&<div className={styles.error}>Your selection exceeds this target or includes another country.
             Remove the extra companies or choose All countries for a manual batch.</div>}
           {targeted&&query.trim()&&<p>Automatic selection also uses the search text below.</p>}
@@ -400,7 +428,7 @@ function ManagerForm({owner,today,onChanged,requests,setWriting,refresh}:Props&{
                   <input type="checkbox" checked={checked} disabled={busy||(!checked&&!fits)}
                     onChange={()=>{setSelected(checked?selected.filter(id=>id!==c.contactId):[...selected,c.contactId]);setScanNote("")}}/>
                   <span><strong dir="auto">{c.company}</strong><small dir="auto">{c.country||"Unknown country"}</small></span>
-                  <span><bdi>{contactName(c)}</bdi><small dir="auto">{c.title}</small></span>
+                  <span><bdi>{contactName(c)}</bdi><small dir="auto">{c.title}</small>{fresh&&<small dir="ltr">{c.phone}</small>}</span>
                 </label>
                 {c.contactUrl&&<a href={c.contactUrl} target="_blank" rel="noopener noreferrer" aria-label={"Open record for "+contactName(c)}><ExternalLink size={16}/></a>}
               </div>;
@@ -427,7 +455,7 @@ function ManagerForm({owner,today,onChanged,requests,setWriting,refresh}:Props&{
             const c=contacts.find(x=>x.contactId===item.contactId);
             const warning=item.status==="blocked"||item.status==="failed";
             return <div key={item.contactId} className={styles.row}>
-              <span><strong dir="auto">{c?.company}</strong><small>{c&&<bdi>{contactName(c)}</bdi>} · {c?.country||"Unknown country"}</small></span>
+              <span><strong dir="auto">{c?.company}</strong><small>{c&&<bdi>{contactName(c)}</bdi>} · {c?.country||"Unknown country"}</small>{fresh&&<small dir="ltr">{c?.phone}</small>}</span>
               <div className={styles.outcome} data-warning={warning}>
                 {item.status==="eligible"?"Ready to assign":item.status==="created"?
                   (item.reused?"Already exists":"Assigned"):

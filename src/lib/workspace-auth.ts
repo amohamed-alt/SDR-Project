@@ -9,6 +9,25 @@ export const SESSION = "sdr_workspace";
 const actors:WorkspaceActor[]=["manager", ...Object.keys(SDR_OWNERS) as SdrKey[]];
 const root = () => process.env.SDR_WORKSPACE_DIR || "/app/data/workspace";
 const managerSecret = () => (process.env.SDR_ADMIN_PASSWORD || process.env.DASHBOARD_PASSWORD || "").trim();
+// Reversible per-workspace switch. Existing sessions and the original PIN
+// verifiers stay intact, including across container restarts.
+const modeFile=()=>path.join(root(),"team-login-mode");
+export const googleActor=(actor:WorkspaceActor)=>actor==="manager"||actor==="daniel"||actor==="marita";
+export function pinsPaused():boolean {
+  try {
+    return readFileSync(/* turbopackIgnore: true */ modeFile(),"utf8").trim()!=="pin";
+  } catch(error) {
+    return (error as NodeJS.ErrnoException).code!=="ENOENT";
+  }
+}
+export function setPinsPaused(paused:boolean){
+  if(!managerSecret()||process.env.DEMO_MODE==="true")throw Error("Unavailable");
+  mkdirSync(/* turbopackIgnore: true */ root(),{recursive:true,mode:0o700});
+  const file=modeFile(), tmp=file+"."+randomBytes(12).toString("hex")+".next";
+  writeFileSync(/* turbopackIgnore: true */ tmp,paused?"google":"pin",{mode:0o600,flag:"wx"});
+  renameSync(/* turbopackIgnore: true */ tmp,file);
+  if(readFileSync(/* turbopackIgnore: true */ file,"utf8")!==(paused?"google":"pin"))throw Error("Not saved");
+}
 export function validActor(value: unknown): value is WorkspaceActor {
   return typeof value === "string" && (value === "manager" || Object.hasOwn(SDR_OWNERS, value));
 }
@@ -43,7 +62,7 @@ export function workspaceAccess(): Record<WorkspaceActor,boolean> {
 }
 // Only a manager may rotate a code. The old code and outstanding sessions stop working immediately.
 export function rotateCode(actor: WorkspaceActor) {
-  if(!validActor(actor)||!managerSecret())throw Error("owner");
+  if(!validActor(actor)||!managerSecret()||(googleActor(actor)&&pinsPaused()))throw Error("owner");
   const active=actors.map(owner=>({owner,verifier:codeHash(owner)}));
   let code:string;
   do {
@@ -64,7 +83,16 @@ export function issueSession(actor:WorkspaceActor,password:string) {
   if(!validActor(actor)||!managerSecret()||!password)return null;
   const verifier=fingerprint(actor);
   const recovery=actor==="manager" && equal(managerSecret(),password);
-  if(!matchesCode(actor,password,verifier)&&!recovery)return null;
+  if(!recovery&&((googleActor(actor)&&pinsPaused())||!matchesCode(actor,password,verifier)))return null;
+  return signSession(actor,verifier);
+}
+// Called only after the sign-in callback verifies the preconfigured identity.
+export function issueVerifiedSession(actor:WorkspaceActor):string|null {
+  if(!validActor(actor)||!googleActor(actor)||!managerSecret()||!pinsPaused()||process.env.DEMO_MODE==="true")return null;
+  return signSession(actor,fingerprint(actor));
+}
+function signSession(actor:WorkspaceActor,verifier:string) {
+  if(!verifier)return null;
   const exp=String(Date.now()+8*3600000);
   return [actor,exp,signature(actor,exp,verifier)].join(".");
 }

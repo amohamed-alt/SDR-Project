@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { validActor, issueSession, rotateCode, SESSION, workspaceActor, workspaceAccess, type WorkspaceActor } from "@/lib/workspace-auth";
 import { openAIConfig } from "@/lib/openai-provider";
+import { googleActor, pinsPaused, setPinsPaused } from "@/lib/workspace-auth";
+import { googleSignInConfigured } from "@/lib/workspace-google";
 
 const reply=(body:unknown,status=200)=>NextResponse.json(body,{status,headers:{"Cache-Control":"private, no-store"}});
 const fails=new Map<string, number[]>();
@@ -8,7 +10,8 @@ const failureLimit=5;
 const cooldown=5*60_000;
 function sessionInfo(actor:WorkspaceActor|null) {
   const demo=process.env.DEMO_MODE==="true";
-  return {actor,ai:!demo&&!!openAIConfig().apiKey,demo,...(actor==="manager"&&!demo?{access:workspaceAccess()}:{})};
+  return {actor,ai:!demo&&!!openAIConfig().apiKey,demo,pinsPaused:!demo&&pinsPaused(),
+    ...(actor==="manager"&&!demo?{access:workspaceAccess(),googleReady:googleSignInConfigured()}:{})};
 }
 function signedIn(req:NextRequest,session:string,body:unknown) {
   const out=reply(body);
@@ -21,14 +24,26 @@ export function GET(req:NextRequest) {
 export async function POST(req:NextRequest) {
   const body=await req.json().catch(()=>null);
   if(body?.action==="logout"){
-    const out=reply({actor:null});
+    const out=reply(sessionInfo(null));
     out.cookies.delete(SESSION);
     return out;
   }
   const actor=body?.actor;
   if(!validActor(actor)||process.env.DEMO_MODE==="true")return reply({error:"unavailable"},403);
+  if(body.action==="pause-pins"){
+    if(actor!=="manager"||workspaceActor(req)!=="manager")return reply({error:"forbidden"},403);
+    if(body.confirm!==true||typeof body.paused!=="boolean")return reply({error:"confirm"},400);
+    const access=workspaceAccess();
+    if(body.paused&&(!googleSignInConfigured()||!access.daniel||!access.marita))return reply({error:"configuration"},409);
+    try{
+      setPinsPaused(body.paused);
+      for(const who of ["manager","marita","daniel"])fails.delete(who);
+      return reply(sessionInfo("manager"));
+    }catch{return reply({error:"storage"},503)}
+  }
   if(body.action==="rotate"){
     if(workspaceActor(req)!=="manager")return reply({error:"forbidden"},403);
+    if(googleActor(actor)&&pinsPaused())return reply({error:"paused"},409);
     if(body.confirm!==true)return reply({error:"confirm"},400);
     try {
       const code=rotateCode(actor);

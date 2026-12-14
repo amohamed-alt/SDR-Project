@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { NextRequest } from "next/server.js";
 import { SESSION } from "../src/lib/workspace-auth.ts";
+import {issueVerifiedSession} from "../src/lib/workspace-auth.ts";
 
 // Resolve this route's two aliases for Node's TS runner, using the real
 // NextRequest and NextResponse cookie implementation without a running app.
@@ -45,6 +46,53 @@ function request(cookie,body) {
 const login=(actor,code)=>POST(request(null,{action:"login",actor,code}));
 const rotate=(actor,cookie,confirm=true)=>POST(request(cookie,{action:"rotate",actor,confirm}));
 const info=cookie=>GET(request(cookie)).json();
+test("only a manager can pause and restore the same PINs while existing sessions and recovery stay usable",async t=>{
+  const {dir,recovery}=setup(t);
+  const env={GOOGLE_CLIENT_ID:"test-id.apps.googleusercontent.com",GOOGLE_CLIENT_SECRET:"test-secret",
+    GOOGLE_REDIRECT_URI:"https://sdr.dashboardtalentera.tech/api/google/callback"};
+  const previous=Object.fromEntries(Object.keys(env).map(k=>[k,process.env[k]]));
+  t.after(()=>{for(const [k,v] of Object.entries(previous)){if(v===undefined)delete process.env[k];else process.env[k]=v}});
+  Object.assign(process.env,env);
+  const initial=session(await login("manager",recovery));
+  const rotated=await rotate("manager",initial);
+  const {code:admin}=await rotated.json(), manager=session(rotated);
+  const {code:rep}=await (await rotate("marita",manager)).json();
+  const {code:another}=await (await rotate("ursula",manager)).json();
+  const marita=session(await login("marita",rep));
+  const toggle=(cookie,paused,confirm=true)=>POST(request(cookie,{action:"pause-pins",actor:"manager",confirm,paused}));
+  assert.equal((await info(null)).pinsPaused,false);
+  assert.equal(issueVerifiedSession("daniel"),null);
+  assert.equal((await toggle(null,true)).status,403);
+  assert.equal((await toggle(marita,true)).status,403);
+  assert.equal((await toggle(manager,true,false)).status,400);
+  assert.equal((await toggle(manager,"true")).status,400);
+  assert.equal((await toggle(manager,true)).status,409);
+  const {code:daniel}=await (await rotate("daniel",manager)).json();
+  process.env.GOOGLE_CLIENT_SECRET="";
+  assert.equal((await toggle(manager,true)).status,409);
+  process.env.GOOGLE_CLIENT_SECRET=env.GOOGLE_CLIENT_SECRET;
+  assert.equal((await toggle(manager,true)).status,200);
+  assert.equal((await info(null)).pinsPaused,true);
+  assert.equal((await info(null)).googleReady,undefined);
+  assert.equal((await info(manager)).googleReady,true);
+  assert.equal((await info(marita)).actor,"marita");
+  assert.equal((await login("manager",admin)).status,401);
+  assert.equal((await login("daniel",daniel)).status,401);
+  assert.equal((await login("marita",rep)).status,401);
+  assert.equal((await login("ursula",another)).status,200);
+  assert.equal((await login("manager",recovery)).status,200);
+  assert.equal((await rotate("daniel",manager)).status,409);
+  assert.equal((await info(issueVerifiedSession("daniel"))).actor,"daniel");
+  assert.equal(issueVerifiedSession("ursula"),null);
+  assert.equal(readFileSync(join(dir,"team-login-mode"),"utf8"),"google");
+  assert.equal((await toggle(marita,false)).status,403);
+  assert.equal((await toggle(manager,false)).status,200);
+  assert.equal((await info(null)).pinsPaused,false);
+  assert.equal((await login("manager",admin)).status,200);
+  assert.equal((await login("danita",rep)).status,403);
+  assert.equal((await login("marita",rep)).status,200);
+  assert.equal((await login("daniel",daniel)).status,200);
+});
 test("ATS search rejects anonymous users, managers and client-supplied findings before any provider request",async t=>{
   const {recovery}=setup(t);
   const manager=session(await login("manager",recovery));

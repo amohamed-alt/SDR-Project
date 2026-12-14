@@ -2,7 +2,7 @@
 import Image from "next/image";
 import {DailyBrief} from "./DailyBrief";
 import {WorkspaceReports} from "./WorkspaceReports";
-import {TeamAccess} from "./TeamAccess";
+import {TeamAccess,usesWorkGoogle} from "./TeamAccess";
 import {TaskPlanner} from "./TaskPlanner";
 import {InventoryComparison} from "./InventoryComparison";
 import {KSA,UAE} from "@/lib/country-mix";
@@ -22,7 +22,7 @@ import {TodayQueue} from "./TodayQueue";
 import {NewsPreview} from "./NewsPreview";
 import styles from "./OutreachHome.module.css";
 
-type Session={actor:WorkspaceActor|null;ai:boolean;demo:boolean;access?:Record<WorkspaceActor,boolean>};
+type Session={actor:WorkspaceActor|null;ai:boolean;demo:boolean;access?:Record<WorkspaceActor,boolean>;pinsPaused?:boolean;googleReady?:boolean};
 type Tab="today"|"tasks"|"outreach"|"goals"|"performance"|"team"|"assign";
 const reps=Object.keys(SDR_OWNERS) as SdrKey[];
 const categories={all:"All types",followup:"Follow-up",new:"New",unknown:"Unclassified"} as const;
@@ -51,6 +51,8 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
  const [tab,setTab]=useState<Tab>("today");
  const [session,setSession]=useState<Session>({actor:null,ai:false,demo:false});
  const [owner,setOwner]=useState<SdrKey>(initialOwner),[loginAs,setLoginAs]=useState<WorkspaceActor>(initialLogin||initialOwner);
+ const [checked,setChecked]=useState(false),[recovery,setRecovery]=useState(false);
+ const googleLogin=usesWorkGoogle(loginAs,session.pinsPaused);
  const [revision,refresh]=useState(0),[scope,setScope]=useState<WorkspaceScope>("today"),[after,setAfter]=useState(""),[prev,setPrev]=useState<string[]>([]);
  const [check,setCheck]=useState<"idle"|"waiting"|"ok"|"cached"|"error">("idle");
  const [search,setSearch]=useState(""),[fromManager,filterByManager]=useState(false);
@@ -95,26 +97,45 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
  const switchOwner=(s:SdrKey)=>{clear();setOwner(s);setLoginAs(s)};
  const navigate=(s:Tab)=>{ask(false);setTab(s);setStatus("");window.scrollTo(0,0)};
  const switchScope=(s:WorkspaceScope)=>{clear();setScope(s)};
- const startLogin=(s:WorkspaceActor,back:Tab=tab)=>{requestTab(back);setError("");setLoginAs(s);dialog.current?.showModal()};
+ const startLogin=(s:WorkspaceActor,back:Tab=tab)=>{requestTab(back);setError("");setRecovery(false);setLoginAs(s);dialog.current?.showModal()};
  useEffect(()=>{
   let open=true;
   const ticker=setInterval(()=>setClock(Date.now()),60_000);
   request("/api/workspace/session").then((s:Session)=>{
-    if(open){setClock(Date.now());setSession(s);if(s.actor&&s.actor!=="manager")setOwner(s.actor);
-      if(initialLogin&&initialLogin!==s.actor)dialog.current?.showModal();
+    if(open){setClock(Date.now());setSession(s);setChecked(true);if(s.actor&&s.actor!=="manager")setOwner(s.actor);
+      const result=new URLSearchParams(window.location.search).get("login");
+      if(result==="error"&&!initialLogin){
+        if(s.actor)setStatus("The Google sign-in link expired. Your current account is still signed in.");
+        else{
+          setError("The Google sign-in link expired. Select your name and sign in again.");
+          dialog.current?.showModal();
+        }
+      }else if(initialLogin&&initialLogin!==s.actor){
+        if(result==="error"||result==="success")setError("Google sign-in failed. Choose the work account linked to your name.");
+        dialog.current?.showModal();
+      }else if(result==="error")setStatus("Google sign-in failed. Your current account is still signed in.");
+      else if(result==="success"&&s.actor==="manager"&&initialLogin==="manager")setTab("assign");
     }
-  }).catch(()=>{if(open)setStatus("Could not check your session. Check your connection.")});
+  }).catch(()=>{if(open){
+    setStatus("Could not check your session. Reload the page to try again.");
+    setError("Could not check your session. Reload the page to try again.");
+  }});
   return ()=>{open=false;clearInterval(ticker)};
  },[initialLogin]);
+ async function pauseCodes(paused:boolean){
+   const data:Session=await request("/api/workspace/session",{action:"pause-pins",actor:"manager",paused,confirm:true});
+   if(data.actor!=="manager"||data.pinsPaused!==paused)throw Error("Session changed");
+   setSession(previous=>previous.actor==="manager"?data:previous);
+ }
  async function auth(action:"login"|"logout",code=""){
   setBusy(true);setError("");
   try{
    const data=await request("/api/workspace/session",{action,actor:loginAs,code});
-   clear();ask(false);setCheck("idle");setSession({...data,ai:data.ai??session.ai,demo:data.demo??session.demo});
+   clear();ask(false);setCheck("idle");setSession({...data,ai:data.ai??session.ai,demo:data.demo??session.demo,pinsPaused:data.pinsPaused??session.pinsPaused});
    if(data.actor&&data.actor!=="manager")setOwner(data.actor);
    const dest=data.actor&&returnTab!=="assign"?returnTab:data.actor==="manager"?"assign":"today";
    setTab(dest);dialog.current?.close();reload();
-  }catch(e){const msg=e instanceof Error&&e.message==="429"?"Too many attempts. Wait five minutes before trying again.":"Check your code or ask Abdullah for a new one.";if(action==="login")setError(msg);else setStatus("Could not sign out. Check your connection and try again.")}
+  }catch(e){const msg=e instanceof Error&&e.message==="429"?"Too many attempts. Wait five minutes before trying again.":googleLogin?"Check the admin password and try again.":"Check your code or ask Abdullah for a new one.";if(action==="login")setError(msg);else setStatus("Could not sign out. Check your connection and try again.")}
   finally{setBusy(false)}
  }
  const nav:[Tab,string,typeof Target][]=[
@@ -130,7 +151,7 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
      {(["today","overdue","all"] as const).map((s,i)=><button key={s} aria-pressed={scope===s} onClick={()=>switchScope(s)}>{["Today","Overdue","All open"][i]} {scope===s&&logged&&tasks.data?fmt(tasks.data.total):""}</button>)}
    </div>
    {!actor?<div className={styles.empty}><LockKeyhole size={25}/><strong>{"Sign in for your tasks"}</strong>
-    <p>{"Choose your name and enter your private workspace code."}</p><button className={styles.primary} onClick={()=>startLogin(owner,tab)}>{"Sign in as "+repLabel(owner,lang)}</button></div>:
+    <p>{!checked?"Checking sign-in options…":usesWorkGoogle(owner,session.pinsPaused)?"Use your work Google account.":"Choose your name and enter your private workspace code."}</p><button className={styles.primary} onClick={()=>startLogin(owner,tab)}>{"Sign in as "+repLabel(owner,lang)}</button></div>:
    <>
     <div className={styles.row}><label className={styles.find}><Search size={15}/><input type="search" value={search} onChange={e=>setSearch(e.target.value)} placeholder={"Search this page"}/></label>
     <button className={styles.light} aria-pressed={fromManager} onClick={()=>filterByManager(!fromManager)}>{"From Abdullah"}</button></div>
@@ -213,7 +234,8 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
       <div className={styles.row}><h1>Assign tasks</h1>{planner}</div>
       <InventoryComparison key={revision} onChanged={reload}/>
       <WorkspaceAssign key={owner} owner={owner} manager={true} today={today} lang="en" onChanged={reload}/>
-      <TeamAccess access={session.access} onChange={access=>setSession(s=>({...s,access}))}/>
+      <TeamAccess access={session.access} onChange={access=>setSession(s=>({...s,access}))}
+        pinsPaused={session.pinsPaused} googleReady={session.googleReady} onPause={pauseCodes}/>
       <section className={styles.card}>
        <div className={styles.row}><h2>HubSpot activity logging</h2>
         <button className={styles.secondary} onClick={()=>checkCrm(n=>n+1)}>Check CRM fields</button></div>
@@ -239,13 +261,27 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
     <footer className={styles.toolbar}><small>Talentera · SDR Command Center</small><div className={styles.inline}><a href={"?acq="+owner+"&view=core&from="+from+"&to="+to}>Inbound vs Outbound <ArrowUpRight size={15}/></a><a href="?acq=intelligence&studio=tools">SDR Tools <ArrowUpRight size={15}/></a></div></footer>
   </main>
 
-  <dialog aria-labelledby="sign-in-title" className={styles.dialog} ref={dialog} onClose={()=>dialog.current?.querySelector("form")?.reset()}>
-    <form className={styles.card} onSubmit={ev=>{ev.preventDefault();void auth("login",String(new FormData(ev.currentTarget).get("code")||""))}}>
+  <dialog aria-labelledby="sign-in-title" className={styles.dialog} ref={dialog} onClose={()=>{setRecovery(false);dialog.current?.querySelector("form")?.reset()}}>
+    <form className={styles.card} onSubmit={ev=>{
+      ev.preventDefault();
+      if(checked&&!busy&&(!googleLogin||recovery&&loginAs==="manager"))void auth("login",String(new FormData(ev.currentTarget).get("code")||""));
+    }}>
      <div className={styles.row}><h2 id="sign-in-title">Sign in</h2><button type="button" className={styles.light} aria-label="Close" onClick={()=>dialog.current?.close()}><X/></button></div>
-     <label>Account<select value={loginAs} disabled={busy} onChange={e=>{setError("");setLoginAs(e.target.value as WorkspaceActor)}}>{["manager",...reps].map(s=><option key={s} value={s}>{repLabel(s,lang)} · {s==="manager"?"Manager":repBrand(s,lang)}</option>)}</select></label>
-     <label>{loginAs==="manager"?"Manager code":"Personal code"}<input key={loginAs} name="code" dir="ltr" type="password" placeholder="6-digit code" inputMode={loginAs==="manager"?"text":"numeric"} required autoComplete="current-password" disabled={busy}/></label>
-     <small>{loginAs==="manager"?"Use Abdullah’s private code. The admin password is available for recovery.":"Use the code Abdullah shared with you privately."}</small>
-     {error&&<p role="alert">{error}</p>}<button disabled={busy} className={styles.primary}>{busy?"Signing in…":"Sign in"}</button>
+     <label>Account<select value={loginAs} disabled={busy||!checked} onChange={e=>{setError("");setRecovery(false);setLoginAs(e.target.value as WorkspaceActor)}}>{["manager",...reps].map(s=><option key={s} value={s}>{repLabel(s,lang)} · {s==="manager"?"Manager":repBrand(s,lang)}</option>)}</select></label>
+     {!checked&&!error&&<small>Checking sign-in options…</small>}
+     {checked&&googleLogin&&<>
+       <small>Choose the work Google account linked to {repLabel(loginAs,lang)}.</small>
+       <a className={styles.primary} href={"/api/workspace/google?actor="+loginAs}><ShieldCheck size={17}/>Continue with Google</a>
+       {loginAs==="manager"&&<button type="button" className={styles.light} aria-expanded={recovery} disabled={busy}
+         onClick={()=>{setError("");setRecovery(!recovery)}}>Manager recovery</button>}
+       {loginAs==="manager"&&recovery&&<label>Admin password<input type="password" name="code" autoComplete="current-password" required disabled={busy}/></label>}
+     </>}
+     {checked&&!googleLogin&&<>
+       <label>{loginAs==="manager"?"Manager code":"Personal code"}<input key={loginAs} name="code" dir="ltr" type="password" placeholder="6-digit code" inputMode={loginAs==="manager"?"text":"numeric"} required autoComplete="current-password" disabled={busy}/></label>
+       <small>{loginAs==="manager"?"Use Abdullah’s private code. The admin password is available for recovery.":"Use the code Abdullah shared with you privately."}</small>
+     </>}
+     {error&&<p role="alert">{error}</p>}
+     {checked&&(!googleLogin||recovery&&loginAs==="manager")&&<button disabled={busy} className={styles.primary}>{busy?"Signing in…":"Sign in"}</button>}
     </form>
   </dialog>
  </div>

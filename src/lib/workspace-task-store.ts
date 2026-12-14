@@ -4,6 +4,7 @@ import { normalizeCountry } from "./country-normalization.ts";
 import { canonicalCountry } from "./workspace-country.ts";
 import { ATS_FIELDS, workspaceAtsInfo } from "./workspace-ats-fields.ts";
 import { maqsamPhone } from "./maqsam-phone.ts";
+import {isNumberOwner,newPhones,phoneCoverage,phoneKey} from "./workspace-numbers.ts";
 import { CONTACT_REVIEW_FIELDS, contactDisposition } from "./rm-review-core.ts";
 import { hubspotListUrl, hubspotRecordUrl } from "./config.ts";
 import { ATTEMPT_DISPOSITIONS, CONNECTED_DISPOSITIONS, WRONG_NUMBER_DISPOSITION } from "./meeting-creator-queue.ts";
@@ -304,7 +305,7 @@ export function createWorkspaceTaskStore(crm: Crm, directory = "/app/data/worksp
         const taskIds = unique([...(companyTasks.get(id) || []), ...associated.flatMap(i => contactTasks.get(i) || [])]);
         if (taskIds.some(i => value(tasks.get(i), "hs_task_status") !== "COMPLETED")) reason = "Open or unverified follow-up task.";
       }
-      return { contactId, candidate, reason };
+      return { contactId, candidate, reason, sourceOwner:value(contact,"sdr_owner") };
     });
     // Check only the otherwise eligible companies, once per source per
     // review. Repeat on confirmation. Unknown or nonempty history blocks
@@ -361,7 +362,7 @@ export function createWorkspaceTaskStore(crm: Crm, directory = "/app/data/worksp
     return { items, total: page.total, scanned: page.results.length, after: page.paging?.next && page.results.length ? page.results[page.results.length - 1].id : null };
   }
 
-  async function assign(owner: SdrKey, contactIds: string[], due: string, confirm: boolean, countries?:Record<string,string>): Promise<{items: WorkspaceAssignment[]}> {
+  async function assign(owner: SdrKey, contactIds: string[], due: string, confirm: boolean, countries?:Record<string,string>, newNumbers?:Record<string,string>): Promise<{items: WorkspaceAssignment[]}> {
     if (countries && (Object.keys(countries).length!==contactIds.length || unique(contactIds).length!==contactIds.length ||
         contactIds.some(id=>!Object.hasOwn(countries,id)||!countries[id]||canonicalCountry(countries[id])!==countries[id]))) {
       throw new FollowupTaskError("Select a country for every contact.",400);
@@ -375,6 +376,17 @@ export function createWorkspaceTaskStore(crm: Crm, directory = "/app/data/worksp
     const seen = new Set<string>();
     const markets=countries ? new Set(Object.values(countries)) : undefined;
     const checked = await review(unique(contactIds),markets,owner);
+    if(newNumbers){
+      if(!isNumberOwner(owner)||due!==riyadhDay()||Object.keys(newNumbers).length!==contactIds.length||
+        checked.length!==contactIds.length||checked.some(row=>row.reason||row.sourceOwner!==ownerId||
+          phoneKey(row.candidate.phone)!==newNumbers[row.contactId])){
+        throw new FollowupTaskError("The number or account changed. Check today's queue again.");
+      }
+      const coverage=await phoneCoverage((rep,after)=>list(rep,"today",after));
+      if(newPhones(coverage,checked.map(row=>row.candidate)).length!==contactIds.length){
+        throw new FollowupTaskError("A number or company already appears in today's queues.");
+      }
+    }
     // Validate the entire targeted selection before the first write. A
     // different eligible person or a different country is not a substitute.
     if (countries && (checked.length!==contactIds.length ||
@@ -400,7 +412,8 @@ export function createWorkspaceTaskStore(crm: Crm, directory = "/app/data/worksp
           key:"intro:"+companyId, lockKey:"company:"+companyId, directory, payload,
           check:async()=>{
             const [fresh] = await review([contactId],markets,owner);
-            if (!fresh || fresh.reason || fresh.candidate.companyId !== companyId || fresh.candidate.phone !== candidate.phone ||
+            if (!fresh || fresh.reason || (newNumbers && (fresh.sourceOwner!==ownerId||due!==riyadhDay())) ||
+                fresh.candidate.companyId !== companyId || fresh.candidate.phone !== candidate.phone ||
                 (countries && fresh.candidate.country!==countries[contactId])) {
               throw new FollowupTaskError(fresh?.reason || "Contact or company changed. Review again.");
             }
