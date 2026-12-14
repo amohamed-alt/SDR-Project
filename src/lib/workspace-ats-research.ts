@@ -151,12 +151,54 @@ async function pickPage(pages: Candidate[]) {
   } catch { return { page: pages[0], ai: "unavailable" as const }; }
 }
 
+// Some sites are unreachable from the application host and search extracts
+// often strip both menus. A one-level map supplies URLs, not link labels, so
+// require either a first-party careers path or a tenant-specific SAP portal.
+async function mappedCareers(domain: string, host: string, token: string): Promise<Candidate[]> {
+  const evidenceUrl = "https://" + host + "/";
+  const { value } = await outreachMemo("news", ["employer-careers-map-v1", host], async () => {
+    const res = await fetch("https://api.tavily.com/map", {
+      method: "POST", cache: "no-store", redirect: "error", signal: AbortSignal.timeout(8_000),
+      headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+      body: JSON.stringify({
+        url: evidenceUrl, max_depth: 1, max_breadth: 10, limit: 10, allow_external: true,
+        select_paths: ["(?i)^/(?:[^/?]+/)?(?:careers?|jobs?|recruitment|vacancies|join-us|work-with-us)(?:[/?].*)?$"],
+      }),
+    });
+    if (!res.ok) throw Error("map");
+    const {base_url, results} = await res.json();
+    if (typeof base_url !== "string" || newsDomain(base_url) !== domain || !Array.isArray(results)) return null;
+    const portals = new Map<string, string>(), internal = new Set<string>();
+    for (const raw of results.slice(0,10)) {
+      const link = typeof raw === "string" && publicAtsLink(raw.replace(/&amp;/gi, "&"));
+      if (!link) continue;
+      const url = new URL(link);
+      if (isSapCareerPortal(url)) {
+        const tenant = url.searchParams.get("company");
+        if (tenant) portals.set(tenant, link);
+      } else if (navigationPage(link, evidenceUrl, domain)) internal.add(link);
+    }
+    if (portals.size > 1) return null;
+    const careerUrl = [...portals.values()][0] || [...internal][0];
+    if (!careerUrl) return null;
+    const vendor = portals.size ? "SAP SuccessFactors" : "";
+    const page: Candidate = {
+      title: "Employer careers portal", evidenceUrl, careerUrl, vendor, multiple: false,
+      kind: vendor ? "vendor" : "career",
+      reason: vendor ? "The employer’s homepage links to a company-specific SAP SuccessFactors portal."
+        : "The employer links to this careers page. The ATS is unverified.",
+    };
+    return page;
+  });
+  return value ? [value] : [];
+}
+
 export async function lookupWorkspaceAts(rawDomain: string, readHome = readEmployerHome) {
   const domain = newsDomain(rawDomain), token = process.env.TAVILY_API_KEY?.trim();
   if (!domain || !token || process.env.DEMO_MODE === "true") throw Error("disabled");
-  // One basic search at most. Share the existing ceiling and coalesce clicks
-  // across contacts and reps. Retain only extracted evidence in the cache.
-  const { value, cached } = await outreachMemo("news", ["workspace-career-v2", domain], async () => {
+  // Both the basic search and optional map count against the existing ceiling.
+  // Share results across contacts and reps. Never cache raw site content.
+  const { value, cached } = await outreachMemo("news", ["workspace-career-v3", domain], async () => {
     const res = await fetch("https://api.tavily.com/search", {
       method: "POST", cache: "no-store", redirect: "error", signal: AbortSignal.timeout(16_000),
       headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
@@ -182,6 +224,13 @@ export async function lookupWorkspaceAts(rawDomain: string, readHome = readEmplo
           const home = reviewAtsSources([{url:"https://" + host + "/", title:"Company homepage", raw_content:html}], domain);
           review.pages.push(...home.pages);
           review.pages = uniquePages(review.pages);
+        }
+        if (!review.pages.length) {
+          try { review.pages = await mappedCareers(domain, host, token); }
+          catch (error) {
+            if (error instanceof Error && error.message === "Daily news limit reached.") throw error;
+            // An unavailable map supplies no evidence for a negative finding.
+          }
         }
       }
     }
