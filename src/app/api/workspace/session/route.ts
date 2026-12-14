@@ -1,17 +1,19 @@
 import { NextRequest, NextResponse } from "next/server";
 import { validActor, issueSession, rotateCode, SESSION, workspaceActor, workspaceAccess, type WorkspaceActor } from "@/lib/workspace-auth";
 import { openAIConfig } from "@/lib/openai-provider";
-import { googleActor, pinsPaused, setPinsPaused } from "@/lib/workspace-auth";
+import { googleActor, outreachActor, pinsPaused, setPinsPaused, workspaceManagerName } from "@/lib/workspace-auth";
+import { pinnedGoogleEmail } from "@/lib/workspace-identities";
 import { googleSignInConfigured } from "@/lib/workspace-google";
 
 const reply=(body:unknown,status=200)=>NextResponse.json(body,{status,headers:{"Cache-Control":"private, no-store"}});
 const fails=new Map<string, number[]>();
 const failureLimit=5;
 const cooldown=5*60_000;
-function sessionInfo(actor:WorkspaceActor|null) {
+function sessionInfo(actor:WorkspaceActor|null,managerName:"Abdullah"|"Bassam"|null="Abdullah") {
   const demo=process.env.DEMO_MODE==="true";
   return {actor,ai:!demo&&!!openAIConfig().apiKey,demo,pinsPaused:!demo&&pinsPaused(),
-    ...(actor==="manager"&&!demo?{access:workspaceAccess(),googleReady:googleSignInConfigured()}:{})};
+    googleExtra:!demo&&pinsPaused()&&!!pinnedGoogleEmail("zein")&&!!pinnedGoogleEmail("ursula"),
+    ...(actor==="manager"&&!demo?{managerName,...(managerName==="Abdullah"?{access:workspaceAccess(),googleReady:googleSignInConfigured()}:{})}:{})};
 }
 function signedIn(req:NextRequest,session:string,body:unknown) {
   const out=reply(body);
@@ -19,7 +21,7 @@ function signedIn(req:NextRequest,session:string,body:unknown) {
   return out;
 }
 export function GET(req:NextRequest) {
-  return reply(sessionInfo(workspaceActor(req)));
+  return reply(sessionInfo(outreachActor(req),workspaceManagerName(req)));
 }
 export async function POST(req:NextRequest) {
   const body=await req.json().catch(()=>null);

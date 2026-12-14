@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import vm from "node:vm";
@@ -13,7 +13,7 @@ import * as scheduler from "../src/lib/workspace-scheduler.ts";
 import * as reps from "../src/lib/sales-reps.ts";
 import * as time from "../src/lib/meeting-time.ts";
 import { calendarAccess } from "../src/lib/calendar-access.ts";
-import { issueSession, rotateCode, SESSION } from "../src/lib/workspace-auth.ts";
+import { issueSession, rotateCode, SESSION, workspaceManagerName } from "../src/lib/workspace-auth.ts";
 import { sdrAdminCookieName, sdrAdminCookieToken } from "../src/lib/sdr-admin-auth.ts";
 
 const require = createRequire(import.meta.url);
@@ -38,9 +38,13 @@ test("Google and HubSpot booking flow verifies the contact, both calendars and t
   const env = {
     GOOGLE_CLIENT_ID: "test-client", GOOGLE_CLIENT_SECRET: "test-secret", DANIEL_GOOGLE_EMAIL: host,
     GOOGLE_REDIRECT_URI: origin + "/api/google/callback", GOOGLE_TOKEN_ENCRYPTION_KEY: "1".repeat(64),
-    GOOGLE_TOKEN_STORE_PATH: join(dir, "test.json"),
+    GOOGLE_TOKEN_STORE_PATH: join(dir, "test.json"), SDR_WORKSPACE_DIR: dir,
   };
   const operations = [];
+  const secondary = "sales@bayt.net";
+  const canonical = "canonical@talentera.com";
+  let hostCalendar = sales;
+  let paired = false, consentCheck = false, revoked = false;
   const meetingNotes = [];
   let expired = false;
   let identity = "other@bayt.net", actor = "daniel", assigned = "", blocked = host, verified = false;
@@ -50,9 +54,17 @@ test("Google and HubSpot booking flow verifies the contact, both calendars and t
       Response.json({ access_token:"token", refresh_token:"fake-credential" });
     if (url.endsWith("/userinfo")) return Response.json({ email:identity, verified_email:true });
     if (url.endsWith("/freeBusy")) {
-      assert.deepEqual(JSON.parse(request.body).items, [{ id:host }, { id:sales }]);
+      const items = JSON.parse(request.body).items;
+      if (consentCheck && items.length === 1) {
+        assert.deepEqual(items, [{ id:hostCalendar }]);
+        operations.push("selfcheck");
+        return Response.json({ calendars:{ [hostCalendar]:revoked ? { errors:[{ reason:"notFound" }] } : free } });
+      }
+      assert.deepEqual(items, [{ id:host }, { id:hostCalendar }, ...(paired ? [{ id:secondary }] : [])]);
       operations.push("freebusy");
-      return Response.json({ calendars: { [host]: blocked === host ? conflict : free, [sales]: blocked === sales ? conflict : free } });
+      return Response.json({ calendars: { [host]: blocked === host ? conflict : free,
+        [hostCalendar]: consentCheck ? { errors:[{ reason:"notFound" }] } : blocked === hostCalendar ? conflict : free,
+        ...(paired ? { [secondary]: blocked === secondary ? conflict : free } : {}) } });
     }
     if (request.method === "POST" && url.includes("sendUpdates=none")) {
       assert.doesNotMatch(JSON.parse(request.body).description, /HubSpot ID/);
@@ -68,6 +80,7 @@ test("Google and HubSpot booking flow verifies the contact, both calendars and t
   const modules = {
     "server-only": {}, "next/cache": { revalidateTag() {} }, "@/lib/calendar-organizers": organizers,
     "@/lib/calendar-token-store": store, "@/lib/calendar-availability": availability, "@/lib/workspace-scheduler": scheduler,
+    "@/lib/workspace-auth": { workspaceManagerName },
     "@/lib/meeting-time": time, "@/lib/sales-reps": reps, "@/lib/calendar-access": { calendarAccess: () => actor },
     "@/lib/config": { HUBSPOT_TIMEZONE: "Asia/Riyadh", hubspotRecordUrl: () => "https://example.invalid/contact" },
     "@/lib/workspace-tasks": { getWorkspaceTask: async () => ({
@@ -76,7 +89,7 @@ test("Google and HubSpot booking flow verifies the contact, both calendars and t
     "@/lib/hubspot": {
       HubSpotApiError: class extends Error {},
       batchRead: async () => [{ id:"21", properties: { email:guest, sdr_owner:assigned } }],
-      listOwners: async () => [{ id:"76369995", email:sales, name:"Sales" }],
+      listOwners: async () => [{ id:consentCheck ? "31558980" : "76369995", email:sales, name:"Sales" }],
       createMeeting: async details => { meetingNotes.push(details.internalNotes); operations.push("create"); return { id:"101" }; },
       readActivity: async () => {
         operations.push("verify");
@@ -161,6 +174,7 @@ test("Google and HubSpot booking flow verifies the contact, both calendars and t
   assert.equal((await calendarApi.POST(request("simulate",{},"marita"))).status,403);
   const result = await (await calendarApi.POST(request("simulate"))).json();
   assert.equal(result.status,"available");
+  assert.match(result.message, /One calendar checked/);
   assert.ok(!("busy" in result));
   assert.deepEqual(operations.splice(0),["freebusy"]);
   expired=true;
@@ -174,4 +188,62 @@ test("Google and HubSpot booking flow verifies the contact, both calendars and t
   assert.equal((await bookingApi.POST(request("live"))).status,200);
   assert.deepEqual(operations,["freebusy","draft","create","verify","invite"]);
   assert.match(meetingNotes.at(-1),/Abdullah \(manager\) for Daniel/);
+
+  operations.length = 0;
+  writeFileSync(join(dir, "calendar-pairs.json"), JSON.stringify({ "76369995":null }));
+  assert.equal((await calendarApi.POST(request("live"))).status, 400);
+  assert.equal((await bookingApi.POST(request("live"))).status, 409);
+  assert.deepEqual(operations, []);
+  paired = true;
+  writeFileSync(join(dir, "calendar-pairs.json"), JSON.stringify({ "76369995":secondary }));
+  const checked = await (await calendarApi.POST(request("live"))).json();
+  assert.equal(checked.secondaryStatus, "available");
+  assert.equal(checked.salesOwner.secondaryEmail, secondary);
+  assert.deepEqual(operations.splice(0), ["freebusy"]);
+  assert.equal((await bookingApi.POST(request("live"))).status, 409);
+  assert.equal((await calendarApi.POST(request("live", { secondaryEmail:"rogue@bayt.net" }))).status, 400);
+  assert.deepEqual(operations, []);
+  const review = { secondaryEmail:secondary, reviewed:{ ...input.reviewed, secondaryEmail:secondary } };
+  blocked = secondary;
+  assert.equal((await bookingApi.POST(request("live", review))).status, 409);
+  assert.deepEqual(operations.splice(0), ["freebusy"]);
+  blocked = "";
+  assert.equal((await bookingApi.POST(request("live", review))).status, 200);
+  assert.deepEqual(operations.splice(0), ["freebusy","draft","create","verify","invite"]);
+  // Even when the CRM owner uses an alias, availability uses the two pinned
+  // calendars while the only sales invite goes to the reviewed CRM address.
+  hostCalendar = canonical;
+  writeFileSync(join(dir, "calendar-pairs.json"), JSON.stringify({
+    "76369995":[canonical, secondary], "31558980":[secondary, canonical],
+  }));
+  assert.equal((await bookingApi.POST(request("live", review))).status, 409);
+  assert.equal((await bookingApi.POST(request("live", { ...review, reviewed: {
+    ...review.reviewed, calendarEmail:canonical,
+  } }))).status, 200);
+  assert.deepEqual(operations.splice(0), ["freebusy","draft","create","verify","invite"]);
+  consentCheck = true;
+  assert.equal(await api.expectedGoogleEmail("zein"), sales);
+  writeFileSync(join(dir, "google-identities.json"), JSON.stringify({ zein:canonical, bassam:"manager@talentera.com" }));
+  assert.equal(await api.expectedGoogleEmail("bassam"), "manager@talentera.com");
+  identity = canonical;
+  await api.connectGoogleCalendar("code", "zein");
+  const availabilityForZein = async () => (await calendarApi.POST(request("live",{ salesOwnerId:"31558980" }))).json();
+  assert.equal((await availabilityForZein()).status, "unavailable");
+  assert.deepEqual(operations.splice(0), ["freebusy"]);
+  assert.equal((await statusApi.PATCH(request("live",{},"zein",manager,"PATCH","zein"))).status,403);
+  await assert.rejects(api.setAvailabilitySharing("zein", host, true));
+  await api.setAvailabilitySharing("zein", canonical, true);
+  const fallback = await availabilityForZein();
+  assert.equal(fallback.status, "available");
+  assert.equal(fallback.salesOwner.email, sales);
+  assert.equal(fallback.salesOwner.calendarEmail, canonical);
+  assert.equal(fallback.secondaryStatus, "available");
+  assert.ok(!("busy" in fallback));
+  assert.deepEqual(operations.splice(0), ["freebusy","selfcheck"]);
+  revoked = true;
+  assert.equal((await availabilityForZein()).status, "unavailable");
+  assert.deepEqual(operations.splice(0), ["freebusy","selfcheck"]);
+  await api.setAvailabilitySharing("zein", canonical, false);
+  assert.equal((await availabilityForZein()).status, "unavailable");
+  assert.deepEqual(operations.splice(0), ["freebusy"]);
 });

@@ -5,8 +5,8 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { calendarAccess, issueCalendarGrant, verifyCalendarGrant } from "../src/lib/calendar-access.ts";
 import { classifyMeetingAvailability } from "../src/lib/calendar-availability.ts";
-import { assignedInvitee, canInvite, gmailCompose, salesCalendars } from "../src/lib/workspace-scheduler.ts";
-import { issueSession, rotateCode, SESSION } from "../src/lib/workspace-auth.ts";
+import { assignedInvitee, canInvite, gmailCompose, salesCalendars, validCalendarPair } from "../src/lib/workspace-scheduler.ts";
+import { issueSession, issueVerifiedSession, rotateCode, SESSION, setPinsPaused } from "../src/lib/workspace-auth.ts";
 import { sdrAdminCookieName, sdrAdminCookieToken } from "../src/lib/sdr-admin-auth.ts";
 
 const actor = "daniel";
@@ -30,12 +30,15 @@ test("scheduling and compose fail closed on suppressed, stale or unlinked contac
   assert.equal(assignedInvitee("daniel", "37624223"), true);
   assert.equal(assignedInvitee("daniel", ""), false);
   assert.equal(assignedInvitee("daniel", "31644369"), false);
-  assert.equal(assignedInvitee("ursula", "76369997"), false);
+  assert.equal(assignedInvitee("ursula", "76369997"), true);
+  assert.equal(assignedInvitee("zein", "31558980"), true);
+  assert.equal(assignedInvitee("manager", "31558980"), false);
+  assert.equal(assignedInvitee("zein", "76369997"), false);
   assert.equal(canInvite(task, actor, task.contactId, task.email), true);
   assert.equal(canInvite(task, "marita", task.contactId, task.email), false);
   assert.equal(canInvite(task, actor, "999", task.email), false);
   assert.equal(canInvite(task, actor, task.contactId, "changed@example.org"), false);
-  for (const patch of [{ doNotContact: true }, { emailOptOut: true }, { status: "COMPLETED" }, { contactId: "" }]) {
+  for (const patch of [{ doNotContact: true }, { ownershipConflict: true }, { emailOptOut: true }, { status: "COMPLETED" }, { contactId: "" }]) {
     assert.equal(gmailCompose({ ...task, ...patch }, draft, account), "");
     assert.equal(canInvite({ ...task, ...patch }, actor, task.contactId, task.email), false);
   }
@@ -65,11 +68,36 @@ test("both calendars must return explicit, valid free intervals", () => {
   assert.equal(check(undefined, free).status, "unavailable");
 });
 
+test("a paired host must have distinct work domains and both calendars must be readable and free", () => {
+  const secondary = "host@bayt.net";
+  const owners = [{ id: "31558980", name: "Rep", email: sales }];
+  assert.equal(validCalendarPair(sales, secondary), true);
+  assert.equal(validCalendarPair(secondary, "host@bayt.com"), false);
+  assert.equal(validCalendarPair(sales, "host@bayt.com.attacker.org"), false);
+  assert.equal(salesCalendars(owners, { "31558980": [sales, secondary] })[0].secondaryEmail, secondary);
+  const canonical = salesCalendars(owners, { "31558980": [secondary, "other@talentera.com"] })[0];
+  assert.equal(canonical.pairInvalid, false);
+  assert.equal(canonical.email, sales);
+  assert.equal(canonical.calendarEmail, "other@talentera.com");
+  assert.equal(canonical.secondaryEmail, secondary);
+  assert.equal(salesCalendars(owners, { "31558980": ["other@bayt.com", secondary] })[0].pairInvalid, true);
+  assert.equal(salesCalendars(owners, { "31558980": ["other@example.com", secondary] })[0].pairInvalid, true);
+  assert.equal(salesCalendars(owners, { "31558980": "other@talentera.com" })[0].pairInvalid, true);
+  const free = { busy: [] };
+  const check = row => classifyMeetingAvailability(account, sales, {
+    calendars: { [account]: free, [sales]: free, [secondary]: row },
+  }, secondary);
+  assert.equal(check(free).status, "available");
+  assert.equal(check({ errors: [{ reason: "notFound" }] }).status, "unavailable");
+  assert.equal(check(undefined).blockedBy, "secondary");
+  assert.equal(check({ busy: [{ start:"2027-08-21T13:00:00Z", end:"2027-08-21T13:45:00Z" }] }).secondaryStatus, "busy");
+});
+
 test("actor sessions are isolated, including simultaneous legacy and workspace cookies", t => {
   const dir = mkdtempSync(join(tmpdir(), "test-calendar-workspace-"));
   const saved = { ...process.env };
   t.after(() => {
-    for (const name of ["SDR_WORKSPACE_DIR", "SDR_ADMIN_PASSWORD", "DEMO_MODE"]) {
+    for (const name of ["SDR_WORKSPACE_DIR", "SDR_ADMIN_PASSWORD", "DEMO_MODE", "ZEIN_GOOGLE_EMAIL", "URSULA_GOOGLE_EMAIL", "BASSAM_GOOGLE_EMAIL"]) {
       if (saved[name] != null) process.env[name] = saved[name];
       else delete process.env[name];
     }
@@ -90,6 +118,25 @@ test("actor sessions are isolated, including simultaneous legacy and workspace c
   const manager = request({ [SESSION]: issueSession("manager", "test-calendar-secret") });
   assert.equal(calendarAccess(manager, "abdullah"), "manager");
   assert.equal(calendarAccess(manager, "daniel"), null);
+  setPinsPaused(true);
+  for (const id of ["zein", "ursula", "bassam"]) {
+    process.env[id.toUpperCase()+"_GOOGLE_EMAIL"] = "test-"+id+"@talentera.com";
+    const token = issueVerifiedSession(id);
+    assert.ok(token);
+    const signed = request({ [SESSION]: token, [sdrAdminCookieName()]: admin });
+    assert.equal(calendarAccess(signed, id), id === "bassam" ? "manager" : id);
+    for (const other of ["marita", "daniel", "abdullah", "zein", "ursula", "bassam"].filter(other => other !== id)) {
+      assert.equal(calendarAccess(signed, other), null);
+    }
+    signed.headers.set("x-workspace-owner", "daniel");
+    signed.headers.set("x-workspace-mode", "live");
+    assert.equal(calendarAccess(signed, "daniel"), null);
+    assert.equal(calendarAccess(signed, "daniel", "calendar"), id === "bassam" ? "daniel" : null);
+    assert.equal(calendarAccess(manager, id), null);
+    assert.equal(calendarAccess(request({ [sdrAdminCookieName()]: admin }), id), null);
+    const grant = issueCalendarGrant(id, false);
+    assert.equal(verifyCalendarGrant(grant, grant).organizerId, id);
+  }
   const state = issueCalendarGrant(actor, false);
   assert.deepEqual(verifyCalendarGrant(state, state), { organizerId: actor, legacy: false });
   assert.equal(verifyCalendarGrant(state, ""), null);

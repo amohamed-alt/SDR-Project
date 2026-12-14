@@ -12,12 +12,13 @@ import { HUBSPOT_TIMEZONE } from "@/lib/config";
 import {
   GoogleCalendarError,
   calendarConnectionStatus,
+  calendarSelection,
   checkCalendarAvailability,
+  configuredSalesCalendars,
   disconnectGoogleCalendar,
 } from "@/lib/google-calendar";
 import { listOwners } from "@/lib/hubspot";
 import { calendarAccess } from "@/lib/calendar-access";
-import { salesCalendars } from "@/lib/workspace-scheduler";
 import { meetingInterval } from "@/lib/meeting-time";
 import {
   SALES_REP_OWNER_ID_SET,
@@ -29,6 +30,7 @@ export const runtime = "nodejs";
 const availabilitySchema = z.object({
   organizerId: z.enum(CALENDAR_ORGANIZER_IDS).default("marita"),
   salesOwnerId: z.string().regex(/^\d+$/),
+  secondaryEmail: z.string().trim().email().max(254).toLowerCase().optional(),
   date: z.iso.date(),
   time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
   durationMinutes: z.number().int().refine((value) => [15, 30, 45, 60].includes(value)),
@@ -67,7 +69,7 @@ export async function POST(request: NextRequest) {
   const organizer = calendarOrganizer(input.organizerId);
   try {
     const connection = await calendarConnectionStatus(input.organizerId);
-    if (!connection.connected) {
+    if (!connection.connected || !connection.email) {
       return NextResponse.json({
         status: "unavailable",
         busy: [],
@@ -78,16 +80,15 @@ export async function POST(request: NextRequest) {
     }
 
     const owners = await listOwners();
-    const salesOwner = (actor === "legacy" ? owners : salesCalendars(owners)).find((owner) => owner.id === input.salesOwnerId);
+    const salesOwner = (await configuredSalesCalendars(owners, input.organizerId)).find(owner => owner.id === input.salesOwnerId);
     if (!salesOwner || !SALES_REP_OWNER_ID_SET.has(salesOwner.id)) {
       return NextResponse.json({
         error: `Choose ${SALES_REP_SELECTION_LABEL} as the Sales Rep`,
       }, { status: 400 });
     }
-    if (!salesOwner.email) {
-      return NextResponse.json({
-        error: "The selected Sales Rep has no email address in HubSpot",
-      }, { status: 400 });
+    const selection = calendarSelection(salesOwner, connection.email, input.secondaryEmail);
+    if (!selection) {
+      return NextResponse.json({ error: "Confirm the sales host’s Talentera and Bayt work addresses." }, { status: 400 });
     }
 
     const interval = meetingInterval(
@@ -101,26 +102,32 @@ export async function POST(request: NextRequest) {
     }
 
     const availability = await checkCalendarAvailability({
-      calendarId: salesOwner.email,
+      ...selection,
       timeMin: interval.startUtc,
       timeMax: interval.endUtc,
       timeZone: HUBSPOT_TIMEZONE,
     }, input.organizerId);
 
-    const blocked = availability.blockedBy === "organizer" ? organizer.shortName : salesOwner.name;
+    const blocked = availability.blockedBy === "organizer" ? organizer.shortName
+      : availability.blockedBy === "secondary" ? selection.secondaryCalendarId : selection.calendarId;
     return NextResponse.json({
-      ...(delegated ? { status: availability.status, hostStatus: availability.hostStatus,
-        salesStatus: availability.salesStatus, checkedAt: availability.checkedAt } : availability),
+      ...(actor !== "legacy" || selection.secondaryCalendarId ? { status: availability.status, hostStatus: availability.hostStatus,
+        salesStatus: availability.salesStatus, secondaryStatus: availability.secondaryStatus,
+        checkedAt: availability.checkedAt } : availability),
       salesOwner: {
         id: salesOwner.id,
         name: salesOwner.name,
         email: salesOwner.email,
+        calendarEmail: salesOwner.calendarEmail,
+        secondaryEmail: selection.secondaryCalendarId,
       },
       timeZone: HUBSPOT_TIMEZONE,
       startUtc: interval.startUtc,
       endUtc: interval.endUtc,
       message: availability.status === "available"
-        ? `${organizer.shortName} and ${salesOwner.name} are both available.`
+        ? selection.secondaryCalendarId
+          ? `${organizer.shortName} is free. Both calendars for ${salesOwner.name} are free.`
+          : `${organizer.shortName} is free. One calendar checked for ${salesOwner.name} · ${selection.calendarId} is free.`
         : availability.status === "busy"
           ? `${blocked} is busy during this time.`
           : `Free/Busy access is unavailable for ${blocked}. Ask the Google Workspace admin to share availability with ${organizer.shortName}.`,

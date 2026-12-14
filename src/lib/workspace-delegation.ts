@@ -1,9 +1,9 @@
 import type { NextRequest } from "next/server";
 import type { SdrKey } from "./sdr-owners.ts";
-import type { WorkspaceActor } from "./workspace-auth.ts";
+import { workspaceManagerName, type WorkspaceActor } from "./workspace-auth.ts";
 import { ownerKey, taskApi, taskJson } from "./workspace-task-api.ts";
 
-type Operation = "tasks" | "requests" | "draft" | "ats" | "activity" | "complete" | "request" | "dial" | "calendar" | "booking";
+type Operation = "tasks" | "requests" | "draft" | "ats" | "activity" | "complete" | "request" | "dial" | "calendar" | "booking" | "mail";
 type Scope = { owner: SdrKey; preview: boolean };
 const canPreview = new Set<Operation>(["tasks", "requests", "draft", "ats", "calendar"]);
 
@@ -23,11 +23,11 @@ export function repScope(req: NextRequest, actor: WorkspaceActor, action: Operat
   return { owner: owner.data, preview: mode === "simulate" };
 }
 
-export function auditDelegation(actor: WorkspaceActor, scope: Scope, action: Operation) {
+export function auditDelegation(actor: WorkspaceActor, scope: Scope, action: Operation, request?: NextRequest) {
   if (actor === "manager") {
     // Log the initiating role separately from the rep whose records are in scope.
     console.info("Workspace delegation requested", {
-      actor, owner: scope.owner, action, mode: scope.preview ? "simulate" : "live",
+      actor, manager: request ? workspaceManagerName(request) : undefined, owner: scope.owner, action, mode: scope.preview ? "simulate" : "live",
     });
   }
 }
@@ -36,7 +36,7 @@ export function repApi(req: NextRequest, action: Operation, run: (scope: Scope) 
   return taskApi(req, "either", async actor => {
     const scope = repScope(req, actor, action);
     if (!scope) return taskJson({error:"Select a rep and the appropriate workspace mode."}, 403);
-    auditDelegation(actor, scope, action);
+    auditDelegation(actor, scope, action, req);
     return run(scope);
   });
 }

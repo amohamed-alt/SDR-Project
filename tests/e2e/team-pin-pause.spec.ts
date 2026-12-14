@@ -1,11 +1,11 @@
 import {expect,test,type Page} from "@playwright/test";
 
-async function workspace(page:Page,options:{paused:boolean;manager?:boolean;configured?:boolean}) {
+async function workspace(page:Page,options:{paused:boolean;manager?:boolean;configured?:boolean;googleExtra?:boolean}) {
   let paused=options.paused;
   let manager=!!options.manager;
   const writes:unknown[]=[];
   const access={manager:true,marita:true,daniel:true,ursula:false,zein:false};
-  const session=()=>({actor:manager?"manager":null,pinsPaused:paused,demo:false,ai:false,
+  const session=()=>({actor:manager?"manager":null,pinsPaused:paused,demo:false,ai:false,googleExtra:options.googleExtra,
     ...(manager?{googleReady:options.configured??true,access}:{})});
 
   await page.route("**/api/**",route=>{
@@ -58,6 +58,20 @@ test("paused accounts use work sign-in, with recovery only for Abdullah",async({
   await expect(dialog.locator("input")).toHaveCount(0);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBeTruthy();
   expect(writes).toEqual([]);
+});
+
+test("extra Google accounts keep the personal code option",async({page})=>{
+  await workspace(page,{paused:true,googleExtra:true});
+  await page.goto("/?signin=manager");
+  const dialog=page.getByRole("dialog",{name:"Sign in"});
+  const choice=dialog.getByRole("combobox",{name:"Account"});
+  await expect(choice.getByRole("option",{name:"Abdullah or Bassam · Manager"})).toHaveCount(1);
+  for(const actor of ["zein","ursula"]){
+    await choice.selectOption(actor);
+    await expect(dialog.getByRole("link",{name:"Continue with Google"})).toHaveAttribute("href","/api/workspace/google?actor="+actor);
+    await expect(dialog.getByLabel("Personal code")).toBeVisible();
+    await expect(dialog.getByRole("button",{name:"Manager recovery"})).toHaveCount(0);
+  }
 });
 
 test("team access requires confirmation to pause or restore codes",async({page})=>{

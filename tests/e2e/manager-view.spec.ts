@@ -21,7 +21,7 @@ function tasks(owner:string){
     doNotContact:false,due:new Date(Date.now()-(i===2?-3600:600-i)*1000).toISOString(),
   }));
 }
-async function mock(page:Page,actor="manager") {
+async function mock(page:Page,actor="manager",managerName="Abdullah") {
   const posts:Array<{path:string;owner:string;mode:string;confirm:string;body:Record<string,unknown>}>=[];
   await page.route("**/api/**",route=>{
     const r=route.request(),url=new URL(r.url()),path=url.pathname,h=r.headers();
@@ -36,9 +36,11 @@ async function mock(page:Page,actor="manager") {
       if(path.endsWith("/draft"))return send({draft:{call:"Sample opener",subject:"Sample",whatsapp:"Sample message",email:"Sample email",linkedin:"Sample LinkedIn"}});
       return route.fulfill({status:403,json:{}});
     }
-    if(path.endsWith("/session"))return send({actor,demo:false,ai:true,pinsPaused:true,access:{marita:true,daniel:true}});
+    if(path.endsWith("/session"))return send({actor,managerName:actor==="manager"?managerName:undefined,demo:false,ai:true,pinsPaused:true,access:{marita:true,daniel:true}});
     if(path.endsWith("/tasks"))return send({owner,tasks:tasks(owner),total:sample.length,after:null});
+    if(path.endsWith("/call"))return send({status:h["x-workspace-owner"]==="daniel"&&h["x-workspace-mode"]==="live"&&url.searchParams.get("taskId")==="100"?"logged":"unknown"});
     if(path.endsWith("/requests"))return send({items:[]});
+    if(path.endsWith("/gmail"))return send({configured:true,connected:false,delegated:false,canSend:false,email:"demo-"+url.searchParams.get("organizer")+"@talentera.com"});
     if(path.endsWith("/status")){
       const id=url.searchParams.get("organizer");
       return send({organizerId:id,configured:true,connected:false,timeZone:"Asia/Riyadh",expectedEmail:"demo-"+id+"@talentera.com",
@@ -59,12 +61,16 @@ for(const width of [1440,390]){
    await expect(page.getByRole("dialog",{name:"Sign in"})).toHaveCount(0);
    await expect(page.locator("b").filter({hasText:"Abdullah · Manager"})).toBeVisible();
    await expect(draft(page)).toHaveValue(/Daniel from Evalufy/);
+   await expect(page.getByRole("region",{name:"Manager controls"})).toContainText("Live");
+   await expect(page.getByRole("button",{name:/Call via Maqsam/})).toBeEnabled();
+   await button(page,"Start simulation").click();
    await expect(page.getByRole("region",{name:"Manager controls"})).toContainText("Simulation");
    await screenshots(page,width===1440?"01-worklist":"07-mobile");
    const selector=page.getByRole("combobox",{name:"SDR",exact:true});
    for(const rep of ["ursula","zein","marita"]){
      await selector.selectOption(rep);
      await expect(draft(page)).toHaveValue(new RegExp(rep+" from Talentera","i"));
+     await expect(button(page,"Enable live actions")).toBeVisible();
      await expect(page.getByRole("dialog",{name:"Sign in"})).toHaveCount(0);
    }
    await button(page,"Outreach").click();
@@ -114,6 +120,11 @@ for(const width of [1440,390]){
    await button(page,"Team").click();
    await button(page,"Open Daniel’s worklist").click();
    await expect(draft(page)).toHaveValue(/Daniel from Evalufy/);
+   await expect(button(page,"Enable live actions")).toBeVisible();
+   await button(page,"Refresh").click();
+   await expect(page.getByRole("button",{name:/^Simulate call \+/})).toBeVisible();
+   await page.reload();
+   await expect(page.getByRole("button",{name:/^Simulate call \+/})).toBeVisible();
    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
    expect(posts).toEqual([]);
  });
@@ -139,11 +150,13 @@ test("manager can keep an edited draft when changing rows, filters or scope",asy
  expect(posts).toEqual([]);
 });
 
-test("live mode requires an explicit choice, confirms dialing, and resets on every owner change",async({page})=>{
+test("managers start live, preserve optional practice and confirm dialing for the selected rep",async({page})=>{
  await page.setViewportSize({width:1440,height:960});
  const posts=await mock(page);
- await page.goto("/?signin=manager&rep=daniel&screen=outreach&modeIgnored=live");
+ await page.goto("/?signin=manager&rep=daniel&screen=outreach&mode=simulate");
  await expect(button(page,"Ready · 5")).toBeVisible();
+ await expect(page.getByRole("button",{name:/Call via Maqsam/})).toBeEnabled();
+ await button(page,"Start simulation").click();
  await button(page,"Enable live actions").click();
  await screenshots(page,"05-confirm");
  await button(page,"Stay in simulation").click();
@@ -160,8 +173,13 @@ test("live mode requires an explicit choice, confirms dialing, and resets on eve
  await call.click();
  await expect(page.getByText(/Call requested on Daniel/)).toBeVisible();
  expect(posts[0]).toMatchObject({path:"/api/workspace/call",owner:"daniel",mode:"live",confirm:"dial",body:{owner:"daniel"}});
+ await button(page,"Check HubSpot").click();
+ await expect(page.getByText("Call logged in HubSpot",{exact:true})).toBeVisible();
+ await expect(button(page,"Log call in HubSpot")).toHaveCount(0);
+ expect(posts).toHaveLength(1);
  await channel(page,"Email").click();
- await expect(page.getByRole("link",{name:"Open Gmail"})).toHaveAttribute("href",/demo-abdullah(%40|@)talentera\.com/i);
+ await expect(page.getByText(/Daniel must connect Gmail/)).toBeVisible();
+ await expect(page.locator('a[href^="mailto:"],a[href*="mail.google.com"]')).toHaveCount(0);
  await channel(page,"WhatsApp").click();
  await expect(page.getByRole("link",{name:"Open WhatsApp"})).toBeVisible();
  await button(page,"I sent it · Log in HubSpot").click();
@@ -171,20 +189,45 @@ test("live mode requires an explicit choice, confirms dialing, and resets on eve
  await expect(button(page,"Ready · 4")).toBeVisible();
  expect(posts.map(p=>[p.path,p.owner,p.mode])).toEqual(["call","activity","tasks"].map(x=>["/api/workspace/"+x,"daniel","live"]));
  await page.getByRole("combobox",{name:"SDR",exact:true}).selectOption("marita");
- await expect(page.getByRole("button",{name:/^Simulate call \+/})).toBeVisible();
+ await expect(page.getByRole("button",{name:/Call via Maqsam/})).toBeEnabled();
  await expect(draft(page)).toHaveValue(/Marita from Talentera/);
  await button(page,"AI draft").click();
  await expect(draft(page)).toHaveValue("Sample opener");
- expect(posts.at(-1)).toMatchObject({path:"/api/workspace/draft",owner:"marita",mode:"simulate"});
+ expect(posts.at(-1)).toMatchObject({path:"/api/workspace/draft",owner:"marita",mode:"live"});
  await page.reload();
- await expect(button(page,"Enable live actions")).toBeVisible();
+ await expect(button(page,"Start simulation")).toBeVisible();
+});
+
+test("Bassam can open the team's live worklists without administrator controls",async({page})=>{
+ const posts=await mock(page,"manager","Bassam");
+ await page.goto("/?signin=manager&login=success&managerName=Abdullah");
+ await expect(page.getByRole("heading",{name:"Worklist",exact:true})).toBeVisible();
+ await expect(page.locator("b").filter({hasText:"Bassam · Manager"})).toBeVisible();
+ await expect(button(page,"Assign")).toHaveCount(0);
+ await expect(button(page,"Team access")).toHaveCount(0);
+ await button(page,"Team").click();
+ await button(page,"Open Daniel’s worklist").click();
+ const controls=page.getByRole("region",{name:"Manager controls"});
+ await expect(controls).toContainText("signed in as Bassam");
+ await expect(button(page,"Plan open tasks")).toHaveCount(0);
+ await expect(button(page,"Scheduler")).toBeVisible();
+ await expect(page.getByRole("button",{name:/Call via Maqsam/})).toBeEnabled();
+ await button(page,"Outreach").click();
+ await expect(button(page,"Ready · 5")).toBeVisible();
+ await button(page,"Start simulation").click();
+ await button(page,"Enable live actions").click();
+ await expect(page.getByRole("dialog",{name:/Enable live actions/})).toContainText("signed in as Bassam");
+ await button(page,"Stay in simulation").click();
+ expect(posts).toEqual([]);
 });
 
 test("an SDR never gets management controls from manager deep links",async({page})=>{
  await mock(page,"marita");
- await page.goto("/?rep=daniel&screen=worklist");
+ await page.addInitScript(()=>sessionStorage.setItem("sdr-practice-Abdullah","live"));
+ await page.goto("/?rep=daniel&screen=worklist&mode=live&managerName=Abdullah");
  await button(page,"Worklist").click();
  await expect(page.getByRole("combobox",{name:"SDR",exact:true})).toHaveValue("marita");
  await expect(page.getByRole("region",{name:"Manager controls"})).toHaveCount(0);
  await expect(button(page,"Enable live actions")).toHaveCount(0);
+ await expect(button(page,"Start simulation")).toHaveCount(0);
 });

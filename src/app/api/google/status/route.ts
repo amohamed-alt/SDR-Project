@@ -1,10 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { calendarOrganizerId } from "@/lib/calendar-organizers";
-import { calendarConnectionStatus, disconnectGoogleCalendar, expectedGoogleEmail } from "@/lib/google-calendar";
+import {
+  calendarConnectionStatus, configuredSalesCalendars, disconnectGoogleCalendar, expectedGoogleEmail, setAvailabilitySharing,
+} from "@/lib/google-calendar";
 import { calendarAccess } from "@/lib/calendar-access";
 import { HUBSPOT_TIMEZONE } from "@/lib/config";
 import { listOwners } from "@/lib/hubspot";
-import { salesCalendars } from "@/lib/workspace-scheduler";
 
 export const runtime = "nodejs";
 
@@ -18,16 +19,18 @@ export async function GET(request: NextRequest) {
   const organizerId = calendarOrganizerId(raw);
   const headers = { "Cache-Control": "private, no-store", Vary: "Cookie, x-workspace-mode, x-workspace-owner" };
   if (process.env.DEMO_MODE === "true") return NextResponse.json({ configured: false, connected: false }, { headers });
-  if ((request.headers.has("x-workspace-mode") && raw !== organizerId) || !calendarAccess(request, organizerId, "calendar")) {
+  if (((raw !== null || request.headers.has("x-workspace-mode")) && raw !== organizerId) || !calendarAccess(request, organizerId, "calendar")) {
     return NextResponse.json({ error: "Sign in as the calendar organizer." }, { status: 403, headers });
   }
   try {
     const options = request.nextUrl.searchParams.get("options") === "1";
-    const salesOwners = options ? await listOwners().then(salesCalendars).catch(() => undefined) : undefined;
+    const salesOwners = options ? await listOwners().then(owners => configuredSalesCalendars(owners, organizerId)).catch(() => undefined) : undefined;
+    const status = await calendarConnectionStatus(organizerId);
+    if (request.headers.has("x-workspace-mode")) delete status.shareOwnAvailability;
     return NextResponse.json(
       {
-        ...await calendarConnectionStatus(organizerId), organizerId, salesOwners,
-        timeZone: HUBSPOT_TIMEZONE, expectedEmail: expectedGoogleEmail(organizerId),
+        ...status, organizerId, salesOwners,
+        timeZone: HUBSPOT_TIMEZONE, expectedEmail: status.email || await expectedGoogleEmail(organizerId),
       }, { headers },
     );
   } catch (error) {
@@ -36,9 +39,31 @@ export async function GET(request: NextRequest) {
   }
 }
 
+export async function PATCH(request: NextRequest) {
+  if (!validOrigin(request)) return NextResponse.json({ error: "Invalid request origin" }, { status: 403 });
+  const raw = request.nextUrl.searchParams.get("organizer");
+  const organizerId = calendarOrganizerId(raw);
+  const actor = calendarAccess(request, organizerId);
+  if (!actor || actor === "legacy" || raw !== organizerId) {
+    return NextResponse.json({ error: "Sign in as the calendar owner." }, { status: 403 });
+  }
+  const body = await request.json().catch(() => null);
+  if (typeof body?.email !== "string" || typeof body?.shareOwnAvailability !== "boolean") {
+    return NextResponse.json({ error: "Confirm the account and availability choice." }, { status: 400 });
+  }
+  try {
+    await setAvailabilitySharing(organizerId, body.email, body.shareOwnAvailability);
+    return NextResponse.json({ shareOwnAvailability: body.shareOwnAvailability });
+  } catch {
+    return NextResponse.json({ error: "Could not confirm your calendar. Refresh and try again." }, { status: 409 });
+  }
+}
+
 export async function DELETE(request: NextRequest) {
   if (!validOrigin(request)) return NextResponse.json({ error: "Invalid request origin" }, { status: 403 });
-  const organizerId = calendarOrganizerId(request.nextUrl.searchParams.get("organizer"));
+  const raw = request.nextUrl.searchParams.get("organizer");
+  const organizerId = calendarOrganizerId(raw);
+  if (raw !== null && raw !== organizerId) return NextResponse.json({ error: "Unknown organizer." }, { status: 400 });
   if (!calendarAccess(request, organizerId)) return NextResponse.json({ error: "Sign in as the calendar organizer." }, { status: 403 });
   try {
     await disconnectGoogleCalendar(organizerId);

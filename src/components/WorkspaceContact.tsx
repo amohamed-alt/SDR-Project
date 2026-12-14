@@ -9,7 +9,8 @@ import {localOpening} from "@/lib/local-opening";
 import {MaqsamCallButton} from "./MaqsamCallButton";
 import {WorkspaceAts} from "./WorkspaceAts";
 import {WorkspaceLog} from "./WorkspaceLog";
-import {WorkspaceGmail,WorkspaceScheduler} from "./WorkspaceScheduler";
+import {WorkspaceGmail} from "./WorkspaceGmail";
+import {WorkspaceScheduler} from "./WorkspaceScheduler";
 import {sectorHook} from "@/lib/sector-hooks";
 import {inferSector} from "@/lib/outreach-personal";
 import {NewsEvidence,type NewsResult} from "./NewsPreview";
@@ -95,6 +96,7 @@ function Contact({task,ai,onComplete,canWork,onPending,onDirty,managerMode}:Cont
  const [news,setNews]=useState<Partial<Record<OutreachLanguage,NewsResult>>>({});
  const [message,setMessage]=useState(""),[busy,updateBusy]=useState(false),[confirmDone,setConfirmDone]=useState(false);
  const [logged,record]=useState<Channel[]>([]);
+ const [dialedAt,setDialedAt]=useState(0);
  const [sector,chooseSector]=useState(inferSector(task));
  const hook=sectorHook(task,language,sector);
  const setBusy=(value:boolean)=>{updateBusy(value);onPending?.(value)};
@@ -258,20 +260,20 @@ function Contact({task,ai,onComplete,canWork,onPending,onDirty,managerMode}:Cont
     {source&&(simulate&&source.source?<small>Company news · {source.source.date} · <bdi>{source.source.title}</bdi></small>:<NewsEvidence result={source}/>)}
     {step==="call"?<div className={styles.row}>{task.type==="CALL"?<>
       <MaqsamCallButton phone={task.phone} owner={task.owner} country={task.country} taskId={task.id}
-        managerMode={managerMode} onPending={managerMode?setBusy:undefined} disabled={busy||!normalized} className={styles.primary}/>
+        managerMode={managerMode} onPending={setBusy} onAccepted={()=>setDialedAt(Date.now())} disabled={busy||!normalized} className={styles.primary}/>
       <small>{!normalized?"Check the phone number in HubSpot.":simulate?"Practice without calling the contact.":managerMode==="live"?
-        "Uses "+repLabel(task.owner,"en")+"’s active Maqsam dialer.":"Keep your Maqsam dialer open and signed in."}</small>
+        repLabel(task.owner,"en")+" must be signed in with their Maqsam dialer open. The call starts there.":"Keep your Maqsam dialer open and signed in."}</small>
     </>:<small>Maqsam is available for call tasks.</small>}</div>:<>
       {step==="whatsapp"&&!task.whatsappOptIn&&<label className={styles.inline}><input type="checkbox" checked={consent} onChange={e=>setConsent(e.target.checked)}/>Contact consented to WhatsApp messages</label>}
       <div className={styles.row}><bdi dir="ltr">{recipient}</bdi>
-       {step==="email"&&href&&!busy&&!simulate&&<WorkspaceGmail task={task} draft={draft} managerMode={managerMode}/>}
-       {href&&!busy?(simulate?<PreviewMessage task={task} step={step} recipient={recipient} draft={draft} language={language}/>:
-         <a className={styles.primary} href={href} target={step==="email"?"_self":"_blank"} rel="noreferrer" onClick={()=>{if(step==="linkedin")void copy()}}>{step==="linkedin"?"Copy & open profile":"Open "+label(step)} <ExternalLink size={16}/></a>):<small>Check the contact details and permissions.</small>}
-      </div><small>{simulate?"Preview here without opening an external app.":managerMode==="live"?
-        "Verify the sending account and recipient in "+(step==="email"?"your email app":label(step))+" before sending.":
-        step==="linkedin"?"Paste the message into LinkedIn and verify the recipient.":"Review and send in the app."}</small>
+       {step==="email"&&href&&!simulate?<WorkspaceGmail task={task} draft={draft} managerMode={managerMode} onPending={setBusy} disabled={busy}/>:
+        href&&!busy?(simulate?<PreviewMessage task={task} step={step} recipient={recipient} draft={draft} language={language}/>:
+         <a className={styles.primary} href={href} target="_blank" rel="noreferrer" onClick={()=>{if(step==="linkedin")void copy()}}>{step==="linkedin"?"Copy & open profile":"Open "+label(step)} <ExternalLink size={16}/></a>):<small>Check the contact details and permissions.</small>}
+      </div>{(simulate||step!=="email")&&<small>{simulate?"Preview here without opening an external app.":managerMode==="live"?
+        "Verify the sending account and recipient in "+label(step)+" before sending.":
+        step==="linkedin"?"Paste the message into LinkedIn and verify the recipient.":"Review and send in the app."}</small>}
     </>}
-    {step!=="email"&&(step==="call"||href)&&<WorkspaceLog key={step} task={task} channel={step} body={draft[step]} managerMode={managerMode}
+    {step!=="email"&&(step==="call"||href)&&<WorkspaceLog key={step==="call"?step+dialedAt:step} task={task} channel={step} body={draft[step]} managerMode={managerMode} dialedAt={dialedAt}
       consent={details.whatsappOptIn} disabled={busy} lock={setBusy} logged={logged.includes(step)} mark={()=>record(prev=>[...prev,step])}/>}
     </>}
     <div className={styles.row}>

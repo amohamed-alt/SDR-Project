@@ -1,5 +1,5 @@
 "use client";
-import {useRef,useState} from "react";
+import {useEffect,useEffectEvent,useRef,useState} from "react";
 import {CheckCircle2,BookCheck} from "lucide-react";
 import type {Channel} from "@/lib/outreach-copy";
 import type {WorkspaceTask} from "@/lib/workspace-task-types";
@@ -8,18 +8,50 @@ import ui from "./OutreachHome.module.css";
 import s from "./WorkspaceLog.module.css";
 
 const names={whatsapp:"WhatsApp",linkedin:"LinkedIn",call:"call"};
-export function WorkspaceLog({task,channel,body,consent,disabled,lock,logged,mark,managerMode}:{
+export function WorkspaceLog({task,channel,body,consent,disabled,lock,logged,mark,managerMode,dialedAt=0}:{
   task:WorkspaceTask;channel:Exclude<Channel,"email">;body:string;consent:boolean;
-  managerMode?:ManagerMode;
+  managerMode?:ManagerMode;dialedAt?:number;
   disabled:boolean;lock:(pending:boolean)=>void;logged:boolean;mark:()=>void;
 }){
   const [outcome,choose]=useState(""),[error,report]=useState("");
   const pending=useRef(false);
   const call=channel==="call";
   const simulate=managerMode==="simulate";
+  const reconcile=call&&!simulate&&!logged&&!!dialedAt&&!!task.contactId&&!!task.companyId;
+  const [sync,setSync]=useState<"waiting"|"checking"|"pending"|"unknown">("waiting");
+  const [retry,recheck]=useState(0);
+  const matched=useEffectEvent(()=>mark());
+  useEffect(()=>{
+    if(!reconcile)return;
+    const controller=new AbortController();
+    const {signal}=controller;
+    let checking=false;
+    async function check(){
+      if(checking||signal.aborted||pending.current)return;
+      checking=true;
+      setSync("checking");
+      try{
+        const response=await fetch("/api/workspace/call?taskId="+encodeURIComponent(task.id),{
+          method:"GET",cache:"no-store",headers:repHeaders(task.owner,managerMode),signal,
+        });
+        const result=await response.json();
+        if(signal.aborted)return;
+        if(response.ok&&result.status==="logged")matched();
+        else setSync(response.ok&&result.status==="pending"?"pending":"unknown");
+      }catch{if(!signal.aborted)setSync("unknown");}
+      finally{checking=false;}
+    }
+    // Bounded checks while the call panel is visible. Never post an inferred
+    // outcome, automatically re-dial, or poll the contact's entire history indefinitely.
+    const age=Date.now()-dialedAt;
+    const delays=[12_000,60_000].filter(at=>at>age).map(at=>at-age);
+    if(retry||age>=12_000)delays.unshift(0);
+    const timers=delays.map(delay=>window.setTimeout(check,delay));
+    return ()=>{controller.abort();timers.forEach(timer=>window.clearTimeout(timer));};
+  },[reconcile,dialedAt,task.id,task.owner,managerMode,retry]);
   if(!task.companyId||!task.contactId||(call&&(task.type!=="CALL"||!task.phone)))return null;
   if(logged)return <div className={s.box} role="status"><CheckCircle2 size={16}/> {call?"Call":names[channel]} {simulate?"log simulated. HubSpot is unchanged.":"logged in HubSpot"}</div>;
-  const ready=call?!!outcome:!!body.trim()&&body.length<=5000&&(channel!=="whatsapp"||consent);
+  const ready=call?!!outcome&&sync!=="checking":!!body.trim()&&body.length<=5000&&(channel!=="whatsapp"||consent);
   async function submit(){
     if(pending.current||disabled||!ready)return;
     if(simulate){mark();return;}
@@ -36,6 +68,11 @@ export function WorkspaceLog({task,channel,body,consent,disabled,lock,logged,mar
     finally{pending.current=false;lock(false)}
   }
   return <div className={s.box}>
+    {reconcile&&<div className={ui.row}>
+      <small role="status">{sync==="checking"?"Checking HubSpot…":sync==="unknown"?"Could not verify the call. Review the contact timeline.":
+        sync==="pending"?"No matching HubSpot call yet.":"Watching HubSpot for this call."}</small>
+      <button className={ui.light} type="button" disabled={disabled||sync==="checking"} onClick={()=>recheck(n=>n+1)}>Check HubSpot</button>
+    </div>}
     <div className={ui.row}>
       {call?<label>Call outcome
         <select aria-label="Call outcome" disabled={disabled} value={outcome} onChange={e=>choose(e.target.value)}>
@@ -47,7 +84,7 @@ export function WorkspaceLog({task,channel,body,consent,disabled,lock,logged,mar
         {simulate?"Simulate "+names[channel]+" log":call?"Log call in HubSpot":"I sent it · Log in HubSpot"}
       </button>
     </div>
-    <small>{simulate?"Practice only. No activity will be saved to HubSpot.":call?"Only log completed attempts. Check for a Maqsam entry first.":"Match this draft to what you sent. This logs the text once and keeps the task open."}</small>
+    <small>{simulate?"Practice only. No activity will be saved to HubSpot.":call?"After the call, log the outcome only if Maqsam hasn’t logged it.":"Match this draft to what you sent. This logs the text once and keeps the task open."}</small>
     {error&&<p className={ui.warning} role="alert">{error}</p>}
   </div>;
 }

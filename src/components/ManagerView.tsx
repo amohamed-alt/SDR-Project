@@ -18,8 +18,8 @@ export function RepShortcuts({onOpen}:{onOpen:(owner:SdrKey)=>void}){
   </section>;
 }
 
-type Props={owner:SdrKey;mode:ManagerMode;setMode:(mode:ManagerMode)=>void;disabled:boolean;reset:()=>void};
-export function ManagerView({owner,mode,setMode,disabled,reset}:Props){
+type Props={owner:SdrKey;managerName:string;mode:ManagerMode;setMode:(mode:ManagerMode)=>void;disabled:boolean;reset:()=>void};
+export function ManagerView({owner,managerName,mode,setMode,disabled,reset}:Props){
   const dialog=useRef<HTMLDialogElement>(null);
   const rep=SDR_OWNERS[owner];
   const live=mode==="live";
@@ -27,22 +27,22 @@ export function ManagerView({owner,mode,setMode,disabled,reset}:Props){
     <div className={s.caption}>
       <span className={s.badge}>{live?<Radio size={16}/>:<Eye size={16}/>}{live?"Live":"Simulation"}</span>
       <div aria-live="polite"><strong>{rep.shortName} · {rep.brand}</strong>
-        <p>{live?"Actions affect real tasks and connected services. You’re signed in as Abdullah.":
+        <p>{live?"You’re signed in as "+managerName+". Actions affect "+rep.shortName+"’s HubSpot records and connected tools.":
           "Real tasks. No calls, sends or HubSpot changes. AI tools use the team’s allowance."}</p>
       </div>
     </div>
     <div className={ui.inline}>
       {!live&&<button type="button" className={ui.light} disabled={disabled} onClick={reset}><RotateCcw size={15}/>Reset simulation</button>}
-      <button className={live?ui.primary:ui.secondary} disabled={disabled} type="button"
+      <button className={ui.secondary} disabled={disabled} type="button"
         onClick={()=>live?setMode("simulate"):dialog.current?.showModal()}>
-        {live?<Eye size={16}/>:<ShieldCheck size={16}/>}{live?"Return to simulation":"Enable live actions"}
+        {live?<Eye size={16}/>:<ShieldCheck size={16}/>}{live?"Start simulation":"Enable live actions"}
       </button>
     </div>
     <dialog ref={dialog} aria-labelledby="enable-live" className={ui.dialog}>
       <div className={ui.card}>
         <h2 id="enable-live">Enable live actions for {rep.shortName}?</h2>
-        <p>You’ll stay signed in as Abdullah. You can update {rep.shortName}’s HubSpot records and use connected tools. Calls and invitations need a separate confirmation.</p>
-        <p>Simulation edits will be cleared. Switching reps or leaving the worklist and outreach queue restores simulation.</p>
+        <p>You’ll stay signed in as {managerName}. You can update {rep.shortName}’s HubSpot records and use connected tools. Calls and invitations need a separate confirmation.</p>
+        <p>Practice edits will be cleared. Live mode stays on when you switch reps.</p>
         <div className={ui.row}>
           <button type="button" className={ui.secondary} onClick={()=>dialog.current?.close()}>Stay in simulation</button>
           <button type="button" className={ui.primary} onClick={()=>{dialog.current?.close();setMode("live")}}>Go live for {rep.shortName}</button>

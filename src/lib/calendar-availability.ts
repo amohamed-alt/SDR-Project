@@ -70,18 +70,21 @@ export function classifyFreeBusyResponse(
 }
 
 export function classifyMeetingAvailability(
-  organizer: string, sales: string, payload: GoogleFreeBusyResponse,
+  organizer: string, sales: string, payload: GoogleFreeBusyResponse, secondary?: string,
 ) {
   const checkedAt = new Date().toISOString();
   const host = classifyFreeBusyResponse(organizer, payload, checkedAt);
   const rep = classifyFreeBusyResponse(sales, payload, checkedAt);
-  const failed = [host, rep].find(row => row.status === "unavailable")
-    ?? [host, rep].find(row => row.status === "busy");
+  const other = secondary ? classifyFreeBusyResponse(secondary, payload, checkedAt) : undefined;
+  const required = other ? [host, rep, other] : [host, rep];
+  const failed = required.find(row => row.status === "unavailable")
+    ?? required.find(row => row.status === "busy");
   return {
     ...(failed ?? rep),
     hostStatus: host.status,
     salesStatus: rep.status,
-    blockedBy: failed === host ? "organizer" : failed ? "sales" : null,
+    secondaryStatus: other?.status,
+    blockedBy: !failed ? null : failed === host ? "organizer" : failed === other ? "secondary" : "sales",
   };
 }
 

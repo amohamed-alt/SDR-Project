@@ -25,10 +25,21 @@ import {TodayQueue} from "./TodayQueue";
 import {NewsPreview} from "./NewsPreview";
 import styles from "./OutreachHome.module.css";
 
-type Session={actor:WorkspaceActor|null;ai:boolean;demo:boolean;access?:Record<WorkspaceActor,boolean>;pinsPaused?:boolean;googleReady?:boolean};
+type ManagerName="Abdullah"|"Bassam";
+type Session={actor:WorkspaceActor|null;managerName?:ManagerName;ai:boolean;demo:boolean;access?:Record<WorkspaceActor,boolean>;pinsPaused?:boolean;googleReady?:boolean;googleExtra?:boolean};
 type Tab="today"|"tasks"|"outreach"|"goals"|"performance"|"team"|"assign";
 const reps=Object.keys(SDR_OWNERS) as SdrKey[];
 const returnKey="sdr-manager-return";
+// Store only an explicit opt-in to practice. A tab can never grant manager
+// permissions or set a different identity through its URL or browser storage.
+const practiceKey=(name:ManagerName)=>"sdr-practice-"+name;
+function managerModeFor(s:Session):ManagerMode{
+ if(s.actor==="manager"){
+   try{if(sessionStorage.getItem(practiceKey(s.managerName??"Abdullah"))==="1")return "simulate"}
+   catch{ /* Storage is optional. The active view keeps its mode in memory. */ }
+ }
+ return "live";
+}
 function managerDestination() {
  const params=new URLSearchParams(window.location.search);
  let rep=params.get("rep"),screen=params.get("screen");
@@ -103,6 +114,7 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
  const [owner,setOwner]=useState<SdrKey>(initialOwner),[loginAs,setLoginAs]=useState<WorkspaceActor>(initialLogin||initialOwner);
  const [checked,setChecked]=useState(false),[recovery,setRecovery]=useState(false);
  const googleLogin=usesWorkGoogle(loginAs,session.pinsPaused);
+ const optionalGoogle=session.pinsPaused&&session.googleExtra&&(loginAs==="zein"||loginAs==="ursula");
  const [revision,refresh]=useState(0),[scope,setScope]=useState<WorkspaceScope>("today"),[after,setAfter]=useState(""),[prev,setPrev]=useState<string[]>([]);
  const [check,setCheck]=useState<"idle"|"waiting"|"ok"|"cached"|"error">("idle");
  const [search,setSearch]=useState(""),[fromManager,filterByManager]=useState(false);
@@ -114,19 +126,29 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
  const [showAsk,ask]=useState(false),[clock,setClock]=useState<number>(0);
  const dialog=useRef<HTMLDialogElement>(null),contact=useRef<HTMLDivElement>(null);
  const actor=session.actor,manager=actor==="manager",logged=!!actor;
- const [liveFor,setLiveFor]=useState<SdrKey>();
+ const managerName=session.managerName??"Abdullah";
+ const administrator=manager&&managerName==="Abdullah";
+ const [workMode,setWorkMode]=useState<ManagerMode>("live");
  const [simDone,setSimDone]=useState<string[]>([]);
  const [simulation,setSimulation]=useState(0);
  const [working,setWorking]=useState(false);
  const [draftDirty,setDraftDirty]=useState(false);
- const mode:ManagerMode|undefined=manager&&(tab==="tasks"||tab==="outreach")?(liveFor===owner?"live":"simulate"):undefined;
+ const mode:ManagerMode|undefined=manager&&(tab==="tasks"||tab==="outreach")?workMode:undefined;
  const canLeave=()=>!working&&(!draftDirty||window.confirm("Leave this draft? Unsaved edits will be lost."));
  const resetSimulation=()=>{setSimDone([]);setDraftDirty(false);setWorking(false);setSimulation(n=>n+1);setStatus("")};
- const resetView=()=>{resetSimulation();setLiveFor(undefined)};
+ const changeMode=(next:ManagerMode)=>{
+   if(!manager||!canLeave())return;
+   resetSimulation();
+   setWorkMode(next);
+   try{
+     if(next==="simulate")sessionStorage.setItem(practiceKey(managerName),"1");
+     else sessionStorage.removeItem(practiceKey(managerName));
+   }catch{ /* The choice still applies until the page closes. */ }
+ };
  const [usageRevision,refreshUsage]=useState(0);
  const [validateCrm,checkCrm]=useState(0);
- const logCheck=useResource<Record<"calls"|"communications",Record<string,boolean>>>(manager&&tab==="assign"&&validateCrm?"/api/workspace/activity":"",validateCrm);
- const aiUsage=useResource<{configured:boolean;model:string;draft:number;dailyLimit:number;news:number;newsLimit:number;research:boolean}>(manager&&tab==="assign"?"/api/workspace/ai-check":"",revision+usageRevision);
+ const logCheck=useResource<Record<"calls"|"communications",Record<string,boolean>>>(administrator&&tab==="assign"&&validateCrm?"/api/workspace/activity":"",validateCrm);
+ const aiUsage=useResource<{configured:boolean;model:string;draft:number;dailyLimit:number;news:number;newsLimit:number;research:boolean}>(administrator&&tab==="assign"?"/api/workspace/ai-check":"",revision+usageRevision);
  async function verifyAI(){
    setCheck("waiting");
    try{
@@ -154,12 +176,12 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
  const loading="Loading…";
  const reload=()=>refresh(x=>x+1);
  const clear=()=>{select("");setSearch("");setAfter("");setPrev([]);filterByManager(false);filterKind("all");filterCountry("");setStatus("")};
- const planner=manager?<TaskPlanner key={owner} owner={owner} today={today} onChanged={()=>{clear();reload()}}/>:null;
- const switchOwner=(s:SdrKey)=>{if(!canLeave())return;clear();resetView();setOwner(s);setLoginAs(s);if(manager)setScope("today")};
+ const planner=administrator?<TaskPlanner key={owner} owner={owner} today={today} onChanged={()=>{clear();reload()}}/>:null;
+ const switchOwner=(s:SdrKey)=>{if(!canLeave())return;clear();resetSimulation();setOwner(s);setLoginAs(s);if(manager)setScope("today")};
  const navigate=(s:Tab)=>{
    if(tab!==s&&manager&&!canLeave())return;
    if(tab!==s)setDraftDirty(false);
-   if(s!=="tasks"&&s!=="outreach")resetView();
+   if(s!=="tasks"&&s!=="outreach")resetSimulation();
    ask(false);setTab(s);setStatus("");window.scrollTo(0,0)
  };
  const openRep=(s:SdrKey)=>{switchOwner(s);navigate("tasks")};
@@ -182,7 +204,7 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
   let open=true;
   const ticker=setInterval(()=>setClock(Date.now()),60_000);
   request("/api/workspace/session").then((s:Session)=>{
-    if(open){setClock(Date.now());setSession(s);setChecked(true);if(s.actor&&s.actor!=="manager")setOwner(s.actor);
+    if(open){setClock(Date.now());setWorkMode(managerModeFor(s));setSession(s);setChecked(true);if(s.actor&&s.actor!=="manager")setOwner(s.actor);
       const result=new URLSearchParams(window.location.search).get("login");
       const target=s.actor==="manager"?managerDestination():undefined;
       if(s.actor==="manager"&&(target||initialLogin&&initialLogin!=="manager")){
@@ -198,7 +220,10 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
         if(result==="error"||result==="success")setError("Google sign-in failed. Choose the work account linked to your name.");
         dialog.current?.showModal();
       }else if(result==="error")setStatus("Google sign-in failed. Your current account is still signed in.");
-      else if(result==="success"&&s.actor==="manager"&&initialLogin==="manager")setTab("assign");
+      else if(s.actor==="manager"&&initialLogin==="manager"){
+        if(s.managerName==="Bassam")setTab("tasks");
+        else if(result==="success")setTab("assign");
+      }
     }
   }).catch(()=>{if(open){
     setStatus("Could not check your session. Reload the page to try again.");
@@ -215,9 +240,9 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
   setBusy(true);setError("");
   try{
    const data=await request("/api/workspace/session",{action,actor:loginAs,code});
-   clear();resetView();ask(false);setCheck("idle");setSession({...data,ai:data.ai??session.ai,demo:data.demo??session.demo,pinsPaused:data.pinsPaused??session.pinsPaused});
+   clear();resetSimulation();ask(false);setCheck("idle");setWorkMode(managerModeFor(data));setSession({...data,ai:data.ai??session.ai,demo:data.demo??session.demo,pinsPaused:data.pinsPaused??session.pinsPaused});
    if(data.actor&&data.actor!=="manager")setOwner(data.actor);
-   const dest=data.actor&&returnTab!=="assign"?returnTab:data.actor==="manager"?"assign":"today";
+   const dest=data.actor&&returnTab!=="assign"?returnTab:data.actor==="manager"?(data.managerName==="Bassam"?"tasks":"assign"):"today";
    const target=data.actor==="manager"?managerDestination():undefined;
    if(target)setOwner(target.owner);
    setTab(target?.tab||dest);dialog.current?.close();reload();
@@ -227,7 +252,7 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
  const nav:[Tab,string,typeof Target][]=[
   ["today","My day",LayoutDashboard],["tasks","Worklist",ListChecks],["outreach","Outreach",Send],["goals","Goals",Target],["performance","Performance",ChartNoAxesCombined],["team","Team",UsersRound]
  ];
- if(manager||!actor)nav.push(["assign","Assign",Inbox]);
+ if(administrator||!actor)nav.push(["assign","Assign",Inbox]);
  const chooseOwner=<label className={styles.selector}><UsersRound size={16}/>{manager&&<small>View as</small>}<select aria-label={"SDR"} value={owner} disabled={working||logged&&!manager} onChange={e=>switchOwner(e.target.value as SdrKey)}>{reps.map(v=><option key={v} value={v}>{repLabel(v,lang)} · {repBrand(v,lang)}</option>)}</select><ChevronDown size={13}/></label>;
  const goal=(title:string,value:number|undefined,limit:number)=><div className={styles.goal}><div className={styles.row}><strong>{title}</strong><bdi dir="ltr">{fmt(value)} / {fmt(limit)}</bdi></div><progress max={limit} value={Math.min(limit,value??0)}/></div>;
  const work=<div className={styles.work}>
@@ -302,16 +327,16 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
   <main className={styles.wrap}>
     <div className={styles.toolbar}>
      <div className={styles.inline}>{chooseOwner}<span><CalendarDays size={15}/>{new Date(today+"T12:00:00Z").toLocaleDateString("en-GB",{weekday:"short",day:"numeric",month:"short",year:"numeric",timeZone:"UTC"})}</span>{session.demo&&<b>Demo</b>}</div>
-     <div className={styles.inline}>{manager&&<b>Abdullah · Manager</b>}
-      {actor&&<WorkspaceScheduler key={[actor,owner,mode].join(":")} actor={mode?owner:actor} managerMode={mode}/>}
+     <div className={styles.inline}>{manager&&<b>{managerName} · Manager</b>}
+      {actor&&<WorkspaceScheduler key={[actor,managerName,owner,mode].join(":")} actor={mode?owner:actor} managerMode={mode} managerName={session.managerName}/>}
       <button className={styles.light} aria-label="Open GTM command palette" title="Search GTM (Ctrl / Cmd + K)" onClick={()=>window.dispatchEvent(new Event("sdr:search"))}><Search size={15}/>Search</button>
-      <button className={styles.light} disabled={working} onClick={()=>{if(manager){if(!canLeave())return;resetView()}reload()}}><RefreshCw size={15}/>Refresh</button>
+      <button className={styles.light} disabled={working} onClick={()=>{if(manager){if(!canLeave())return;resetSimulation()}reload()}}><RefreshCw size={15}/>Refresh</button>
       <button className={styles.secondary} disabled={busy||working} onClick={()=>logged?auth("logout"):startLogin(owner)}><ShieldCheck size={16}/>{logged?"Sign out":"Sign in"}</button></div>
     </div>
-    {manager&&!session.demo&&<MorningNotice clock={clock} revision={revision}/>}
-    {mode&&<ManagerView key={owner} owner={owner} mode={mode} disabled={working}
+    {administrator&&!session.demo&&<MorningNotice clock={clock} revision={revision}/>}
+    {mode&&<ManagerView key={owner} owner={owner} mode={mode} managerName={managerName} disabled={working}
       reset={()=>{if(canLeave())resetSimulation()}}
-      setMode={value=>{if(!canLeave())return;resetSimulation();setLiveFor(value==="live"?owner:undefined)}}/>}
+      setMode={changeMode}/>}
     {manager&&(tab==="team"||tab==="assign")&&<RepShortcuts onOpen={openRep}/>}
     {status&&<div className={styles.hint} role="status">{status}</div>}
     {summary.error&&<p className={styles.warning}>HubSpot data is unavailable. Refresh to try again.</p>}
@@ -329,7 +354,7 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
       {tab==="outreach"&&logged?<TodayQueue key={[owner,revision,mode,simulation].join(":")} owner={owner} today={today} ai={session.ai}
         managerMode={mode} onPending={manager?setWorking:undefined} onDirty={manager?setDraftDirty:undefined}
         simulationDone={simDone} simulateDone={id=>setSimDone(ids=>[...ids,id])} refresh={reload}/>:work}</>}
-    {tab==="assign"&&manager&&<>
+    {tab==="assign"&&administrator&&<>
       <div className={styles.row}><h1>Assign tasks</h1>{planner}</div>
       <InventoryComparison key={revision} onChanged={reload}/>
       <WorkspaceAssign key={owner} owner={owner} manager={true} today={today} lang="en" onChanged={reload}/>
@@ -366,10 +391,10 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
       if(checked&&!busy&&(!googleLogin||recovery&&loginAs==="manager"))void auth("login",String(new FormData(ev.currentTarget).get("code")||""));
     }}>
      <div className={styles.row}><h2 id="sign-in-title">Sign in</h2><button type="button" className={styles.light} aria-label="Close" onClick={()=>dialog.current?.close()}><X/></button></div>
-     <label>Account<select value={loginAs} disabled={busy||!checked} onChange={e=>{setError("");setRecovery(false);setLoginAs(e.target.value as WorkspaceActor)}}>{["manager",...reps].map(s=><option key={s} value={s}>{repLabel(s,lang)} · {s==="manager"?"Manager":repBrand(s,lang)}</option>)}</select></label>
+     <label>Account<select value={loginAs} disabled={busy||!checked} onChange={e=>{setError("");setRecovery(false);setLoginAs(e.target.value as WorkspaceActor)}}>{["manager",...reps].map(s=><option key={s} value={s}>{s==="manager"&&session.pinsPaused?"Abdullah or Bassam":repLabel(s,lang)} · {s==="manager"?"Manager":repBrand(s,lang)}</option>)}</select></label>
      {!checked&&!error&&<small>Checking sign-in options…</small>}
-     {checked&&googleLogin&&<>
-       <small>Choose the work Google account linked to {repLabel(loginAs,lang)}.</small>
+     {checked&&(googleLogin||optionalGoogle)&&<>
+       <small>{loginAs==="manager"?"Abdullah and Bassam can sign in with their own work Google accounts.":"Choose the work Google account linked to "+repLabel(loginAs,lang)+"."}</small>
        <a className={styles.primary} href={"/api/workspace/google?actor="+loginAs} onClick={()=>{
          try{
            const target=managerDestination()??(returnTab==="tasks"||returnTab==="outreach"?{owner,tab:returnTab}:undefined);
@@ -382,7 +407,7 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
      </>}
      {checked&&!googleLogin&&<>
        <label>{loginAs==="manager"?"Manager code":"Personal code"}<input key={loginAs} name="code" dir="ltr" type="password" placeholder="6-digit code" inputMode={loginAs==="manager"?"text":"numeric"} required autoComplete="current-password" disabled={busy}/></label>
-       <small>{loginAs==="manager"?"Use Abdullah’s private code. The admin password is available for recovery.":"Use the code Abdullah shared with you privately."}</small>
+       <small>{loginAs==="manager"?"Use Abdullah’s private code. The admin password is available for recovery.":optionalGoogle?"You can also sign in with your personal code.":"Use the code Abdullah shared with you privately."}</small>
      </>}
      {error&&<p role="alert">{error}</p>}
      {checked&&(!googleLogin||recovery&&loginAs==="manager")&&<button disabled={busy} className={styles.primary}>{busy?"Signing in…":"Sign in"}</button>}

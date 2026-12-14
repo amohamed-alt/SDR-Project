@@ -29,6 +29,8 @@ for (const status of ["preview", "protected", "insufficient"] as const) {
     });
     await page.goto("/?signin=manager&rep=daniel&screen=worklist");
     const panel = page.getByRole("region", { name: "Company hiring tools" });
+    await expect(panel.getByRole("button",{name:"Search ATS & save"})).toBeVisible();
+    await page.getByRole("button",{name:"Start simulation",exact:true}).click();
     await expect(panel).toContainText("Real search");
     await expect(panel).toContainText("Enable live actions");
     await panel.getByRole("button", { name: "Search ATS" }).click();

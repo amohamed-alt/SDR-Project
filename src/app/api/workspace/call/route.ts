@@ -1,7 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { workspaceActor } from "@/lib/workspace-auth";
-import { auditDelegation, repScope } from "@/lib/workspace-delegation";
+import { outreachActor } from "@/lib/workspace-auth";
+import { auditDelegation, repApi, repScope } from "@/lib/workspace-delegation";
+import { crmId, taskJson } from "@/lib/workspace-task-api";
+import { callStatus } from "@/lib/workspace-call-status";
+import * as crm from "@/lib/hubspot";
 import { getWorkspaceTask } from "@/lib/workspace-tasks";
 import { dialWorkspaceTask } from "@/lib/maqsam-dial";
 
@@ -16,16 +19,23 @@ function reply(code: string, status: number) {
   return NextResponse.json({ code }, { status, headers: { "Cache-Control": "private, no-store" } });
 }
 
+export async function GET(request: NextRequest) {
+  return repApi(request, "activity", async ({owner}) => {
+    const taskId=crmId.parse(request.nextUrl.searchParams.get("taskId"));
+    return taskJson(await callStatus(owner,taskId,{lookup:getWorkspaceTask,crm}));
+  });
+}
+
 export async function POST(request: NextRequest) {
-  const initiator = workspaceActor(request);
+  const initiator = outreachActor(request);
   if (!initiator) return reply("forbidden", 401);
   const scope = repScope(request, initiator, "dial");
   if (!scope) return reply("forbidden", 403);
   const parsed = input.safeParse(await request.json().catch(() => null));
   if (!parsed.success) return reply("invalid", 400);
   if (scope.owner !== parsed.data.owner) return reply("forbidden", 403);
-  auditDelegation(initiator, scope, "dial");
-  const actor = () => workspaceActor(request) === initiator ? scope.owner : null;
+  auditDelegation(initiator, scope, "dial", request);
+  const actor = () => outreachActor(request) === initiator ? scope.owner : null;
   try {
     const result = await dialWorkspaceTask(parsed.data, { actor, lookup: getWorkspaceTask });
     if (result === "accepted") return reply(result, 200);

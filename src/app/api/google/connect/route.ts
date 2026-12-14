@@ -5,14 +5,16 @@ import { googleAuthorizationUrl, isGoogleCalendarConfigured } from "@/lib/google
 
 export const runtime = "nodejs";
 
-export function GET(request: NextRequest) {
+export async function GET(request: NextRequest) {
   try {
-    const organizerId = calendarOrganizerId(request.nextUrl.searchParams.get("organizer"));
+    const raw = request.nextUrl.searchParams.get("organizer");
+    const organizerId = calendarOrganizerId(raw);
+    if (raw !== null && raw !== organizerId) return NextResponse.json({ error: "Unknown organizer." }, { status: 400 });
     const access = calendarAccess(request, organizerId);
     if (!access) return NextResponse.json({ error: "Sign in as the calendar organizer." }, { status: 403 });
-    if (!isGoogleCalendarConfigured(organizerId)) throw Error("Google Calendar is not configured");
+    if (!await isGoogleCalendarConfigured(organizerId)) throw Error("Google Calendar is not configured");
     const state = issueCalendarGrant(organizerId, access === "legacy");
-    const response = NextResponse.redirect(googleAuthorizationUrl(state, organizerId));
+    const response = NextResponse.redirect(await googleAuthorizationUrl(state, organizerId));
     response.headers.set("Cache-Control", "private, no-store");
     response.cookies.set("sdr_google_oauth_state", state, {
       httpOnly: true,

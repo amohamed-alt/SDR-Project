@@ -1,10 +1,11 @@
-import type { CalendarOrganizerId } from "@/lib/calendar-organizers";
+import { CALENDAR_ORGANIZER_IDS, type CalendarOrganizerId } from "./calendar-organizers.ts";
 
 export interface StoredCalendarConnection {
   email: string;
   encryptedRefreshToken: string;
   connectedAt: string;
   updatedAt: string;
+  shareOwnAvailability?: boolean;
 }
 
 export interface CalendarTokenStore {
@@ -47,15 +48,10 @@ export function normalizeCalendarTokenStore(value: unknown): CalendarTokenStore 
   }
 
   const source = candidate.connections as Record<string, unknown>;
-  const marita = storedConnection(source.marita);
-  const abdullah = storedConnection(source.abdullah);
-  const daniel = storedConnection(source.daniel);
-  return {
-    version: 2,
-    connections: {
-      ...(marita ? { marita } : {}),
-      ...(abdullah ? { abdullah } : {}),
-      ...(daniel ? { daniel } : {}),
-    },
-  };
+  const connections: CalendarTokenStore["connections"] = {};
+  for (const id of CALENDAR_ORGANIZER_IDS) {
+    const entry = storedConnection(source[id]);
+    if (entry) connections[id] = entry;
+  }
+  return { version: 2, connections };
 }

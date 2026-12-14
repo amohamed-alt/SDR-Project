@@ -1,0 +1,150 @@
+import { expect, test, type Page } from "@playwright/test";
+
+const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
+const mailLinks = 'a[href^="mailto:"], a[href*="mail.google.com"]';
+const account = (owner: string) => "mock-" + owner + (owner === "daniel" ? "@bayt.net" : "@talentera.com");
+const task = {
+  id: "101", contactId: "202", companyId: "303", status: "NOT_STARTED", type: "EMAIL",
+  firstName: "Saud", company: "Practice", email: "mock@example.invalid", phone: "", linkedin: "",
+  subject: "Outreach", country: "Saudi Arabia", kind: "new", due: "2026-12-14T08:00:00Z",
+  doNotContact: false, emailOptOut: false,
+};
+
+async function workspace(page: Page, options: {
+  actor?: "manager" | "daniel";
+  connected?: boolean;
+  delegated?: boolean;
+  logged?: boolean;
+  duplicate?: boolean;
+  fail?: boolean;
+} = {}) {
+  const actor = options.actor ?? "manager";
+  let connected = options.connected ?? true;
+  const delegated = options.delegated ?? true;
+  const sends: unknown[] = [];
+  const reads: string[] = [];
+  const deletes: string[] = [];
+  await page.route("**/api/**", async route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    const path = url.pathname;
+    const send = (json: unknown) => route.fulfill({ json });
+    if (path.endsWith("/session")) return send({ actor, managerName: actor === "manager" ? "Bassam" : undefined, demo: false, ai: false });
+    if (path.endsWith("/tasks")) {
+      const owner = url.searchParams.get("owner") || "daniel";
+      return send({ tasks: [{ ...task, owner }], owner, total: 1, after: null });
+    }
+    if (path === "/api/google/status") {
+      const id = url.searchParams.get("organizer")!;
+      return send({ organizerId: id, connected: true, configured: true, expectedEmail: account(id), email: account(id),
+        timeZone: "Asia/Riyadh", salesOwners: [{ id: "115", name: "Test", email: "mock@bayt.net" }] });
+    }
+    if (path === "/api/google/gmail") {
+      const owner = url.searchParams.get("organizer")!;
+      const headers = request.headers();
+      expect(headers["x-workspace-mode"]).toBe(actor === "manager" ? "live" : undefined);
+      expect(headers["x-workspace-owner"]).toBe(actor === "manager" ? owner : undefined);
+      if (request.method() === "GET") {
+        reads.push(owner);
+        return send({ configured: true, connected, delegated, email: account(owner), canSend: connected && (actor !== "manager" || delegated) });
+      }
+      if (request.method() === "DELETE") {
+        deletes.push(owner);
+        connected = false;
+        return send({ disconnected: true });
+      }
+      if (request.method() === "POST") {
+        sends.push(request.postDataJSON());
+        if (options.fail) return route.abort();
+        return send({ sent: true, logged: options.logged ?? true, reused: options.duplicate ?? false });
+      }
+    }
+    return send({ items: [] });
+  });
+  await page.goto(actor === "manager" ? "/?signin=daniel" : "/");
+  if (actor !== "manager") await button(page, "Worklist").click();
+  return { sends, reads, deletes };
+}
+
+test("a live manager reviews the rep sender and final draft before one Gmail send", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 845 });
+  const { sends, reads } = await workspace(page);
+  const review = button(page, "Review email");
+  await expect(review).toBeEnabled();
+  await expect(page.locator(mailLinks)).toHaveCount(0);
+  await review.click();
+  const dialog = page.getByRole("dialog", { name: "Review email" });
+  await expect(dialog).toContainText(account("daniel"));
+  await expect(dialog).toContainText(task.email);
+  await button(page, "Back to draft").click();
+  expect(sends).toEqual([]);
+  const subject = "Review hiring";
+  const body = "Hi Saud,\nDo you have a moment to discuss hiring?";
+  await page.getByLabel("Subject", { exact: true }).fill(subject);
+  await page.getByLabel("Draft", { exact: true }).fill(body);
+  await review.click();
+  await expect(dialog).toContainText(subject);
+  await expect(dialog).toContainText(body);
+  expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+  expect(sends).toEqual([]);
+  await button(page, "Send email").click();
+  await expect(page.getByText(/Email sent from .*Logged in HubSpot/)).toBeVisible();
+  await expect(review).toHaveCount(0);
+  expect(reads.every(owner => owner === "daniel")).toBe(true);
+  expect(sends).toEqual([{ taskId: task.id, contactId: task.contactId, companyId: task.companyId,
+    from: account("daniel"), to: task.email, subject, body, confirm: true }]);
+});
+
+test("manager switching worklists never reuses another sender or sends without delegation", async ({ page }) => {
+  const { reads, sends } = await workspace(page, { delegated: false });
+  await expect(page.getByText(/Daniel must allow manager sending/)).toBeVisible();
+  await page.getByRole("combobox", { name: "SDR", exact: true }).selectOption("marita");
+  await expect(page.getByText(/Marita must allow manager sending/)).toBeVisible();
+  await expect(page.locator(mailLinks)).toHaveCount(0);
+  await expect(button(page, "Review email")).toHaveCount(0);
+  await button(page, "Scheduler").click();
+  await expect(page.getByRole("dialog")).toContainText(/Managing Marita/);
+  await expect(page.getByRole("region", { name: "Gmail sending" })).toHaveCount(0);
+  await button(page, "Close scheduler").click();
+  const before = reads.length;
+  await button(page, "Start simulation").click();
+  await button(page, "Preview Email").click();
+  await expect(page.getByRole("dialog", { name: "Email preview" })).toContainText("Nothing was sent");
+  expect(reads).toHaveLength(before);
+  expect(sends).toEqual([]);
+});
+
+test("the rep can send privately and must explicitly opt in to manager access", async ({ page }) => {
+  const { sends, deletes } = await workspace(page, { actor: "daniel", delegated: false, logged: false, duplicate: true });
+  await button(page, "Review email").click();
+  await button(page, "Send email").click();
+  await expect(page.getByText(/Already sent.*HubSpot logging unconfirmed. Do not resend/)).toBeVisible();
+  expect(sends).toHaveLength(1);
+  await button(page, "Scheduler").click();
+  const settings = page.getByRole("region", { name: "Gmail sending" });
+  const consent = settings.getByRole("checkbox", { name: /Allow Abdullah and Bassam/ });
+  const reconnect = settings.getByRole("link", { name: "Reconnect Gmail" });
+  await expect(consent).not.toBeChecked();
+  await expect(reconnect).toHaveAttribute("href", "/api/google/gmail/connect?organizer=daniel&delegate=0");
+  await consent.check();
+  await expect(reconnect).toHaveAttribute("href", "/api/google/gmail/connect?organizer=daniel&delegate=1");
+  page.once("dialog", async dialog => dialog.dismiss());
+  await button(page, "Disconnect Gmail").click();
+  expect(deletes).toEqual([]);
+  page.once("dialog", async dialog => dialog.accept());
+  await button(page, "Disconnect Gmail").click();
+  await expect(settings.getByRole("link", { name: "Connect Gmail", exact: true })).toHaveAttribute("href", "/api/google/gmail/connect?organizer=daniel&delegate=0");
+  expect(deletes).toEqual(["daniel"]);
+  expect(sends).toHaveLength(1);
+});
+
+test("unknown email delivery requires verification and is never retried automatically", async ({ page }) => {
+  const { sends } = await workspace(page, { fail: true });
+  await button(page, "Review email").click();
+  await button(page, "Send email").click();
+  await expect(page.getByText(/Delivery unconfirmed/)).toBeVisible();
+  await expect(page.locator(mailLinks)).toHaveCount(0);
+  await button(page, "Review email").click();
+  await button(page, "Back to draft").click();
+  expect(sends).toHaveLength(1);
+});

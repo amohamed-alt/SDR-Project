@@ -10,6 +10,8 @@ import { HUBSPOT_TIMEZONE, hubspotListUrl, hubspotRecordUrl } from "@/lib/config
 import {
   GoogleCalendarError,
   calendarConnectionStatus,
+  calendarSelection,
+  configuredSalesCalendars,
   checkCalendarAvailability,
   createCalendarDraft,
   deleteCalendarEvent,
@@ -31,7 +33,8 @@ import {
 } from "@/lib/hubspot";
 import { meetingInterval } from "@/lib/meeting-time";
 import { calendarAccess } from "@/lib/calendar-access";
-import { assignedInvitee, canInvite, salesCalendars } from "@/lib/workspace-scheduler";
+import { assignedInvitee, canInvite } from "@/lib/workspace-scheduler";
+import { workspaceManagerName } from "@/lib/workspace-auth";
 import { getWorkspaceTask } from "@/lib/workspace-tasks";
 import {
   BASSAM_OWNER_ID,
@@ -70,6 +73,8 @@ const bookingSchema = z.object({
     contactEmail: normalizedEmailSchema,
     organizerEmail: normalizedEmailSchema,
     salesEmail: normalizedEmailSchema,
+    calendarEmail: normalizedEmailSchema.optional(),
+    secondaryEmail: normalizedEmailSchema.optional(),
   }).optional(),
   organizerId: z.enum(CALENDAR_ORGANIZER_IDS).default("marita"),
   contactEmails: z.array(normalizedEmailSchema).max(20).default([])
@@ -77,6 +82,7 @@ const bookingSchema = z.object({
   contactIds: z.array(z.string().regex(/^\d+$/)).max(20).default([])
     .refine((ids) => new Set(ids).size === ids.length, "Contact IDs must be unique"),
   salesOwnerId: z.string().regex(/^\d+$/),
+  secondaryEmail: normalizedEmailSchema.optional(),
   includeOrganizerAsAttendee: z.boolean().default(false),
   includeBassamAsAttendee: z.boolean().default(false),
   title: z.string().trim().min(3).max(180),
@@ -294,14 +300,16 @@ export async function POST(request: NextRequest) {
       }, { status: 400 });
     }
 
-    const salesOwner = (actor === "legacy" ? owners : salesCalendars(owners)).find((owner) => owner.id === input.salesOwnerId);
+    const salesOwner = (await configuredSalesCalendars(owners, input.organizerId)).find(owner => owner.id === input.salesOwnerId);
     if (!salesOwner || !SALES_REP_OWNER_ID_SET.has(salesOwner.id)) {
       return NextResponse.json({
         error: `Choose ${SALES_REP_SELECTION_LABEL} as the Sales Rep`,
       }, { status: 400 });
     }
-    if (!salesOwner.email) {
-      return NextResponse.json({ error: "The selected Sales Rep has no email address in HubSpot" }, { status: 400 });
+    const selection = calendarSelection(salesOwner, connection.email, input.secondaryEmail);
+    if (!selection || (actor !== "legacy" && (selection.secondaryCalendarId !== input.reviewed!.secondaryEmail
+      || salesOwner.calendarEmail !== input.reviewed!.calendarEmail))) {
+      return NextResponse.json({ error: "The sales calendars changed. Review both work addresses again." }, { status: 409 });
     }
     if (actor !== "legacy" && (salesOwner.email !== input.reviewed!.salesEmail
       || contactDetails[0].email !== input.reviewed!.contactEmail)) {
@@ -326,17 +334,18 @@ export async function POST(request: NextRequest) {
 
     stage = "calendar_availability";
     const availability = await checkCalendarAvailability({
-      calendarId: salesOwner.email,
+      ...selection,
       timeMin: interval.startUtc,
       timeMax: interval.endUtc,
       timeZone: HUBSPOT_TIMEZONE,
     }, input.organizerId);
     const availabilityIssue = bookingAvailabilityIssue(availability,
-      availability.blockedBy === "organizer" ? organizer.shortName : salesOwner.name);
+      availability.blockedBy === "organizer" ? organizer.shortName :
+        availability.blockedBy === "secondary" ? selection.secondaryCalendarId! : salesOwner.name);
     if (availabilityIssue) {
       return NextResponse.json({
         ...availabilityIssue,
-        ...(!delegated && { availability }),
+        ...(actor === "legacy" && !selection.secondaryCalendarId && { availability }),
       }, { status: availabilityIssue.status });
     }
 
@@ -380,7 +389,7 @@ export async function POST(request: NextRequest) {
       ownerId: input.salesOwnerId,
       title: input.title,
       body: input.agenda,
-      internalNotes: `Booked by ${delegated ? "Abdullah (manager) for " : ""}${organizer.name} through SDR Command Center. Google organizer: ${connection.email}. Attendees: ${associationSummary}.${includeBassam && bassamOwner?.email ? ` Bassam Hamed added as attendee (${bassamOwner.email}).` : ""}`,
+      internalNotes: `Booked by ${delegated ? `${workspaceManagerName(request)} (manager) for ` : ""}${organizer.name} through SDR Command Center. Google organizer: ${connection.email}. Attendees: ${associationSummary}.${includeBassam && bassamOwner?.email ? ` Bassam Hamed added as attendee (${bassamOwner.email}).` : ""}`,
       startAt: interval.startUtc,
       endAt: interval.endUtc,
       externalUrl: draft.event.htmlLink,

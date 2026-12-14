@@ -17,9 +17,9 @@ async function signIn(request: NextRequest, state: string) {
   if (actor) {
     redirect.searchParams.set("signin", actor);
     if (pinsPaused() && !params.has("error") && params.getAll("state").length === 1 &&
-        params.getAll("code").length === 1 &&
-        await verifyGoogleSignIn(state, verifier, params.get("code") ?? "") === actor && pinsPaused()) {
-      session = issueVerifiedSession(actor);
+        params.getAll("code").length === 1) {
+      const identity = await verifyGoogleSignIn(state, verifier, params.get("code") ?? "");
+      if(identity && (identity===actor || actor==="manager" && identity==="bassam") && pinsPaused())session = issueVerifiedSession(identity);
     }
   }
   redirect.searchParams.set("login", session ? "success" : "error");
@@ -39,23 +39,46 @@ export async function GET(request: NextRequest) {
   const params = request.nextUrl.searchParams;
   const state = params.get("state") ?? "";
   if (isSignInState(state)) return signIn(request, state);
+  if (state.startsWith("sdr-gmail-v1.")) {
+    const {gmailGrant,gmailCookie,gmailCookieOptions,connectGmail}=await import("@/lib/workspace-gmail");
+    const verifier=request.cookies.get(gmailCookie)?.value || "";
+    const grant=gmailGrant(state,verifier);
+    const location=new URL("/",process.env.GOOGLE_REDIRECT_URI || "https://sdr.dashboardtalentera.tech");
+    let status="error";
+    if (grant && params.getAll("state").length===1) {
+      location.searchParams.set("signin",grant.owner);
+      if (params.has("error")) status="denied";
+      else if (params.getAll("code").length===1) {
+        try {
+          await connectGmail(state,verifier,params.get("code")!);
+          status="connected";
+        } catch { /* Never include OAuth responses in logs or redirects. */ }
+      }
+    }
+    location.searchParams.set("gmail",status);
+    const response=NextResponse.redirect(location);
+    response.headers.set("Cache-Control","private, no-store");
+    response.headers.set("Referrer-Policy","no-referrer");
+    response.cookies.set(gmailCookie,"",{...gmailCookieOptions,maxAge:0});
+    return response;
+  }
   const grant = verifyCalendarGrant(
     state,
     request.cookies.get("sdr_google_oauth_state")?.value ?? "",
   );
   const redirect = new URL("/", process.env.GOOGLE_REDIRECT_URI || "https://sdr.dashboardtalentera.tech");
   let status = "error";
-  if (grant) {
+  if (grant && params.getAll("state").length===1) {
     const { organizerId, legacy } = grant;
     if (legacy) {
       redirect.searchParams.set("workspace", "1");
       redirect.searchParams.set("organizer", organizerId);
     } else {
-      redirect.searchParams.set("signin", organizerId === "abdullah" ? "manager" : organizerId);
+      redirect.searchParams.set("signin", organizerId === "abdullah" || organizerId==="bassam" ? "manager" : organizerId);
     }
     const code = params.get("code");
     if (params.has("error")) status = "denied";
-    else if (code) {
+    else if (code && params.getAll("code").length===1) {
       try {
         await connectGoogleCalendar(code, organizerId);
         status = "connected";

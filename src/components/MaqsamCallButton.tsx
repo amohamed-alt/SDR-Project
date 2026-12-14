@@ -16,6 +16,7 @@ type Props = {
   disabled?: boolean;
   managerMode?: ManagerMode;
   onPending?: (value:boolean)=>void;
+  onAccepted?: ()=>void;
 };
 
 const messages = {
@@ -41,7 +42,7 @@ export function MaqsamCallButton(props: Props) {
   return <CallAction key={[props.owner, props.taskId, phone, props.managerMode].join("/")} {...props} phone={phone} />;
 }
 
-function CallAction({ owner, taskId, phone, disabled, className, managerMode, onPending }: Props) {
+function CallAction({ owner, taskId, phone, disabled, className, managerMode, onPending, onAccepted }: Props) {
   const simulate = managerMode === "simulate";
   const rep = repLabel(owner,"en");
   const [simulated, setSimulated] = useState(false);
@@ -65,6 +66,7 @@ function CallAction({ owner, taskId, phone, disabled, className, managerMode, on
         body: JSON.stringify({ owner, taskId, phone }),
       });
       const { code } = await response.json();
+      if (response.ok && code==="accepted") onAccepted?.();
       setState(typeof code === "string" && Object.hasOwn(messages, code) && response.ok === (code === "accepted")
         ? code as Result : "uncertain");
     } catch {

@@ -29,7 +29,7 @@ async function setup(t){
    async readActivity(){return record},
  };
  return {crm,t1,fail:()=>{raised=true},count:()=>creates,record:()=>record,
-   post:(input=message)=>logActivity("marita",logInput.parse(input),{lookup:async()=>t1,crm,directory,now:()=>time})};
+   post:(input=message,start=null)=>logActivity("marita",logInput.parse(input),{lookup:async()=>t1,crm,directory,now:()=>time,receipt:()=>start})};
 }
 test("CRM readiness distinguishes unsupported fields and links without writing",async t=>{
  const x=await setup(t);
@@ -83,6 +83,14 @@ test("reject unknown outcome or schema, create verified outbound call without as
  assert.equal(x.record().type,"calls");assert.equal(p.hs_call_status,"NO_ANSWER");assert.equal(p.hs_call_direction,"OUTBOUND");
  assert.equal(p.hs_call_duration,undefined);
  assert.equal(x.count(),1);
+});
+test("A native HubSpot entry at the start of a longer call prevents a second manual log",async t=>{
+ const x=await setup(t);
+ const started=time-21*60_000;
+ x.crm.activityIds=async(_from,_id,to)=>to==="companies"?["33"]:["18"];
+ x.crm.batchRead=async()=>[{id:"18",properties:{hs_timestamp:String(started),hs_call_direction:"OUTBOUND"}}];
+ await assert.rejects(x.post(call,started),/recent/);
+ assert.equal(x.count(),0);
 });
 test("recent activity, incomplete verification or a timeout never cause blind retry",async t=>{
  const x=await setup(t);
