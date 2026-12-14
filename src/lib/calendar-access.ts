@@ -3,10 +3,20 @@ import type { NextRequest } from "next/server";
 import { actorOrganizer, CALENDAR_ORGANIZER_IDS, type CalendarOrganizerId } from "./calendar-organizers.ts";
 import { sdrAdminAuthorized, sdrAdminSecret } from "./sdr-admin-auth.ts";
 import { workspaceActor } from "./workspace-auth.ts";
+import { auditDelegation, hasRepHeaders, repScope } from "./workspace-delegation.ts";
 
-export function calendarAccess(request: NextRequest, organizer: CalendarOrganizerId) {
+// Delegation is request-scoped. Credential management (OAuth, disconnect)
+// intentionally does not pass an operation and cannot use a rep scope.
+export function calendarAccess(request: NextRequest, organizer: CalendarOrganizerId, operation?: "calendar" | "booking") {
   if (process.env.DEMO_MODE === "true") return null;
   const actor = workspaceActor(request);
+  if (hasRepHeaders(request)) {
+    if (actor !== "manager" || !operation || organizer === "abdullah") return null;
+    const scope = repScope(request, actor, operation);
+    if (!scope || scope.owner !== organizer) return null;
+    if (operation === "booking") auditDelegation(actor, scope, operation);
+    return scope.owner;
+  }
   if (actor) return actorOrganizer(actor) === organizer ? actor : null;
   // Only the pre-existing organizer accounts support the legacy admin composer.
   return organizer !== "daniel" && sdrAdminAuthorized(request) ? "legacy" : null;

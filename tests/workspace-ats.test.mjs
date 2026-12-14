@@ -135,6 +135,17 @@ function fixture() {
   return { task, fields, writes, searches, crm, schema, run };
 }
 
+test("ATS simulation shows the proposed evidence without modifying an empty company record", async () => {
+  const {task,crm,fields,writes}=fixture();
+  const result=await checkWorkspaceAts("daniel","1","2",async()=>task,crm,
+    async()=>({result:review(page(apply))}),true);
+  assert.equal(result.status,"preview");
+  assert.equal(result.info.vendor,"Lever");
+  assert.equal(result.info.careerUrl,"https://www.example.org/careers");
+  assert.equal(writes.length,0);
+  assert.equal(fields.detected_ats,null);
+});
+
 test("one search fills only empty verified company fields, reads them back and never recreates them", async () => {
   const { run, writes, searches, fields } = fixture();
   const first = await run();

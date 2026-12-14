@@ -6,6 +6,7 @@ import {WorkspaceAssign} from "./WorkspaceAssign";
 import {queueLane,orderQueue} from "@/lib/workspace-queue";
 import type {WorkspaceTask, WorkspaceTasksResponse} from "@/lib/workspace-task-types";
 import type {SdrKey} from "@/lib/sdr-owners";
+import type {ManagerMode} from "@/lib/rep-view";
 import ui from "./OutreachHome.module.css";
 import s from "./TodayQueue.module.css";
 
@@ -13,12 +14,14 @@ const lanes={all:"Ready",followup:"Follow-up",stock:"Managed new",other:"Other"}
 type Lane=keyof typeof lanes;
 const time=(t:WorkspaceTask)=>t.due?new Date(t.due).toLocaleTimeString("en-GB",{timeZone:"Asia/Riyadh",hour:"2-digit",minute:"2-digit"}):"—";
 const label=(t:WorkspaceTask)=>t.company||[t.firstName,t.lastName].join(" ").trim()||t.subject;
-type Props={owner:SdrKey; manager:boolean; today:string; ai:boolean; refresh:()=>void};
+type Props={owner:SdrKey; managerMode?:ManagerMode; today:string; ai:boolean; refresh:()=>void;
+  simulationDone:string[];simulateDone:(id:string)=>void;onDirty?:(dirty:boolean)=>void;onPending?:(pending:boolean)=>void};
 
-export function TodayQueue({owner,manager,today,ai,refresh}:Props) {
+export function TodayQueue({owner,managerMode,today,ai,refresh,simulationDone,simulateDone,onDirty,onPending}:Props) {
+  const simulate=managerMode==="simulate";
   const [pages,setPages]=useState<WorkspaceTask[]>([]),[scan,setScan]=useState<"loading"|"error"|"limited"|"ready">("loading");
   const [clock,setClock]=useState(0), [lane,setLane]=useState<Lane>("all");
-  const [focus,setFocus]=useState(""), [skipped,skip]=useState<string[]>([]),[done,complete]=useState<string[]>([]);
+  const [focus,setFocus]=useState(""), [skipped,skip]=useState<string[]>([]),[completed,complete]=useState<string[]>([]);
   const [notice,setNotice]=useState(""),[dirty,setDirty]=useState(false),[pending,setPending]=useState(false);
   const top=useRef<HTMLDivElement>(null);
   useEffect(()=>{
@@ -48,6 +51,7 @@ export function TodayQueue({owner,manager,today,ai,refresh}:Props) {
     return ()=>{controller.abort();clearInterval(ticker)};
   },[owner]);
   const {ready,later}=orderQueue(pages,clock);
+  const done=simulate?simulationDone.filter(id=>ready.some(t=>t.id===id)):completed;
   const open=ready.filter(t=>!done.includes(t.id));
   const matches=(t:WorkspaceTask)=>lane==="all"||queueLane(t)===lane;
   const queue=open.filter(t=>matches(t)&&!skipped.includes(t.id));
@@ -58,17 +62,17 @@ export function TodayQueue({owner,manager,today,ai,refresh}:Props) {
   if(activeId&&activeId!==focus)setFocus(activeId);
   const move=(to:string,confirm=true)=>{
     if(pending || (confirm&&dirty&&!window.confirm("Leave this draft? Unsaved edits will be lost.")))return false;
-    setFocus(to);setDirty(false);setNotice("");
+    setFocus(to);setDirty(false);onDirty?.(false);setNotice("");
     if(top.current&&top.current.getBoundingClientRect().top<0)top.current.scrollIntoView({block:"start"});
     return true;
   };
   const follow=ready.filter(t=>queueLane(t)==="followup"&&!done.includes(t.id)).length;
   return <div className={s.layout} ref={top}>
-    {!manager&&<div className={s.request}><WorkspaceAssign owner={owner} manager={false} today={today} onChanged={()=>setNotice("Request updated. Your current tasks are unchanged.")} lang="en"/></div>}
+    <div className={s.request}><WorkspaceAssign owner={owner} manager={false} managerMode={managerMode} today={today} onChanged={()=>setNotice(simulate?"Simulated request · No request sent.":"Request updated. Your current tasks are unchanged.")} lang="en"/></div>
     <div className={s.focus}>
       <section className={s.controls} aria-label="Queue controls">
         <div className={ui.row}>
-          <div><h2>Today’s queue</h2><small>{done.length} done this session · {skipped.length} skipped · {later.length} scheduled</small></div>
+          <div><h2>Today’s queue</h2><small>{done.length} {simulate?"simulated":"done this session"} · {skipped.length} skipped · {later.length} scheduled</small></div>
           {current&&<button type="button" className={ui.primary} disabled={pending} onClick={()=>{
             if(move(""))skip(p=>[...p,current.id]);
           }}>Next task <ArrowRight size={16}/></button>}
@@ -80,7 +84,7 @@ export function TodayQueue({owner,manager,today,ai,refresh}:Props) {
               {lanes[key]} · {open.filter(t=>(key==="all"||queueLane(t)===key)&&!skipped.includes(t.id)).length}
             </button>)}
         </div>
-        <small>Next skips without changing HubSpot. Confirm completion to advance and close a task.</small>
+        <small>{simulate?"Skip a task or simulate completion to advance. Reset to start over.":"Next skips without changing HubSpot. Confirm completion to advance and close a task."}</small>
         {follow>0&&lane!=="followup"&&<small>{follow} follow-up{follow===1?"":"s"} due · review before new calls.</small>}
         {notice&&<p role="status">{notice}</p>}
         {scan==="loading"&&<small role="status">Checking today’s tasks…</small>}
@@ -89,9 +93,12 @@ export function TodayQueue({owner,manager,today,ai,refresh}:Props) {
           <button className={ui.secondary} onClick={refresh}>Reload queue</button>
         </div>}
       </section>
-      {current?<WorkspaceContact key={current.id} task={current} ai={ai} canWork={!manager} onDirty={setDirty} onPending={setPending} onComplete={()=>{
-        setFocus("");setPending(false);setDirty(false);complete(list=>[...list,current.id]);
-        setNotice("HubSpot confirmed completion · "+label(current));
+      {current?<WorkspaceContact key={current.id} task={current} ai={ai} canWork={current.owner===owner} managerMode={managerMode}
+        onDirty={value=>{setDirty(value);onDirty?.(value)}} onPending={value=>{setPending(value);onPending?.(value)}} onComplete={()=>{
+        setFocus("");setPending(false);setDirty(false);onDirty?.(false);onPending?.(false);
+        if(simulate)simulateDone(current.id);
+        else complete(list=>[...list,current.id]);
+        setNotice((simulate?"Simulated completion · ":"HubSpot confirmed completion · ")+label(current));
         top.current?.scrollIntoView({block:"start"});
       }}/>:scan==="ready"&&<section className={ui.card}>
         <CheckCircle2 size={24}/><h2>{parked.length?"Review skipped tasks":lane!=="all"?"No more tasks in this view":later.length?"You’re caught up for now":"Queue clear"}</h2>

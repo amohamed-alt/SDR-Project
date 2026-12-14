@@ -14,10 +14,11 @@ function validOrigin(request: NextRequest) {
 }
 
 export async function GET(request: NextRequest) {
-  const organizerId = calendarOrganizerId(request.nextUrl.searchParams.get("organizer"));
-  const headers = { "Cache-Control": "private, no-store", Vary: "Cookie" };
+  const raw = request.nextUrl.searchParams.get("organizer");
+  const organizerId = calendarOrganizerId(raw);
+  const headers = { "Cache-Control": "private, no-store", Vary: "Cookie, x-workspace-mode, x-workspace-owner" };
   if (process.env.DEMO_MODE === "true") return NextResponse.json({ configured: false, connected: false }, { headers });
-  if (!calendarAccess(request, organizerId)) {
+  if ((request.headers.has("x-workspace-mode") && raw !== organizerId) || !calendarAccess(request, organizerId, "calendar")) {
     return NextResponse.json({ error: "Sign in as the calendar organizer." }, { status: 403, headers });
   }
   try {

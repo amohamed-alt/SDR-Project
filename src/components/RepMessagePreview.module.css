@@ -1,0 +1,32 @@
+.modal[open] {
+  width: min(94vw, 540px);
+  max-height: 88dvh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.address {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: baseline;
+  gap: 6px 14px;
+  font-size: .95em;
+  border-block-end: 1px solid var(--line);
+  padding-block-end: 14px;
+}
+.message {
+  white-space: pre-wrap;
+  line-height: 1.65;
+  text-align: start;
+}
+.message[data-channel=whatsapp],
+.message[data-channel=linkedin] {
+  padding: 12px 16px;
+  margin-inline-start: 8%;
+  background: #dcf8e8;
+  border-radius: 14px;
+  border-end-end-radius: 3px;
+}
+.message[data-channel=linkedin] {
+  color: #143f60;
+  background: #e7f2fd;
+}

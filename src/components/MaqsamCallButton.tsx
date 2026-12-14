@@ -3,6 +3,8 @@
 import { useRef, useState } from "react";
 import { PhoneCall } from "lucide-react";
 import { maqsamPhone } from "@/lib/maqsam-phone";
+import { repLabel } from "@/lib/outreach-copy";
+import { repHeaders, type ManagerMode } from "@/lib/rep-view";
 import styles from "./MaqsamCallButton.module.css";
 
 type Props = {
@@ -12,6 +14,8 @@ type Props = {
   country?: string;
   className?: string;
   disabled?: boolean;
+  managerMode?: ManagerMode;
+  onPending?: (value:boolean)=>void;
 };
 
 const messages = {
@@ -34,23 +38,30 @@ type Result = keyof typeof messages;
 
 export function MaqsamCallButton(props: Props) {
   const phone = maqsamPhone(props.phone, props.country);
-  return <CallAction key={[props.owner, props.taskId, phone].join("/")} {...props} phone={phone} />;
+  return <CallAction key={[props.owner, props.taskId, phone, props.managerMode].join("/")} {...props} phone={phone} />;
 }
 
-function CallAction({ owner, taskId, phone, disabled, className }: Props) {
+function CallAction({ owner, taskId, phone, disabled, className, managerMode, onPending }: Props) {
+  const simulate = managerMode === "simulate";
+  const rep = repLabel(owner,"en");
+  const [simulated, setSimulated] = useState(false);
   const [state, setState] = useState<Result | "pending" | null>(null);
   const requesting = useRef(false);
   const pending = state === "pending";
   const result = !phone ? "phone" : state && state !== "pending" ? state : null;
-  const label = pending ? "Requesting call…" : "Call via Maqsam";
+  const label = simulate ? "Simulate call" : pending ? "Requesting call…" : "Call via Maqsam";
   async function call() {
     if (requesting.current || disabled || !phone) return;
+    if (simulate) { setSimulated(true); return; }
+    if (managerMode === "live" && !window.confirm("Call "+phone+" now using "+rep+"’s Maqsam dialer? This starts a real call.")) return;
     requesting.current = true;
     setState("pending");
+    onPending?.(true);
     try {
       const response = await fetch("/api/workspace/call", {
         method: "POST", credentials: "same-origin", cache: "no-store", redirect: "error",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...repHeaders(owner,managerMode),
+          ...(managerMode==="live" ? {"x-workspace-confirm":"dial"} : {}) },
         body: JSON.stringify({ owner, taskId, phone }),
       });
       const { code } = await response.json();
@@ -61,17 +72,24 @@ function CallAction({ owner, taskId, phone, disabled, className }: Props) {
       setState("uncertain");
     } finally {
       requesting.current = false;
+      onPending?.(false);
     }
   }
   return <>
     <button type="button" className={[styles.call, className].filter(Boolean).join(" ")} onClick={call}
       disabled={disabled || !phone || pending} aria-busy={pending}
-      title="Start a call now using your open Maqsam dialer">
+      title={simulate ? "Practice without contacting Maqsam" : managerMode==="live" ? "Start a real call on "+rep+"’s dialer" : "Start a call now using your open Maqsam dialer"}>
       <PhoneCall size={15} aria-hidden="true" /> {label}
       {phone && <bdi dir="ltr">{phone}</bdi>}
     </button>
+    {simulated && <span className={styles.status} data-accepted="true" role="status">
+      Simulated on {rep}’s dialer. No call was placed. Choose a practice outcome below.
+    </span>}
     {result && <span className={styles.status} data-accepted={result === "accepted"} role="status">
-      {messages[result]}
+      {managerMode==="live" && result==="forbidden" ? "Check manager access and refresh this task." :
+       managerMode==="live" && result==="configuration" ? "Check "+rep+"’s Maqsam account and calling permissions." :
+       managerMode==="live" && result==="offline" ? rep+" must be signed in with the dialer open." :
+       managerMode==="live" && result==="accepted" ? "Call requested on "+rep+"’s Maqsam dialer." : messages[result]}
     </span>}
   </>;
 }

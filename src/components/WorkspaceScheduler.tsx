@@ -4,6 +4,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { CalendarDays, ExternalLink, Mail, Settings2, X } from "lucide-react";
 import { actorOrganizer, calendarOrganizer, type CalendarOrganizerId } from "@/lib/calendar-organizers";
 import { canInvite, gmailCompose, type SchedulerStatus } from "@/lib/workspace-scheduler";
+import { repHeaders, type ManagerMode } from "@/lib/rep-view";
 import type { CalendarAvailabilityStatus } from "@/lib/calendar-availability";
 import type { WorkspaceActor } from "@/lib/workspace-auth";
 import type { WorkspaceTask } from "@/lib/workspace-task-types";
@@ -31,11 +32,12 @@ async function read<T>(url: string, init?: RequestInit): Promise<T> {
   return data;
 }
 
-function post<T>(url: string, body: object) {
-  return read<T>(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+function post<T>(url: string, body: { organizerId: CalendarOrganizerId } & Record<string, unknown>, mode?: ManagerMode) {
+  return read<T>(url, { method: "POST",
+    headers: { "Content-Type": "application/json", ...repHeaders(body.organizerId, mode) }, body: JSON.stringify(body) });
 }
 
-function useConnection(organizerId: CalendarOrganizerId | null, options: boolean) {
+function useConnection(organizerId: CalendarOrganizerId | null, options: boolean, managerMode?: ManagerMode) {
   const [status, setStatus] = useState<SchedulerStatus>();
   const [error, setError] = useState("");
   useEffect(() => {
@@ -46,7 +48,9 @@ function useConnection(organizerId: CalendarOrganizerId | null, options: boolean
       setStatus(undefined);
       setError("");
       try {
-        const data = await read<SchedulerStatus>(statusUrl(organizerId!) + (options ? "&options=1" : ""));
+        const data = await read<SchedulerStatus>(statusUrl(organizerId!) + (options ? "&options=1" : ""), {
+          headers: repHeaders(organizerId!, managerMode),
+        });
         if (request !== version) return;
         if (data.organizerId !== organizerId) throw new Error("Confirm your workspace sign-in and try again.");
         setStatus(data);
@@ -62,32 +66,35 @@ function useConnection(organizerId: CalendarOrganizerId | null, options: boolean
       window.removeEventListener(changed, load);
       window.removeEventListener("focus", load);
     };
-  }, [organizerId, options]);
-  return { status, error };
+  }, [organizerId, options, managerMode]);
+  return { status: status?.organizerId === organizerId ? status : undefined, error };
 }
 
-export function WorkspaceGmail({ task, draft }: { task: WorkspaceTask; draft: DraftSet }) {
-  const organizer = actorOrganizer(task.owner);
+export function WorkspaceGmail({ task, draft, managerMode }: { task: WorkspaceTask; draft: DraftSet; managerMode?: ManagerMode }) {
+  const organizer = managerMode === "simulate" ? null : actorOrganizer(managerMode ? "manager" : task.owner);
   const { status, error } = useConnection(organizer, false);
   if (!organizer) return null;
   if (error) return <small>Gmail unavailable · Check Scheduler</small>;
   if (!status) return <small>Checking Gmail…</small>;
-  const href = status.connected && status.email ? gmailCompose(task, draft, status.email) : "";
+  // A delegated task never opens a rep's mailbox. The manager reviews and
+  // sends manually from their own work account, independent of Calendar OAuth.
+  const account = managerMode ? status.expectedEmail : status.connected ? status.email : "";
+  const href = account ? gmailCompose(task, draft, account) : "";
   if (!href) return <small>{status.connected ? "Review the email and recipient." : "Connect Gmail in Scheduler."}</small>;
   return <div className={styles.gmail}>
     <a href={href} target="_blank" rel="noreferrer" className={ui.secondary}><Mail size={15}/>Open Gmail <ExternalLink size={14}/></a>
-    <small>Verify From in Gmail · {status.email}</small>
+    <small>{managerMode ? "Your Gmail · Check From and the draft signature" : "Verify From in Gmail"} · {account}</small>
   </div>;
 }
 
-export function WorkspaceScheduler({ actor, task }: { actor: WorkspaceActor; task?: WorkspaceTask }) {
+export function WorkspaceScheduler({ actor, task, managerMode }: { actor: WorkspaceActor; task?: WorkspaceTask; managerMode?: ManagerMode }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [open, setOpen] = useState(false);
   const id = useId();
   const organizerId = actorOrganizer(actor);
   const [callback, setCallback] = useState("");
   useEffect(() => {
-    if (!organizerId || task) return;
+    if (!organizerId || task || managerMode) return;
     const url = new URL(location.href);
     const result = url.searchParams.get("calendar");
     if (!result || url.searchParams.get("signin") !== actor) return;
@@ -99,7 +106,7 @@ export function WorkspaceScheduler({ actor, task }: { actor: WorkspaceActor; tas
       dialog.current?.showModal();
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [actor, organizerId, task]);
+  }, [actor, organizerId, task, managerMode]);
   if (!organizerId) return null;
   return <>
     <button type="button" className={task ? ui.secondary : ui.light} onClick={() => {
@@ -117,18 +124,22 @@ export function WorkspaceScheduler({ actor, task }: { actor: WorkspaceActor; tas
         <h2 id={id}>{task ? "Schedule meeting" : "Scheduler settings"}</h2>
         <button type="button" aria-label="Close scheduler" onClick={() => dialog.current?.close()}><X size={18}/></button>
       </div>
-      {open && <SchedulerPanel organizerId={organizerId} task={task} callback={callback}/>}
+      {open && <SchedulerPanel key={[organizerId, task?.id, managerMode].join("/")} organizerId={organizerId}
+        task={task} callback={callback} managerMode={managerMode}/>}
     </dialog>
   </>;
 }
 
-function SchedulerPanel({ organizerId, task, callback }: { organizerId: CalendarOrganizerId; task?: WorkspaceTask; callback: string }) {
-  const { status, error } = useConnection(organizerId, true);
+function SchedulerPanel({ organizerId, task, callback, managerMode }: {
+  organizerId: CalendarOrganizerId; task?: WorkspaceTask; callback: string; managerMode?: ManagerMode;
+}) {
+  const { status, error } = useConnection(organizerId, true, managerMode);
   const [disconnecting, setDisconnecting] = useState(false);
   const [issue, setIssue] = useState("");
   const refresh = () => window.dispatchEvent(new Event(changed));
   const organizer = calendarOrganizer(organizerId);
   async function disconnect() {
+    if (managerMode) return;
     if (!window.confirm("Disconnect your Google account from this workspace? Existing meetings will stay on your calendar.")) return;
     setDisconnecting(true);
     setIssue("");
@@ -148,16 +159,22 @@ function SchedulerPanel({ organizerId, task, callback }: { organizerId: Calendar
       <div><strong>{organizer.shortName} · Google organizer</strong>
         <p>{status.email || status.expectedEmail}</p></div>
       {status.connected && <strong>Connected</strong>}
-      {status.connected && !task && <button type="button" disabled={disconnecting} className={ui.light} onClick={disconnect}>Disconnect</button>}
+      {status.connected && !task && !managerMode && <button type="button" disabled={disconnecting} className={ui.light} onClick={disconnect}>Disconnect</button>}
     </div>
+    {managerMode && <div className={managerMode === "simulate" ? styles.identity : styles.notice}>
+      <strong>{managerMode === "simulate" ? "Simulation · No invitations or HubSpot changes" : "Live · Abdullah managing " + organizer.shortName + "’s calendar"}</strong>
+      {!status.connected && <p>{organizer.shortName} must connect their own work calendar for live availability and invitations.</p>}
+    </div>}
     {issue && <p role="alert">{issue}</p>}
     {!status.configured && <p role="alert">Google OAuth is unavailable. Ask your administrator to check the server configuration.</p>}
-    {status.configured && !status.connected && <a className={ui.primary} href={"/api/google/connect?organizer=" + organizerId}>Connect Google account <ExternalLink size={15}/></a>}
-    {(!task || !status.connected) && <p>Calendar access lets you check busy times and book meetings. Email opens in Gmail for review and sending. The dashboard has no inbox or mail sending permission.</p>}
-    {!status.salesOwners?.length ? <div>
+    {!managerMode && status.configured && !status.connected && <a className={ui.primary} href={"/api/google/connect?organizer=" + organizerId}>Connect Google account <ExternalLink size={15}/></a>}
+    {!managerMode && (!task || !status.connected) && <p>Calendar access lets you check busy times and book meetings. Email opens in Gmail for review and sending. The dashboard has no inbox or mail sending permission.</p>}
+    {!status.salesOwners?.length && <div>
       <p role="alert">No eligible sales calendars returned by HubSpot.</p>
       <button type="button" className={ui.secondary} onClick={refresh}>Retry</button>
-    </div> : <ScheduleForm connection={status} task={task}/>}
+    </div>}
+    {(!!status.salesOwners?.length || (task && managerMode === "simulate")) &&
+      <ScheduleForm connection={status} task={task} managerMode={managerMode}/>}
   </div>;
 }
 
@@ -165,10 +182,11 @@ function localDay(zone: string) {
   return new Intl.DateTimeFormat("sv-SE", { timeZone: zone }).format(new Date());
 }
 
-function ScheduleForm({ connection, task }: { connection: SchedulerStatus; task?: WorkspaceTask }) {
+function ScheduleForm({ connection, task, managerMode }: { connection: SchedulerStatus; task?: WorkspaceTask; managerMode?: ManagerMode }) {
   const sales = connection.salesOwners ?? [];
   const { organizerId, timeZone } = connection;
-  const storageKey = "sdr-scheduler-defaults-" + organizerId;
+  const simulate = managerMode === "simulate";
+  const storageKey = "sdr-scheduler-defaults-" + (managerMode ? "manager-" : "") + organizerId;
   const durations = [15, 30, 45, 60];
   const [slot, setSlot] = useState<Slot>(() => {
     let saved: Partial<Slot> = {};
@@ -200,24 +218,30 @@ function ScheduleForm({ connection, task }: { connection: SchedulerStatus; task?
       setSaved(true);
     } catch { setIssue("Browser storage is unavailable."); }
   }
-  async function preview() {
-    if (busy || !connection.connected || !owner || !allowed || !slot.time || !slot.date) return;
+  async function preview(local: boolean) {
+    if (busy || !allowed || !slot.time || !slot.date) return;
+    if (local && task && simulate) {
+      setCheck({ status:"unavailable", message:"Preview only · Calendar availability has not been checked." });
+      setIssue("");
+      return;
+    }
+    if (!connection.connected || !owner) return;
     setBusy(true);
     setCheck(undefined);
     setIssue("");
     try {
-      const result = await post<Check>("/api/google/availability", { ...slot, organizerId });
+      const result = await post<Check>("/api/google/availability", { ...slot, organizerId }, managerMode);
       if (result.status === "available" && (result.salesOwner?.email !== owner.email
         || result.hostStatus !== "available" || result.salesStatus !== "available")) {
         throw Error("Calendar data changed. Reopen Scheduler to check again.");
       }
-      if (task && !bookingId.current) bookingId.current = crypto.randomUUID();
+      if (task && !simulate && !bookingId.current) bookingId.current = crypto.randomUUID();
       setCheck(result);
     } catch (e) { setIssue(e instanceof Error ? e.message : "Could not check calendars."); }
     finally { setBusy(false); }
   }
   async function send() {
-    if (busy || !bookingId.current || !task || !owner || !allowed || !connection.email || check?.status !== "available") return;
+    if (simulate || busy || !bookingId.current || !task || !owner || !allowed || !connection.connected || !connection.email || check?.status !== "available") return;
     setBusy(true);
     setIssue("");
     try {
@@ -225,7 +249,7 @@ function ScheduleForm({ connection, task }: { connection: SchedulerStatus; task?
         requestId: bookingId.current, organizerId, taskId: task.id, contactIds: [task.contactId],
         ...slot, title, agenda, meetingType: "google-meet",
         reviewed: { invitationConfirmed: true, contactEmail: task.email, salesEmail: owner.email, organizerEmail: connection.email },
-      });
+      }, managerMode);
       if (!result.success || !result.hubspotMeetingId) throw Error("Meeting confirmation missing.");
       setBooking(result);
     } catch (e) {
@@ -262,27 +286,30 @@ function ScheduleForm({ connection, task }: { connection: SchedulerStatus; task?
         <p>Invitee · {task.email}</p>
         <label>Meeting title<input value={title} maxLength={180} onChange={e => { invalidate(); setTitle(e.target.value); }}/></label>
         <label>Agenda · visible to guests<textarea rows={2} maxLength={2000} value={agenda} onChange={e => { invalidate(); setAgenda(e.target.value); }}/></label>
-      </> : <div className={ui.inline}>
+      </> : !simulate && <div className={ui.inline}>
         <button type="button" className={ui.secondary} disabled={!owner} onClick={saveSettings}>Save host & duration</button>
         <small>{saved ? "Saved in this browser." : "Used when scheduling from a task on this device."}</small>
       </div>}
-      <button type="button" className={ui.primary} disabled={!connection.connected || !owner || !slot.time || !slot.date || (!!task && title.trim().length < 3)} onClick={preview}>
-        <CalendarDays size={16}/>{busy ? "Checking…" : task ? "Check availability & preview" : "Check availability"}
-      </button>
+      {simulate && task && <button type="button" className={ui.primary}
+        disabled={!slot.time || !slot.date || title.trim().length < 3} onClick={() => preview(true)}>Preview meeting</button>}
+      {(!simulate || connection.connected) && <button type="button" className={simulate ? ui.secondary : ui.primary}
+        disabled={!connection.connected || !owner || !slot.time || !slot.date || (!!task && title.trim().length < 3)} onClick={() => preview(false)}>
+        <CalendarDays size={16}/>{busy ? "Checking…" : task && !simulate ? "Check availability & preview" : "Check availability"}
+      </button>}
     </fieldset>
     {issue && <p role="alert">{issue}</p>}
     {check && <div role="status" className={check.status === "available" ? styles.review : styles.notice}>
       <strong>{check.message}</strong>
       {check.hostStatus && check.salesStatus && <p>Organizer · {check.hostStatus} / Sales host · {check.salesStatus}</p>}
-      {check.reconnectRequired && <a href={"/api/google/connect?organizer=" + organizerId}>Reconnect Google account</a>}
-      {task && owner && check.status === "available" && <>
+      {check.reconnectRequired && !managerMode && <a href={"/api/google/connect?organizer=" + organizerId}>Reconnect Google account</a>}
+      {task && (simulate || (owner && check.status === "available")) && <>
         <strong>{title}</strong>
         <p>{slot.date} · {slot.time} ({timeZone}) · {slot.durationMinutes} min · Google Meet</p>
-        <p>From {connection.email} to {task.email} and {owner.email}. HubSpot owner · {owner.name}</p>
+        <p>From {connection.email || connection.expectedEmail} to {task.email}{owner && " and " + owner.email}. HubSpot owner · {owner?.name || "Not selected"}</p>
         {agenda && <p>{agenda}</p>}
-        <button type="button" className={ui.primary} disabled={busy} onClick={send}>
-          {busy ? "Rechecking and booking…" : "Send invitations & log in HubSpot"}
-        </button>
+        {simulate ? <small>Nothing was sent, booked or logged.</small> : <button type="button" className={ui.primary} disabled={busy} onClick={send}>
+          {busy ? "Rechecking and booking…" : managerMode ? "Send from " + calendarOrganizer(organizerId).shortName + "’s calendar & log in HubSpot" : "Send invitations & log in HubSpot"}
+        </button>}
       </>}
     </div>}
   </>;
