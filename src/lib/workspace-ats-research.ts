@@ -1,7 +1,8 @@
 import { commandCodeConfig, outreachMemo } from "./commandcode-outreach.ts";
 import { openAIChat } from "./openai-provider.ts";
 import { careerMarkup } from "./saudi-ats-policy.ts";
-import { publicAtsLink } from "./workspace-ats-fields.ts";
+import { isSapCareerPortal, publicAtsLink } from "./workspace-ats-fields.ts";
+import { readEmployerHome } from "./workspace-ats-home.ts";
 import { newsDomain } from "./workspace-news.ts";
 
 export type AtsFinding = {
@@ -21,12 +22,42 @@ function decode(s: string) {
   try { return decodeURIComponent(s); } catch { return ""; }
 }
 
+// Employers often skip an internal careers page and put a hosted portal
+// directly in the header or footer. Keep the employer page as the evidence.
+const navigation = /^(?:our |explore |view |all |open |current )?(?:careers?|jobs?|vacancies|career opportunities|job openings|join (?:us|our team)|work with us|الوظائف|وظائف|التوظيف|انضم إلينا)$/iu;
+function* employerLinks(content: string) {
+  const clean = content.replace(/<!--[\s\S]*?-->|<(script|style|template)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, " ");
+  for (const [, label, target] of clean.matchAll(/\[([^\]\n]{1,150})\]\(([^)\s]{1,1000})\)/g)) {
+    yield { label: label.trim(), target };
+  }
+  for (const [, attributes, body] of clean.matchAll(/<a\b([^>]{1,2500})>([\s\S]{1,1600}?)<\/a\s*>/gi)) {
+    const href = /\shref\s*=\s*(["'])([^"']{1,1000})\1/i.exec(attributes);
+    if (!href) continue;
+    const label = body.replace(/<[^>]+>/g, " ").replace(/&nbsp;|\s+/gi, " ").trim();
+    if (label && label.length <= 150) yield { label, target: href[2] };
+  }
+}
+
+function employerHost(host: string, domain: string) {
+  return host === domain || host.replace(/^(?:www|careers?|jobs|recruitment|talent|apply)\./, "") === domain;
+}
+
+function navigationPage(target: string, source: string, domain: string) {
+  let link = "";
+  try { link = publicAtsLink(new URL(target, source).href); } catch { return ""; }
+  if (!link || link === source) return "";
+  const url = new URL(link), path = decode(url.pathname);
+  return employerHost(url.hostname, domain) && path && !excluded.test(path) &&
+    (career.test(path) || /^(?:careers?|jobs|recruitment|talent|apply)\./.test(url.hostname)) ? link : "";
+}
+
 // Exact vendor hosts are taken from the inventory policy. A product mention,
 // partner logo or generic vendor homepage cannot prove an employer uses it.
 function applicationLink(raw: string, label: string, page: string) {
   const link = publicAtsLink(raw);
-  if (!link || !apply.test(label)) return null;
+  if (!link || !(apply.test(label) || navigation.test(label))) return null;
   const url = new URL(link);
+  if (/^career\d*\.successfactors\./i.test(url.hostname) && !isSapCareerPortal(url)) return null;
   if (excluded.test(url.pathname) || /\/(?:partners?|solutions?|about|resources?|products?|customers?|support)(?:\/|$)/i.test(url.pathname)
       || /(?:^|\.)workday\.com$/i.test(url.hostname) ||
       (!url.hostname.match(/^(?!www\.|jobs\.|careers\.|boards\.|apply\.)[^.]+\.[^.]+\./i) && url.pathname.length < 3)) return null;
@@ -36,8 +67,7 @@ function applicationLink(raw: string, label: string, page: string) {
   return vendor ? { vendor, link } : null;
 }
 
-// Parse only public, employer-controlled search results. The server never
-// fetches a URL from the CRM, an HTML page or a model response.
+// Parse official pages only. Never follow a link supplied by the page or the model.
 export function reviewAtsSources(items: unknown, domain: string): Review {
   const pages: Candidate[] = [], reviewed: string[] = [];
   if (!Array.isArray(items) || !domain || newsDomain(domain) !== domain) return { pages, reviewed };
@@ -46,21 +76,38 @@ export function reviewAtsSources(items: unknown, domain: string): Review {
     const link = publicAtsLink(item.url);
     if (!link || reviewed.includes(link)) continue;
     const site = new URL(link), host = site.hostname, path = decode(site.pathname);
-    if (host !== domain && host.replace(/^(?:www|careers?|jobs|recruitment|talent|apply)\./, "") !== domain) continue;
+    if (!employerHost(host, domain)) continue;
     const title = item.title.trim().slice(0, 150);
-    const raw = item.raw_content.trim().slice(0, 60_000);
-    if (!path || !title || /[<>{}@\u202a-\u202e]|\d(?:[ .()-]*\d){5}/.test(title) || raw.length < 80 ||
+    const raw = item.raw_content.trim().slice(0, 500_000);
+    if (!path || !title || /[<>{}@\u202a-\u202e]|\d(?:[ .()-]*\d){5}/.test(title) || (raw.length < 80 && !/\]\(|<a\s/i.test(raw)) ||
         excluded.test(path + " " + title) || /captcha|cloudflare ray id|access denied|javascript is required/i.test(raw.slice(0, 350))) continue;
     reviewed.push(link);
     const careerHost = /^(?:careers?|jobs|recruitment|talent|apply)\./.test(host);
-    if (!(careerHost || career.test(path)) || !(career.test(title) || apply.test(raw.slice(0, 1800)))) continue;
-    const vendors = new Map<string, string>();
+    const onCareersPage = (careerHost || career.test(path)) && (career.test(title) || apply.test(raw.slice(0, 1800)));
+    const vendors = new Map<string, string>(), careers = new Set<string>();
     let direct = false;
-    for (const [, label, target] of raw.matchAll(/\[([^\]\n]{1,150})\]\(([^)\s]{1,1000})\)/g)) {
+    for (const {label, target: original} of employerLinks(raw)) {
+      const target = original.replace(/&(?:amp|#0*38|#x0*26);/gi, "&");
+      if (!onCareersPage && !navigation.test(label)) continue;
       const mail = /^mailto:(?:careers?|jobs?|recruitment|talent|hr)@([\w.-]+)$/i.exec(target);
-      if (mail && mail[1].toLowerCase() === domain) direct = true;
+      if (onCareersPage && mail && mail[1].toLowerCase() === domain) direct = true;
       const found = applicationLink(target, label, link);
       if (found) vendors.set(found.vendor, found.link);
+      else if (!onCareersPage) {
+        const destination = navigationPage(target, link, domain);
+        if (destination) careers.add(destination);
+      }
+    }
+    if (!onCareersPage) {
+      for (const [vendor, careerUrl] of vendors) {
+        pages.push({title, kind:"vendor", vendor, careerUrl, evidenceUrl:link, multiple:vendors.size > 1,
+          reason:"The employer’s Careers link opens " + vendor + "."});
+      }
+      if (!vendors.size) for (const careerUrl of careers) {
+        pages.push({title, kind:"career", vendor:"", careerUrl, evidenceUrl:link, multiple:false,
+          reason:"The employer links to this careers page. The ATS is unverified."});
+      }
+      continue;
     }
     const vendor = vendors.size === 1 ? [...vendors.keys()][0] : "";
     const kind = vendor ? "vendor" : direct && !vendors.size ? "direct" : "career";
@@ -69,7 +116,18 @@ export function reviewAtsSources(items: unknown, domain: string): Review {
       : "Official careers page found. No single ATS vendor could be verified.";
     pages.push({ title, kind, vendor, reason, careerUrl: link, evidenceUrl: vendors.get(vendor) || link, multiple: vendors.size > 1 });
   }
-  return { pages, reviewed };
+  return { pages: uniquePages(pages), reviewed };
+}
+
+// A menu can occur on every page. Prefer the actual careers page when
+// both it and a navigation pointer were returned by the same search.
+function uniquePages(pages: Candidate[]) {
+  const unique = new Map<string, Candidate>();
+  for (const page of pages) {
+    const key = JSON.stringify([page.careerUrl,page.vendor,page.multiple]);
+    if (!unique.has(key) || page.evidenceUrl === page.careerUrl || page.kind === "direct") unique.set(key,page);
+  }
+  return [...unique.values()];
 }
 
 async function pickPage(pages: Candidate[]) {
@@ -93,12 +151,12 @@ async function pickPage(pages: Candidate[]) {
   } catch { return { page: pages[0], ai: "unavailable" as const }; }
 }
 
-export async function lookupWorkspaceAts(rawDomain: string) {
+export async function lookupWorkspaceAts(rawDomain: string, readHome = readEmployerHome) {
   const domain = newsDomain(rawDomain), token = process.env.TAVILY_API_KEY?.trim();
   if (!domain || !token || process.env.DEMO_MODE === "true") throw Error("disabled");
   // One basic search at most. Share the existing ceiling and coalesce clicks
   // across contacts and reps. Retain only extracted evidence in the cache.
-  const { value, cached } = await outreachMemo("news", ["workspace-career-v1", domain], async () => {
+  const { value, cached } = await outreachMemo("news", ["workspace-career-v2", domain], async () => {
     const res = await fetch("https://api.tavily.com/search", {
       method: "POST", cache: "no-store", redirect: "error", signal: AbortSignal.timeout(16_000),
       headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
@@ -109,17 +167,34 @@ export async function lookupWorkspaceAts(rawDomain: string) {
     const { results } = await res.json();
     if (!Array.isArray(results)) throw Error("response");
     const review = reviewAtsSources(results, domain);
-    return review.reviewed.length ? review : null;
+    // Search providers can omit menus and footers. Only re-read the fixed
+    // root of a search-confirmed company host, never an arbitrary result URL.
+    if (!review.pages.some(p => p.vendor || p.multiple)) {
+      const hosts = new Set<string>();
+      for (const item of results.slice(0, 6)) {
+        const link = typeof item?.url === "string" && publicAtsLink(item.url);
+        if (link) hosts.add(new URL(link).hostname);
+      }
+      const host = ["www." + domain, domain].find(value => hosts.has(value));
+      if (host) {
+        const html = await readHome(domain, host).catch(() => "");
+        if (html) {
+          const home = reviewAtsSources([{url:"https://" + host + "/", title:"Company homepage", raw_content:html}], domain);
+          review.pages.push(...home.pages);
+          review.pages = uniquePages(review.pages);
+        }
+      }
+    }
+    // Retain evidence only. A missed search gets the short negative-cache TTL.
+    return review.pages.length ? review : null;
   });
-  const reviewed = value?.reviewed ?? [], pages = value?.pages ?? [];
+  const pages = value?.pages ?? [];
   const vendors = new Set(pages.map(p => p.vendor).filter(Boolean));
   const ranked = vendors.size === 1 ? pages.filter(p => !!p.vendor) : pages;
-  const { page, ai } = await pickPage(ranked);
+  const { page, ai } = await pickPage(ranked.slice(0, 6));
   const result: AtsFinding = {
-    kind: reviewed.length >= 2 ? "not_found" : "inconclusive", vendor: "", careerUrl: "",
-    evidenceUrl: reviewed[0] || "", reason: reviewed.length >= 2
-      ? "No verified careers page found in the official pages checked. The internal hiring system is unknown."
-      : "Not enough public evidence to verify a career page or ATS.",
+    kind: "inconclusive", vendor: "", careerUrl: "", evidenceUrl: "",
+    reason: "The pages checked did not verify a careers link or ATS. The employer may use an external portal.",
   };
   if (page) {
     result.careerUrl = page.careerUrl;
