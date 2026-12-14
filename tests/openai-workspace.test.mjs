@@ -46,6 +46,29 @@ async function fixture(t) {
   return {requests,state};
 }
 
+test("reuse a regional draft without mixing employers or accepting bureaucratic hooks",async t=>{
+  const {requests}=await fixture(t);
+  globalThis.fetch=async(url,opts)=>{
+    requests.push(opts.body);
+    return completion({...ar,whatsapp:"ودي أشاركك مثالًا يوضح تجربة تدوين أسباب الاستبعاد.",email:"لو مدير القسم عندكم طلب أسماء ثانية، أول ملاحظة عندكم تفرق في الفرز.",linkedin:"لو فريقين اختاروا نفس المرشح، اسم مسؤول واحد يكفي عشان ما توصله دعوتين."});
+  };
+  const person={...task,firstName:"Maha",title:"HR Manager",owner:"marita",company:"Noor Company"};
+  const a=await draftTask(person,"ar",false);
+  const b=await draftTask({...person,company:"Badr Company"},"ar",false);
+  const repeat=await draftTask({...person,firstName:"Nora"},"ar",false);
+  assert.equal(requests.length,2);
+  assert.match(repeat.draft.whatsapp,/نورة.*شركة نور/);
+  assert.doesNotMatch(requests[0],/Badr|شركة نور|شركة بدر|Maha|مها/);
+  assert.doesNotMatch(requests[1],/Noor|شركة نور|شركة بدر|Maha|مها/);
+  assert.deepEqual(a.localChannels,["whatsapp"]);
+  assert.doesNotMatch(a.draft.whatsapp,/تجربة تدوين/);
+  for(const ch of ["whatsapp","linkedin","email"]){
+    assert.equal(a.draft[ch].split("شركة نور").length,2);
+    assert.equal(b.draft[ch].split("شركة بدر").length,2);
+    assert.doesNotMatch(b.draft[ch],/شركة نور/);
+  }
+});
+
 test("one OpenAI request covers all channels, names stay local, and both outreach routes share a cap",async t=>{
   const {requests,state}=await fixture(t);
   assert.equal(commandCodeConfig().dailyLimit,100);

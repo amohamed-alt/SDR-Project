@@ -23,6 +23,33 @@ export function recipientLabel(task:OutreachRecipient, lang:OutreachLanguage) {
   return valid.length===1?valid[0]:"";
 }
 
+// A short display name, never a CRM update or a hint sent to the model.
+// Use a supplied spelling first. Only render familiar Arabic words in
+// Latin script when the whole label is understood, never an arbitrary brand.
+const words:Record<string,string>={
+  noor:"نور",nour:"نور",nile:"النيل",amal:"أمل",hayat:"حياة",waha:"واحة",shifa:"شفاء",
+  salam:"سلام",ahli:"أهلي",aman:"أمان",majd:"مجد",nahda:"نهضة",safa:"صفا",fajr:"فجر",
+  wadi:"وادي",manar:"منار",bayan:"بيان",faisal:"فيصل",haif:"هيف",saif:"سيف",badr:"بدر",
+  riyadh:"الرياض",jeddah:"جدة",riyad:"الرياض",sharjah:"الشارقة",dubai:"دبي",cairo:"القاهرة",
+  rayan:"ريان",khozama:"خزامى",khuzama:"خزامى",yasmin:"ياسمين",yasmeen:"ياسمين",
+  tammam:"تمام",sharq:"شرق",mada:"مدى",saudia:"السعودية",etihad:"الاتحاد",ittihad:"الاتحاد",
+  emirates:"الإمارات",rotana:"روتانا",taaleem:"تعليم",bupa:"بوبا",rajhi:"راجحي",futtaim:"فطيم",
+};
+const nouns:Record<string,string>={company:"شركة",group:"مجموعة",hospital:"مستشفى",clinics:"عيادات",
+  hotels:"فنادق",hotel:"فندق",schools:"مدارس",university:"جامعة",bank:"بنك",club:"نادي"};
+export function employerDisplay(task:OutreachRecipient,lang:OutreachLanguage){
+  const supplied=recipientLabel(task,lang);
+  if(supplied||lang!=="ar")return supplied;
+  const latin=recipientLabel(task,"en");
+  if(!latin||latin!==task.company?.trim())return "";
+  const match=/^(?:(al|el)[ -])?([a-z]+)(?: ([a-z]+))?$/i.exec(latin);
+  if(!match)return "";
+  const [,article,key,kind]=match.map(x=>x?.toLowerCase());
+  if(!Object.hasOwn(words,key)||(kind&&!Object.hasOwn(nouns,kind)))return "";
+  const name=words[key];
+  return (kind?nouns[kind]+" ":"")+(article&&!name.startsWith("ال")?"ال":"")+name;
+}
+
 // All examples are hypothetical interview exercises. They never establish an
 // open vacancy, a hiring event, a product result or a specific past interaction.
 type Example = {job:string; prompt:string; criterion:string};

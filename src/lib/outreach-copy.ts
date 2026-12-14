@@ -2,7 +2,7 @@ import { contactName } from "./outreach-names.ts";
 export { contactName } from "./outreach-names.ts";
 import { industryExample } from "./outreach-stories.ts";
 import { normalizeCountry } from "./country-normalization.ts";
-import { outreachExample, recipientLabel, type OutreachRecipient } from "./outreach-personal.ts";
+import { outreachExample, employerDisplay, type OutreachRecipient } from "./outreach-personal.ts";
 export { recipientLabel, personalAngle } from "./outreach-personal.ts";
 
 export type OutreachLanguage = "ar" | "en";
@@ -65,7 +65,7 @@ export function invitation(task:OutreachRecipient,lang:OutreachLanguage,channel:
 
 export function templates(x:OutreachRecipient,lang:OutreachLanguage):DraftSet {
   const sender=repLabel(x.owner,lang),brand=repBrand(x.owner,lang);
-  const company=recipientLabel(x,lang);
+  const company=employerDisplay(x,lang);
   const {job,prompt,criterion,role}=outreachExample(x,lang);
   const ar=lang==="ar",assessment=x.owner.toLowerCase()==="daniel",market=marketCode(x.country);
   const eg=market==="EG",ae=market==="AE",sa=market==="SA";
@@ -107,6 +107,8 @@ export function templates(x:OutreachRecipient,lang:OutreachLanguage):DraftSet {
   const review=eg?"وإنتوا بتراجعوا ":ae?"يوم تراجعون ":sa?"إذا راجعتوا ":"لما تراجعون ";
   const list="قائمة مرشحين"+forRole+at;
   if(assessment){
+    const training=/\b(?:training|learning and development|l&d)\b|تدريب/i.test(x.title||"");
+    const reception=training&&job==="استقبال الفندق";
     const compare=eg?"لو قدامك سيرتين شبه بعض":"لو عندك سيرتين متشابهتين";
     const stage=role==="recruiter"?"وقت الفرز":role==="manager"?"قبل اختيار المرشحين للمقابلة":
       role==="hr"?"بنفس المعيار لكل المرشحين":"قبل المقابلة";
@@ -116,7 +118,10 @@ export function templates(x:OutreachRecipient,lang:OutreachLanguage):DraftSet {
       email:email(compare+forRole+at+(eg?"، جرّبوا تبعتوا للاتنين نفس الموقف.":"، ممكن تعرضون نفس الموقف على المرشحين.")+
         "\n\n«"+prompt+"»\n\n"+(eg?"كده هتشوفوا الفرق في ":ae?"من الرد يبان شو يميّز كل مرشح في ":sa?"من الرد يبان وش يميّز كل مرشح في ":"من الرد يبان الفرق في ")+criterion+" "+stage+"."),
       whatsapp:message("whatsapp",compare+forRole+at+"، "+(eg?"رد قصير على موقف من الشغل يبيّن لك الفرق في ":"رد قصير على موقف من العمل يبيّن لك الفرق في ")+criterion+" "+stage+"."),
-      linkedin:message("linkedin",(eg?"عندي فكرة لفريق التوظيف":"حبيت أشاركك فكرة لفريق التوظيف")+at+(eg?" تخليكم تشوفوا":" تبيّن لكم")+" مهارة المرشح في "+criterion+" قبل المقابلة."),
+      linkedin:message("linkedin",reception?(eg?
+        "عندي تمرين لفريق التدريب"+at+". نزيل وصل وحجزه مش ظاهر، وأول جملة من كل مرشح هتبيّن مين يطمنه قبل ما يراجع الحجز.":
+        "لفريق التدريب"+at+"، لو وصل نزيل وحجزه مو ظاهر، أول جملة من كل مرشح تبيّن مين يطمنه قبل ما يراجع الحجز."):
+        (eg?"عندي فكرة لفريق التوظيف":"حبيت أشاركك فكرة لفريق التوظيف")+at+(eg?" تخليكم تشوفوا":" تبيّن لكم")+" مهارة المرشح في "+criterion+" قبل المقابلة."),
     };
   }
   const next=role==="recruiter"?(eg?"ممكن تعرفوا من أول نظرة مين لسه مستني رد مدير القسم":"ممكن تعرفون من أول نظرة مين باقي ينتظر رد مدير القسم"):
@@ -131,7 +136,10 @@ export function templates(x:OutreachRecipient,lang:OutreachLanguage):DraftSet {
     call:intro("call")+review+list+(eg?"، مين بيتابع الأسماء اللي لسه ما اتاخدش فيها قرار؟":"، مين يتابع الأسماء اللي ما صدر فيها قرار؟"),
     subject:"ملاحظات المقابلة"+forRole+at,
     email:email(feedback+"\n\n"+example.replace("وش",ae?"شو":sa?"وش":"إيش")),
-    whatsapp:message("whatsapp",review+list+"، "+next+"."),
+    whatsapp:message("whatsapp",role==="hr"&&(sa||eg)?
+      (eg?"لو مدير القسم"+at+" رجّع لك قائمة مرشحين"+forRole+" بكلمة «مرفوض»، هوريك إزاي تطلب منه سبب واحد يغيّر الترشيحات الجاية.":
+        "لو رجّع لك مدير القسم"+at+" قائمة الترشيحات"+forRole+" وقال «نبغى أسماء ثانية»، عندي طريقة تخلي سبب الرفض واضح قبل ما تبدأ الفرز من جديد."):
+      review+list+"، "+next+"."),
     linkedin:message("linkedin",(eg?"عندي فكرة لفريق التوظيف":"حبيت أشارك فريق التوظيف")+at+(eg?" تخلي":" فكرة تخلي")+" ملاحظات مقابلات "+(job||"المرشحين")+" توصل للي بيقابل المرشح بعدكم."),
   };
 }

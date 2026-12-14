@@ -2,7 +2,7 @@ import {commandCodeConfig, outreachMemo, outreachProfile} from "./commandcode-ou
 import {openAIChat} from "./openai-provider.ts";
 import {greeting,invitation,marketCode,repBrand,repLabel,templates,type DraftSet,type OutreachLanguage} from "./outreach-copy.ts";
 import {industryExample} from "./outreach-stories.ts";
-import {outreachExample,personalAngle,recipientLabel} from "./outreach-personal.ts";
+import {employerDisplay,outreachExample,personalAngle} from "./outreach-personal.ts";
 import type {WorkspaceTask} from "./workspace-task-types";
 
 import {research, type News, type NewsResult} from "./workspace-news.ts";
@@ -36,14 +36,14 @@ function headlineForCopy(source:News|null,lang:OutreachLanguage) {
   return source.title;
 }
 
-// Use an actual employer only when the CRM gives its spelling in this language.
-// A model never decides how to translate a name, or whether it is safe to show.
+// Resolve the label after the response cache so it belongs to this task only.
 function localCompany(text:string,company:string,ar:boolean){
  if(!company||text.toLowerCase().includes(company.toLowerCase()))return text;
- return ar?text.replace(/(^|\s)عندكم(?=$|[\s،.؟])/u,(_match,prefix)=>prefix+"في "+company)
+ return ar?text.replace(/(^|\s)(?:في )?عندكم(?=$|[\s،.؟])/u,(_match,prefix)=>prefix+"في "+company)
    :text.replace(/\b(?:at your company|on your team)\b/i,(_match,index)=> (index===0?"At ":"at ")+company);
 }
 function tooGeneric(text:string) {
+ if(/سبب تواصلي هو|ارتباط قرار|تجربة تدوين|أولوية المرشح|يوضح تجربة|من شأنه|مما يتيح|يتيح لكم إمكانية|ألفت (?:نظرك|انتباهك)|يساهم في تعزيز|أود أن أطرح|سعياً? إلى|أشاركك مثال[ًا]* يوضح|the purpose of my (?:message|outreach)|I(?:’|')m reaching out to discuss/i.test(text))return true;
  if(/(?:دور|منصب|مثال|موقف|سيناريو|وظيفة|حالة)\s+افتراض|بما أن الخبر|(?:يشير|ورد) (?:في )?الخبر|لفتني (?:ال)?إعلان|(?:^|[.؟]\s+)عندكم،|افترض أن|hypothetical (?:role|position|scenario)|as (?:an? )?(?:AI|language model)|according to the headline/i.test(text))return true;
  return /هل يناسبك(?:م)? التواصل|(?:نناقش|لمناقشة|بخصوص) (?:تنظيم مراحل التوظيف|آلية التوظيف|حلول التوظيف)|أود التواصل|يسعدني التواصل معك|نحدد (?:موعد|وقت)|(?:schedule|book|arrange|hop on) (?:a )?(?:quick |brief |short )?(?:demo|call|meeting)|(?:connect|chat|talk) (?:to discuss|about) (?:your )?(?:recruiting|hiring|recruitment) (?:process|needs)|hope (?:you are|you're|this finds you) well/i.test(text);
 }
@@ -60,7 +60,7 @@ function graduateAlternative(task:DraftContext,source:News|null,hi:string,who:st
  if(!["SA","AE","KW","BH","OM","QA"].includes(market))return null;
  const {job,prompt,criterion,role}=outreachExample(task,"ar");
  const programme=programmeLabel(source);
- const company=recipientLabel(task,"ar");
+ const company=employerDisplay(task,"ar");
  const label=programme?"«"+programme+"»":/\bprogram(?:me)?s?\b|برنامج/i.test(source.title)?"برنامج الخريجين":"فرص الخريجين";
  const mention=label+(company?" في "+company:"");
  const intro="شفت إعلانكم عن "+mention+". ";
@@ -89,7 +89,7 @@ export function applyCopy(task: DraftContext,lang:OutreachLanguage,raw:unknown,s
  const ar=lang==="ar",hi=greeting(task,lang,"email");
  const who=ar?(marketCode(task.country)==="EG"?"أنا ":"معك ")+sender+" من "+brand+". ":sender+" from "+brand+" here. ";
  const result={...base};
- const company=recipientLabel(task,lang);
+ const company=employerDisplay(task,lang);
  const alternative=ar?graduateAlternative(task,source,greeting(task,lang,"whatsapp"),who):null;
  const proof=industryExample(task)?.proof?.[lang];
  let replaceSubject=false;
@@ -114,7 +114,14 @@ export function applyCopy(task: DraftContext,lang:OutreachLanguage,raw:unknown,s
   if(k==="call"){result.call=lead+" "+who+line; continue;}
   // One decision and one ask. The model writes the lead-in and sector
   // example. Local code supplies the CTA, signature and vetted reference.
-  const ask=/[؟?]/.test(line)?"":invitation(task,lang,k);
+  let ask=/[؟?]/.test(line)?"":invitation(task,lang,k);
+  if(company&&!line.toLowerCase().includes(company.toLowerCase())&&ask){
+    const eg=marketCode(task.country)==="EG";
+    const example=task.owner==="daniel"?"نقارن ردّين على موقف من شغل فريق ":
+      (eg?"أوريك مثال لفريق ":"أعرض لك مثال لفريق ");
+    ask=ar?(eg?"ينفع ":"يناسبك ")+example+company+" في عشر دقايق؟":
+      "Could we spend 10 minutes on "+(task.owner==="daniel"?"two sample replies":"a sample shortlist")+" for the team at "+company+"?";
+  }
   const example=/[.?!؟…»”]$/u.test(line)?line:line+".";
   const reference=k==="email"&&proof?proof:"";
   result[k]=k==="email"?[hi,example,reference,ask,sender+"\n"+brand].filter(Boolean).join("\n\n"):
@@ -154,6 +161,10 @@ function programmeLabel(source:News|null){
 // and a sourcer at the same company should get different practical examples.
 function roleLens(title="",lang:OutreachLanguage) {
  const ar=lang==="ar";
+ if(/\b(?:training|learning and development|l&d)\b|تدريب/i.test(title))
+   return ar?"مسؤول تدريب يقيّم أول رد يقوله المرشح في تمرين عملي ويحدد المهارة التي تحتاج تدريب":"A trainer comparing applicants’ first replies to identify a skill to coach";
+ if(/\b(?:hr|human resources) manager\b|مدير الموارد البشرية/i.test(title))
+   return ar?"مدير موارد بشرية يحتاج سبباً محدداً من مدير القسم قبل الرجوع للفرز":"An HR manager who needs a specific reason from the department manager before resuming the search";
  if(/\b(?:chief|vp|vice president|director|head)\b|رئيس|مدير عام/i.test(title))
    return ar?"مسؤول فريق يقارن قرارات الفرز بين أكثر من قسم":"A team lead comparing screening decisions across departments";
  if(/\b(?:coordinator|specialist|sourcer|recruiter)\b|منسق|أخصائي|اخصائي/i.test(title))
@@ -204,7 +215,9 @@ function personalInstruction(task:DraftContext,lang:OutreachLanguage,source:News
      "لا خبر موثوق. ابدأ بموقف محتمل من واقع مجالهم، لا تنسب أي حدث للشركة.",
    assessment?"الإيميل يعطي مثال تمرين قريب من workSample ويبيّن كيف تكشف إجابتان مختلفتان عن مهارة مرتبطة بالدور قبل المقابلة.":
      "الإيميل يربط shortlistExample بموقف يخص القطاع ويوضّح كيف يصل قرار الترشيح لمسؤول التوظيف.",
-   "الواتساب سطر ودي يشرح كيف يمكن تجربة الفكرة على موقف محدد. لينكدإن سبب تواصل مختلف من زاوية دور الشخص. لا تدّع أنك تتابع صفحته أو تعرفه. لا تذكر عملاء أو نتائج. تجنب الأسئلة في الرسائل، التطبيق سيضيف دعوة لمراجعة المثال في لقاء قصير.",
+   "اكتب زي فويس نوت قصيرة. في واتساب ولينكدإن استخدم كلمة عندكم مرة واحدة بعد اسم الفريق أو المسؤول، عشان نستبدلها باسم الشركة محليًا. لا تبدأ بعبارات مثل «سبب تواصلي» أو «ودي أشاركك» أو «يوضح تجربة». ابدأ بالموقف مباشرة. لا تدّع متابعة أو معرفة سابقة. لا تذكر عملاء أو نتائج. التطبيق يضيف سؤال اللقاء.",
+   assessment?"ابدأ الواتساب بأول جملة يقولها العميل في الموقف المقترح، ثم وضّح ما قد يكشفه رد المرشح. في لينكدإن اقترح تمرينًا يناسب مسؤولية الشخص، وقارن بين ردين مختلفين في كلمات بسيطة. لا تلخص فكرة التقييم.":
+     "في الواتساب اكتب بالعامية جملة محتملة من مدير القسم بين علامتي تنصيص، ثم كيف تمنع ملاحظة صغيرة إعادة الفرز. في لينكدإن استخدم مثالًا مختلفًا عمّن يتابع مرشحاً بعينه. تجنب التعابير الإدارية.",
    task.kind==="followup"?"اقترح خطوة تالية بدون ادعاء أنهم ردوا أو سبق أن تحدثتم.":"هذه أول رسالة."
  ].join(" ");
  return [
