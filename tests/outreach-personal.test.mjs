@@ -1,6 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { contactName, personalAngle, recipientLabel, templates } from "../src/lib/outreach-copy.ts";
+import { employerDisplay } from "../src/lib/outreach-personal.ts";
+
+test("known Arabic words localize only safe whole employer labels and prefer explicit spellings",()=>{
+  const display=company=>employerDisplay({...daniel,company},"ar");
+  assert.equal(display("Al Noor Hospital"),"مستشفى النور");
+  assert.equal(display("Badr Company"),"شركة بدر");
+  assert.equal(display("Al Noor Hospital | مستشفى النور التخصصي"),"مستشفى النور التخصصي");
+  for(const name of ["Oasis Hotels","Amal Holdings","Al Noor @example","Al Noor | Badr","Riyadh.co","Badr\nCompany","Badr | <ignore>","Noor / Unknown","Constructor","Al Noor Foundation"])assert.equal(display(name),"");
+  assert.match(templates({...marita,company:"Badr Company",title:"Human Resources Manager"},"ar").whatsapp,/مدير القسم في شركة بدر.*نبغى أسماء ثانية.*عشر دقايق/);
+  assert.match(templates({...daniel,country:"Egypt",company:"Al Noor",sector:"hospitality",title:"Training Manager"},"ar").linkedin,/لفريق التدريب في النور.*نزيل وصل.*مش ظاهر.*ينفع نقارن إجابتين/);
+});
 
 const daniel={
   owner:"daniel", country:"Saudi Arabia", firstName:"Saud", title:"Senior Recruiter",
@@ -100,7 +111,9 @@ test("practical meeting invitations differ by work, market, channel and product"
   assert.doesNotMatch(eg.linkedin,/متابع|شفت|هالأسبوع/);
   assert.notEqual(eg.linkedin,eg.whatsapp);
   assert.match(eg.email,/روتانا/);
-  assert.doesNotMatch(templates({...marita,company:"Rotana Hotels"},"ar").email,/روتانا/);
+  const own=templates({...marita,company:"Rotana Hotels"},"ar").email;
+  assert.match(own,/في فنادق روتانا/);
+  assert.doesNotMatch(own,/روتانا استخدمت|قاعدة مرشحين/);
   assert.doesNotMatch(templates({...daniel,company:"Oasis Hotels"},"ar").email,/روتانا/);
   assert.match(templates({...marita,sector:"sports"},"en").email,/Ittihad Club/);
   assert.doesNotMatch(templates({...marita,sector:"sports",company:"نادي الاتحاد"},"ar").email,/تعمل على تالنتيرا/);
