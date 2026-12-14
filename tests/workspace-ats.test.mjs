@@ -48,7 +48,7 @@ test("workspace summary discards credentials, query strings, unsupported links a
   assert.ok(!JSON.stringify(info).includes("private"));
 });
 
-async function providers(t, results, id = "1") {
+async function providers(t, results, id = "1", { mapResponse = { base_url: "www.example.org", results: [] } } = {}) {
   const dir = await mkdtemp(join(tmpdir(),"ats-lookup-"));
   const state = join(dir,"usage.json");
   const env = { TAVILY_API_KEY: "stub", OPENAI_API_KEY: "stub", OPENAI_STATE_PATH: state, OPENAI_DAILY_LIMIT: "1", DEMO_MODE: "false" };
@@ -58,6 +58,10 @@ async function providers(t, results, id = "1") {
   t.mock.method(globalThis, "fetch", async (url, opts) => {
     calls.push({ url, body: JSON.parse(opts.body) });
     if (url === "https://api.tavily.com/search") return Response.json({ results });
+    if (url === "https://api.tavily.com/map") {
+      if (mapResponse instanceof Error) throw mapResponse;
+      return Response.json(mapResponse);
+    }
     assert.equal(url, "https://api.openai.com/v1/chat/completions");
     return Response.json({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify({ id }) } }] });
   });
@@ -114,10 +118,58 @@ test("ordinary search pages and a failed homepage read cannot establish a negati
   const { result } = await lookupWorkspaceAts(domain, async () => { throw Error("unavailable"); });
   assert.equal(result.kind, "inconclusive");
   assert.equal(result.vendor, "");
-  assert.equal(calls.length, 1);
+  assert.equal(calls.length, 2);
 });
 
 const portal = "https://career2.successfactors.eu/career?company=SampleCo&site=YWJjZA%3D%3D";
+const failedHome = async () => { throw Error("Homepage unavailable"); };
+
+test("a single bounded map recovers a hosted SAP portal when the homepage is unreachable", async t => {
+  const mapResponse = { base_url: "www.example.org", results: [portal + "&utm_source=campaign#fragment"] };
+  const { calls, state } = await providers(t, [page("", "/", "Home")], undefined, { mapResponse });
+  const first = await lookupWorkspaceAts(domain, failedHome);
+  assert.equal(first.result.kind, "vendor");
+  assert.equal(first.result.vendor, "SAP SuccessFactors");
+  assert.equal(first.result.careerUrl, portal);
+  assert.equal(first.result.evidenceUrl, "https://www.example.org/");
+  const repeat = await lookupWorkspaceAts(domain, failedHome);
+  assert.equal(repeat.cached, true);
+  assert.deepEqual(repeat.result, first.result);
+  assert.deepEqual(calls.map(c => c.url), ["https://api.tavily.com/search", "https://api.tavily.com/map"]);
+  const map = calls[1].body;
+  assert.equal(map.max_depth, 1);
+  assert.equal(map.max_breadth, 10);
+  assert.equal(map.limit, 10);
+  assert.ok(Array.isArray(map.select_paths) && map.select_paths.length > 0);
+  assert.match(map.select_paths.join(" "), /career|successfactors/i);
+  assert.ok(!Object.hasOwn(map, "instructions"));
+  const ledger = JSON.parse(await readFile(state, "utf8"));
+  assert.equal(ledger.news, 2);
+  assert.equal(ledger.draft, 0);
+  assert.ok(!JSON.stringify(ledger).includes("utm_source"));
+});
+
+for (const [label, mapResponse] of [
+  ["another employer", { base_url: "www.example.org.outside.net", results: [portal] }],
+  ["an impostor portal", { base_url: "www.example.org", results: [portal.replace(".eu/", ".eu.outside.net/")] }],
+  ["a missing employer selector", { base_url: "www.example.org", results: [portal.replace("company=SampleCo&", "")] }],
+  ["conflicting employers", { base_url: "www.example.org", results: [portal, portal.replace("SampleCo", "OtherCo")] }],
+  ["a provider outage", Error("Map unavailable")],
+]) {
+  test("map results for " + label + " leave HubSpot unchanged", async t => {
+    const { calls } = await providers(t, [page("", "/", "Home")], undefined, { mapResponse });
+    const { result } = await lookupWorkspaceAts(domain, failedHome);
+    assert.equal(calls.length, 2);
+    assert.equal(calls[1].url, "https://api.tavily.com/map");
+    assert.equal(result.kind, "inconclusive");
+    assert.equal(result.vendor, "");
+    assert.equal(result.careerUrl, "");
+    const f = fixture();
+    await f.run(result);
+    assert.deepEqual(f.writes, []);
+  });
+}
+
 test("a Careers link to a shared SAP portal works in homepage navigation and footer", () => {
   for (const nav of [
     "[Careers](" + portal + ")",
