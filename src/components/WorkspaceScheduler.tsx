@@ -17,6 +17,7 @@ import styles from "./WorkspaceScheduler.module.css";
 
 type Slot = { date: string; time: string; durationMinutes: number; salesOwnerId: string; secondaryEmail?: string };
 type Check = {
+  hostOnly?: boolean;
   status: CalendarAvailabilityStatus;
   message: string;
   hostStatus?: CalendarAvailabilityStatus | "skipped";
@@ -172,12 +173,12 @@ function SchedulerPanel({ organizerId, task, callback, managerMode }: {
     </div>
     {managerMode && <div className={managerMode === "simulate" ? styles.identity : styles.notice}>
       <strong>{managerMode === "simulate" ? "Simulation · No invitations or HubSpot changes" : "Live · Managing " + organizer.shortName + "’s calendar"}</strong>
-      {!status.connected && <p>{organizer.shortName} must connect their own work calendar for live availability and invitations.</p>}
+      {!status.connected && <p>Check both sales calendars here. {organizer.shortName} only needs to connect Calendar to book or check their own schedule.</p>}
     </div>}
     {issue && <p role="alert">{issue}</p>}
     {!status.configured && <p role="alert">Google OAuth is unavailable. Ask your administrator to check the server configuration.</p>}
     {!managerMode && status.configured && !status.connected && <a className={ui.primary} href={"/api/google/connect?organizer=" + organizerId}>Connect Google account <ExternalLink size={15}/></a>}
-    {!managerMode && status.configured && !status.connected && <p>Connect Calendar to check availability and schedule meetings.</p>}
+    {!managerMode && status.configured && !status.connected && <p>You can check sales availability now. Connect your calendar to book.</p>}
     <ScheduleForm connection={status} task={task} managerMode={managerMode} refresh={refresh}>
     {!managerMode && !task && status.connected && Object.hasOwn(organizerSalesIds, organizerId) &&
       <div className={styles.identity}>
@@ -294,36 +295,37 @@ function ScheduleForm({ connection, task, managerMode, refresh, children }: {
       setSaved(true);
     } catch { setIssue("Browser storage is unavailable."); }
   }
-  async function preview(local: boolean) {
-    if (busy || !allowed || incomplete || !slot.time || !slot.date) return;
+  async function preview(local: boolean, hostOnly = false) {
+    if (busy || !allowed || (!hostOnly && incomplete) || !slot.time || !slot.date) return;
     if (local && invitation && simulate) {
       setCheck({ status:"unavailable", message:"Preview only · Calendar availability has not been checked." });
       setIssue("");
       return;
     }
-    if (!connection.connected || !owner || invalidPair) return;
+    if ((!hostOnly && !connection.connected) || !owner || invalidPair) return;
+    if (hostOnly) bookingId.current = "";
     setBusy(true);
     setCheck(undefined);
     setIssue("");
     try {
       const result = await post<Check>("/api/google/availability", { ...slot, secondaryEmail, organizerId,
-        ...(invitation && !simulate && { salesHostBooking: true, includeOrganizerAsAttendee }),
+        ...(hostOnly ? {hostOnly: true} : invitation && !simulate && { salesHostBooking: true, includeOrganizerAsAttendee }),
       }, managerMode);
-      if (result.status === "available" && (result.salesOwner?.email !== owner.email
+      if ((result.hostOnly === true) !== hostOnly || (result.status === "available" && (result.salesOwner?.email !== owner.email
         || result.salesOwner.calendarEmail !== owner.calendarEmail
         || result.salesOwner.secondaryEmail !== secondaryEmail
         || (secondaryEmail && result.secondaryStatus !== "available")
-        || result.hostStatus !== (invitation && !includeOrganizerAsAttendee && !simulate ? "skipped" : "available")
-        || result.salesStatus !== "available")) {
+        || result.hostStatus !== (hostOnly || (invitation && !includeOrganizerAsAttendee && !simulate) ? "skipped" : "available")
+        || result.salesStatus !== "available"))) {
         throw Error("Calendar data changed. Reopen Scheduler to check again.");
       }
-      if (invitation && !simulate && result.canHost === true && !bookingId.current) bookingId.current = crypto.randomUUID();
+      if (!hostOnly && invitation && !simulate && result.canHost === true && !bookingId.current) bookingId.current = crypto.randomUUID();
       setCheck(result);
     } catch (e) { setIssue(e instanceof Error ? e.message : "Could not check calendars."); }
     finally { setBusy(false); }
   }
   async function send() {
-    if (simulate || busy || !bookingId.current || !invitation || !owner || !allowed || incomplete
+    if (simulate || check?.hostOnly || busy || !bookingId.current || !invitation || !owner || !allowed || incomplete
       || !connection.connected || !connection.email || check?.status !== "available" || check.canHost !== true) return;
     setBusy(true);
     setIssue("");
@@ -396,6 +398,20 @@ function ScheduleForm({ connection, task, managerMode, refresh, children }: {
         </select></label>
       </div>
       <small>All times in {timeZone}.</small>
+      {(invitation || !connection.connected) && <>
+        <button type="button" className={connection.connected ? ui.secondary : ui.primary}
+          disabled={!owner || invalidPair || !slot.time || !slot.date} onClick={() => preview(false, true)}>
+          <CalendarDays size={16}/>{busy ? "Checking…" : "Check availability"}
+        </button>
+        {check?.hostOnly ? <div ref={previewPanel} role="status" className={check.status === "available" ? styles.review : styles.notice}>
+          <strong>{check.message}</strong>
+          <div className={styles.calendars}>
+            <p>{hostEmail} · <strong>{check.salesStatus}</strong></p>
+            <p>{secondaryEmail} · <strong>{check.secondaryStatus}</strong></p>
+          </div>
+          <small>Sales host only. {calendarOrganizer(organizerId).shortName}’s calendar was not checked. Nothing was booked.</small>
+        </div> : <small>Checks the sales host’s two calendars. No guest email needed.</small>}
+      </>}
       {invitation ? <>
         <section className={styles.guests} aria-label="Meeting guests">
           <div className={styles.guestHead}><strong>Guests</strong>
@@ -446,13 +462,13 @@ function ScheduleForm({ connection, task, managerMode, refresh, children }: {
       </div>}
       {simulate && invitation && <button type="button" className={ui.primary}
         disabled={!slot.time || !slot.date || incomplete} onClick={() => preview(true)}>Preview meeting</button>}
-      {(!simulate || connection.connected) && <button type="button" className={simulate ? ui.secondary : ui.primary}
+      {connection.connected && (!invitation || !simulate) && <button type="button" className={ui.primary}
         disabled={!connection.connected || !owner || invalidPair || !slot.time || !slot.date || incomplete} onClick={() => preview(false)}>
         <CalendarDays size={16}/>{busy ? "Checking…" : invitation && !simulate ? "Check availability & preview" : "Check availability"}
       </button>}
     </fieldset>
     {issue && <p role="alert">{issue}</p>}
-    {check && <div ref={previewPanel} role="status" className={check.status === "available" ? styles.review : styles.notice}>
+    {check && !check.hostOnly && <div ref={previewPanel} role="status" className={check.status === "available" ? styles.review : styles.notice}>
       <strong>{check.message}</strong>
       {check.hostStatus && check.salesStatus && <div className={styles.calendars}>
         {check.hostStatus !== "skipped" && <p>Booking account · {connection.email} · <strong>{check.hostStatus}</strong></p>}

@@ -20,6 +20,7 @@ import {
 } from "@/lib/google-calendar";
 import { listOwners } from "@/lib/hubspot";
 import { calendarAccess } from "@/lib/calendar-access";
+import { readHostFreeBusy } from "@/lib/domain-freebusy";
 import { meetingInterval } from "@/lib/meeting-time";
 import {
   SALES_REP_OWNER_ID_SET,
@@ -29,6 +30,7 @@ import {
 export const runtime = "nodejs";
 
 const availabilitySchema = z.object({
+  hostOnly: z.boolean().optional(),
   salesHostBooking: z.boolean().optional(),
   includeOrganizerAsAttendee: z.boolean().optional(),
   organizerId: z.enum(CALENDAR_ORGANIZER_IDS).default("marita"),
@@ -69,19 +71,11 @@ export async function POST(request: NextRequest) {
   const delegated = request.headers.has("x-workspace-mode");
   const actor = delegated && !body.organizerId ? null : calendarAccess(request, input.organizerId, "calendar");
   if (!actor) return NextResponse.json({ error: "Sign in as the calendar organizer." }, { status: 403 });
+  if (input.hostOnly && (actor === "legacy" || input.salesHostBooking)) {
+    return NextResponse.json({ error: "Check sales availability separately from booking." }, { status: 400 });
+  }
   const organizer = calendarOrganizer(input.organizerId);
   try {
-    const connection = await calendarConnectionStatus(input.organizerId);
-    if (!connection.connected || !connection.email) {
-      return NextResponse.json({
-        status: "unavailable",
-        busy: [],
-        checkedAt: new Date().toISOString(),
-        message: `Connect ${organizer.shortName} Google Calendar before checking Sales availability.`,
-        reconnectRequired: true,
-      });
-    }
-
     const owners = await listOwners();
     const salesOwner = (await configuredSalesCalendars(owners, input.organizerId)).find(owner => owner.id === input.salesOwnerId);
     if (!salesOwner || !SALES_REP_OWNER_ID_SET.has(salesOwner.id)) {
@@ -89,11 +83,6 @@ export async function POST(request: NextRequest) {
         error: `Choose ${SALES_REP_SELECTION_LABEL} as the Sales Rep`,
       }, { status: 400 });
     }
-    const selection = calendarSelection(salesOwner, connection.email, input.secondaryEmail);
-    if (!selection) {
-      return NextResponse.json({ error: "Confirm the sales host’s Talentera and Bayt work addresses." }, { status: 400 });
-    }
-
     const interval = meetingInterval(
       input.date,
       input.time,
@@ -104,6 +93,40 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Meeting time must be in the future" }, { status: 400 });
     }
 
+    // A host-only lookup uses the two team grants. Never look up the rep's
+    // token, probe a caller-supplied address or authorize a booking here.
+    if (input.hostOnly) {
+      const primary = salesOwner.calendarEmail ?? salesOwner.email;
+      const secondary = salesOwner.secondaryEmail;
+      if (salesOwner.pairInvalid || !secondary || (input.secondaryEmail && input.secondaryEmail !== secondary)) {
+        return NextResponse.json({ error: "Check the two configured calendars for this sales host." }, { status: 400 });
+      }
+      const [salesStatus, secondaryStatus] = await Promise.all([primary, secondary].map(
+        address => readHostFreeBusy(salesOwner.id, address, interval.startUtc, interval.endUtc),
+      ));
+      const states = [salesStatus, secondaryStatus];
+      const status = states.includes("unavailable") ? "unavailable" : states.includes("busy") ? "busy" : "available";
+      return NextResponse.json({
+        hostOnly: true, canHost: false, hostStatus: "skipped", salesStatus, secondaryStatus,
+        status, checkedAt: new Date().toISOString(), salesOwner,
+        message: status === "available" ? `Both calendars for ${salesOwner.name} are free.`
+          : status === "busy" ? `${salesOwner.name} is busy during this time.`
+          : "Could not verify both calendars. Check team availability sharing.",
+      }, { headers: { "Cache-Control": "private, no-store" } });
+    }
+
+    const connection = await calendarConnectionStatus(input.organizerId);
+    if (!connection.connected || !connection.email) {
+      return NextResponse.json({
+        status: "unavailable", checkedAt: new Date().toISOString(),
+        message: `Connect ${organizer.shortName} Calendar for booking, or check the sales host only.`,
+        reconnectRequired: true,
+      });
+    }
+    const selection = calendarSelection(salesOwner, connection.email, input.secondaryEmail);
+    if (!selection) {
+      return NextResponse.json({ error: "Confirm the sales host’s Talentera and Bayt work addresses." }, { status: 400 });
+    }
     const booking = actor !== "legacy" && input.salesHostBooking === true;
     const skipOrganizer = booking && input.includeOrganizerAsAttendee === false && input.organizerId !== "bassam";
     const availability = await checkCalendarAvailability({
@@ -148,7 +171,7 @@ export async function POST(request: NextRequest) {
     const staleCredential = isStaleGoogleCredentialText(details);
     const missingScope = isFreeBusyAuthorizationErrorText(details);
 
-    if (staleCredential && !delegated) {
+    if (staleCredential && !delegated && !input.hostOnly) {
       await disconnectGoogleCalendar(input.organizerId).catch((disconnectError) => {
         console.error("Unable to clear stale Google Calendar connection", disconnectError);
       });
