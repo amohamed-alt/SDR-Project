@@ -1,15 +1,8 @@
-# Consolidates the old Marita-only paid phone-first cron into one owner-safe,
-# dual-SDR Meeting Creator. Keeps the existing workflow file (no competing cron).
-name: Meeting Creator Saudi Daily 200
+# The production dashboard schedules morning coverage. This inventory tool
+# can still be started explicitly for a separate, reviewed campaign.
+name: Meeting Creator Saudi (manual)
 
 on:
-  schedule:
-    # 09:15 Saudi time, Sunday through Thursday; GitHub may run a little late.
-    - cron: '15 6 * * 0-4'
-  push:
-    branches: [main]
-    paths:
-      - '.github/workflows/marita-phone-first-daily.yml'
   workflow_dispatch:
     inputs:
       dry_run:
@@ -40,15 +33,16 @@ concurrency:
 
 jobs:
   produce-and-assign:
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
       BASE_URL: https://sdr.dashboardtalentera.tech
       OWNER_TOKEN: ${{ secrets.ACQUISITION_OWNER_TOKEN || secrets.SDR_ADMIN_PASSWORD || secrets.DASHBOARD_PASSWORD }}
       DASHBOARD_PASSWORD: ${{ secrets.SDR_ADMIN_PASSWORD || secrets.DASHBOARD_PASSWORD }}
-      DRY_RUN: ${{ github.event_name == 'schedule' && 'false' || inputs.dry_run || 'true' }}
+      DRY_RUN: ${{ inputs.dry_run || 'true' }}
       TARGET_PER_SDR: ${{ inputs.target_per_sdr || '100' }}
-      MAX_INVENTORY_PAGES: ${{ github.event_name == 'push' && '3' || inputs.max_inventory_pages || '12' }}
+      MAX_INVENTORY_PAGES: ${{ inputs.max_inventory_pages || '12' }}
       MAX_ALTERNATE_SEARCHES: ${{ inputs.max_free_alternate_searches || '20' }}
     steps:
       - name: Validate credentials and bounded zero-credit policy
@@ -231,7 +225,7 @@ jobs:
               }
             }
 
-            core.summary.addHeading('Meeting Creator · Saudi Daily 200');
+            core.summary.addHeading('Meeting Creator · Saudi (manual)');
             core.summary.addTable([
               [{data:'Metric',header:true},{data:'Outcome',header:true}],
               ['Date (UTC)',new Date().toISOString().slice(0,10)],
