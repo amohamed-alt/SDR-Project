@@ -39,6 +39,29 @@ export async function GET(request: NextRequest) {
   const params = request.nextUrl.searchParams;
   const state = params.get("state") ?? "";
   if (isSignInState(state)) return signIn(request, state);
+  if (state.startsWith("sdr-reader-v1.")) {
+    const {readerGrant,readerCookie,readerCookieOptions,connectReader}=await import("@/lib/domain-freebusy");
+    const verifier=request.cookies.get(readerCookie)?.value || "";
+    const domain=readerGrant(state,verifier);
+    const location=new URL("/",process.env.GOOGLE_REDIRECT_URI || "https://sdr.dashboardtalentera.tech");
+    let status="error";
+    if (domain && params.getAll("state").length===1) {
+      if (params.has("error")) status="denied";
+      else if (params.getAll("code").length===1) {
+        try {
+          await connectReader(state,verifier,params.get("code")!);
+          status="connected";
+        } catch { /* Never include OAuth responses in logs or redirects. */ }
+      }
+    }
+    location.searchParams.set("signin","manager");
+    location.searchParams.set("reader",status);
+    const res=NextResponse.redirect(location);
+    res.headers.set("Cache-Control","private, no-store");
+    res.headers.set("Referrer-Policy","no-referrer");
+    res.cookies.set(readerCookie,"",{...readerCookieOptions,maxAge:0});
+    return res;
+  }
   if (state.startsWith("sdr-gmail-v1.")) {
     const {gmailGrant,gmailCookie,gmailCookieOptions,connectGmail}=await import("@/lib/workspace-gmail");
     const verifier=request.cookies.get(gmailCookie)?.value || "";

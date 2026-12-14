@@ -4,6 +4,7 @@ import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { listOwners } from "@/lib/hubspot";
+import { readHostFreeBusy } from "@/lib/domain-freebusy";
 import type { HubSpotOwner } from "@/lib/types";
 import { organizerSalesIds, salesCalendars, schedulerEmail, validCalendarPair } from "@/lib/workspace-scheduler";
 import {
@@ -417,6 +418,19 @@ export async function checkCalendarAvailability(
         // unavailable without invalidating the organizer's own connection.
       }
     }
+  }
+  // A separate free/busy-only consent can cover the other work domain.
+  // It cannot replace the organizer or override a known conflict.
+  if (input.secondaryCalendarId) {
+    await Promise.all(calendars.map(async id => {
+      if (classifyFreeBusyResponse(id, payload).status !== "unavailable") return;
+      const result = await readHostFreeBusy(input.ownerId, id, input.timeMin, input.timeMax);
+      if (result !== "available" && result !== "busy") return;
+      payload.calendars ??= {};
+      payload.calendars[id] = {
+        busy: result === "busy" ? [{ start: input.timeMin, end: input.timeMax }] : [],
+      };
+    }));
   }
   return classifyMeetingAvailability(host, input.calendarId, payload, input.secondaryCalendarId);
 }
