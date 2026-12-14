@@ -1,10 +1,11 @@
 import "server-only";
 
-import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { listOwners } from "@/lib/hubspot";
 import { readHostFreeBusy } from "@/lib/domain-freebusy";
+import { workGoogleClient } from "@/lib/work-google-client";
 import type { HubSpotOwner } from "@/lib/types";
 import { organizerSalesIds, salesCalendars, schedulerEmail, validCalendarPair } from "@/lib/workspace-scheduler";
 import {
@@ -19,6 +20,7 @@ import {
 import {
   normalizeCalendarTokenStore,
   type CalendarTokenStore,
+  type StoredCalendarConnection,
 } from "@/lib/calendar-token-store";
 
 const GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
@@ -151,12 +153,23 @@ export function calendarSelection(
 }
 
 async function config(organizerId: CalendarOrganizerId): Promise<GoogleConfig> {
+  const expectedEmail = await expectedGoogleEmail(organizerId);
+  const oauth = workGoogleClient(expectedEmail);
+  if (!oauth) throw new GoogleCalendarError("The Google Calendar client is not configured for this work account.", 503);
   return {
-    clientId: required("GOOGLE_CLIENT_ID"),
-    clientSecret: required("GOOGLE_CLIENT_SECRET"),
+    clientId: oauth.client,
+    clientSecret: oauth.secret,
     redirectUri: required("GOOGLE_REDIRECT_URI"),
-    expectedEmail: await expectedGoogleEmail(organizerId),
+    expectedEmail,
   };
+}
+
+const clientFingerprint = (clientId: string) => createHash("sha256").update(clientId).digest("base64url");
+function belongsToClient(connection: StoredCalendarConnection | undefined, settings: GoogleConfig): connection is StoredCalendarConnection {
+  // Older credentials were issued only to the original Google client.
+  return connection?.email === settings.expectedEmail && (connection.clientFingerprint === undefined
+    ? settings.clientId === process.env.GOOGLE_CLIENT_ID?.trim()
+    : connection.clientFingerprint === clientFingerprint(settings.clientId));
 }
 
 function encryptionKey() {
@@ -236,7 +249,7 @@ export async function calendarConnectionStatus(
   }
   const store = await readStore();
   const connection = store.connections[organizerId];
-  return connection && connection.email === await expectedGoogleEmail(organizerId)
+  return belongsToClient(connection, await config(organizerId))
     ? { configured: true, connected: true, email: connection.email, connectedAt: connection.connectedAt,
       shareOwnAvailability: connection.shareOwnAvailability === true }
     : { configured: true, connected: false };
@@ -299,14 +312,14 @@ export async function connectGoogleCalendar(code: string, organizerId: CalendarO
   }
   await updateStore(store => {
     const existing = store.connections[organizerId];
-    const prior = existing?.email === email ? existing : undefined;
+    const prior = belongsToClient(existing, settings) ? existing : undefined;
     const refreshToken = tokens.refresh_token ?? (prior ? decrypt(prior.encryptedRefreshToken) : "");
     if (!refreshToken) {
       throw new GoogleCalendarError("Google did not return offline access. Revoke the app permission, then connect again.", 409);
     }
     const now = new Date().toISOString();
     store.connections[organizerId] = {
-      email, encryptedRefreshToken: encrypt(refreshToken),
+      email, encryptedRefreshToken: encrypt(refreshToken), clientFingerprint: clientFingerprint(settings.clientId),
       connectedAt: prior?.connectedAt ?? now, updatedAt: now,
     };
   });
@@ -318,12 +331,13 @@ export async function disconnectGoogleCalendar(organizerId: CalendarOrganizerId)
 }
 
 export async function setAvailabilitySharing(organizerId: CalendarOrganizerId, email: string, enabled: boolean) {
-  if (!Object.hasOwn(organizerSalesIds, organizerId) || email !== await expectedGoogleEmail(organizerId)) {
+  const settings = await config(organizerId);
+  if (!Object.hasOwn(organizerSalesIds, organizerId) || email !== settings.expectedEmail) {
     throw new GoogleCalendarError("Confirm the sales calendar before sharing.", 403);
   }
   await updateStore(store => {
     const connection = store.connections[organizerId];
-    if (connection?.email !== email) throw new GoogleCalendarError("Reconnect this work calendar.", 409);
+    if (!belongsToClient(connection, settings)) throw new GoogleCalendarError("Reconnect this work calendar.", 409);
     connection.shareOwnAvailability = enabled;
     connection.updatedAt = new Date().toISOString();
   });
@@ -334,7 +348,7 @@ async function accessToken(organizerId: CalendarOrganizerId, sharedCalendar?: st
   const organizer = calendarOrganizer(organizerId);
   const store = await readStore();
   const connection = store.connections[organizerId];
-  if (!connection || connection.email !== settings.expectedEmail
+  if (!belongsToClient(connection, settings)
       || (sharedCalendar && (connection.email !== sharedCalendar || connection.shareOwnAvailability !== true))) {
     throw new GoogleCalendarError(
       `${organizer.shortName} Google Calendar is not connected`,

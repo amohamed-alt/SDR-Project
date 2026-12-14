@@ -30,7 +30,7 @@ async function mock(page:Page,actor="manager",managerName="Abdullah") {
     if(r.method()!=="GET"){
       posts.push({path,owner:h["x-workspace-owner"],mode:h["x-workspace-mode"],confirm:h["x-workspace-confirm"],body:r.postDataJSON()});
       if(path.endsWith("/tasks"))return send({completed:true});
-      if(path.endsWith("/call"))return send({code:"accepted"});
+      if(path.endsWith("/call"))return send({code:"accepted",retryAfterSeconds:45});
       if(path.endsWith("/activity"))return send({logged:true});
       if(path.endsWith("/requests"))return send({...r.postDataJSON(),id:"7",owner:h["x-workspace-owner"],filled:0});
       if(path.endsWith("/draft"))return send({draft:{call:"Sample opener",subject:"Sample",whatsapp:"Sample message",email:"Sample email",linkedin:"Sample LinkedIn"}});
@@ -172,6 +172,8 @@ test("managers start live, preserve optional practice and confirm dialing for th
  page.once("dialog",async d=>d.accept());
  await call.click();
  await expect(page.getByText(/Call requested on Daniel/)).toBeVisible();
+ await expect(call).toBeDisabled();
+ await expect(page.getByRole("timer")).toContainText("Manual retry in");
  expect(posts[0]).toMatchObject({path:"/api/workspace/call",owner:"daniel",mode:"live",confirm:"dial",body:{owner:"daniel"}});
  await button(page,"Check HubSpot").click();
  await expect(page.getByText("Call logged in HubSpot",{exact:true})).toBeVisible();
@@ -196,6 +198,98 @@ test("managers start live, preserve optional practice and confirm dialing for th
  expect(posts.at(-1)).toMatchObject({path:"/api/workspace/draft",owner:"marita",mode:"live"});
  await page.reload();
  await expect(button(page,"Start simulation")).toBeVisible();
+});
+
+test("a previously accepted dial restores only the remaining cooldown and allows checking HubSpot without redialing",async({page})=>{
+ const start=Date.parse("2026-12-14T09:00:00Z");
+ await page.clock.setFixedTime(new Date(start));
+ await mock(page);
+ let calls=0;
+ await page.route("**/api/workspace/call",route=>{
+   expect(route.request().method()).toBe("POST");
+   calls++;
+   return route.fulfill({status:429,json:{code:"recent",prior:"accepted",retryAfterSeconds:17}});
+ });
+ await page.goto("/?signin=daniel");
+ const call=page.getByRole("button",{name:/Call via Maqsam/});
+ const timer=page.getByRole("timer");
+ page.once("dialog",async dialog=>dialog.accept());
+ await call.click();
+ await expect(timer).toHaveText("Manual retry in 17s");
+ await expect(call).toBeDisabled();
+ await expect(page.getByText(/already accepted this task’s request.*Daniel/)).toBeVisible();
+ await expect(button(page,"Check HubSpot")).toBeEnabled();
+ const stored=await page.evaluate(()=>Object.entries(sessionStorage).filter(([key])=>key.startsWith("sdr-dial-")));
+ expect(stored).toHaveLength(1);
+ expect(JSON.stringify(stored)).not.toMatch(/daniel|966500000000|saud|sample0@/i);
+ await channel(page,"WhatsApp").click();
+ await page.clock.setFixedTime(new Date(start+5000));
+ await channel(page,"Call").click();
+ await expect(timer).toHaveText("Manual retry in 12s");
+ await expect(call).toBeDisabled();
+ await page.reload();
+ await expect(timer).toHaveText("Manual retry in 12s");
+ await expect(call).toBeDisabled();
+ await button(page,"Check HubSpot").click();
+ await expect(page.getByText("Call logged in HubSpot",{exact:true})).toBeVisible();
+ await page.clock.setFixedTime(new Date(start+17000));
+ await expect(timer).toHaveCount(0);
+ await expect(call).toBeEnabled();
+ expect(calls).toBe(1);
+});
+
+for(const [prior,text] of [
+ ["same-number","for this number on another task"],
+ ["uncertain","previous request for this number is unconfirmed"],
+ ["another-request","request for another number is pending"],
+] as const){
+ test("a "+prior+" Maqsam pause never claims acceptance for the current task",async({page})=>{
+   await page.clock.setFixedTime(new Date("2026-12-14T09:00:00Z"));
+   await mock(page);
+   let calls=0;
+   await page.route("**/api/workspace/call",route=>{
+     calls++;
+     return route.fulfill({status:429,headers:{"Retry-After":"29"},json:{code:"recent",prior}});
+   });
+   await page.goto("/?signin=daniel");
+   const call=page.getByRole("button",{name:/Call via Maqsam/});
+   page.once("dialog",async dialog=>dialog.accept());
+   await call.click();
+   await expect(page.getByRole("timer")).toHaveText("Manual retry in 29s");
+   await expect(page.getByText(text,{exact:false})).toContainText("Daniel’s Maqsam dialer");
+   await expect(call).toBeDisabled();
+   await expect(button(page,"Check HubSpot")).toHaveCount(0);
+   await button(page,"Start simulation").click();
+   await expect(page.getByRole("button",{name:/^Simulate call \+/})).toBeEnabled();
+   await expect(page.getByRole("timer")).toHaveCount(0);
+   await button(page,"Enable live actions").click();
+   await button(page,"Go live for Daniel").click();
+   await expect(call).toBeDisabled();
+   await page.getByRole("combobox",{name:"SDR",exact:true}).selectOption("marita");
+   await expect(call).toBeEnabled();
+   await expect(page.getByRole("timer")).toHaveCount(0);
+   expect(calls).toBe(1);
+ });
+}
+
+test("a rep sees an uncertain request pause without a second dial or a premature call log",async({page})=>{
+ await page.clock.setFixedTime(new Date("2026-12-14T09:00:00Z"));
+ await mock(page,"daniel");
+ let calls=0;
+ await page.route("**/api/workspace/call",route=>{
+   calls++;
+   return route.fulfill({status:503,json:{code:"uncertain",retryAfterSeconds:7}});
+ });
+ await page.goto("/");
+ await expect(button(page,"Sign out")).toBeVisible();
+ await button(page,"Worklist").click();
+ const call=page.getByRole("button",{name:/Call via Maqsam/});
+ await call.click();
+ await expect(page.getByText(/Call request unconfirmed.*Daniel/)).toBeVisible();
+ await expect(page.getByRole("timer")).toHaveText("Manual retry in 7s");
+ await expect(call).toBeDisabled();
+ await expect(button(page,"Check HubSpot")).toHaveCount(0);
+ expect(calls).toBe(1);
 });
 
 test("Bassam can open the team's live worklists without administrator controls",async({page})=>{

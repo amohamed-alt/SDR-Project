@@ -2,6 +2,7 @@ import { CALENDAR_ORGANIZER_IDS, type CalendarOrganizerId } from "./calendar-org
 
 export interface StoredCalendarConnection {
   email: string;
+  clientFingerprint?: string;
   encryptedRefreshToken: string;
   connectedAt: string;
   updatedAt: string;

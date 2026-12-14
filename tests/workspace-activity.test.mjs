@@ -1,23 +1,27 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {mkdtemp,rm} from "node:fs/promises";
+import {mkdtemp,readFile,rm,writeFile} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
-import {activityReadiness,logActivity,logInput} from "../src/lib/workspace-activity.ts";
+import {activityReadiness,logActivity,logInput,logVerifiedCall} from "../src/lib/workspace-activity.ts";
+import {dialWorkspaceTask} from "../src/lib/maqsam-dial.ts";
 
 const base={taskId:"11",contactId:"22",companyId:"33",confirm:true};
 const message={...base,channel:"whatsapp",body:"Confirmed text",consent:true};
 const call={...base,channel:"call",outcome:"no_answer"};
 const time=Date.now();
+const accepted=time-24*60_000;
+const final={time:accepted+5_000,outcome:"connected",durationSeconds:32.5};
 async function setup(t){
  const directory=await mkdtemp(join(tmpdir(),"workspace-log-"));
  t.after(()=>rm(directory,{recursive:true,force:true}));
- const t1={...base,id:"11",owner:"marita",status:"NOT_STARTED",phone:"+966500000000",linkedin:"https://www.linkedin.com/in/demo/",type:"CALL"};
+ const t1={...base,id:"11",owner:"marita",status:"NOT_STARTED",phone:"+966500000000",country:"Saudi Arabia",doNotContact:false,
+   linkedin:"https://www.linkedin.com/in/demo/",type:"CALL"};
  let creates=0,record,raised=false;
  const crm={
    async getPropertyDefinitions(type,fields){return fields.map(name=>({name,type:"string"}))},
    async activityLink(type,to){return to==="contacts"?87:89},
-   async activityIds(from,id,to){return to==="companies"?["33"]:[]},
+   async activityIds(from,id,to){return to==="companies"?["33"]:to==="contacts"?["22"]:[]},
    async batchRead(){return []},
    async createActivityOnce(type,properties,links){
      ++creates;
@@ -28,7 +32,9 @@ async function setup(t){
    },
    async readActivity(){return record},
  };
- return {crm,t1,fail:()=>{raised=true},count:()=>creates,record:()=>record,
+ return {crm,t1,directory,fail:()=>{raised=true},count:()=>creates,record:()=>record,
+   reconcile:(result=final,task={...t1},extra={})=>logVerifiedCall("marita",task,result,
+     {lookup:async()=>t1,crm,directory,now:()=>time,receipt:()=>accepted,...extra}),
    post:(input=message,start=null)=>logActivity("marita",logInput.parse(input),{lookup:async()=>t1,crm,directory,now:()=>time,receipt:()=>start})};
 }
 test("CRM readiness distinguishes unsupported fields and links without writing",async t=>{
@@ -91,6 +97,124 @@ test("A native HubSpot entry at the start of a longer call prevents a second man
  x.crm.batchRead=async()=>[{id:"18",properties:{hs_timestamp:String(started),hs_call_direction:"OUTBOUND"}}];
  await assert.rejects(x.post(call,started),/recent/);
  assert.equal(x.count(),0);
+});
+
+test("verified calls preserve the actual provider start, duration and canonical dial destination",async t=>{
+ for(const [outcome,status,duration] of [["connected","COMPLETED",32.5],["busy","BUSY",0],["no_answer","NO_ANSWER",0]]) {
+   const x=await setup(t);
+   const result={...final,outcome,durationSeconds:duration};
+   const snapshot={...x.t1,phone:"+966 50 000 0000"};
+   assert.equal((await x.reconcile(result,snapshot)).reused,false);
+   const p=x.record().properties;
+   assert.equal(p.hs_timestamp,new Date(final.time).toISOString());
+   assert.equal(p.hs_call_duration,String(duration*1000));
+   assert.equal(p.hs_call_to_number,"+966500000000");
+   assert.equal(p.hs_call_status,status);
+   assert.equal(p.hubspot_owner_id,"31644369");
+   assert.equal((await x.reconcile(result)).reused,true);
+   await assert.rejects(x.post({...call,outcome}));
+   assert.equal(x.count(),1);
+ }
+});
+
+test("manual and verified logging share the same journal and never accept a public timestamp",async t=>{
+ for (const patch of [{time:accepted},{durationSeconds:1},{hs_timestamp:accepted},{verified:true}]) {
+   assert.throws(()=>logInput.parse({...call,...patch}));
+ }
+ const x=await setup(t);
+ await x.post(call);
+ await assert.rejects(x.reconcile({...final,outcome:"no_answer",durationSeconds:0}));
+ assert.equal(x.count(),1);
+ const y=await setup(t);
+ await Promise.allSettled([y.post(call),y.reconcile()]);
+ assert.equal(y.count(),1);
+});
+
+test("production reconciliation requires the original sealed provider receipt throughout the write",async t=>{
+ const x=await setup(t);
+ const saved=process.env;
+ t.after(()=>{process.env=saved;});
+ process.env={...saved,SDR_WORKSPACE_DIR:x.directory,DEMO_MODE:"false",MAQSAM_ACCESS_KEY:"mock",
+   MAQSAM_ACCESS_SECRET:"mock",MAQSAM_BASIC_AUTH:"",MAQSAM_TARGET_AGENT_EMAIL:"mock@example.invalid"};
+ t.mock.method(Date,"now",()=>time);
+ const fetchImpl=async()=>Response.json({message:"success",call:{referenceId:"test-call"}});
+ const {owner,id:taskId,phone}=x.t1;
+ assert.equal(await dialWorkspaceTask({owner,taskId,phone},{lookup:async()=>x.t1,actor:()=>owner,fetchImpl}),"accepted");
+ const path=join(x.directory,"marita.dial");
+ const original=await readFile(path,"utf8");
+ const legacy=JSON.parse(original);
+ delete legacy.sealed;
+ const reconcile=extra=>x.reconcile({time,outcome:"busy",durationSeconds:0},undefined,{receipt:undefined,...extra});
+ await writeFile(path,JSON.stringify(legacy));
+ await assert.rejects(reconcile(),/verified call/);
+ await writeFile(path,original);
+ await assert.rejects(reconcile({lookup:async()=>{await writeFile(path,JSON.stringify(legacy));return x.t1;}}),/verified call/);
+ assert.equal(x.count(),0);
+ await writeFile(path,original);
+ assert.equal((await reconcile()).logged,true);
+ assert.equal(x.count(),1);
+});
+
+test("reject missing or stale dial evidence, unsupported outcomes, ambiguity and provider mismatches",async t=>{
+ const x=await setup(t);
+ for(const patch of [{outcome:"voicemail"},{outcome:"unknown"},{durationSeconds:-1},{durationSeconds:Infinity},
+   {durationSeconds:1800},{time:time+1000},{time:accepted-1_001},{time:accepted+15_001},{time:time-31*60_000},
+   {phone:"+966500000001"}]) await assert.rejects(x.reconcile({...final,...patch}));
+ for(const receipt of [null,accepted-99_000,time+1,time-31*60_000]) {
+   await assert.rejects(x.reconcile(final,undefined,{receipt:()=>receipt}));
+ }
+ let current=accepted;
+ await assert.rejects(x.reconcile(final,undefined,{receipt:()=>current,lookup:async()=>{current+=1000;return x.t1;}}));
+ for(const patch of [{phone:"+966500000001"},{phone:"+966500000000 x222"},{doNotContact:undefined},
+   {ownershipConflict:true},{owner:"daniel"},{contactId:"99"},{companyId:"99"},{type:"EMAIL"},
+   {status:"COMPLETED"},{id:"12"}]){
+   await assert.rejects(x.reconcile(final,{...x.t1,...patch}));
+   await assert.rejects(x.reconcile(final,undefined,{lookup:async()=>({...x.t1,...patch})}));
+ }
+ let lookups=0;
+ await assert.rejects(x.reconcile(final,undefined,{lookup:async()=>++lookups===1?x.t1:{...x.t1,ownershipConflict:true}}));
+ assert.equal(x.count(),0);
+});
+
+test("verified calls block conflicting links, incomplete history, overlapping native calls or late CRM import",async t=>{
+ const x=await setup(t);
+ const original=x.crm.activityIds;
+ for(const contacts of [[],["999"],["22","99"]]){
+   x.crm.activityIds=async(from,id,to)=>to==="contacts"?contacts:original(from,id,to);
+   await assert.rejects(x.reconcile(),/associations/);
+ }
+ x.crm.activityIds=async(from,id,to)=>to==="companies"?(from==="tasks"?[]:["33","44"]):original(from,id,to);
+ await assert.rejects(x.reconcile(),/associations/);
+ x.crm.activityIds=async(from,id,to)=>to==="calls"?["18"]:original(from,id,to);
+ for(const row of [
+   {id:"18",properties:{hs_timestamp:String(accepted-120_000),hs_call_duration:"140000",hs_call_direction:"OUTBOUND"}},
+   {id:"18",properties:{hs_timestamp:String(accepted+4000),hs_call_direction:"OUTBOUND"}},
+   {id:"18",properties:{hs_timestamp:"invalid",hs_call_direction:"OUTBOUND"}},
+   {id:"17",properties:{hs_timestamp:String(accepted-120_000),hs_call_direction:"INBOUND"}},
+ ]){
+   x.crm.batchRead=async()=>[row];
+   await assert.rejects(x.reconcile(),/recent|incomplete/);
+ }
+ let histories=0;
+ x.crm.batchRead=async()=>[];
+ x.crm.activityIds=async(from,id,to)=>to==="calls"&&++histories===2?["99"]:original(from,id,to);
+ await assert.rejects(x.reconcile(),/history changed/);
+ assert.equal(x.count(),0);
+});
+
+test("verify stored call timestamp and duration, with no retry after an uncertain create",async t=>{
+ for(const patch of [{hs_timestamp:String(time)},{hs_call_duration:"0"}]){
+   const x=await setup(t);
+   x.crm.readActivity=async()=>({...x.record(),properties:{...x.record().properties,...patch}});
+   await assert.rejects(x.reconcile(),/verify/);
+   await assert.rejects(x.reconcile(),/verify/);
+   assert.equal(x.count(),1);
+ }
+ const y=await setup(t);
+ y.fail();
+ await assert.rejects(y.reconcile(),/timeout/);
+ await assert.rejects(y.reconcile(),/already attempted/);
+ assert.equal(y.count(),1);
 });
 test("recent activity, incomplete verification or a timeout never cause blind retry",async t=>{
  const x=await setup(t);

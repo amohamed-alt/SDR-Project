@@ -6,6 +6,7 @@ import { z } from "zod";
 import { classifyFreeBusyResponse, type CalendarAvailabilityStatus } from "./calendar-availability.ts";
 import { SALES_REP_OWNER_ID_SET } from "./sales-reps.ts";
 import { validCalendarPair } from "./workspace-scheduler.ts";
+import { workGoogleClient } from "./work-google-client.ts";
 
 export type ReaderDomain = "bayt" | "talentera";
 export const readerCookie = "sdr_domain_reader_grant";
@@ -38,11 +39,13 @@ function config(domain: ReaderDomain) {
     if (typeof entry !== "string") return null;
     email = entry.trim().toLowerCase();
   } catch { return null; }
-  const client = process.env.GOOGLE_CLIENT_ID?.trim(), secret = process.env.GOOGLE_CLIENT_SECRET?.trim();
+  const oauth = workGoogleClient(email);
+  if (!oauth) return null;
+  const { client, secret } = oauth;
   const redirect = process.env.GOOGLE_REDIRECT_URI?.trim();
   const raw = process.env.GOOGLE_TOKEN_ENCRYPTION_KEY?.trim() || "";
   const master = Buffer.from(raw, /^[a-f0-9]{64}$/i.test(raw) ? "hex" : "base64");
-  if (domainOf(email) !== domain || !client || !secret || !redirect || !URL.canParse(redirect) || master.length !== 32) return null;
+  if (domainOf(email) !== domain || !redirect || !URL.canParse(redirect) || master.length !== 32) return null;
   const url = new URL(redirect);
   if (url.protocol !== "https:" || url.pathname !== readerCookieOptions.path || url.search || url.hash || url.username || url.password) return null;
   const context = [readerPrefix, domain, email, client, redirect, scope].join("|");

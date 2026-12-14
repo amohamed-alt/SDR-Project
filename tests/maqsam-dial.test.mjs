@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { acceptedDialTime, dialWorkspaceTask } from "../src/lib/maqsam-dial.ts";
+import { acceptedDialTime, acceptedDialReceipt, recentDialTask, dialWorkspaceTask, dialWorkspaceTaskDetailed } from "../src/lib/maqsam-dial.ts";
 import { maqsamPhone } from "../src/lib/maqsam-phone.ts";
 import { maqsamAuthorization } from "../src/lib/maqsam-agent.mjs";
 
@@ -80,6 +80,74 @@ test("Only an accepted dial for the same task, owner, contact and destination ca
   const unsure=mock(t,()=>new Response("bad"));
   assert.equal(await dialWorkspaceTask(input,unsure.deps),"uncertain");
   assert.equal(acceptedDialTime(task,unsure.env),null);
+});
+
+test("Cooldown reports the real remaining seconds and survives A → B → A with both exact receipts",async t=>{
+  const start=Date.now();
+  let now=start;
+  t.mock.method(Date,"now",()=>now);
+  const {deps,env,requests}=mock(t,()=>{
+    now+=2100;
+    return Response.json({message:"success",call:{referenceId:100+requests.length}});
+  });
+  const dial=(id,phone)=>dialWorkspaceTaskDetailed({...input,taskId:id,phone},
+    {...deps,lookup:async()=>({...task,id,phone})});
+  const alt="+12025550124";
+  assert.deepEqual(await dial(task.id,input.phone),{code:"accepted",retryAfterSeconds:88});
+  assert.deepEqual(await dial("99",input.phone),{code:"recent",prior:"same-number",retryAfterSeconds:88});
+  now=start+20_000;
+  assert.equal((await dial("43",alt)).code,"accepted");
+  assert.deepEqual(await dial(task.id,input.phone),{code:"recent",prior:"accepted",retryAfterSeconds:68});
+  assert.deepEqual(acceptedDialReceipt(task,env),{time:start,referenceId:"101"});
+  assert.equal(recentDialTask("marita",alt,start+20_000,"102",env),"43");
+  now=start+89_999;
+  assert.deepEqual(await dial(task.id,input.phone),{code:"recent",prior:"accepted",retryAfterSeconds:1});
+  assert.equal(requests.length,2);
+  now=start+90_000;
+  assert.equal((await dial(task.id,input.phone)).code,"accepted");
+  assert.equal(requests.length,3);
+  assert.equal(acceptedDialReceipt(task,env).referenceId,"103");
+  assert.equal(recentDialTask("marita",input.phone,start,"101",env),task.id);
+});
+
+test("Blocked requests distinguish an unresolved dial for the same destination from a different number",async t=>{
+  let now=Date.now();
+  t.mock.method(Date,"now",()=>now);
+  const {deps,requests}=mock(t,()=>{now+=12_000;throw Error("timeout");});
+  assert.deepEqual(await dialWorkspaceTaskDetailed(input,deps),{code:"uncertain",retryAfterSeconds:78});
+  now+=5_000;
+  assert.deepEqual(await dialWorkspaceTaskDetailed(input,deps),{code:"recent",prior:"uncertain",retryAfterSeconds:73});
+  const phone="+12025550124";
+  assert.deepEqual(await dialWorkspaceTaskDetailed({...input,phone},{...deps,lookup:async()=>({...task,phone})}),
+    {code:"recent",prior:"another-request",retryAfterSeconds:73});
+  assert.equal(requests.length,1);
+});
+
+test("Only an exact, unique, authenticated provider reference can identify the original task",async t=>{
+  const {deps,env}=mock(t);
+  const result=await dialWorkspaceTaskDetailed(input,deps);
+  const ref="synthetic-reference",file=path.join(env.SDR_WORKSPACE_DIR,"marita.dial");
+  const at=acceptedDialTime(task,env);
+  assert.deepEqual(Object.keys(result).sort(),["code","retryAfterSeconds"]);
+  assert.deepEqual(acceptedDialReceipt(task,env),{time:at,referenceId:ref});
+  assert.equal(recentDialTask(task.owner,input.phone.slice(1),at,ref,env),task.id);
+  assert.equal(recentDialTask(task.owner,task.phone,at+15_000,ref,env),task.id);
+  for(const [owner,phone,time,id] of [["daniel",input.phone,at,ref],["marita","+12025550124",at,ref],
+    ["marita",input.phone,at+15_001,ref],["marita",input.phone,at-15_001,ref],["marita",input.phone,at,"wrong"]]){
+    assert.equal(recentDialTask(owner,phone,time,id,env),null);
+  }
+  assert.equal(recentDialTask(task.owner,input.phone,at,ref,env,at+30*60_000+1),null);
+  const row=JSON.parse(readFileSync(file,"utf8"));
+  writeFileSync(file,JSON.stringify({...row,previous:[row]}));
+  assert.equal(recentDialTask(task.owner,input.phone,at,ref,env),null);
+  writeFileSync(file,JSON.stringify({...row,time:at-1}));
+  assert.equal(acceptedDialReceipt(task,env),null);
+  assert.equal(recentDialTask(task.owner,input.phone,at,ref,env),null);
+  // Existing unencrypted reservations before this update can still check HubSpot
+  // but cannot establish that a provider call belongs to this task.
+  writeFileSync(file,JSON.stringify({...row,sealed:undefined,previous:undefined}));
+  assert.deepEqual(acceptedDialReceipt(task,env),{time:at});
+  assert.equal(recentDialTask(task.owner,input.phone,at,ref,env),null);
 });
 
 test("Each other SDR uses their own configured identity, never the sync target", async t => {

@@ -10,6 +10,7 @@ import * as organizers from "../src/lib/calendar-organizers.ts";
 import * as availability from "../src/lib/calendar-availability.ts";
 import * as store from "../src/lib/calendar-token-store.ts";
 import * as scheduler from "../src/lib/workspace-scheduler.ts";
+import { workGoogleClient } from "../src/lib/work-google-client.ts";
 import * as reps from "../src/lib/sales-reps.ts";
 import * as time from "../src/lib/meeting-time.ts";
 import { calendarAccess } from "../src/lib/calendar-access.ts";
@@ -80,6 +81,7 @@ test("Google and HubSpot booking flow verifies the contact, both calendars and t
   const readerCalls = [];
   let domainStatus = "unavailable";
   const modules = {
+    "@/lib/work-google-client": { workGoogleClient: email => workGoogleClient(email, env) },
     "@/lib/domain-freebusy": { readHostFreeBusy: async (...args) => {
       readerCalls.push(args);
       return domainStatus;
@@ -118,6 +120,16 @@ test("Google and HubSpot booking flow verifies the contact, both calendars and t
   identity = host;
   await api.connectGoogleCalendar("code", "daniel");
   assert.doesNotMatch(readFileSync(env.GOOGLE_TOKEN_STORE_PATH, "utf8"), /fake-credential/);
+  env.BAYT_GOOGLE_CLIENT_ID = "mock-bayt";
+  env.BAYT_GOOGLE_CLIENT_SECRET = "mock-bayt-secret";
+  assert.equal((await api.calendarConnectionStatus("daniel")).connected, false);
+  await assert.rejects(api.checkCalendarAvailability({}, "daniel"), /not connected/);
+  const auth = id => api.googleAuthorizationUrl("opaque", id).then(raw => new URL(raw).searchParams);
+  assert.equal((await auth("daniel")).get("client_id"), "mock-bayt");
+  assert.equal((await auth("marita")).get("client_id"), "test-client");
+  assert.equal((await auth("daniel")).get("redirect_uri"), env.GOOGLE_REDIRECT_URI);
+  await api.connectGoogleCalendar("code", "daniel");
+  assert.equal((await api.calendarConnectionStatus("daniel")).connected, true);
   assert.equal((await api.calendarConnectionStatus("marita")).connected, false);
   const { POST } = run(booking);
   const post = async extra => POST(new NextRequest(origin + "/api/google/meetings", {

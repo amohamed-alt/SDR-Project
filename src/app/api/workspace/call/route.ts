@@ -4,9 +4,10 @@ import { outreachActor } from "@/lib/workspace-auth";
 import { auditDelegation, repApi, repScope } from "@/lib/workspace-delegation";
 import { crmId, taskJson } from "@/lib/workspace-task-api";
 import { callStatus } from "@/lib/workspace-call-status";
+import { listMaqsamCalls } from "@/lib/maqsam-calls";
 import * as crm from "@/lib/hubspot";
 import { getWorkspaceTask } from "@/lib/workspace-tasks";
-import { dialWorkspaceTask } from "@/lib/maqsam-dial";
+import { dialWorkspaceTaskDetailed } from "@/lib/maqsam-dial";
 
 export const runtime = "nodejs";
 const input = z.strictObject({
@@ -15,14 +16,16 @@ const input = z.strictObject({
   phone: z.string().regex(/^\+[1-9]\d{7,14}$/),
 });
 
-function reply(code: string, status: number) {
-  return NextResponse.json({ code }, { status, headers: { "Cache-Control": "private, no-store" } });
+function reply(code: string, status: number, details?:Awaited<ReturnType<typeof dialWorkspaceTaskDetailed>>) {
+  const headers=new Headers({"Cache-Control":"private, no-store"});
+  if(code==="recent"&&details?.retryAfterSeconds)headers.set("Retry-After",String(details.retryAfterSeconds));
+  return NextResponse.json(details??{code}, {status, headers});
 }
 
 export async function GET(request: NextRequest) {
   return repApi(request, "activity", async ({owner}) => {
     const taskId=crmId.parse(request.nextUrl.searchParams.get("taskId"));
-    return taskJson(await callStatus(owner,taskId,{lookup:getWorkspaceTask,crm}));
+    return taskJson(await callStatus(owner,taskId,{lookup:getWorkspaceTask,crm,providerCalls:listMaqsamCalls}));
   });
 }
 
@@ -37,12 +40,11 @@ export async function POST(request: NextRequest) {
   auditDelegation(initiator, scope, "dial", request);
   const actor = () => outreachActor(request) === initiator ? scope.owner : null;
   try {
-    const result = await dialWorkspaceTask(parsed.data, { actor, lookup: getWorkspaceTask });
-    if (result === "accepted") return reply(result, 200);
-    if (result === "forbidden") return reply(result, 403);
-    if (result === "configuration" || result === "uncertain") return reply(result, 503);
-    if (result === "throttled" || result === "recent") return reply(result, 429);
-    return reply(result, 409);
+    const result = await dialWorkspaceTaskDetailed(parsed.data, { actor, lookup: getWorkspaceTask });
+    const {code}=result;
+    const status=code==="accepted"?200:code==="forbidden"?403:
+      code==="configuration"||code==="uncertain"?503:code==="throttled"||code==="recent"?429:409;
+    return reply(code,status,result);
   } catch {
     return reply("unavailable", 503);
   }

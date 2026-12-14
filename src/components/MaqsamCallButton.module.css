@@ -18,6 +18,16 @@
 .call bdi { white-space: nowrap; }
 .call:disabled { opacity: .6; cursor: default; }
 .call:enabled:hover { background: #07432d; }
+.countdown {
+  border: 1px solid #efd189;
+  border-radius: 9px;
+  background: #fff8e5;
+  color: #733e04;
+  padding: 8px 11px;
+  font-size: 14px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
 .status {
   display: block;
   flex-basis: 100%;
