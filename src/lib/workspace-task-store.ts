@@ -8,7 +8,7 @@ import {isNumberOwner,newPhones,phoneCoverage,phoneKey} from "./workspace-number
 import { CONTACT_REVIEW_FIELDS, contactDisposition } from "./rm-review-core.ts";
 import { hubspotListUrl, hubspotRecordUrl } from "./config.ts";
 import { ATTEMPT_DISPOSITIONS, CONNECTED_DISPOSITIONS, WRONG_NUMBER_DISPOSITION } from "./meeting-creator-queue.ts";
-import { createJournaledTask, FollowupTaskError } from "./rm-task-journal.ts";
+import { createJournaledTask, FollowupTaskError, taskIntentExists } from "./rm-task-journal.ts";
 import { taskKind } from "./workspace-task-kind.ts";
 import { managedNew, SOURCE_FIELDS } from "./workspace-stock.ts";
 import type { HubSpotRecord } from "./types.ts";
@@ -345,7 +345,7 @@ export function createWorkspaceTaskStore(crm: Crm, directory = "/app/data/worksp
     const markets=new Set(countries);
     // Neither an exact country filter nor a required custom company_id is
     // safe for targeted scans. A primary company alone can establish both.
-    const filters: SearchFilter[] = markets.size ? [] : [{ propertyName: "company_id", operator: "HAS_PROPERTY" }];
+    const filters: SearchFilter[] = markets.size || (owner && owner===target) ? [] : [{ propertyName: "company_id", operator: "HAS_PROPERTY" }];
     if (owner) filters.push({ propertyName: "sdr_owner", operator: "EQ", value: SDR_OWNERS[owner].ownerId });
     // Keyset paging keeps the inventory accessible beyond Search's 10,000 result offset.
     if (after || !filters.length) filters.push({ propertyName: "hs_object_id", operator: "GT", value: after || "0" });
@@ -359,10 +359,13 @@ export function createWorkspaceTaskStore(crm: Crm, directory = "/app/data/worksp
       // canonical labels to the country picker.
       return [{...candidate,country:canonicalCountry(candidate.country)}];
     });
-    return { items, total: page.total, scanned: page.results.length, after: page.paging?.next && page.results.length ? page.results[page.results.length - 1].id : null };
+    const reserved = owner && owner===target
+      ? await Promise.all(items.map(c=>taskIntentExists(directory,"intro:"+c.companyId))) : [];
+    return { items:items.filter((_,index)=>!reserved[index]), total: page.total, scanned: page.results.length, after: page.paging?.next && page.results.length ? page.results[page.results.length - 1].id : null };
   }
 
-  async function assign(owner: SdrKey, contactIds: string[], due: string, confirm: boolean, countries?:Record<string,string>, newNumbers?:Record<string,string>): Promise<{items: WorkspaceAssignment[]}> {
+  async function assign(owner: SdrKey, contactIds: string[], due: string, confirm: boolean, countries?:Record<string,string>, newNumbers?:Record<string,string>, maxCallable?:number): Promise<{items: WorkspaceAssignment[]}> {
+    if(maxCallable!==undefined && (!newNumbers || maxCallable!==75))throw new FollowupTaskError("Invalid number target.",400);
     if (countries && (Object.keys(countries).length!==contactIds.length || unique(contactIds).length!==contactIds.length ||
         contactIds.some(id=>!Object.hasOwn(countries,id)||!countries[id]||canonicalCountry(countries[id])!==countries[id]))) {
       throw new FollowupTaskError("Select a country for every contact.",400);
@@ -383,6 +386,9 @@ export function createWorkspaceTaskStore(crm: Crm, directory = "/app/data/worksp
         throw new FollowupTaskError("The number or account changed. Check today's queue again.");
       }
       const coverage=await phoneCoverage((rep,after)=>list(rep,"today",after));
+      if(maxCallable!==undefined && coverage.byOwner[owner].callable+contactIds.length>maxCallable){
+        throw new FollowupTaskError("Today's callable target would be exceeded. Refresh the queue.");
+      }
       if(newPhones(coverage,checked.map(row=>row.candidate)).length!==contactIds.length){
         throw new FollowupTaskError("A number or company already appears in today's queues.");
       }

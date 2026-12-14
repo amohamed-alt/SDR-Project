@@ -139,6 +139,7 @@ services:
       DASHBOARD_USERNAME: ${DASHBOARD_USERNAME:-talentera}
       DASHBOARD_PASSWORD: ${DASHBOARD_PASSWORD:-}
       SDR_ADMIN_PASSWORD: ${SDR_ADMIN_PASSWORD:-}
+      SDR_MORNING_QUEUE: "1"
       # Hostinger supplies these four settings. Optional tracker and agent overrides
       # are provided by the persistent runtime environment via sdr-entrypoint.sh.
       MAQSAM_BASIC_AUTH: ${MAQSAM_BASIC_AUTH:-}

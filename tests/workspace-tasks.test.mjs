@@ -113,6 +113,38 @@ test("guarded assignment verifies both queues, a matching phone and ownership fo
   assert.equal(creates[0].dueAt,today+"T20:59:59.000Z");
 });
 
+test("own-inventory scans never queue a previously journaled introduction again",async t=>{
+  const {store,records}=await fixture(t);
+  records.contacts["10"].properties.sdr_owner=owner;
+  const inventory=async()=> (await store().candidates("marita",undefined,[],"marita")).items;
+  assert.equal((await inventory()).length,1);
+  assert.equal((await store().assign("marita",["10"],due,true)).items[0].status,"created");
+  records.tasks["40"].properties.hs_task_status="COMPLETED";
+  assert.deepEqual(await inventory(),[]);
+});
+
+test("automated top-ups reject a batch exceeding the latest distinct number count even after preview",async t=>{
+  const {store,crm,records,creates,links}=await fixture(t);
+  const today=riyadhDay(),numbers={10:"201000000000"};
+  records.contacts["10"].properties.sdr_owner=owner;
+  const rows=Array.from({length:75},(_,index)=>{
+    const id=String(100+index);
+    records.contacts[id]={id,properties:{phone:"+201000001"+id,sdr_owner:owner}};
+    links["tasks/contacts"][id]=[id];
+    return records.tasks[id]=task(id,today+"T10:00:00Z");
+  });
+  let count=74;
+  crm.searchWorkspacePage=async(kind,props,filters)=>{
+    const results=filters.some(f=>f.propertyName==="hubspot_owner_id"&&f.value===owner)?rows.slice(0,count):[];
+    return {results,total:results.length};
+  };
+  const assign=confirm=>store().assign("marita",["10"],today,confirm,undefined,numbers,75);
+  assert.equal((await assign(false)).items[0].status,"eligible");
+  count=75;
+  await assert.rejects(assign(true),/callable target/);
+  assert.equal(creates.length,0);
+});
+
 test("a matching number appearing on another rep's queue after preview blocks confirmation",async t=>{
   const {store,crm,records,creates,links}=await fixture(t);
   const numbers={10:"201000000000"},today=riyadhDay();
@@ -294,6 +326,14 @@ async function markets(t){
   Object.assign(records.companies["21"].properties,{country:"",gtm_country:"U.A.E."});
   return data;
 }
+
+test("the rep's full stock includes primary-company leads outside the two preferred markets",async t=>{
+  const {store,queries}=await markets(t);
+  const page=await store().candidates("marita","9",[],"marita");
+  assert.ok(page.items.some(c=>c.contactId==="12"));
+  assert.ok(queries[0].filters.some(f=>f.propertyName==="sdr_owner"&&f.value===owner));
+  assert.ok(!queries[0].filters.some(f=>["country","company_id"].includes(f.propertyName)));
+});
 
 test("country scans keep primary-company fallbacks and check only relevant companies, including all their contacts",async t=>{
   const {store,queries,crm,links,records}=await markets(t);

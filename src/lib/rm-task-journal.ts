@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, readFile, rename, rmdir, writeFile } from 'node:fs/promises';
+import { access, mkdir, readFile, rename, rmdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 export class FollowupTaskError extends Error {
@@ -8,6 +8,17 @@ export class FollowupTaskError extends Error {
 }
 
 type Entry = { version: 1; fingerprint: string; taskId?: string; startedAt: string };
+
+// The morning scan must not spend its daily quota on past introductions,
+// including unresolved attempts. Creation still rechecks under the company lock.
+export async function taskIntentExists(directory:string, key:string) {
+  const digest = createHash('sha256').update(key).digest('hex');
+  try { await access(/* turbopackIgnore: true */ path.join(directory, digest+'.json')); return true; }
+  catch(error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw error;
+  }
+}
 
 // Persist intent before the non-idempotent POST. An uncertain response must never
 // result in an automatic second create, including after a process restart.

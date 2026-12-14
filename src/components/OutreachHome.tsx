@@ -15,6 +15,7 @@ import {repLabel,repBrand,CALL_TARGET} from "@/lib/outreach-copy";
 import type {WorkspaceScope,WorkspaceTasksResponse} from "@/lib/workspace-task-types";
 import type {DashboardData} from "@/lib/types";
 import type {WorkspaceActor} from "@/lib/workspace-auth";
+import type {MorningStatus} from "@/lib/morning-schedule";
 import {WorkspaceAssign} from "./WorkspaceAssign";
 import {WorkspaceContact} from "./WorkspaceContact";
 import {WorkspaceScheduler} from "./WorkspaceScheduler";
@@ -45,6 +46,38 @@ function useResource<T>(url:string,revision:number):RequestState<T>{
 }
 const fmt=(n?:number)=>n===undefined?"—":n.toLocaleString("en-US");
 const dateOnly=(value:string)=>value?new Intl.DateTimeFormat("sv-SE",{timeZone:"Asia/Riyadh"}).format(new Date(value)):"—";
+
+const morningReasons={
+ ready:"",inventory:"No more eligible leads",limit:"Scan limit reached",
+ verification:"Queue could not be verified",uncertain:"Check HubSpot before adding tasks"
+};
+
+function MorningNotice({clock,revision}:{clock:number;revision:number}){
+ const {data,error}=useResource<{day:string;firstDay?:string;enabled:boolean;report:MorningStatus|null}>("/api/workspace/morning",revision+Math.floor(clock/300_000));
+ if(!clock||(!error&&(!data?.enabled||(data.firstDay&&data.day<data.firstDay))))return null;
+ const day=dateOnly(new Date(clock).toISOString());
+ const deadline=new Date(day+"T07:30:00+03:00");
+ const overdue=deadline.getUTCDay()<=4&&clock>=deadline.getTime();
+ const report=data?.day===day&&data.report?.day===day?data.report:null;
+ const reps=["marita","daniel"] as const;
+ const results=report?.results;
+ if(!overdue&&(!report||report.state==="running"))return null;
+ if(report?.state==="finished"&&reps.every(rep=>(results?.[rep]?.callable??0)>=CALL_TARGET&&results?.[rep]?.reason==="ready"))return null;
+ const heading=error?"Morning queue report unavailable. Refresh to check again.":
+  !report?"Morning queue report missing after 7:30 AM Riyadh time.":
+  report.state==="running"?"Morning queues are still being prepared.":
+  report.state==="failed"?"Morning queue update failed. Check HubSpot before adding tasks.":"Morning queues need review";
+ return <div className={styles.warning+" "+styles.inline} role="status" aria-label="Morning queues">
+  <strong>{heading}</strong>
+  {results&&reps.map(rep=>{
+   const row=results[rep],count=row?.callable;
+   const gap=count==null?0:Math.max(0,CALL_TARGET-count);
+   const reason=row&&morningReasons[row.reason];
+   return <span key={rep}><b>{repLabel(rep,"en")}</b> · {count==null?"Unverified":count+"/"+CALL_TARGET+" callable"}
+    {gap>0&&" · "+gap+" short"}{row&&" · "+row.added+" added"}{reason&&" · "+reason}</span>;
+  })}
+ </div>;
+}
 
 export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:string;from:string;to:string;initialOwner:SdrKey;initialLogin?:WorkspaceActor}){
  const lang="en";
@@ -216,6 +249,7 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
       <button className={styles.light} onClick={reload}><RefreshCw size={15}/>Refresh</button>
       <button className={styles.secondary} disabled={busy} onClick={()=>logged?auth("logout"):startLogin(owner)}><ShieldCheck size={16}/>{logged?"Sign out":"Sign in"}</button></div>
     </div>
+    {manager&&!session.demo&&<MorningNotice clock={clock} revision={revision}/>}
     {status&&<div className={styles.hint} role="status">{status}</div>}
     {summary.error&&<p className={styles.warning}>HubSpot data is unavailable. Refresh to try again.</p>}
     {showAsk&&<section className={styles.card}><div className={styles.row}><h2>Ask Talentera</h2><button aria-label="Close" className={styles.light} onClick={()=>ask(false)}><X size={18}/></button></div>
