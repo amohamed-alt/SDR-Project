@@ -1,5 +1,6 @@
 import type {NextRequest} from "next/server";
 import {taskApi,taskJson} from "@/lib/workspace-task-api";
+import {repApi} from "@/lib/workspace-delegation";
 import {activityReadiness,logActivity,logInput} from "@/lib/workspace-activity";
 import {getWorkspaceTask} from "@/lib/workspace-tasks";
 import * as crm from "@/lib/hubspot";
@@ -12,9 +13,8 @@ export function GET(req:NextRequest){
 }
 
 export function POST(req:NextRequest) {
-  return taskApi(req,"sdr",async actor=>{
-    if(actor==="manager")return taskJson({error:"The assigned rep logs outreach."},403);
+  return repApi(req,"activity",async ({owner})=>{
     const input=logInput.parse(await req.json());
-    return taskJson(await logActivity(actor,input,{crm,lookup:getWorkspaceTask}));
+    return taskJson(await logActivity(owner,input,{crm,lookup:getWorkspaceTask}));
   });
 }

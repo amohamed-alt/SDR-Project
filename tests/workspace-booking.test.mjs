@@ -12,6 +12,9 @@ import * as store from "../src/lib/calendar-token-store.ts";
 import * as scheduler from "../src/lib/workspace-scheduler.ts";
 import * as reps from "../src/lib/sales-reps.ts";
 import * as time from "../src/lib/meeting-time.ts";
+import { calendarAccess } from "../src/lib/calendar-access.ts";
+import { issueSession, rotateCode, SESSION } from "../src/lib/workspace-auth.ts";
+import { sdrAdminCookieName, sdrAdminCookieToken } from "../src/lib/sdr-admin-auth.ts";
 
 const require = createRequire(import.meta.url);
 const { NextRequest } = require("next/server");
@@ -38,10 +41,13 @@ test("Google and HubSpot booking flow verifies the contact, both calendars and t
     GOOGLE_TOKEN_STORE_PATH: join(dir, "test.json"),
   };
   const operations = [];
+  const meetingNotes = [];
+  let expired = false;
   let identity = "other@bayt.net", actor = "daniel", assigned = "", blocked = host, verified = false;
   const free = { busy: [] }, conflict = { busy: [{ start: "2098-05-15T11:00:00Z", end: "2098-05-15T11:30:00Z" }] };
   async function fetch(url, request) {
-    if (url.endsWith("/token")) return Response.json({ access_token:"token", refresh_token:"fake-credential" });
+    if (url.endsWith("/token")) return expired ? Response.json({ error:"invalid_grant" },{status:400}) :
+      Response.json({ access_token:"token", refresh_token:"fake-credential" });
     if (url.endsWith("/userinfo")) return Response.json({ email:identity, verified_email:true });
     if (url.endsWith("/freeBusy")) {
       assert.deepEqual(JSON.parse(request.body).items, [{ id:host }, { id:sales }]);
@@ -71,7 +77,7 @@ test("Google and HubSpot booking flow verifies the contact, both calendars and t
       HubSpotApiError: class extends Error {},
       batchRead: async () => [{ id:"21", properties: { email:guest, sdr_owner:assigned } }],
       listOwners: async () => [{ id:"76369995", email:sales, name:"Sales" }],
-      createMeeting: async () => { operations.push("create"); return { id:"101" }; },
+      createMeeting: async details => { meetingNotes.push(details.internalNotes); operations.push("create"); return { id:"101" }; },
       readActivity: async () => {
         operations.push("verify");
         return { id:"101", properties: { hubspot_owner_id:verified ? "76369995" : "wrong", hs_meeting_start_time:"2098-05-15T11:00:00Z" },
@@ -116,4 +122,56 @@ test("Google and HubSpot booking flow verifies the contact, both calendars and t
   verified = true;
   assert.equal((await post()).status, 200);
   assert.deepEqual(operations, ["freebusy", "draft", "create", "verify", "invite"]);
+
+  // Use the real authorization path and a temporary signed manager session.
+  // The Google and HubSpot adapters above remain fully isolated.
+  const previous = process.env;
+  t.after(()=>{process.env=previous;});
+  process.env = { ...previous, DEMO_MODE:"false", SDR_WORKSPACE_DIR:dir, SDR_ADMIN_PASSWORD:"test-only" };
+  modules["@/lib/calendar-access"] = { calendarAccess };
+  const bookingApi = run(booking);
+  const calendarApi = run(compile("src/app/api/google/availability/route.ts"));
+  const statusApi = run(compile("src/app/api/google/status/route.ts"));
+  const connectApi = run(compile("src/app/api/google/connect/route.ts"));
+  const manager = SESSION + "=" + issueSession("manager","test-only");
+  const rep = SESSION + "=" + issueSession("daniel", rotateCode("daniel"));
+  const legacy = sdrAdminCookieName()+"="+sdrAdminCookieToken();
+  const request = (mode, extra={}, owner="daniel", cookie=manager, method="POST", organizer="daniel") =>
+    new NextRequest(origin+"/api/google/?organizer="+organizer, {
+      method, headers:{Origin:origin,Cookie:cookie,"Content-Type":"application/json",
+        "x-workspace-owner":owner,"x-workspace-mode":mode},
+      ...(method==="POST" ? {body:JSON.stringify({...input,...extra})} : {}),
+    });
+  operations.length=0;
+  for(const args of [["simulate"],["live",{},"marita"],["live",{},"daniel",rep],["live",{},"daniel",legacy],
+    ["live",{},"daniel",""],["live",{organizerId:undefined},"marita"],["live",{reviewed:undefined}],
+    ["invalid"],["live",{organizerId:"abdullah"},"abdullah"]]){
+    assert.equal((await bookingApi.POST(request(...args))).status,403);
+  }
+  assert.equal((await bookingApi.POST(request("live",{taskId:"78"}))).status,409);
+  assert.equal((await bookingApi.POST(request("live",{reviewed:{...input.reviewed,organizerEmail:sales}}))).status,409);
+  assert.deepEqual(operations,[]);
+  const get = request("simulate",{},"daniel",manager,"GET");
+  const info = await (await statusApi.GET(get)).json();
+  assert.equal(info.connected,true);
+  assert.equal(info.organizerId,"daniel");
+  assert.equal((await statusApi.GET(request("live",{},"marita",manager,"GET","unexpected"))).status,403);
+  assert.equal((await connectApi.GET(get)).status,403);
+  assert.equal((await statusApi.DELETE(request("live",{},"daniel",manager,"DELETE"))).status,403);
+  assert.equal((await calendarApi.POST(request("simulate",{},"marita"))).status,403);
+  const result = await (await calendarApi.POST(request("simulate"))).json();
+  assert.equal(result.status,"available");
+  assert.ok(!("busy" in result));
+  assert.deepEqual(operations.splice(0),["freebusy"]);
+  expired=true;
+  assert.equal((await (await calendarApi.POST(request("simulate"))).json()).status,"unavailable");
+  assert.equal((await api.calendarConnectionStatus("daniel")).connected,true);
+  expired=false;
+  blocked=host;
+  assert.equal((await bookingApi.POST(request("live"))).status,409);
+  assert.deepEqual(operations.splice(0),["freebusy"]);
+  blocked="";
+  assert.equal((await bookingApi.POST(request("live"))).status,200);
+  assert.deepEqual(operations,["freebusy","draft","create","verify","invite"]);
+  assert.match(meetingNotes.at(-1),/Abdullah \(manager\) for Daniel/);
 });

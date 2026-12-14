@@ -19,6 +19,8 @@ import type {MorningStatus} from "@/lib/morning-schedule";
 import {WorkspaceAssign} from "./WorkspaceAssign";
 import {WorkspaceContact} from "./WorkspaceContact";
 import {WorkspaceScheduler} from "./WorkspaceScheduler";
+import {ManagerView,RepShortcuts} from "./ManagerView";
+import type {ManagerMode} from "@/lib/rep-view";
 import {TodayQueue} from "./TodayQueue";
 import {NewsPreview} from "./NewsPreview";
 import styles from "./OutreachHome.module.css";
@@ -26,6 +28,21 @@ import styles from "./OutreachHome.module.css";
 type Session={actor:WorkspaceActor|null;ai:boolean;demo:boolean;access?:Record<WorkspaceActor,boolean>;pinsPaused?:boolean;googleReady?:boolean};
 type Tab="today"|"tasks"|"outreach"|"goals"|"performance"|"team"|"assign";
 const reps=Object.keys(SDR_OWNERS) as SdrKey[];
+const returnKey="sdr-manager-return";
+function managerDestination() {
+ const params=new URLSearchParams(window.location.search);
+ let rep=params.get("rep"),screen=params.get("screen");
+ try {
+   const saved=sessionStorage.getItem(returnKey);
+   sessionStorage.removeItem(returnKey);
+   if(!rep&&saved&&params.get("login")==="success"&&params.get("signin")==="manager"){
+     const target=JSON.parse(saved);
+     if(target.expires>Date.now()){rep=target.rep;screen=target.screen;}
+   }
+ }catch{ /* A blocked session store simply returns to Assign. */ }
+ if(!rep||!Object.hasOwn(SDR_OWNERS,rep))return;
+ if(screen==="worklist"||screen==="outreach")return {owner:rep as SdrKey,tab:screen==="worklist"?"tasks" as const:"outreach" as const};
+}
 const categories={all:"All types",followup:"Follow-up",new:"New",unknown:"Unclassified"} as const;
 type Meetings={status:string;performance?:{booked:number;held:number;inbound:number;outbound:number};syncedAt:string};
 type RequestState<T>={data?:T;error?:boolean};
@@ -97,6 +114,15 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
  const [showAsk,ask]=useState(false),[clock,setClock]=useState<number>(0);
  const dialog=useRef<HTMLDialogElement>(null),contact=useRef<HTMLDivElement>(null);
  const actor=session.actor,manager=actor==="manager",logged=!!actor;
+ const [liveFor,setLiveFor]=useState<SdrKey>();
+ const [simDone,setSimDone]=useState<string[]>([]);
+ const [simulation,setSimulation]=useState(0);
+ const [working,setWorking]=useState(false);
+ const [draftDirty,setDraftDirty]=useState(false);
+ const mode:ManagerMode|undefined=manager&&(tab==="tasks"||tab==="outreach")?(liveFor===owner?"live":"simulate"):undefined;
+ const canLeave=()=>!working&&(!draftDirty||window.confirm("Leave this draft? Unsaved edits will be lost."));
+ const resetSimulation=()=>{setSimDone([]);setDraftDirty(false);setWorking(false);setSimulation(n=>n+1);setStatus("")};
+ const resetView=()=>{resetSimulation();setLiveFor(undefined)};
  const [usageRevision,refreshUsage]=useState(0);
  const [validateCrm,checkCrm]=useState(0);
  const logCheck=useResource<Record<"calls"|"communications",Record<string,boolean>>>(manager&&tab==="assign"&&validateCrm?"/api/workspace/activity":"",validateCrm);
@@ -120,16 +146,37 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
  const performance=meetings.data?.status==="unavailable"?undefined:meetings.data?.performance;
  const country=tab==="tasks"?worklistCountry:"";
  const countries=tab==="tasks"?[...new Set([KSA,UAE,country,...(tasks.data?.tasks||[]).map(task=>normalizeCountry(task.country||""))].filter(Boolean))]:[];
- const matches=tasks.data?.tasks.filter(x=>(!country||normalizeCountry(x.country||"")===country)&&(!fromManager||x.assignedByAbdullah)&&[x.firstName,x.lastName,x.subject,x.company,x.phone].join(" ").toLowerCase().includes(search.trim().toLowerCase()))||[];
+ const includesSearch=(x:WorkspaceTasksResponse["tasks"][number],value:string)=>
+   [x.firstName,x.lastName,x.subject,x.company,x.phone].join(" ").toLowerCase().includes(value.trim().toLowerCase());
+ const matches=tasks.data?.tasks.filter(x=>x.owner===owner&&(!mode||mode==="live"||!simDone.includes(x.id))&&(!country||normalizeCountry(x.country||"")===country)&&(!fromManager||x.assignedByAbdullah)&&includesSearch(x,search))||[];
  const rows=matches.filter(x=>kind==="all"||(x.kind??"unknown")===kind);
  const active=rows.find(x=>x.id===selected)||rows[0];
  const loading="Loading…";
  const reload=()=>refresh(x=>x+1);
  const clear=()=>{select("");setSearch("");setAfter("");setPrev([]);filterByManager(false);filterKind("all");filterCountry("");setStatus("")};
  const planner=manager?<TaskPlanner key={owner} owner={owner} today={today} onChanged={()=>{clear();reload()}}/>:null;
- const switchOwner=(s:SdrKey)=>{clear();setOwner(s);setLoginAs(s)};
- const navigate=(s:Tab)=>{ask(false);setTab(s);setStatus("");window.scrollTo(0,0)};
- const switchScope=(s:WorkspaceScope)=>{clear();setScope(s)};
+ const switchOwner=(s:SdrKey)=>{if(!canLeave())return;clear();resetView();setOwner(s);setLoginAs(s);if(manager)setScope("today")};
+ const navigate=(s:Tab)=>{
+   if(tab!==s&&manager&&!canLeave())return;
+   if(tab!==s)setDraftDirty(false);
+   if(s!=="tasks"&&s!=="outreach")resetView();
+   ask(false);setTab(s);setStatus("");window.scrollTo(0,0)
+ };
+ const openRep=(s:SdrKey)=>{switchOwner(s);navigate("tasks")};
+ const leaveTask=()=>{
+   if(!canLeave())return false;
+   setDraftDirty(false);
+   return true;
+ };
+ const filterWorklist=(keepActive:boolean,apply:()=>void)=>{
+   if(draftDirty&&active&&keepActive)select(active.id);
+   else{
+     if(!leaveTask())return;
+     select("");
+   }
+   apply();
+ };
+ const switchScope=(s:WorkspaceScope)=>{if(!leaveTask())return;clear();setScope(s)};
  const startLogin=(s:WorkspaceActor,back:Tab=tab)=>{requestTab(back);setError("");setRecovery(false);setLoginAs(s);dialog.current?.showModal()};
  useEffect(()=>{
   let open=true;
@@ -137,7 +184,11 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
   request("/api/workspace/session").then((s:Session)=>{
     if(open){setClock(Date.now());setSession(s);setChecked(true);if(s.actor&&s.actor!=="manager")setOwner(s.actor);
       const result=new URLSearchParams(window.location.search).get("login");
-      if(result==="error"&&!initialLogin){
+      const target=s.actor==="manager"?managerDestination():undefined;
+      if(s.actor==="manager"&&(target||initialLogin&&initialLogin!=="manager")){
+        setOwner(target?.owner||initialOwner);
+        setTab(target?.tab||"tasks");
+      }else if(result==="error"&&!initialLogin){
         if(s.actor)setStatus("The Google sign-in link expired. Your current account is still signed in.");
         else{
           setError("The Google sign-in link expired. Select your name and sign in again.");
@@ -154,7 +205,7 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
     setError("Could not check your session. Reload the page to try again.");
   }});
   return ()=>{open=false;clearInterval(ticker)};
- },[initialLogin]);
+ },[initialLogin,initialOwner]);
  async function pauseCodes(paused:boolean){
    const data:Session=await request("/api/workspace/session",{action:"pause-pins",actor:"manager",paused,confirm:true});
    if(data.actor!=="manager"||data.pinsPaused!==paused)throw Error("Session changed");
@@ -164,10 +215,12 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
   setBusy(true);setError("");
   try{
    const data=await request("/api/workspace/session",{action,actor:loginAs,code});
-   clear();ask(false);setCheck("idle");setSession({...data,ai:data.ai??session.ai,demo:data.demo??session.demo,pinsPaused:data.pinsPaused??session.pinsPaused});
+   clear();resetView();ask(false);setCheck("idle");setSession({...data,ai:data.ai??session.ai,demo:data.demo??session.demo,pinsPaused:data.pinsPaused??session.pinsPaused});
    if(data.actor&&data.actor!=="manager")setOwner(data.actor);
    const dest=data.actor&&returnTab!=="assign"?returnTab:data.actor==="manager"?"assign":"today";
-   setTab(dest);dialog.current?.close();reload();
+   const target=data.actor==="manager"?managerDestination():undefined;
+   if(target)setOwner(target.owner);
+   setTab(target?.tab||dest);dialog.current?.close();reload();
   }catch(e){const msg=e instanceof Error&&e.message==="429"?"Too many attempts. Wait five minutes before trying again.":googleLogin?"Check the admin password and try again.":"Check your code or ask Abdullah for a new one.";if(action==="login")setError(msg);else setStatus("Could not sign out. Check your connection and try again.")}
   finally{setBusy(false)}
  }
@@ -175,22 +228,24 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
   ["today","My day",LayoutDashboard],["tasks","Worklist",ListChecks],["outreach","Outreach",Send],["goals","Goals",Target],["performance","Performance",ChartNoAxesCombined],["team","Team",UsersRound]
  ];
  if(manager||!actor)nav.push(["assign","Assign",Inbox]);
- const chooseOwner=<label className={styles.selector}><UsersRound size={16}/><select aria-label={"SDR"} value={owner} disabled={logged&&!manager} onChange={e=>switchOwner(e.target.value as SdrKey)}>{reps.map(v=><option key={v} value={v}>{repLabel(v,lang)} · {repBrand(v,lang)}</option>)}</select><ChevronDown size={13}/></label>;
+ const chooseOwner=<label className={styles.selector}><UsersRound size={16}/>{manager&&<small>View as</small>}<select aria-label={"SDR"} value={owner} disabled={working||logged&&!manager} onChange={e=>switchOwner(e.target.value as SdrKey)}>{reps.map(v=><option key={v} value={v}>{repLabel(v,lang)} · {repBrand(v,lang)}</option>)}</select><ChevronDown size={13}/></label>;
  const goal=(title:string,value:number|undefined,limit:number)=><div className={styles.goal}><div className={styles.row}><strong>{title}</strong><bdi dir="ltr">{fmt(value)} / {fmt(limit)}</bdi></div><progress max={limit} value={Math.min(limit,value??0)}/></div>;
  const work=<div className={styles.work}>
-  <section className={styles.card}>
-   <div className={styles.row}><h2>HubSpot tasks</h2>{planner}{logged&&!manager&&<WorkspaceAssign owner={owner} manager={false} today={today} onChanged={reload} lang={lang}/>}</div>
+  <section className={styles.card} inert={manager&&working}>
+   <div className={styles.row}><h2>HubSpot tasks</h2>{mode==="live"&&planner}{logged&&<WorkspaceAssign key={simulation} owner={owner} manager={false} managerMode={mode} today={today} onChanged={manager?()=>{}:reload} lang={lang}/>}</div>
    <div className={styles.filters}>
      {(["today","overdue","all"] as const).map((s,i)=><button key={s} aria-pressed={scope===s} onClick={()=>switchScope(s)}>{["Today","Overdue","All open"][i]} {scope===s&&logged&&tasks.data?fmt(tasks.data.total):""}</button>)}
    </div>
    {!actor?<div className={styles.empty}><LockKeyhole size={25}/><strong>{"Sign in for your tasks"}</strong>
-    <p>{!checked?"Checking sign-in options…":usesWorkGoogle(owner,session.pinsPaused)?"Use your work Google account.":"Choose your name and enter your private workspace code."}</p><button className={styles.primary} onClick={()=>startLogin(owner,tab)}>{"Sign in as "+repLabel(owner,lang)}</button></div>:
+    <p>{!checked?"Checking sign-in options…":usesWorkGoogle(owner,session.pinsPaused)?"Use your work Google account.":"Choose your name and enter your private workspace code."}</p>
+    <div className={styles.inline}><button className={styles.primary} disabled={!checked} onClick={()=>startLogin(owner,tab)}>{"Sign in as "+repLabel(owner,lang)}</button>
+    <button className={styles.secondary} disabled={!checked} onClick={()=>startLogin("manager",tab)}>Sign in as manager</button></div></div>:
    <>
-    <div className={styles.row}><label className={styles.find}><Search size={15}/><input type="search" value={search} onChange={e=>setSearch(e.target.value)} placeholder={"Search this page"}/></label>
-    <button className={styles.light} aria-pressed={fromManager} onClick={()=>filterByManager(!fromManager)}>{"From Abdullah"}</button></div>
+    <div className={styles.row}><label className={styles.find}><Search size={15}/><input type="search" value={search} onChange={e=>filterWorklist(!!active&&includesSearch(active,e.target.value),()=>setSearch(e.target.value))} placeholder={"Search this page"}/></label>
+    <button className={styles.light} aria-pressed={fromManager} onClick={()=>filterWorklist(fromManager||!!active?.assignedByAbdullah,()=>filterByManager(!fromManager))}>{"From Abdullah"}</button></div>
     {tab==="tasks"&&<div className={styles.countryFilter}>
       <label>Country on this page
-        <select value={country} onChange={e=>{filterCountry(e.target.value);select("");setStatus("")}}>
+        <select value={country} onChange={e=>filterWorklist(!e.target.value||normalizeCountry(active?.country||"")===e.target.value,()=>{filterCountry(e.target.value);setStatus("")})}>
           <option value="">All countries</option>
           {countries.map(name=><option key={name} value={name}>{name===UAE?"UAE":name}</option>)}
         </select>
@@ -198,32 +253,36 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
       {tasks.data&&<small aria-live="polite">{rows.length} of {tasks.data.tasks.length} shown</small>}
     </div>}
     <div className={styles.categories} role="group" aria-label="Task types on this page">
-     {(Object.keys(categories) as (keyof typeof categories)[]).map(key=><button key={key} aria-pressed={kind===key} onClick={()=>{select("");filterKind(key)}}>
+     {(Object.keys(categories) as (keyof typeof categories)[]).map(key=><button key={key} aria-pressed={kind===key} onClick={()=>filterWorklist(key==="all"||(active?.kind??"unknown")===key,()=>filterKind(key))}>
       {categories[key]}{tasks.data&&<b>{key==="all"?matches.length:matches.filter(x=>(x.kind??"unknown")===key).length}</b>}
      </button>)}
     </div>
     {tasks.error?<p className={styles.warning}>{"Could not load tasks. Refresh and check your sign-in."}</p>:!tasks.data?<p>{loading}</p>:
     <div className={styles.list}>{rows.map(x=>{
      const overdue=!!x.due&&Date.parse(x.due)<clock;
-     return <button key={x.id} aria-pressed={active?.id===x.id} onClick={()=>{select(x.id);setStatus("");if(window.innerWidth<840)contact.current?.scrollIntoView({behavior:"smooth"})}}>
+     return <button key={x.id} aria-pressed={active?.id===x.id} onClick={()=>{if(x.id!==active?.id&&!leaveTask())return;select(x.id);setStatus("");if(window.innerWidth<840)contact.current?.scrollIntoView({behavior:"smooth"})}}>
        <span className={styles.row}><b dir="auto">{x.company||x.firstName||x.subject}</b><small className={overdue?styles.late:""}><Clock3 size={13}/>{overdue?"Overdue":dateOnly(x.due)}</small></span>
-       <span dir="auto">{[x.firstName,x.subject.replace(/^\[SDR · Abdullah\]\s*/,"")].filter(Boolean).join(" · ")}</span>
+          <span dir="auto">{[x.firstName,x.subject.replace(/^\[SDR · Abdullah\]\s*/,"")].filter(Boolean).join(" · ")}</span>
        <small><span className={styles.kind} data-kind={x.kind}>{categories[x.kind??"unknown"]}</span>
-        {x.managedNew?"Managed stock":"Fixed schedule"}
-        {[x.assignedByAbdullah?"Created by Abdullah":"",x.country,overdue?dateOnly(x.due):""].filter(Boolean).join(" · ")}</small>
+        {[x.managedNew?"Managed stock":"Fixed schedule",x.assignedByAbdullah?"Created by Abdullah":"",x.country,overdue?dateOnly(x.due):""].filter(Boolean).join(" · ")}</small>
      </button>})}
      {!rows.length&&<div className={styles.empty}><CheckCircle2 size={22}/>{"No matching tasks on this page."}
        {country?<button className={styles.secondary} onClick={()=>{filterCountry("");select("")}}>Clear country filter</button>:
          <button className={styles.secondary} onClick={()=>switchScope(scope==="all"?"today":"all")}>{scope==="all"?"Today":"All open"}</button>}</div>}
     </div>}
     {(prev.length>0||tasks.data?.after)&&<div className={styles.row}>
-      <button className={styles.light} disabled={!prev.length} onClick={()=>{setAfter(prev.at(-1)||"");setPrev(prev.slice(0,-1));select("")}}>{"Previous"}</button>
-      <button className={styles.light} disabled={!tasks.data?.after} onClick={()=>{setPrev([...prev,after]);setAfter(tasks.data?.after||"");select("")}}>{"Next"}</button></div>}
+      <button className={styles.light} disabled={!prev.length} onClick={()=>{if(!leaveTask())return;setAfter(prev.at(-1)||"");setPrev(prev.slice(0,-1));select("")}}>{"Previous"}</button>
+      <button className={styles.light} disabled={!tasks.data?.after} onClick={()=>{if(!leaveTask())return;setPrev([...prev,after]);setAfter(tasks.data?.after||"");select("")}}>{"Next"}</button></div>}
    </>}
   </section>
   <div ref={contact} className={styles.side}>
-   {active?<WorkspaceContact key={owner+":"+active.id} task={active} lang={lang} ai={session.ai} canWork={actor===active.owner}
-    onComplete={()=>{select("");setStatus("HubSpot confirmed completion. Refreshing tasks.");reload()}}/>:
+   {active?<WorkspaceContact key={[owner,active.id,mode,simulation].join(":")} task={active} lang={lang} ai={session.ai} canWork={manager||actor===active.owner}
+    managerMode={mode} onPending={manager?setWorking:undefined} onDirty={manager?setDraftDirty:undefined}
+    onComplete={()=>{
+      select("");setDraftDirty(false);
+      if(mode==="simulate"){setSimDone(ids=>[...ids,active.id]);setStatus("Simulated completion · HubSpot is unchanged.");return;}
+      setStatus("HubSpot confirmed completion. Refreshing tasks.");reload()
+    }}/>:
     <section className={styles.card}><div className={styles.row}><h2>{"Monthly meetings"}</h2><CalendarDays size={22}/></div>
       {performance?<div className={styles.counts}>{[["Booked",performance.booked],["Held",performance.held],["Inbound",performance.inbound],["Outbound",performance.outbound]].map(([key,value])=><div key={key}><b>{value}</b><span>{key}</span></div>)}</div>:
        <p>{meetings.error||meetings.data?.status==="unavailable"||!["marita","daniel"].includes(owner)?"Tracker unavailable.":loading}</p>}
@@ -244,12 +303,16 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
     <div className={styles.toolbar}>
      <div className={styles.inline}>{chooseOwner}<span><CalendarDays size={15}/>{new Date(today+"T12:00:00Z").toLocaleDateString("en-GB",{weekday:"short",day:"numeric",month:"short",year:"numeric",timeZone:"UTC"})}</span>{session.demo&&<b>Demo</b>}</div>
      <div className={styles.inline}>{manager&&<b>Abdullah · Manager</b>}
-      {actor&&<WorkspaceScheduler key={actor} actor={actor}/>}
+      {actor&&<WorkspaceScheduler key={[actor,owner,mode].join(":")} actor={mode?owner:actor} managerMode={mode}/>}
       <button className={styles.light} aria-label="Open GTM command palette" title="Search GTM (Ctrl / Cmd + K)" onClick={()=>window.dispatchEvent(new Event("sdr:search"))}><Search size={15}/>Search</button>
-      <button className={styles.light} onClick={reload}><RefreshCw size={15}/>Refresh</button>
-      <button className={styles.secondary} disabled={busy} onClick={()=>logged?auth("logout"):startLogin(owner)}><ShieldCheck size={16}/>{logged?"Sign out":"Sign in"}</button></div>
+      <button className={styles.light} disabled={working} onClick={()=>{if(manager){if(!canLeave())return;resetView()}reload()}}><RefreshCw size={15}/>Refresh</button>
+      <button className={styles.secondary} disabled={busy||working} onClick={()=>logged?auth("logout"):startLogin(owner)}><ShieldCheck size={16}/>{logged?"Sign out":"Sign in"}</button></div>
     </div>
     {manager&&!session.demo&&<MorningNotice clock={clock} revision={revision}/>}
+    {mode&&<ManagerView key={owner} owner={owner} mode={mode} disabled={working}
+      reset={()=>{if(canLeave())resetSimulation()}}
+      setMode={value=>{if(!canLeave())return;resetSimulation();setLiveFor(value==="live"?owner:undefined)}}/>}
+    {manager&&(tab==="team"||tab==="assign")&&<RepShortcuts onOpen={openRep}/>}
     {status&&<div className={styles.hint} role="status">{status}</div>}
     {summary.error&&<p className={styles.warning}>HubSpot data is unavailable. Refresh to try again.</p>}
     {showAsk&&<section className={styles.card}><div className={styles.row}><h2>Ask Talentera</h2><button aria-label="Close" className={styles.light} onClick={()=>ask(false)}><X size={18}/></button></div>
@@ -262,8 +325,10 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
     {(tab==="goals"||tab==="team"||tab==="performance")&&<WorkspaceReports tab={tab} owner={owner} today={today} from={from} to={to} revision={revision}/>}
     {(tab==="tasks"||tab==="outreach")&&<>
       <div className={styles.row}><h1>{tab==="tasks"?"Worklist":"Outreach"}</h1>
-       <p>{tab==="tasks"?"Choose a task to review the contact and next step.":"Call, email, WhatsApp or LinkedIn. You choose when to send."}</p></div>
-      {tab==="outreach"&&logged?<TodayQueue key={owner+":"+revision} owner={owner} today={today} ai={session.ai} manager={manager} refresh={reload}/>:work}</>}
+       <p>{tab==="tasks"?"Choose a task to review the contact and next step.":mode==="simulate"?"Practice the sequence and move through today’s queue.":"Call, email, WhatsApp or LinkedIn. You choose when to send."}</p></div>
+      {tab==="outreach"&&logged?<TodayQueue key={[owner,revision,mode,simulation].join(":")} owner={owner} today={today} ai={session.ai}
+        managerMode={mode} onPending={manager?setWorking:undefined} onDirty={manager?setDraftDirty:undefined}
+        simulationDone={simDone} simulateDone={id=>setSimDone(ids=>[...ids,id])} refresh={reload}/>:work}</>}
     {tab==="assign"&&manager&&<>
       <div className={styles.row}><h1>Assign tasks</h1>{planner}</div>
       <InventoryComparison key={revision} onChanged={reload}/>
@@ -305,7 +370,12 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
      {!checked&&!error&&<small>Checking sign-in options…</small>}
      {checked&&googleLogin&&<>
        <small>Choose the work Google account linked to {repLabel(loginAs,lang)}.</small>
-       <a className={styles.primary} href={"/api/workspace/google?actor="+loginAs}><ShieldCheck size={17}/>Continue with Google</a>
+       <a className={styles.primary} href={"/api/workspace/google?actor="+loginAs} onClick={()=>{
+         try{
+           const target=managerDestination()??(returnTab==="tasks"||returnTab==="outreach"?{owner,tab:returnTab}:undefined);
+           if(loginAs==="manager"&&target)sessionStorage.setItem(returnKey,JSON.stringify({rep:target.owner,screen:target.tab==="tasks"?"worklist":"outreach",expires:Date.now()+600_000}));
+         }catch{ /* Continue sign-in even if browser storage is disabled. */ }
+       }}><ShieldCheck size={17}/>Continue with Google</a>
        {loginAs==="manager"&&<button type="button" className={styles.light} aria-expanded={recovery} disabled={busy}
          onClick={()=>{setError("");setRecovery(!recovery)}}>Manager recovery</button>}
        {loginAs==="manager"&&recovery&&<label>Admin password<input type="password" name="code" autoComplete="current-password" required disabled={busy}/></label>}

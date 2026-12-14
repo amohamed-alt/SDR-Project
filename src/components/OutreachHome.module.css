@@ -37,6 +37,8 @@
 .toolbar{border-bottom:1px solid var(--line);padding:11px 0;font-size:.93em}
 .app footer.toolbar{border-bottom:0;border-top:1px solid var(--line);color:var(--muted)}
 .app .selector select{border:0;padding:6px 0;appearance:none;font-weight:700;cursor:pointer;background:none}
+.app .selector small{flex:none;font-weight:650}
+.app .selector:has(small){min-height:44px;max-width:100%}
 .selector{padding:4px 12px;color:var(--ink);background:white;border:1px solid var(--line);border-radius:10px}
 .selector select:disabled{opacity:1;color:var(--ink);cursor:default}
 .app .toolbar button{font-size:.93em}

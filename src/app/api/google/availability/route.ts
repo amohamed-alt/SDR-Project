@@ -51,7 +51,8 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Invalid request origin" }, { status: 403 });
   }
 
-  const parsed = availabilitySchema.safeParse(await request.json().catch(() => null));
+  const body = await request.json().catch(() => null);
+  const parsed = availabilitySchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json({
       error: "Invalid availability request",
@@ -60,7 +61,8 @@ export async function POST(request: NextRequest) {
   }
 
   const input = parsed.data;
-  const actor = calendarAccess(request, input.organizerId);
+  const delegated = request.headers.has("x-workspace-mode");
+  const actor = delegated && !body.organizerId ? null : calendarAccess(request, input.organizerId, "calendar");
   if (!actor) return NextResponse.json({ error: "Sign in as the calendar organizer." }, { status: 403 });
   const organizer = calendarOrganizer(input.organizerId);
   try {
@@ -107,7 +109,8 @@ export async function POST(request: NextRequest) {
 
     const blocked = availability.blockedBy === "organizer" ? organizer.shortName : salesOwner.name;
     return NextResponse.json({
-      ...availability,
+      ...(delegated ? { status: availability.status, hostStatus: availability.hostStatus,
+        salesStatus: availability.salesStatus, checkedAt: availability.checkedAt } : availability),
       salesOwner: {
         id: salesOwner.id,
         name: salesOwner.name,
@@ -128,17 +131,16 @@ export async function POST(request: NextRequest) {
     const staleCredential = isStaleGoogleCredentialText(details);
     const missingScope = isFreeBusyAuthorizationErrorText(details);
 
-    if (staleCredential) {
+    if (staleCredential && !delegated) {
       await disconnectGoogleCalendar(input.organizerId).catch((disconnectError) => {
         console.error("Unable to clear stale Google Calendar connection", disconnectError);
       });
     }
 
     console.error("Sales Rep availability check failed", {
-      salesOwnerId: input.salesOwnerId,
       staleCredential,
       missingScope,
-      error,
+      ...(!delegated && { salesOwnerId: input.salesOwnerId, error }),
     });
 
     return NextResponse.json({

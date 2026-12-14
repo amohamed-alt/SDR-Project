@@ -1,0 +1,158 @@
+import assert from "node:assert/strict";
+import {randomBytes} from "node:crypto";
+import {mkdtemp,rm} from "node:fs/promises";
+import {registerHooks} from "node:module";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import test from "node:test";
+import {NextRequest} from "next/server.js";
+import {SESSION,issueSession,rotateCode,workspaceActor} from "../src/lib/workspace-auth.ts";
+
+// Run the real route authorization, signed session, request store and dial
+// guards. No CRM, model, Google or telephony connection is used here.
+const fake={
+  "workspace-tasks": 'export const workspaceTasks={list:async owner=>({owner}),complete:async(owner,id)=>({owner,id})};'+
+    'export const getWorkspaceTask=async(owner,id)=>({owner:id==="2"?"marita":owner,id,company:"Example",'+
+    'contactId:"3",type:"CALL",status:"NOT_STARTED",phone:"+12025550125",email:"",doNotContact:false});',
+  "hubspot":"export const noop=true;",
+  "workspace-copy-ai":"export const draftTask=async task=>({owner:task.owner});",
+  "workspace-ats":"export const checkWorkspaceAts=async(owner,id,company,lookup,crm,search,preview)=>({owner,preview});",
+  "workspace-activity":"export const activityReadiness=async()=>({}),logInput={parse:x=>x},logActivity=async owner=>({owner});",
+  "workspace-requests":'import {createWorkspaceRequests,requestInput} from "' +
+    new URL("../src/lib/workspace-requests.ts",import.meta.url).href +
+    '"; export {requestInput}; export const workspaceRequests=new Proxy({},{get:(_,key)=>createWorkspaceRequests()[key]});',
+};
+const aliases=registerHooks({resolve(id,context,next){
+  if(id.startsWith("@/lib/")){
+    const stub=fake[id.slice(6)];
+    if(stub)return {url:"data:text/javascript,"+encodeURIComponent(stub),shortCircuit:true};
+    return next("../src/"+id.slice(2)+".ts",{...context,parentURL:import.meta.url});
+  }
+  return next(id==="next/server"?"next/server.js":id,context);
+}});
+const routes={};
+for(const name of ["tasks","activity","ats","draft","requests","call"]){
+  routes[name]=await import("../src/app/api/workspace/"+name+"/route.ts");
+}
+aliases.deregister();
+
+async function setup(t){
+  const previous=process.env;
+  const dir=await mkdtemp(join(tmpdir(),"rep-delegation-"));
+  const password=randomBytes(20).toString("hex");
+  process.env={...previous,SDR_WORKSPACE_DIR:dir,SDR_ADMIN_PASSWORD:password,DEMO_MODE:"false",
+    MAQSAM_BASIC_AUTH:"synthetic",MAQSAM_DANIEL_AGENT_EMAIL:"rep@example.org"};
+  t.after(async()=>{process.env=previous;await rm(dir,{recursive:true,force:true});});
+  const manager=issueSession("manager",password),rep=issueSession("daniel",rotateCode("daniel"));
+  const logs=[],calls=[];
+  t.mock.method(console,"info",(...args)=>logs.push(args));
+  t.mock.method(globalThis,"fetch",async(url,options)=>{
+    calls.push(new URLSearchParams(options.body));
+    return Response.json({message:"success",call:{referenceId:"example"}});
+  });
+  return {manager,rep,logs,calls};
+}
+const scope=(mode,owner="daniel")=>({"x-workspace-mode":mode,"x-workspace-owner":owner});
+const live=scope("live"),sim=scope("simulate"),dial={...live,"x-workspace-confirm":"dial"};
+const bodies={
+  tasks:{taskId:"1",action:"complete",confirm:true},
+  activity:{taskId:"1",companyId:"8",contactId:"3",channel:"call",confirm:true,outcome:"busy"},
+  requests:{count:5}, ats:{taskId:"1",companyId:"8",action:"search"},
+  draft:{taskId:"1",lang:"en",research:false},
+  call:{owner:"daniel",taskId:"1",phone:"+12025550125"},
+};
+function request(cookie,headers={},body,query=""){
+  return new NextRequest("https://example.invalid/api/workspace/test"+query,{
+    headers:{"content-type":"application/json",...(cookie?{cookie:SESSION+"="+cookie}:{}),...headers},
+    ...(body?{method:"POST",body:JSON.stringify(body)}:{}),
+  });
+}
+const post=(name,cookie,headers,body=bodies[name])=>routes[name].POST(request(cookie,headers,body));
+
+test("manager headers cannot replace a session or elevate a rep, and manager scope is explicit",async t=>{
+  const {manager,rep,calls}=await setup(t);
+  for(const name of Object.keys(routes)){
+    assert.equal((await post(name,null,dial)).status,401);
+    assert.equal((await post(name,manager+"x",dial)).status,401);
+    for(const invalid of [{},{"x-workspace-owner":"daniel"},{"x-workspace-mode":"live"},scope("live","manager"),
+      scope("unknown"),scope("live","__proto__"),scope("live","daniel, marita")]){
+      assert.equal((await post(name,manager,invalid)).status,403);
+    }
+    for(const invalid of [dial,sim,scope("live","marita")]){
+      assert.equal((await post(name,rep,invalid)).status,403);
+    }
+  }
+  assert.equal((await routes.tasks.GET(request(rep,live))).status,403);
+  assert.equal((await routes.requests.GET(request(rep,sim))).status,403);
+  assert.equal(calls.length,0);
+});
+
+test("simulation allows owner-specific reads, ATS preview and draft only",async t=>{
+  const {manager,calls}=await setup(t);
+  for(const name of ["activity","requests","tasks","call"]){
+    const headers={...sim,"x-workspace-confirm":"dial"};
+    assert.equal((await post(name,manager,headers)).status,403);
+  }
+  for(const owner of ["daniel","marita","ursula","zein"]){
+    const headers=scope("simulate",owner);
+    assert.deepEqual(await (await post("ats",manager,headers)).json(),{owner,preview:true});
+    assert.deepEqual(await (await post("draft",manager,headers)).json(),{owner});
+    assert.deepEqual(await (await routes.tasks.GET(request(manager,headers))).json(),{owner});
+  }
+  assert.equal((await routes.tasks.GET(request(manager,sim,null,"?owner=marita"))).status,403);
+  assert.equal((await post("draft",manager,sim,{...bodies.draft,taskId:"2"})).status,422);
+  assert.equal(workspaceActor(request(manager,sim)),"manager");
+  assert.equal(calls.length,0);
+});
+
+test("live delegation preserves caller identity, requires confirmation and audits the selected rep separately",async t=>{
+  const {manager,rep,logs}=await setup(t);
+  assert.equal((await post("tasks",manager,live,{...bodies.tasks,confirm:false})).status,400);
+  assert.equal((await post("tasks",manager,live,{...bodies.tasks,owner:"marita"})).status,400);
+  const marita=scope("live","marita");
+  for(const name of ["tasks","draft","activity","ats"]){
+    const result=await post(name,manager,marita);
+    assert.equal(result.status,200);
+    assert.equal(result.headers.get("set-cookie"),null);
+    assert.equal((await result.json()).owner,"marita");
+    assert.equal((await (await post(name,rep)).json()).owner,"daniel");
+  }
+  assert.equal((await (await post("ats",manager,live)).json()).preview,false);
+  assert.ok(logs.some(([,entry])=>entry.actor==="manager"&&entry.owner==="marita"&&entry.action==="complete"&&entry.mode==="live"));
+  assert.ok(logs.every(([,entry])=>Object.keys(entry).sort().join(",")==="action,actor,mode,owner"));
+  assert.equal(workspaceActor(request(manager,marita)),"manager");
+  process.env.DEMO_MODE="true";
+  assert.equal((await post("tasks",manager,live)).status,503);
+});
+
+test("rep-specific requests keep the manager-wide inbox intact",async t=>{
+  const {manager,rep}=await setup(t);
+  const created=await (await post("requests",manager,live)).json();
+  assert.equal(created.owner,"daniel");
+  const marita=scope("live","marita");
+  assert.equal((await post("requests",manager,marita)).status,201);
+  assert.equal((await (await routes.requests.GET(request(manager))).json()).items.length,2);
+  for(const req of [request(manager,sim),request(rep)]){
+    const {items}=await (await routes.requests.GET(req)).json();
+    assert.deepEqual(items.map(r=>r.id),[created.id]);
+  }
+  const cancel={action:"cancel",id:created.id};
+  assert.equal((await post("requests",manager,sim,cancel)).status,403);
+  assert.equal((await post("requests",manager,marita,cancel)).status,409);
+  assert.equal((await post("requests",manager,live,cancel)).status,200);
+  assert.equal((await (await routes.requests.GET(request(manager))).json()).items.length,1);
+});
+
+test("a live manager call needs the explicit dial confirmation and an exact current task match",async t=>{
+  const {manager,calls}=await setup(t);
+  assert.equal((await post("call",manager,live)).status,403);
+  assert.equal((await post("call",manager,{...live,"x-workspace-confirm":"yes"})).status,403);
+  assert.equal((await post("call",manager,dial,{...bodies.call,owner:"marita"})).status,403);
+  assert.equal((await post("call",manager,dial,{...bodies.call,taskId:"2"})).status,409);
+  assert.equal((await post("call",manager,dial,{...bodies.call,phone:"+12025550126"})).status,409);
+  assert.equal(calls.length,0);
+  assert.equal((await post("call",manager,dial)).status,200);
+  assert.equal(calls.length,1);
+  assert.equal(calls[0].get("email"),"rep@example.org");
+  assert.equal(calls[0].get("phone"),"12025550125");
+});

@@ -2,6 +2,7 @@ import type { NextRequest } from "next/server";
 import { z } from "zod";
 import { crmId, cursor, ownerKey, taskApi, taskJson } from "@/lib/workspace-task-api";
 import { workspaceTasks } from "@/lib/workspace-tasks";
+import { hasRepHeaders, repApi, repScope } from "@/lib/workspace-delegation";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -11,17 +12,19 @@ const complete = z.object({action:z.literal("complete"), taskId:crmId, confirm:z
 export function GET(req:NextRequest) {
   return taskApi(req, "either", async actor => {
     const query = list.parse(Object.fromEntries(req.nextUrl.searchParams));
-    if (actor !== "manager" && query.owner && query.owner !== actor) return taskJson({error:"You may only view your own tasks."},403);
-    const owner = actor === "manager" ? query.owner : actor;
+    const scope = repScope(req,actor,"tasks");
+    if ((!scope && hasRepHeaders(req)) || (scope && query.owner && query.owner !== scope.owner)) {
+      return taskJson({error:"Check the selected team member."},403);
+    }
+    const owner = scope?.owner ?? query.owner;
     if (!owner) return taskJson({error:"Select a team member."},400);
     return taskJson(await workspaceTasks.list(owner,query.scope,query.after));
   });
 }
 
 export function POST(req:NextRequest) {
-  return taskApi(req, "sdr", async actor => {
-    if (actor === "manager") return taskJson({error:"Only the assigned SDR may complete a task."},403);
+  return repApi(req, "complete", async ({owner}) => {
     const { taskId } = complete.parse(await req.json());
-    return taskJson(await workspaceTasks.complete(actor,taskId));
+    return taskJson(await workspaceTasks.complete(owner,taskId));
   });
 }

@@ -210,7 +210,8 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Invalid request origin" }, { status: 403 });
   }
 
-  const parsed = bookingSchema.safeParse(await request.json().catch(() => null));
+  const body = await request.json().catch(() => null);
+  const parsed = bookingSchema.safeParse(body);
   if (!parsed.success) {
     return NextResponse.json({
       error: `Invalid meeting details: ${validationMessage(parsed.error)}`,
@@ -219,7 +220,8 @@ export async function POST(request: NextRequest) {
   }
 
   const input = parsed.data;
-  const actor = calendarAccess(request, input.organizerId);
+  const delegated = request.headers.has("x-workspace-mode");
+  const actor = delegated && !body.organizerId ? null : calendarAccess(request, input.organizerId, "booking");
   if (!actor || actor === "manager" || (actor === "legacy" && (input.taskId || input.reviewed))) {
     return NextResponse.json({ error: "Sign in as the rep scheduling this meeting." }, { status: 403 });
   }
@@ -244,7 +246,7 @@ export async function POST(request: NextRequest) {
     stage = "contact_lookup";
     if (actor !== "legacy") {
       const task = await getWorkspaceTask(actor, input.taskId!);
-      if (connection.email !== input.reviewed!.organizerEmail ||
+      if (task?.id !== input.taskId || task?.ownershipConflict || connection.email !== input.reviewed!.organizerEmail ||
           !canInvite(task, actor, input.contactIds[0], input.reviewed!.contactEmail)) {
         return NextResponse.json({ error: "Task access, contact preferences or addresses changed. Refresh and review." }, { status: 409 });
       }
@@ -271,7 +273,7 @@ export async function POST(request: NextRequest) {
     }
     if (actor !== "legacy" && (legacyContactRecords.length !== 1 || legacyContactRecords[0].archived ||
       !assignedInvitee(actor, value(legacyContactRecords[0], "sdr_owner")))) {
-      return NextResponse.json({ error: "HubSpot must assign this contact to you before you can invite them." }, { status: 403 });
+      return NextResponse.json({ error: "HubSpot must assign this contact to the selected rep before booking." }, { status: 403 });
     }
 
     const legacyContactDetails = input.contactIds.map((contactId) =>
@@ -334,7 +336,7 @@ export async function POST(request: NextRequest) {
     if (availabilityIssue) {
       return NextResponse.json({
         ...availabilityIssue,
-        availability,
+        ...(!delegated && { availability }),
       }, { status: availabilityIssue.status });
     }
 
@@ -346,7 +348,7 @@ export async function POST(request: NextRequest) {
     const description = [
       input.agenda,
       "",
-      `Booked by: ${organizer.name} (${connection.email})`,
+      delegated ? `Calendar organizer · ${organizer.name} (${connection.email})` : `Booked by: ${organizer.name} (${connection.email})`,
       `Sales host: ${salesOwner.name} (${salesOwner.email})`,
       ...(includeBassam && bassamOwner?.email
         ? [`Additional attendee: ${bassamOwner.name} (${bassamOwner.email})`]
@@ -378,7 +380,7 @@ export async function POST(request: NextRequest) {
       ownerId: input.salesOwnerId,
       title: input.title,
       body: input.agenda,
-      internalNotes: `Booked by ${organizer.name} through SDR Command Center. Google organizer: ${connection.email}. Attendees: ${associationSummary}.${includeBassam && bassamOwner?.email ? ` Bassam Hamed added as attendee (${bassamOwner.email}).` : ""}`,
+      internalNotes: `Booked by ${delegated ? "Abdullah (manager) for " : ""}${organizer.name} through SDR Command Center. Google organizer: ${connection.email}. Attendees: ${associationSummary}.${includeBassam && bassamOwner?.email ? ` Bassam Hamed added as attendee (${bassamOwner.email}).` : ""}`,
       startAt: interval.startUtc,
       endAt: interval.endUtc,
       externalUrl: draft.event.htmlLink,
@@ -453,17 +455,16 @@ export async function POST(request: NextRequest) {
 
     const staleGoogleCredential = isStaleGoogleCredential(error);
     const freeBusyAuthorizationError = isFreeBusyAuthorizationError(error);
-    if (staleGoogleCredential) {
+    if (staleGoogleCredential && !delegated) {
       await disconnectGoogleCalendar(input.organizerId).catch((disconnectError) => {
         console.error("Unable to clear stale Google Calendar connection", disconnectError);
       });
     }
 
     console.error("Meeting booking failed", {
-      requestId: input.requestId,
       stage,
       freeBusyAuthorizationError,
-      error,
+      ...(!delegated && { requestId: input.requestId, error }),
     });
 
     const status = staleGoogleCredential || freeBusyAuthorizationError

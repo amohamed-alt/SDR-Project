@@ -52,6 +52,7 @@ function changesFor(result: AtsFinding, record: Fields, definitions: HubSpotProp
 
 export async function checkWorkspaceAts(
   actor: SdrKey, taskId: string, companyId: string, getTask: FindTask, crm: Crm, search = lookupWorkspaceAts,
+  preview = false,
 ) {
   const verify = async () => {
     const task = await getTask(actor, taskId);
@@ -89,6 +90,7 @@ export async function checkWorkspaceAts(
     const info = workspaceAtsInfo(current, true);
     const { changes, status } = changesFor(lookup.result, current, fields);
     if (status !== "ready") return { ...lookup, info, status };
+    if (preview) return { ...lookup, info: workspaceAtsInfo({ ...current, ...changes }, true), status: "preview" as const };
     await crm.updateWorkspaceAtsOnce(companyId, changes).catch(() => undefined);
     // The request could have succeeded even on timeout. Never retry a write.
     const after = await read().catch(() => null);

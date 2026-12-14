@@ -3,6 +3,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { Check, ClipboardPlus, ExternalLink, ListChecks, RefreshCw, Search, X } from "lucide-react";
 import { repLabel } from "@/lib/outreach-copy";
+import {repHeaders,type ManagerMode} from "@/lib/rep-view";
 import { SDR_OWNERS, type SdrKey } from "@/lib/sdr-owners";
 import { type CountryRule, defaultRule, matchesCountry, mixSummary, pickByCountry } from "@/lib/country-mix";
 import type { WorkspaceAssignment, WorkspaceCandidate, WorkspaceCandidatesResponse } from "@/lib/workspace-task-types";
@@ -11,7 +12,7 @@ import { TaskPlanner } from "./TaskPlanner";
 import {isNumberOwner,newPhones,phoneCoverage,phoneKey,type Coverage} from "@/lib/workspace-numbers";
 import styles from "./WorkspaceAssign.module.css";
 
-type Props = { owner:SdrKey; manager:boolean; lang?:"ar"|"en"; today:string; onChanged:()=>void; fresh?:boolean };
+type Props = { owner:SdrKey; manager:boolean; managerMode?:ManagerMode; lang?:"ar"|"en"; today:string; onChanged:()=>void; fresh?:boolean };
 type TaskRequest = { id:string; owner:SdrKey; count:number; filled:number; note:string; country?:string };
 type AssignmentResult = { items: WorkspaceAssignment[] };
 type Stage = "select"|"review"|"result";
@@ -43,10 +44,10 @@ function mergeCompanies(rows:WorkspaceCandidate[], incoming:WorkspaceCandidate[]
   return merged;
 }
 
-async function api<T>(endpoint:string, payload?:unknown, signal?:AbortSignal):Promise<T> {
+async function api<T>(endpoint:string, payload?:unknown, signal?:AbortSignal,headers?:Record<string,string>):Promise<T> {
   const response = await fetch(route+endpoint, {
-    cache:"no-store", signal,
-    ...(payload ? {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)} : {}),
+    cache:"no-store", signal,headers,
+    ...(payload ? {method:"POST",headers:{"Content-Type":"application/json",...headers},body:JSON.stringify(payload)} : {}),
   });
   if (!response.ok) throw new Error(String(response.status));
   return response.json();
@@ -61,7 +62,7 @@ function issue(err:unknown,otherwise:string) {
 }
 
 export function WorkspaceAssign(props:Props) {
-  return <WorkspaceAction key={props.owner+"-"+props.manager} {...props}/>;
+  return <WorkspaceAction key={[props.owner,props.manager,props.managerMode].join("-")} {...props}/>;
 }
 export default WorkspaceAssign;
 
@@ -79,15 +80,15 @@ function WorkspaceAction(props:Props) {
 
   useEffect(()=>{
     const abort=new AbortController();
-    api<{items:TaskRequest[]}>("requests",undefined,abort.signal).then(data=>{
-      if (!abort.signal.aborted) { setRequests(data.items); setError(""); }
+    api<{items:TaskRequest[]}>("requests",undefined,abort.signal,repHeaders(props.owner,props.managerMode)).then(data=>{
+      if (!abort.signal.aborted) { setRequests(props.managerMode?data.items.filter(r=>r.owner===props.owner):data.items); setError(""); }
     }).catch(err=>{
       if (!abort.signal.aborted) {
         setError(issue(err,"Could not load task requests."));
       }
     });
     return ()=>abort.abort();
-  },[revision]);
+  },[revision,props.owner,props.managerMode]);
 
   function refresh() {
     setError(""); setRequests(null); setRevision(n=>n+1);
@@ -142,13 +143,14 @@ function WorkspaceAction(props:Props) {
         <button type="button" onClick={refresh}><RefreshCw size={15}/>Retry</button>
       </div>:!requests?<div className={styles.body} role="status">Checking requests…</div>:
       manager?<ManagerForm {...props} fresh={fresh} owner={recipient} requests={fresh?[]:requests.filter(r=>r.country===undefined)} setWriting={setWriting} refresh={refresh}/>:
-      <RequestForm request={pending} writing={writing} setWriting={setWriting} refresh={refresh}
+      <RequestForm owner={props.owner} managerMode={props.managerMode} request={pending} writing={writing} setWriting={setWriting} refresh={refresh}
         onCreated={r=>{setRequests([r]); props.onChanged()}}/>)}
     </dialog>
   </>;
 }
 
-function RequestForm({request,writing,setWriting,onCreated,refresh}:{
+function RequestForm({owner,managerMode,request,writing,setWriting,onCreated,refresh}:{
+  owner:SdrKey; managerMode?:ManagerMode;
   request?:TaskRequest; writing:boolean; setWriting:(v:boolean)=>void;
   onCreated:(r:TaskRequest)=>void; refresh:()=>void;
 }) {
@@ -157,7 +159,9 @@ function RequestForm({request,writing,setWriting,onCreated,refresh}:{
     if(writing||!request)return;
     setWriting(true);setError("");
     try{
-      await api("requests",{action:"cancel",id:request.id});
+      if(managerMode==="simulate"){setError("Simulated closure · The original request is unchanged.");return;}
+      if(managerMode==="live"&&!window.confirm("Close the remaining request for "+repLabel(owner,"en")+"?"))return;
+      await api("requests",{action:"cancel",id:request.id},undefined,repHeaders(owner,managerMode));
       refresh();
     }catch(err){setError(issue(err,"Could not close the request. Refresh to check status."))}
     finally{setWriting(false)}
@@ -168,14 +172,16 @@ function RequestForm({request,writing,setWriting,onCreated,refresh}:{
     const data=new FormData(e.currentTarget);
     setWriting(true);setError("");
     try {
-      onCreated(await api<TaskRequest>("requests",{count:Number(data.get("count")),country:String(data.get("country")||""),note:String(data.get("note")||"").trim()}));
+      const input={count:Number(data.get("count")),country:String(data.get("country")||""),note:String(data.get("note")||"").trim()};
+      if(managerMode==="simulate"){onCreated({...input,id:"simulation",owner,filled:0});return;}
+      onCreated(await api<TaskRequest>("requests",input,undefined,repHeaders(owner,managerMode)));
     } catch(err) {
       setError(issue(err,"Could not confirm your request. Check its status before retrying."));
     } finally {setWriting(false)}
   }
   if (request) return <div className={styles.body}>
     <div className={styles.notice} role="status">
-      <strong>Abdullah has your request · {request.country||"All countries"}</strong>
+      <strong>{request.id==="simulation"?"Simulation · No request sent":"Abdullah has your request"} · {request.country||"All countries"}</strong>
       <progress max={request.count} value={request.filled} aria-label="Assigned tasks"/>
       <p>Assigned <bdi dir="ltr">{request.filled} / {request.count}</bdi> · Remaining {remaining(request)}</p>
       {request.note&&<p dir="auto">{request.note}</p>}
@@ -183,7 +189,7 @@ function RequestForm({request,writing,setWriting,onCreated,refresh}:{
     <p>Closing the request keeps all tasks already assigned.</p>
     {error&&<p role="alert" className={styles.error}>{error}</p>}
     <button type="button" onClick={refresh} disabled={writing}><RefreshCw size={15}/>Refresh status</button>
-    <button type="button" onClick={cancel} disabled={writing}>Close remaining request</button>
+    {request.id!=="simulation"&&<button type="button" onClick={cancel} disabled={writing}>{managerMode==="simulate"?"Simulate closure":"Close remaining request"}</button>}
   </div>;
   return <form className={styles.body} onSubmit={submit}>
     <p>Request more work for today from your own new task inventory. Follow-ups stay at their original times.</p>
@@ -198,7 +204,7 @@ function RequestForm({request,writing,setWriting,onCreated,refresh}:{
         placeholder="For example, prioritize healthcare companies"/>
     </label>
     {error&&<div role="alert" className={styles.error}>{error} <button type="button" onClick={refresh}>Check status</button></div>}
-    <button type="submit" className={styles.primary} disabled={writing}>{writing?"Saving request…":"Send request to Abdullah"}</button>
+    <button type="submit" className={styles.primary} disabled={writing}>{writing?"Saving request…":managerMode==="simulate"?"Simulate request":managerMode==="live"?"Request for "+repLabel(owner,"en"):"Send request to Abdullah"}</button>
   </form>;
 }
 
