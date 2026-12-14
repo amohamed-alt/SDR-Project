@@ -44,7 +44,7 @@ async function mock(page:Page,actor="manager",managerName="Abdullah") {
     if(path.endsWith("/status")){
       const id=url.searchParams.get("organizer");
       return send({organizerId:id,configured:true,connected:false,timeZone:"Asia/Riyadh",expectedEmail:"demo-"+id+"@talentera.com",
-        salesOwners:[{name:"Sample host",id:"115",email:"host@example.invalid"}]});
+        bassamEmail:"bassam@talentera.com",salesOwners:[{name:"Sample host",id:"115",email:"host@talentera.com"}]});
     }
     if(path.endsWith("/team"))return send({results:[]});
     if(path.endsWith("/morning"))return send({enabled:false});
@@ -97,10 +97,17 @@ for(const width of [1440,390]){
      if(name!=="Email")await button(page,"Simulate "+name+" log").click();
    }
    await button(page,"Schedule meeting").click();
+   await expect(page.getByText("Marita · Booking account")).toBeVisible();
+   const guests=page.getByRole("region",{name:"Meeting guests"});
+   await expect(guests).toContainText("Always included · bassam@talentera.com");
+   await guests.getByRole("checkbox",{name:"Include Marita as a guest"}).uncheck();
    await page.getByLabel(/Sales host ·/).selectOption("115");
    await page.getByLabel("Start time").fill("13:00");
    await button(page,"Preview meeting").click();
    await expect(page.getByText("Nothing was sent, booked or logged.")).toBeVisible();
+   const review=page.getByRole("dialog").getByRole("status").filter({hasText:"Invitations to"});
+   await expect(review).toContainText("bassam@talentera.com");
+   await expect(review).not.toContainText("demo-marita@talentera.com");
    await expect(page.getByRole("link",{name:/connect Google/i})).toHaveCount(0);
    if(width===1440)await screenshots(page,"04-meeting");
    await button(page,"Close scheduler").click();

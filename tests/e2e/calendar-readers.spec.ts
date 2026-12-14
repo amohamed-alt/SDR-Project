@@ -26,7 +26,7 @@ async function mock(page: Page, options: {
     if (url.pathname === "/api/google/status") {
       const organizerId = url.searchParams.get("organizer");
       return reply({ organizerId, connected: true, configured: true, expectedEmail: "mock@talentera.com", email: "mock@talentera.com",
-        timeZone: "Asia/Riyadh", salesOwners: [{ id: "123", name: "Test", email: "host@bayt.net" }] });
+        bassamEmail: "bassam@talentera.com", timeZone: "Asia/Riyadh", salesOwners: [{ id: "123", name: "Test", email: "host@bayt.net" }] });
     }
     if (url.pathname.startsWith(endpoint)) {
       requests.push(request.method() + " " + url.pathname + url.search);
@@ -98,7 +98,7 @@ test("neither reader configured leaves the rest of Scheduler available", async (
   const response = page.waitForResponse(res => new URL(res.url()).pathname === endpoint);
   await open(page);
   await response;
-  await expect(scheduler(page).getByText(/Abdullah · Google organizer/)).toBeVisible();
+  await expect(scheduler(page).getByText(/Abdullah · Booking account/)).toBeVisible();
   await expect(panel(page)).toHaveCount(0);
 });
 
@@ -126,7 +126,7 @@ for (const context of ["delegated", "Bassam", "SDR"] as const) {
     const requests = await mock(page, { manager: context === "Bassam" ? "Bassam" : "Abdullah", rep: context === "SDR" });
     await page.goto(context === "delegated" ? "/?signin=daniel" : "/");
     await open(page);
-    await expect(scheduler(page).getByText(/Google organizer/)).toContainText(context === "Bassam" ? "Bassam" : "Daniel");
+    await expect(scheduler(page).getByText(/· Booking account/)).toContainText(context === "Bassam" ? "Bassam" : "Daniel");
     await expect(panel(page)).toHaveCount(0);
     expect(requests).toEqual([]);
   });

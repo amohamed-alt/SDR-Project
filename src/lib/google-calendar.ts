@@ -66,6 +66,7 @@ export interface CalendarConnectionStatus {
 export interface GoogleCalendarEvent {
   id: string;
   htmlLink: string;
+  organizer?: { email?: string };
   hangoutLink?: string;
   conferenceData?: {
     entryPoints?: Array<{ entryPointType?: string; uri?: string }>;
@@ -89,6 +90,7 @@ export interface CalendarAvailabilityInput {
   calendarId: string;
   ownerId: string;
   secondaryCalendarId?: string;
+  skipOrganizer?: boolean;
   timeMin: string;
   timeMax: string;
   timeZone: string;
@@ -389,6 +391,28 @@ function videoLink(event: GoogleCalendarEvent) {
     ?? event.conferenceData?.entryPoints?.find((entry) => entry.entryPointType === "video")?.uri;
 }
 
+function eventsPath(calendarId: string) {
+  if (calendarId !== "primary" && !schedulerEmail(calendarId)) {
+    throw new GoogleCalendarError("Invalid work calendar.", 400);
+  }
+  return `/calendars/${encodeURIComponent(calendarId)}/events`;
+}
+
+// Check only the caller's effective role. Do not fetch event details, request
+// additional scopes or use credentials granted for availability sharing.
+export async function canWriteSalesCalendar(organizerId: CalendarOrganizerId, calendarId: string): Promise<boolean> {
+  if (!schedulerEmail(calendarId)) return false;
+  try {
+    const token = await accessToken(organizerId);
+    const { accessRole } = await calendarRequest<{ accessRole?: string }>(
+      `${eventsPath(calendarId)}?fields=accessRole&maxResults=1`, token,
+    );
+    return accessRole === "writer" || accessRole === "writerWithoutPrivateAccess" || accessRole === "owner";
+  } catch {
+    return false;
+  }
+}
+
 export async function checkCalendarAvailability(
   input: CalendarAvailabilityInput,
   organizerId: CalendarOrganizerId,
@@ -409,7 +433,7 @@ export async function checkCalendarAvailability(
       }),
     },
   );
-  const payload = await query(token, [host, ...calendars]);
+  const payload = await query(token, input.skipOrganizer ? calendars : [host, ...calendars]);
   // A host may opt into sharing their own availability across domains. Only
   // ask that account about itself and never forward its busy intervals.
   const rep = (Object.keys(organizerSalesIds) as Array<keyof typeof organizerSalesIds>)
@@ -446,13 +470,22 @@ export async function checkCalendarAvailability(
       };
     }));
   }
+  // If the person booking is not a guest, the only required calendars are
+  // the sales host's. Never report an unchecked SDR calendar as free.
+  if (input.skipOrganizer) {
+    const result = classifyMeetingAvailability(input.calendarId, input.calendarId, payload, input.secondaryCalendarId);
+    return { ...result, hostStatus: "skipped" as const,
+      blockedBy: result.blockedBy === "organizer" ? "sales" : result.blockedBy };
+  }
   return classifyMeetingAvailability(host, input.calendarId, payload, input.secondaryCalendarId);
 }
 
 export async function createCalendarDraft(
   input: CalendarDraftInput,
   organizerId: CalendarOrganizerId,
+  calendarId = "primary",
 ) {
+  const path = eventsPath(calendarId);
   const token = await accessToken(organizerId);
   const eventId = `sdr${input.requestId.replace(/-/g, "").toLowerCase()}`;
   const resource = {
@@ -478,31 +511,43 @@ export async function createCalendarDraft(
       },
     } : {}),
   };
-  let event = await calendarRequest<GoogleCalendarEvent>(
-    `/calendars/primary/events?conferenceDataVersion=1&sendUpdates=none`,
+  const draft = await calendarRequest<GoogleCalendarEvent>(
+    `${path}?conferenceDataVersion=1&sendUpdates=none`,
     token,
     { method: "POST", body: JSON.stringify(resource) },
   );
-  if (input.createGoogleMeet && !videoLink(event)) {
-    for (let attempt = 0; attempt < 5 && !videoLink(event); attempt += 1) {
-      await new Promise((resolve) => setTimeout(resolve, 300));
-      event = await calendarRequest<GoogleCalendarEvent>(
-        `/calendars/primary/events/${encodeURIComponent(event.id)}?conferenceDataVersion=1`, token,
-      );
+  function verifyHost(event: GoogleCalendarEvent) {
+    if (calendarId !== "primary" && (event.id !== draft.id ||
+      event.organizer?.email?.toLowerCase() !== calendarId.toLowerCase())) {
+      throw new GoogleCalendarError("Google did not confirm the selected sales host as organizer.", 409);
     }
   }
-  if (input.createGoogleMeet && !videoLink(event)) {
-    await deleteCalendarEvent(event.id, token).catch(() => undefined);
-    throw new GoogleCalendarError("Google Meet link could not be generated", 502);
+  try {
+    let event = draft;
+    verifyHost(event);
+    for (let attempt = 0; input.createGoogleMeet && !videoLink(event) && attempt < 5; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      event = await calendarRequest<GoogleCalendarEvent>(
+        `${path}/${encodeURIComponent(draft.id)}?conferenceDataVersion=1`, token,
+      );
+      verifyHost(event);
+    }
+    if (input.createGoogleMeet && !videoLink(event)) {
+      throw new GoogleCalendarError("Google Meet link could not be generated", 502);
+    }
+    return { event, accessToken: token, meetLink: videoLink(event) ?? "" };
+  } catch (error) {
+    await deleteCalendarEvent(draft.id, token, organizerId, calendarId).catch(() => undefined);
+    throw error;
   }
-  return { event, accessToken: token, meetLink: videoLink(event) ?? "" };
 }
 
-export async function sendCalendarInvitations(eventId: string, attendees: string[], token: string) {
-  const uniqueAttendees = [...new Set(attendees.map((email) => email.trim().toLowerCase()).filter(Boolean))];
+export async function sendCalendarInvitations(eventId: string, attendees: string[], token: string, calendarId = "primary") {
+  const uniqueAttendees = [...new Set(attendees.map((email) => email.trim().toLowerCase())
+    .filter(email => email && email !== calendarId.toLowerCase()))];
   if (!uniqueAttendees.length) throw new GoogleCalendarError("At least one invitation recipient is required", 400);
   return calendarRequest<GoogleCalendarEvent>(
-    `/calendars/primary/events/${encodeURIComponent(eventId)}?conferenceDataVersion=1&sendUpdates=all`,
+    `${eventsPath(calendarId)}/${encodeURIComponent(eventId)}?conferenceDataVersion=1&sendUpdates=all`,
     token,
     { method: "PATCH", body: JSON.stringify({ attendees: uniqueAttendees.map((email) => ({ email })) }) },
   );
@@ -512,10 +557,11 @@ export async function deleteCalendarEvent(
   eventId: string,
   token?: string,
   organizerId?: CalendarOrganizerId,
+  calendarId = "primary",
 ) {
   const activeToken = token ?? await accessToken(organizerId ?? "marita");
   return calendarRequest<void>(
-    `/calendars/primary/events/${encodeURIComponent(eventId)}?sendUpdates=all`,
+    `${eventsPath(calendarId)}/${encodeURIComponent(eventId)}?sendUpdates=all`,
     activeToken,
     { method: "DELETE" },
   );

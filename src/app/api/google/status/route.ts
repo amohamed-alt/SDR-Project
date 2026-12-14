@@ -6,6 +6,8 @@ import {
 import { calendarAccess } from "@/lib/calendar-access";
 import { HUBSPOT_TIMEZONE } from "@/lib/config";
 import { listOwners } from "@/lib/hubspot";
+import { BASSAM_OWNER_ID } from "@/lib/sales-reps";
+import { schedulerEmail } from "@/lib/workspace-scheduler";
 
 export const runtime = "nodejs";
 
@@ -24,12 +26,14 @@ export async function GET(request: NextRequest) {
   }
   try {
     const options = request.nextUrl.searchParams.get("options") === "1";
-    const salesOwners = options ? await listOwners().then(owners => configuredSalesCalendars(owners, organizerId)).catch(() => undefined) : undefined;
+    const owners = options ? await listOwners().catch(() => undefined) : undefined;
+    const salesOwners = owners ? await configuredSalesCalendars(owners, organizerId).catch(() => undefined) : undefined;
+    const bassam = owners?.find(owner => owner.id === BASSAM_OWNER_ID)?.email?.trim().toLowerCase();
     const status = await calendarConnectionStatus(organizerId);
     if (request.headers.has("x-workspace-mode")) delete status.shareOwnAvailability;
     return NextResponse.json(
       {
-        ...status, organizerId, salesOwners,
+        ...status, organizerId, salesOwners, bassamEmail: bassam && schedulerEmail(bassam) ? bassam : undefined,
         timeZone: HUBSPOT_TIMEZONE, expectedEmail: status.email || await expectedGoogleEmail(organizerId),
       }, { headers },
     );
