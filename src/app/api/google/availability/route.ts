@@ -11,6 +11,7 @@ import {
 import { HUBSPOT_TIMEZONE } from "@/lib/config";
 import {
   GoogleCalendarError,
+  canWriteSalesCalendar,
   calendarConnectionStatus,
   calendarSelection,
   checkCalendarAvailability,
@@ -28,6 +29,8 @@ import {
 export const runtime = "nodejs";
 
 const availabilitySchema = z.object({
+  salesHostBooking: z.boolean().optional(),
+  includeOrganizerAsAttendee: z.boolean().optional(),
   organizerId: z.enum(CALENDAR_ORGANIZER_IDS).default("marita"),
   salesOwnerId: z.string().regex(/^\d+$/),
   secondaryEmail: z.string().trim().email().max(254).toLowerCase().optional(),
@@ -101,16 +104,23 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Meeting time must be in the future" }, { status: 400 });
     }
 
+    const booking = actor !== "legacy" && input.salesHostBooking === true;
+    const skipOrganizer = booking && input.includeOrganizerAsAttendee === false && input.organizerId !== "bassam";
     const availability = await checkCalendarAvailability({
       ...selection,
+      skipOrganizer,
       timeMin: interval.startUtc,
       timeMax: interval.endUtc,
       timeZone: HUBSPOT_TIMEZONE,
     }, input.organizerId);
 
+    // Free/busy consent cannot create a meeting on someone else's calendar.
+    const canHost = booking && availability.status === "available" && request.headers.get("x-workspace-mode") !== "simulate"
+      ? await canWriteSalesCalendar(input.organizerId, selection.calendarId) : undefined;
     const blocked = availability.blockedBy === "organizer" ? organizer.shortName
       : availability.blockedBy === "secondary" ? selection.secondaryCalendarId : selection.calendarId;
     return NextResponse.json({
+      canHost,
       ...(actor !== "legacy" || selection.secondaryCalendarId ? { status: availability.status, hostStatus: availability.hostStatus,
         salesStatus: availability.salesStatus, secondaryStatus: availability.secondaryStatus,
         checkedAt: availability.checkedAt } : availability),
@@ -126,8 +136,8 @@ export async function POST(request: NextRequest) {
       endUtc: interval.endUtc,
       message: availability.status === "available"
         ? selection.secondaryCalendarId
-          ? `${organizer.shortName} is free. Both calendars for ${salesOwner.name} are free.`
-          : `${organizer.shortName} is free. One calendar checked for ${salesOwner.name} · ${selection.calendarId} is free.`
+          ? `${skipOrganizer ? "" : organizer.shortName + " is free. "}Both calendars for ${salesOwner.name} are free.`
+          : `${skipOrganizer ? "" : organizer.shortName + " is free. "}One calendar checked for ${salesOwner.name} · ${selection.calendarId} is free.`
         : availability.status === "busy"
           ? `${blocked} is busy during this time.`
           : `Free/Busy access is unavailable for ${blocked}. Ask the Google Workspace admin to share availability with ${organizer.shortName}.`,

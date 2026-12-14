@@ -10,6 +10,7 @@ import * as organizers from "../src/lib/calendar-organizers.ts";
 import * as availability from "../src/lib/calendar-availability.ts";
 import * as store from "../src/lib/calendar-token-store.ts";
 import * as scheduler from "../src/lib/workspace-scheduler.ts";
+import * as guests from "../src/lib/meeting-guests.ts";
 import { workGoogleClient } from "../src/lib/work-google-client.ts";
 import * as reps from "../src/lib/sales-reps.ts";
 import * as time from "../src/lib/meeting-time.ts";
@@ -26,11 +27,14 @@ const google = compile("src/lib/google-calendar.ts");
 const booking = compile("src/app/api/google/meetings/route.ts");
 const origin = "https://example.invalid";
 const host = "test@bayt.net", guest = "lead@example.org", sales = "sales@talentera.com";
+const bassam = "manager@talentera.com", extraGuest = "second@example.org";
 const input = {
   requestId: "a1e1a86f-54a6-499c-adf7-296ac7ea5465", organizerId: "daniel", taskId: "77",
   contactIds: ["21"], salesOwnerId: "76369995", title: "Introduction", agenda: "Coffee",
   meetingType: "google-meet", date: "2098-05-15", time: "14:00", durationMinutes: 30,
-  reviewed: { invitationConfirmed: true, contactEmail: guest, salesEmail: sales, organizerEmail: host },
+  salesHostBooking: true, includeOrganizerAsAttendee: true, guestEmails: [],
+  reviewed: { invitationConfirmed: true, contactEmail: guest, salesEmail: sales, organizerEmail: host,
+    bassamEmail: bassam, guestEmails: [], includeOrganizerAsAttendee: true },
 };
 
 test("Google and HubSpot booking flow verifies the contact, both calendars and the CRM readback before inviting", async t => {
@@ -45,6 +49,8 @@ test("Google and HubSpot booking flow verifies the contact, both calendars and t
   const secondary = "sales@bayt.net";
   const canonical = "canonical@talentera.com";
   let hostCalendar = sales;
+  let writer = true, skipSDR = false, suppressed = false, bassamHosts = false;
+  let expectedGuests = [guest, host, bassam];
   let paired = false, consentCheck = false, revoked = false;
   const meetingNotes = [];
   let expired = false;
@@ -61,18 +67,20 @@ test("Google and HubSpot booking flow verifies the contact, both calendars and t
         operations.push("selfcheck");
         return Response.json({ calendars:{ [hostCalendar]:revoked ? { errors:[{ reason:"notFound" }] } : free } });
       }
-      assert.deepEqual(items, [{ id:host }, { id:hostCalendar }, ...(paired ? [{ id:secondary }] : [])]);
+      assert.deepEqual(items, [...(skipSDR ? [] : [{ id:host }]), { id:hostCalendar }, ...(paired ? [{ id:secondary }] : [])]);
       operations.push("freebusy");
       return Response.json({ calendars: { [host]: blocked === host ? conflict : free,
         [hostCalendar]: consentCheck ? { errors:[{ reason:"notFound" }] } : blocked === hostCalendar ? conflict : free,
         ...(paired ? { [secondary]: blocked === secondary ? conflict : free } : {}) } });
     }
+    assert.ok(url.includes("/calendars/" + encodeURIComponent(hostCalendar) + "/events"));
+    if (url.includes("fields=accessRole")) return Response.json({ accessRole: writer ? "writer" : "reader" });
     if (request.method === "POST" && url.includes("sendUpdates=none")) {
       assert.doesNotMatch(JSON.parse(request.body).description, /HubSpot ID/);
-      operations.push("draft"); return Response.json({ id:"event", htmlLink:"https://example.invalid/event", hangoutLink:"https://meet.example.invalid" });
+      operations.push("draft"); return Response.json({ id:"event", organizer:{email:hostCalendar}, htmlLink:"https://example.invalid/event", hangoutLink:"https://meet.example.invalid" });
     }
     if (request.method === "PATCH" && url.includes("sendUpdates=all")) {
-      assert.deepEqual(JSON.parse(request.body).attendees, [{ email:sales }, { email:guest }]);
+      assert.deepEqual(JSON.parse(request.body).attendees, expectedGuests.map(email=>({email})));
       operations.push("invite"); return Response.json({ id:"event" });
     }
     if (request.method === "DELETE") { operations.push("remove draft"); return new Response(null, { status:204 }); }
@@ -88,20 +96,22 @@ test("Google and HubSpot booking flow verifies the contact, both calendars and t
     } },
     "server-only": {}, "next/cache": { revalidateTag() {} }, "@/lib/calendar-organizers": organizers,
     "@/lib/calendar-token-store": store, "@/lib/calendar-availability": availability, "@/lib/workspace-scheduler": scheduler,
-    "@/lib/workspace-auth": { workspaceManagerName },
+    "@/lib/workspace-auth": { workspaceManagerName }, "@/lib/meeting-guests": guests,
     "@/lib/meeting-time": time, "@/lib/sales-reps": reps, "@/lib/calendar-access": { calendarAccess: () => actor },
-    "@/lib/config": { HUBSPOT_TIMEZONE: "Asia/Riyadh", hubspotRecordUrl: () => "https://example.invalid/contact" },
+    "@/lib/config": { HUBSPOT_TIMEZONE: "Asia/Riyadh", hubspotRecordUrl: () => "https://example.invalid/contact", hubspotListUrl: () => "https://example.invalid/meetings" },
     "@/lib/workspace-tasks": { getWorkspaceTask: async () => ({
       owner:"daniel", id:"77", contactId:"21", status:"NOT_STARTED", email:guest,
     }) },
     "@/lib/hubspot": {
       HubSpotApiError: class extends Error {},
       batchRead: async () => [{ id:"21", properties: { email:guest, sdr_owner:assigned } }],
-      listOwners: async () => [{ id:consentCheck ? "31558980" : "76369995", email:sales, name:"Sales" }],
+      listOwners: async () => [{ id:consentCheck ? "31558980" : "76369995", email:sales, name:"Sales" },
+        { id:reps.BASSAM_OWNER_ID, email:bassam, name:"Bassam" }],
+      searchAll: async () => suppressed ? [{ id:"25", properties:{email:extraGuest,hs_email_optout:"true"} }] : [],
       createMeeting: async details => { meetingNotes.push(details.internalNotes); operations.push("create"); return { id:"101" }; },
       readActivity: async () => {
         operations.push("verify");
-        return { id:"101", properties: { hubspot_owner_id:verified ? "76369995" : "wrong", hs_meeting_start_time:"2098-05-15T11:00:00Z" },
+        return { id:"101", properties: { hubspot_owner_id:verified ? (bassamHosts ? reps.BASSAM_OWNER_ID : "76369995") : "wrong", hs_meeting_start_time:"2098-05-15T11:00:00Z" },
           associations: { contacts: { results:[{ id:"21" }] } } };
       },
       archiveMeeting: async () => { operations.push("archive"); },
@@ -142,6 +152,14 @@ test("Google and HubSpot booking flow verifies the contact, both calendars and t
   assert.equal((await post()).status, 403);
   actor = "daniel";
   assert.equal((await post({ contactIds:["22"] })).status, 409);
+  assert.equal((await post({ salesHostBooking:false })).status, 403);
+  assert.equal((await post({ reviewed:{...input.reviewed,bassamEmail:extraGuest} })).status, 409);
+  assert.equal((await post({ includeOrganizerAsAttendee:false })).status, 409);
+  assert.equal((await post({ guestEmails:[extraGuest] })).status, 409);
+  for (const duplicate of [host,guest,bassam,sales,extraGuest.toUpperCase()]) {
+    const guestEmails = [extraGuest,duplicate];
+    assert.equal((await post({guestEmails,reviewed:{...input.reviewed,guestEmails}})).status,400);
+  }
   assert.deepEqual(operations, []);
   assert.equal((await post()).status, 409);
   blocked = sales;
@@ -153,6 +171,30 @@ test("Google and HubSpot booking flow verifies the contact, both calendars and t
   verified = true;
   assert.equal((await post()).status, 200);
   assert.deepEqual(operations, ["freebusy", "draft", "create", "verify", "invite"]);
+  operations.length = 0;
+  writer = false;
+  assert.equal((await post()).status, 409);
+  assert.deepEqual(operations.splice(0), ["freebusy"]);
+  writer = true;
+  const extras = {guestEmails:[extraGuest],reviewed:{...input.reviewed,guestEmails:[extraGuest]}};
+  suppressed = true;
+  assert.equal((await post(extras)).status,409);
+  assert.deepEqual(operations.splice(0), ["freebusy"]);
+  suppressed = false;
+  expectedGuests = [guest,extraGuest,host,bassam];
+  assert.equal((await post(extras)).status,200);
+  skipSDR = true;
+  expectedGuests = [extraGuest,bassam];
+  assert.equal((await post({...extras, taskId:undefined,contactIds:[],includeOrganizerAsAttendee:false,
+    reviewed:{...extras.reviewed,contactEmail:undefined,includeOrganizerAsAttendee:false}})).status,200);
+  skipSDR = false;
+  hostCalendar = bassam;
+  bassamHosts = true;
+  expectedGuests = [guest,host];
+  assert.equal((await post({salesOwnerId:reps.BASSAM_OWNER_ID,reviewed:{...input.reviewed,salesEmail:bassam}})).status,200);
+  bassamHosts = false;
+  hostCalendar = sales;
+  expectedGuests = [guest,host,bassam];
 
   // Use the real authorization path and a temporary signed manager session.
   // The Google and HubSpot adapters above remain fully isolated.
@@ -228,8 +270,8 @@ test("Google and HubSpot booking flow verifies the contact, both calendars and t
   blocked = "";
   assert.equal((await bookingApi.POST(request("live", review))).status, 200);
   assert.deepEqual(operations.splice(0), ["freebusy","draft","create","verify","invite"]);
-  // Even when the CRM owner uses an alias, availability uses the two pinned
-  // calendars while the only sales invite goes to the reviewed CRM address.
+  // A CRM alias never receives a duplicate invitation. Google uses the pinned
+  // primary calendar for the draft, final event and any necessary rollback.
   hostCalendar = canonical;
   writeFileSync(join(dir, "calendar-pairs.json"), JSON.stringify({
     "76369995":[canonical, secondary], "31558980":[secondary, canonical],

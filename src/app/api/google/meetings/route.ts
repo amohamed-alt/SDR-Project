@@ -9,6 +9,7 @@ import {
 import { HUBSPOT_TIMEZONE, hubspotListUrl, hubspotRecordUrl } from "@/lib/config";
 import {
   GoogleCalendarError,
+  canWriteSalesCalendar,
   calendarConnectionStatus,
   calendarSelection,
   configuredSalesCalendars,
@@ -33,7 +34,8 @@ import {
 } from "@/lib/hubspot";
 import { meetingInterval } from "@/lib/meeting-time";
 import { calendarAccess } from "@/lib/calendar-access";
-import { assignedInvitee, canInvite } from "@/lib/workspace-scheduler";
+import { assignedInvitee, canInvite, schedulerEmail } from "@/lib/workspace-scheduler";
+import { checkMeetingGuests, validateGuestList } from "@/lib/meeting-guests";
 import { workspaceManagerName } from "@/lib/workspace-auth";
 import { getWorkspaceTask } from "@/lib/workspace-tasks";
 import {
@@ -67,10 +69,15 @@ const BOOKING_STAGE_LABELS: Record<BookingStage, string> = {
 
 const bookingSchema = z.object({
   requestId: z.string().uuid(),
+  salesHostBooking: z.boolean().optional(),
+  guestEmails: z.array(normalizedEmailSchema).max(20).default([]),
   taskId: z.string().regex(/^[1-9]\d{0,19}$/).optional(),
   reviewed: z.object({
     invitationConfirmed: z.literal(true),
-    contactEmail: normalizedEmailSchema,
+    contactEmail: normalizedEmailSchema.optional(),
+    bassamEmail: normalizedEmailSchema,
+    guestEmails: z.array(normalizedEmailSchema).max(20),
+    includeOrganizerAsAttendee: z.boolean(),
     organizerEmail: normalizedEmailSchema,
     salesEmail: normalizedEmailSchema,
     calendarEmail: normalizedEmailSchema.optional(),
@@ -92,7 +99,7 @@ const bookingSchema = z.object({
   meetingType: z.enum(["google-meet", "no-video"]),
   agenda: z.string().trim().max(2_000),
 }).superRefine((input, context) => {
-  const attendeeCount = input.contactEmails.length + input.contactIds.length;
+  const attendeeCount = input.contactEmails.length + input.contactIds.length + input.guestEmails.length;
   if (attendeeCount === 0) {
     context.addIssue({
       code: "custom",
@@ -228,17 +235,27 @@ export async function POST(request: NextRequest) {
   const input = parsed.data;
   const delegated = request.headers.has("x-workspace-mode");
   const actor = delegated && !body.organizerId ? null : calendarAccess(request, input.organizerId, "booking");
-  if (!actor || actor === "manager" || (actor === "legacy" && (input.taskId || input.reviewed))) {
+  if (!actor || (actor === "manager" && input.taskId) ||
+    (actor === "legacy" && (input.taskId || input.reviewed || input.salesHostBooking || input.guestEmails.length))) {
     return NextResponse.json({ error: "Sign in as the rep scheduling this meeting." }, { status: 403 });
   }
-  if (actor !== "legacy" && (!input.taskId || !input.reviewed || input.contactIds.length !== 1
-    || input.contactEmails.length || input.includeOrganizerAsAttendee || input.includeBassamAsAttendee)) {
-    return NextResponse.json({ error: "Open one task and confirm its invitation." }, { status: 403 });
+  const workspace = actor !== "legacy";
+  const reviewed = input.reviewed;
+  if (workspace && (!input.salesHostBooking || !body.organizerId || !reviewed || input.contactEmails.length ||
+    input.includeBassamAsAttendee || input.contactIds.length !== (input.taskId ? 1 : 0) ||
+    !!reviewed.contactEmail !== !!input.taskId || (input.organizerId === "bassam" && !input.includeOrganizerAsAttendee))) {
+    return NextResponse.json({ error: "Refresh the scheduler and review the sales host and guests." }, { status: 403 });
+  }
+  if (reviewed && (reviewed.includeOrganizerAsAttendee !== input.includeOrganizerAsAttendee ||
+    reviewed.guestEmails.length !== input.guestEmails.length ||
+    reviewed.guestEmails.some((email, i) => email !== input.guestEmails[i]))) {
+    return NextResponse.json({ error: "The guest list changed. Review the invitation again." }, { status: 409 });
   }
   const organizer = calendarOrganizer(input.organizerId);
   let stage: BookingStage = "calendar_connection";
   let calendarEventId = "";
   let calendarAccessToken = "";
+  let bookingCalendar: string | undefined;
   let hubspotMeetingId = "";
 
   try {
@@ -250,10 +267,13 @@ export async function POST(request: NextRequest) {
     }
 
     stage = "contact_lookup";
-    if (actor !== "legacy") {
-      const task = await getWorkspaceTask(actor, input.taskId!);
-      if (task?.id !== input.taskId || task?.ownershipConflict || connection.email !== input.reviewed!.organizerEmail ||
-          !canInvite(task, actor, input.contactIds[0], input.reviewed!.contactEmail)) {
+    if (reviewed && connection.email !== reviewed.organizerEmail) {
+      return NextResponse.json({ error: "The booking account changed. Review the invitation again." }, { status: 409 });
+    }
+    if (input.taskId && actor !== "manager" && actor !== "legacy") {
+      const task = await getWorkspaceTask(actor, input.taskId);
+      if (task?.id !== input.taskId || !reviewed?.contactEmail ||
+          !canInvite(task, actor, input.contactIds[0], reviewed.contactEmail)) {
         return NextResponse.json({ error: "Task access, contact preferences or addresses changed. Refresh and review." }, { status: 409 });
       }
     }
@@ -277,7 +297,7 @@ export async function POST(request: NextRequest) {
         error: "A selected HubSpot contact no longer exists. Refresh the dashboard and add the contact again.",
       }, { status: 400 });
     }
-    if (actor !== "legacy" && (legacyContactRecords.length !== 1 || legacyContactRecords[0].archived ||
+    if (input.taskId && (legacyContactRecords.length !== 1 || legacyContactRecords[0].archived ||
       !assignedInvitee(actor, value(legacyContactRecords[0], "sdr_owner")))) {
       return NextResponse.json({ error: "HubSpot must assign this contact to the selected rep before booking." }, { status: 403 });
     }
@@ -287,7 +307,10 @@ export async function POST(request: NextRequest) {
         legacyContactsById.get(contactId) as (typeof legacyContactRecords)[number],
       ),
     );
-    const contactDetails = uniqueContacts([...emailContactDetails, ...legacyContactDetails]);
+    // A manually added address is an invitation recipient, never a substitute
+    // for the assigned task contact, nor permission to reassign a CRM record.
+    const contactDetails = uniqueContacts([...emailContactDetails, ...legacyContactDetails,
+      ...input.guestEmails.map(email => ({ email, name: email, company: "", inHubSpot: false, id: null }))]);
 
     if (!contactDetails.length) {
       return NextResponse.json({ error: "Add at least one valid contact email before sending" }, { status: 400 });
@@ -311,15 +334,25 @@ export async function POST(request: NextRequest) {
       || salesOwner.calendarEmail !== input.reviewed!.calendarEmail))) {
       return NextResponse.json({ error: "The sales calendars changed. Review both work addresses again." }, { status: 409 });
     }
-    if (actor !== "legacy" && (salesOwner.email !== input.reviewed!.salesEmail
-      || contactDetails[0].email !== input.reviewed!.contactEmail)) {
+    if (reviewed && (salesOwner.email !== reviewed.salesEmail
+      || (input.taskId && contactDetails[0].email !== reviewed.contactEmail))) {
       return NextResponse.json({ error: "A recipient changed. Refresh and review again." }, { status: 409 });
     }
 
     const bassamOwner = owners.find((owner) => owner.id === BASSAM_OWNER_ID);
-    const includeBassam = input.includeBassamAsAttendee && salesOwner.id !== BASSAM_OWNER_ID;
-    if (includeBassam && !bassamOwner?.email) {
-      return NextResponse.json({ error: "Bassam Hamed has no email address in HubSpot" }, { status: 400 });
+    const bassamEmail = bassamOwner?.email?.trim().toLowerCase();
+    const includeBassam = (workspace || input.includeBassamAsAttendee) && salesOwner.id !== BASSAM_OWNER_ID;
+    if ((workspace || includeBassam) && (!bassamEmail || !schedulerEmail(bassamEmail) ||
+        (reviewed && reviewed.bassamEmail !== bassamEmail))) {
+      return NextResponse.json({ error: "Confirm Bassam’s current HubSpot address and review the invitation again." }, { status: 409 });
+    }
+    if (workspace) {
+      bookingCalendar = selection.calendarId;
+      const reserved = [connection.email, salesOwner.email, bookingCalendar, selection.secondaryCalendarId, bassamEmail]
+        .filter((email): email is string => !!email);
+      if (!validateGuestList([...legacyContactDetails.map(contact => contact.email), ...input.guestEmails], reserved)) {
+        return NextResponse.json({ error: "Remove duplicate addresses or guests already included in this meeting." }, { status: 400 });
+      }
     }
 
     const interval = meetingInterval(
@@ -335,6 +368,7 @@ export async function POST(request: NextRequest) {
     stage = "calendar_availability";
     const availability = await checkCalendarAvailability({
       ...selection,
+      skipOrganizer: workspace && !input.includeOrganizerAsAttendee,
       timeMin: interval.startUtc,
       timeMax: interval.endUtc,
       timeZone: HUBSPOT_TIMEZONE,
@@ -349,16 +383,26 @@ export async function POST(request: NextRequest) {
       }, { status: availabilityIssue.status });
     }
 
+    if (bookingCalendar && !await canWriteSalesCalendar(input.organizerId, bookingCalendar)) {
+      return NextResponse.json({ error: "Ask the sales host to share their calendar with the booking account using Make changes to events." }, { status: 409 });
+    }
+    stage = "contact_lookup";
+    const manual = input.guestEmails.length ? await checkMeetingGuests(input.guestEmails, searchAll) : undefined;
+    if (manual && !manual.allowed) {
+      return NextResponse.json({ error: "Review guest addresses and HubSpot contact preferences before inviting." }, { status: 409 });
+    }
     const primaryContact = contactDetails[0];
-    const hubspotContactIds = contactDetails.flatMap((contact) => contact.id ? [contact.id] : []);
+    const hubspotContactIds = input.taskId || !manual
+      ? contactDetails.flatMap((contact) => contact.id ? [contact.id] : [])
+      : manual.contactIds;
     const primaryHubSpotContact = contactDetails.find((contact) => Boolean(contact.id));
     // Calendar event descriptions are visible to guests. Keep CRM IDs and
     // association metadata in internal notes and private event properties.
     const description = [
       input.agenda,
       "",
-      delegated ? `Calendar organizer · ${organizer.name} (${connection.email})` : `Booked by: ${organizer.name} (${connection.email})`,
-      `Sales host: ${salesOwner.name} (${salesOwner.email})`,
+      ...(!workspace ? [`Booked by: ${organizer.name} (${connection.email})`] : []),
+      `Sales host: ${salesOwner.name} (${bookingCalendar ?? salesOwner.email})`,
       ...(includeBassam && bassamOwner?.email
         ? [`Additional attendee: ${bassamOwner.name} (${bassamOwner.email})`]
         : []),
@@ -372,10 +416,10 @@ export async function POST(request: NextRequest) {
       startDateTime: interval.startLocal,
       endDateTime: interval.endLocal,
       timeZone: HUBSPOT_TIMEZONE,
-      hubspotContactId: primaryHubSpotContact?.id ?? "",
+      hubspotContactId: hubspotContactIds[0] ?? "",
       hubspotOwnerId: input.salesOwnerId,
       createGoogleMeet: input.meetingType === "google-meet",
-    }, input.organizerId);
+    }, input.organizerId, bookingCalendar);
     calendarEventId = draft.event.id;
     calendarAccessToken = draft.accessToken;
 
@@ -389,7 +433,7 @@ export async function POST(request: NextRequest) {
       ownerId: input.salesOwnerId,
       title: input.title,
       body: input.agenda,
-      internalNotes: `Booked by ${delegated ? `${workspaceManagerName(request)} (manager) for ` : ""}${organizer.name} through SDR Command Center. Google organizer: ${connection.email}. Attendees: ${associationSummary}.${includeBassam && bassamOwner?.email ? ` Bassam Hamed added as attendee (${bassamOwner.email}).` : ""}`,
+      internalNotes: `Booked by ${delegated ? `${workspaceManagerName(request)} (manager) for ` : ""}${organizer.name} through SDR Command Center. Google organizer: ${bookingCalendar ?? connection.email}. Attendees: ${associationSummary}.${includeBassam ? " Bassam Hamed included." : ""}${input.includeOrganizerAsAttendee ? " Booking account included." : ""}`,
       startAt: interval.startUtc,
       endAt: interval.endUtc,
       externalUrl: draft.event.htmlLink,
@@ -402,7 +446,7 @@ export async function POST(request: NextRequest) {
       if (verified.id !== hubspotMeetingId || verified.archived ||
         value(verified, "hubspot_owner_id") !== input.salesOwnerId ||
         Date.parse(value(verified, "hs_meeting_start_time")) !== Date.parse(interval.startUtc) ||
-        !verified.associations?.contacts?.results.some(contact => contact.id === input.contactIds[0])) {
+        !hubspotContactIds.every(id => verified.associations?.contacts?.results.some(contact => contact.id === id))) {
         throw Error("HubSpot meeting ownership and contact association could not be verified.");
       }
     }
@@ -411,12 +455,13 @@ export async function POST(request: NextRequest) {
     const publishedEvent = await sendCalendarInvitations(
       draft.event.id,
       [
-        salesOwner.email,
+        ...(!workspace ? [salesOwner.email] : []),
         ...contactDetails.map((contact) => contact.email),
-        ...(input.includeOrganizerAsAttendee ? [connection.email] : []),
-        ...(includeBassam && bassamOwner?.email ? [bassamOwner.email] : []),
+        ...(input.includeOrganizerAsAttendee && input.organizerId !== "bassam" ? [connection.email] : []),
+        ...(includeBassam && bassamEmail ? [bassamEmail] : []),
       ],
       draft.accessToken,
+      bookingCalendar,
     );
 
     try {
@@ -432,7 +477,7 @@ export async function POST(request: NextRequest) {
       success: true,
       contacts: contactDetails.map(({ id, name, email, inHubSpot }) => ({ id, name, email, inHubSpot })),
       organizerIncluded: input.includeOrganizerAsAttendee,
-      bassamIncluded: includeBassam,
+      bassamIncluded: workspace || includeBassam,
       salesOwner: { id: salesOwner.id, name: salesOwner.name, email: salesOwner.email },
       calendarEventId: publishedEvent.id,
       calendarUrl: publishedEvent.htmlLink || draft.event.htmlLink,
@@ -452,7 +497,7 @@ export async function POST(request: NextRequest) {
     });
   } catch (error) {
     if (calendarEventId) {
-      await deleteCalendarEvent(calendarEventId, calendarAccessToken || undefined).catch((rollbackError) => {
+      await deleteCalendarEvent(calendarEventId, calendarAccessToken || undefined, input.organizerId, bookingCalendar).catch((rollbackError) => {
         console.error("Calendar rollback failed", rollbackError);
       });
     }

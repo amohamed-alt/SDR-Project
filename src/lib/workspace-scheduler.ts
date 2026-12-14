@@ -50,6 +50,7 @@ export type SchedulerStatus = {
   organizerId: CalendarOrganizerId;
   expectedEmail: string;
   email?: string;
+  bassamEmail?: string;
   shareOwnAvailability?: boolean;
   salesOwners?: ReturnType<typeof salesCalendars>;
   timeZone: string;
