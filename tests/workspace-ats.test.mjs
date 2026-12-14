@@ -109,12 +109,95 @@ test("empty or blocked sources do not assert the employer has no ATS", async t =
   assert.equal(calls.length, 1);
 });
 
-test("only a reviewed public search can establish that no verified career URL was found", async t => {
+test("ordinary search pages and a failed homepage read cannot establish a negative", async t => {
   const { calls } = await providers(t, [page("", "/about", "About"), page("", "/services", "Services")]);
-  const { result } = await lookupWorkspaceAts(domain);
-  assert.equal(result.kind, "not_found");
+  const { result } = await lookupWorkspaceAts(domain, async () => { throw Error("unavailable"); });
+  assert.equal(result.kind, "inconclusive");
   assert.equal(result.vendor, "");
   assert.equal(calls.length, 1);
+});
+
+const portal = "https://career2.successfactors.eu/career?company=SampleCo&site=YWJjZA%3D%3D";
+test("a Careers link to a shared SAP portal works in homepage navigation and footer", () => {
+  for (const nav of [
+    "[Careers](" + portal + ")",
+    '<a href="' + portal.replace("&", "&amp;") + '" target="_blank"><div>Careers</div></a>',
+    '<a href="' + portal.replace("&", "&#38;") + '">الوظائف</a>',
+  ]) {
+    const employer = page(nav, "/", "Example homepage");
+    const verified = review(employer);
+    assert.equal(verified.kind, "vendor");
+    assert.equal(verified.vendor, "SAP SuccessFactors");
+    assert.equal(verified.careerUrl, portal);
+    assert.equal(verified.evidenceUrl, employer.url);
+    assert.equal(workspaceAtsInfo({career_page_url: portal}, true).careerUrl, portal);
+  }
+  assert.equal(review(page("[Careers](/en/careers)", "/", "Home")).careerUrl, "https://www.example.org/en/careers");
+  for (const bad of [
+    "[Our partners](" + portal + ")", "[Apply](" + portal + ")",
+    "[Careers](https://career2.successfactors.eu.evil.net/career?company=abc)",
+    "[Careers](https://career2.successfactors.eu/career)",
+    "[Careers](https://career2.successfactors.eu/)",
+    "<!-- <a href='" + portal + "'>Careers</a> -->", "<script>'<a href='" + portal + "'>Careers</a>'</script>",
+    "[Careers](https://outside.org/careers)", "[Careers](/blog/careers)",
+  ]) assert.equal(review(page(bad, "/", "Home")), undefined);
+});
+
+test("only public company and site selectors survive on a shared SAP careers URL", () => {
+  assert.equal(publicAtsLink(portal + "&token=private&source=campaign#session"), portal);
+  assert.equal(publicAtsLink(portal + "&company=other"), "");
+  assert.equal(publicAtsLink(portal.replace("SampleCo","a%26redirect%3Dcompany")), "");
+  assert.equal(publicAtsLink(portal.replace("career2.", "www.")), "https://www.successfactors.eu/career");
+  assert.equal(publicAtsLink(portal.replace(".eu/", ".eu.outside.org/")), "https://career2.successfactors.eu.outside.org/career");
+  assert.equal(publicAtsLink(portal.replace("/career?", "/product?")), "https://career2.successfactors.eu/product");
+});
+
+test("missing menus trigger one homepage read per domain and no additional paid calls", async t => {
+  const { calls, state } = await providers(t, [page("", "/", "Home"), page("", "/contact", "Contact")]);
+  const seen = [];
+  const home = async (input,host) => {
+    seen.push([input,host]);
+    return "<html>" + "x".repeat(215000) + '<footer><a href="' + portal + '">Careers</a></footer></html>';
+  };
+  const [a,b] = await Promise.all([lookupWorkspaceAts(domain,home),lookupWorkspaceAts(domain,home)]);
+  assert.deepEqual(seen, [[domain, "www.example.org"]]);
+  assert.equal(a.result.careerUrl, portal);
+  assert.equal(a.result.vendor, "SAP SuccessFactors");
+  assert.equal(a.result.evidenceUrl, "https://www.example.org/");
+  assert.equal(b.cached, true);
+  assert.equal(calls.length, 1);
+  assert.ok((await readFile(state, "utf8")).length < 4000);
+});
+
+test("no secondary request is needed when search already contains a hosted Careers link", async t => {
+  const { calls } = await providers(t, [page("[Careers](" + portal + ")", "/", "Home")]);
+  let attempts = 0;
+  const {result} = await lookupWorkspaceAts(domain, async () => { attempts++; return ""; });
+  assert.equal(attempts, 0);
+  assert.equal(result.careerUrl, portal);
+  assert.equal(calls.length, 1);
+});
+
+test("only a search-confirmed employer host can provide missing navigation", async t => {
+  await providers(t, [
+    {url:"https://outside.org/", raw_content:null},
+    {url:"https://example.org/other/path", raw_content:null},
+  ]);
+  const seen = [];
+  const {result} = await lookupWorkspaceAts(domain, async (...args) => {
+    seen.push(args);
+    return '<a href="' + portal + '">Careers</a>';
+  });
+  assert.deepEqual(seen, [[domain, domain]]);
+  assert.equal(result.careerUrl, portal);
+});
+
+test("third-party search results never trigger a homepage request", async t => {
+  await providers(t, [{url:"https://outside.org/"}]);
+  let attempts = 0;
+  const {result} = await lookupWorkspaceAts(domain, async () => { attempts++; return ""; });
+  assert.equal(attempts, 0);
+  assert.equal(result.kind, "inconclusive");
 });
 
 function fixture() {
