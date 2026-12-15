@@ -3,6 +3,7 @@ import { mkdir, readdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import {cachedNews} from "./workspace-news.ts";
 import {planCall} from "./workspace-followups.ts";
+import { getStop } from "./workspace-contact-stop.ts";
 import { getTrials } from "./workspace-trials.ts";
 import { SDR_OWNERS, type SdrKey } from "./sdr-owners.ts";
 import { CONTACT_LINKEDIN_PROPERTIES, contactLinkedInProfile } from "./linkedin-profile.ts";
@@ -184,11 +185,14 @@ export function createWorkspaceTaskStore(crm: Crm, directory = "/app/data/worksp
       const created=when(value(contact,"createdate"));
       const recentInbound=created<=Date.now()&&created>Date.now()-7*86400000&&
         /^(ORGANIC_SEARCH|PAID_SEARCH|EMAIL_MARKETING|SOCIAL_MEDIA|REFERRALS|OTHER_CAMPAIGNS|DIRECT_TRAFFIC|PAID_SOCIAL|AI_REFERRALS)$/.test(value(contact,"hs_analytics_source"));
-      const trials = details.contactId && details.companyId && value(task,"hs_task_type")==="CALL"
+      const stop=await getStop(details.contactId);
+      const workspaceStop=stop?{key:stop,crmBlocked:details.doNotContact}:undefined;
+      if(stop)details.doNotContact=true;
+      const trials = details.contactId && details.companyId
         ? await getTrials({...details,id:task.id,owner}) : undefined;
       return {
         ...(trials && (trials.attempts||trials.wrong||trials.connected||trials.replied||trials.email||trials.linkedin||trials.whatsapp) ? {trials}:{}),
-        ...details,...(linked&&!ownershipConflict?{insights:true}:{}),...(recentInbound?{recentInbound:true}:{}), ownershipConflict, owner, id: task.id, subject, due: Number.isFinite(due) ? new Date(due).toISOString() : "",
+        ...details,...(workspaceStop?{workspaceStop}:{}),...(linked&&!ownershipConflict?{insights:true}:{}),...(recentInbound?{recentInbound:true}:{}), ownershipConflict, owner, id: task.id, subject, due: Number.isFinite(due) ? new Date(due).toISOString() : "",
         ats: company ? workspaceAtsInfo(company.properties, linked) : undefined,
         type: value(task, "hs_task_type"), priority: value(task, "hs_task_priority"), status: value(task, "hs_task_status"),
         assignedByAbdullah: subject.startsWith(MARKER + " "),
@@ -232,14 +236,17 @@ export function createWorkspaceTaskStore(crm: Crm, directory = "/app/data/worksp
     }
     // A single local directory read for today's queue, no per-task lookups
     // or history requests when scanning all open tasks or morning inventory.
-    if (stable && scope==="today" && tasks.some(t=>t.managedNew && when(t.due)>now.getTime())) {
+    if (stable && scope==="today" && tasks.some(t=>t.managedNew)) {
       const saved = new Set(await readdir(holds(now)).catch(error=>{
         if (error.code==="ENOENT") return [];
         throw error;
       }));
       for (const task of tasks) {
         const due = when(task.due);
-        if (task.managedNew && due>now.getTime() && saved.has(holdId(owner,task.id,due))) task.manualDue=true;
+        if (task.managedNew && saved.has(holdId(owner,task.id,due))) {
+          if(due>now.getTime())task.manualDue=true;
+          else task.repScheduled=true;
+        }
       }
     }
     return { tasks, owner, total: page.total, after: next };
@@ -371,12 +378,13 @@ export function createWorkspaceTaskStore(crm: Crm, directory = "/app/data/worksp
       crm.batchRead("tasks", unique([...idsOf(companyTasks), ...idsOf(contactTasks)]), ["hs_task_status"]).then(byId),
     ]);
 
+    const blocked=new Set((await Promise.all(ids.map(async cid=>await getStop(cid)?cid:""))).filter(Boolean));
     const checked = ids.map(contactId => {
       const contact = contacts.get(contactId);
       const company = companies.get(companyOf(contact));
       const candidate = describe(contact, company, countries.get(contactId));
       const id = candidate.companyId, associated = members.get(id) || [];
-      let reason = eligibilityMessage(candidate);
+      let reason = blocked.has(contactId)?"Workspace stop recorded.":eligibilityMessage(candidate);
       const owners = unique([value(company,"sdr_owner"),...associated.map(i=>value(people.get(i),"sdr_owner"))]);
       if (!reason && (owners.length>1 || (target && owners.some(id=>id!==SDR_OWNERS[target].ownerId)))) {
         reason = "Company or linked contact belongs to another SDR. Review the entire account first.";

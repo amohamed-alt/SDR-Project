@@ -129,3 +129,71 @@ test("a do-not-contact task cannot schedule a new call",async({page})=>{
   await expect(button(page,"Done today + schedule next call")).toHaveCount(0);
   expect(posts).toEqual([]);
 });
+
+test("heavy days show the projected load, a lighter choice stays optional, and closing writes nothing",async({page})=>{
+ const {posts}=await setup(page);
+ await page.route("**/api/workspace/context?week=1",route=>route.fulfill({json:{
+   days:week.map((d,i)=>i?d:{...d,open:88,calls:80}),suggested:week[1].date,
+ }}));
+ await button(page,"Reschedule").click();
+ const modal=page.getByRole("dialog",{name:"Reschedule task"});
+ await expect(modal.getByText(/Busy day.*89 open tasks/)).toBeVisible({timeout:3000});
+ await expect(modal).toContainText("81 calls after this change");
+ await expect(modal.getByLabel("Due date")).toHaveValue("2026-12-16");
+ await modal.getByRole("button",{name:/Choose .*4 open now/}).click();
+ await expect(modal.getByLabel("Due date")).toHaveValue("2026-12-17");
+ await expect(modal).toContainText("3 calls after this change");
+ await button(page,"Close reschedule").click();
+ expect(posts).toEqual([]);
+});
+
+test("hook outcomes separate meetings from replies, show data gaps and wait for a full window on request",async({page})=>{
+ const {posts}=await setup(page);
+ const paths:string[]=[];
+ await page.route("**/api/workspace/hooks*",route=>{
+   const u=new URL(route.request().url());
+   paths.push(u.searchParams.get("window")||"all");
+   return route.fulfill({json:{rows:u.searchParams.get("window")==="full"?[]:[
+     {label:"One invitation",lang:"ar",market:"SA",owner:"marita",sector:"retail",news:false,
+     channel:"email",sent:6,positive:1,replies:2,meetings:3,held:1,noShows:1,changed:0,upcoming:0,unverified:1,fullWindow:0}]}});
+ });
+ await button(page,"Assign").click();
+ await button(page,"Hook performance").click();
+ const panel=page.getByRole("region",{name:"Hook outcomes"});
+ await expect(panel).toContainText("1 held",{timeout:3000});
+ await expect(panel).toContainText("1 no-show");
+ await expect(panel).toContainText("1 to check");
+ await expect(panel).toContainText("Small sample");
+ await panel.getByLabel("Observation window").selectOption("full");
+ await expect(panel).toContainText(/No confirmed messages/);
+ expect(paths).toEqual(["all","full"]);
+ expect(posts).toEqual([]);
+});
+
+test("sales feedback is a separate explicit decision and cannot qualify a no-show",async({page})=>{
+ const {posts}=await setup(page);
+ const writes:unknown[]=[];
+ const row={key:"a".repeat(64),owner:"daniel",company:"Example Company",host:"Example Host",
+  end:Date.parse("2026-12-16T12:00:00Z"),decision:"pending",revision:0,status:"held"};
+ await page.route("**/api/workspace/meeting-reviews",route=>{
+  if(route.request().method()==="POST"){
+   writes.push(route.request().postDataJSON());
+   return route.fulfill({json:{ok:true}});
+  }
+  return route.fulfill({json:{rows:[{...row,decision:writes.length?"qualified":"pending"},
+    {...row,key:"b".repeat(64),status:"noShows"}],unverified:2}});
+ });
+ await page.route("**/api/workspace/hooks*",route=>route.fulfill({json:{rows:[]}}));
+ await button(page,"Assign").click();await button(page,"Hook performance").click();
+ await button(page,"Review sales feedback").click();
+ const box=page.getByRole("region",{name:"Sales feedback"});
+ await expect(box).toContainText("2 to check");
+ await expect(box.getByLabel("Sales outcome")).toHaveCount(1);
+ await box.getByLabel("Sales outcome").selectOption("qualified");
+ const save=box.getByRole("button",{name:"Save feedback"});
+ await expect(save).toBeDisabled();
+ await box.getByRole("checkbox").check();await save.click();
+ await expect(box).toContainText("1 qualified");
+ expect(writes).toEqual([{key:row.key,end:row.end,revision:0,decision:"qualified",confirm:true}]);
+ expect(posts).toEqual([]);
+});

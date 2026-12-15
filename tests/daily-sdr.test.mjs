@@ -66,3 +66,40 @@ test("wrong number immediately stops the sequence",async t=>{
  assert.equal(state.attempts,0);
  assert.equal(suggestedStep(state),null);
 });
+
+test("a reply pauses all the rep's linked tasks for this person and company without transferring attempts or channel receipts",async t=>{
+ const dir=await setup(t);
+ const task={owner:"marita",id:"10",companyId:"20",contactId:"30",phone:"555",type:"EMAIL"};
+ const sibling={...task,id:"11",phone:"556",type:"CALL"};
+ await recordTrial(task,{id:"1",kind:"email",at:100},dir);
+ await recordTrial(sibling,{id:"2",kind:"no_answer",at:110},dir);
+ await recordTrial(task,{id:"3",kind:"reply",at:120},dir);
+ const reply=await getTrials(sibling,dir);
+ assert.equal(reply.replied,true);
+ assert.equal(reply.replyAt,120);
+ assert.equal(reply.email,false);
+ assert.equal(reply.attempts,1);
+ assert.equal((await getTrials(task,dir)).attempts,0);
+ for(const patch of [{companyId:"21"},{contactId:"31"},{owner:"daniel"}])
+  assert.equal((await getTrials({...sibling,...patch},dir)).replied,false);
+ await recordTrial(sibling,{id:"4",kind:"resume",at:135},dir);
+ assert.equal((await getTrials(task,dir)).replied,false);
+ await recordTrial(task,{id:"5",kind:"reply",at:135},dir);
+ assert.equal((await getTrials(sibling,dir)).replied,true,"a simultaneous reply wins");
+});
+test("a queue reflects only a sibling pause or resume without overwriting its follow-up time, ownership or call history",async ()=>{
+ const {summarizeTrials,reflectTrials}=await import("../src/lib/trial-sequence.ts");
+ const task={owner:"daniel",id:"10",companyId:"20",contactId:"30",phone:"555",type:"EMAIL"};
+ const other={...task,id:"11",due:"fixed",trials:summarizeTrials(Array.from({length:3},(_,at)=>({kind:"busy",at})))};
+ const separate={...task,id:"12",owner:"marita"};
+ const paused=reflectTrials([task,other,separate],task,summarizeTrials([{kind:"reply",at:120}]));
+ assert.equal(paused[1].trials.replyAt,120);
+ assert.equal(paused[1].trials.attempts,3);
+ assert.equal(paused[1].trials.exhausted,false);
+ assert.equal(paused[1].due,"fixed");
+ assert.equal(paused[2],separate);
+ const open=reflectTrials(paused,paused[0],summarizeTrials([{kind:"resume",at:125}]));
+ assert.equal(open[1].trials.replied,false);
+ assert.equal(open[1].trials.exhausted,true);
+ assert.equal(open[1].due,"fixed");
+});

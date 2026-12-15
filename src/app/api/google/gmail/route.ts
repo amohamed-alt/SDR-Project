@@ -75,7 +75,7 @@ export async function POST(req:NextRequest) {
       lookup:getWorkspaceTask,recordTrial,log:m=>logSentEmail(m,crm),
       onVerification:(task,v)=>syncMailboxStatus(task,v,crm),
     });
-    if(receipt.sent&&!receipt.reused)await trackTouch(owner,{...parsed.data,channel:"email"}).catch(()=>{});
+    if(receipt.sent&&!receipt.reused)await trackTouch(owner,{...parsed.data,channel:"email"},undefined,manager).catch(()=>{});
     return taskJson(receipt);
   });
 }

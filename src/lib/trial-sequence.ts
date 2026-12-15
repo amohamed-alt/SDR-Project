@@ -1,15 +1,30 @@
 import type { TrialEvent } from "./workspace-trials.ts";
+import type { WorkspaceTask } from "./workspace-task-types.ts";
 export type Trials = ReturnType<typeof summarizeTrials>;
 export function summarizeTrials(events:TrialEvent[]){
  const ordered=[...events].sort((a,b)=>a.at-b.at);
  const failed=ordered.filter(e=>["no_answer","busy","voicemail"].includes(e.kind));
  const has=(kind:string)=>ordered.some(e=>e.kind===kind);
  const connected=has("connected");
- const replied=ordered.filter(e=>e.kind==="reply"||e.kind==="resume").at(-1)?.kind==="reply";
+ const replyAt=ordered.filter(e=>e.kind==="reply").at(-1)?.at;
+ const resumed=ordered.filter(e=>e.kind==="resume").at(-1)?.at;
+ const replied=replyAt!==undefined&&(resumed===undefined||replyAt>=resumed);
  const wrong=has("wrong_number");
  const attempts=failed.length;
- return {attempts,lastAttempt:failed.at(-1)?.at??0,connected,replied,wrong,exhausted:attempts>=3&&!connected&&!wrong&&!replied,
+ return {...(replied?{replyAt}:{}),attempts,lastAttempt:failed.at(-1)?.at??0,connected,replied,wrong,exhausted:attempts>=3&&!connected&&!wrong&&!replied,
   email:has("email"),whatsapp:has("whatsapp"),linkedin:has("linkedin")};
+}
+// A pause is shared. The original number, receipts and attempt counters are not.
+export function reflectTrials(rows:WorkspaceTask[],active:WorkspaceTask,next:Trials){
+ const changed=!!active.trials?.replied!==next.replied||active.trials?.replyAt!==next.replyAt;
+ return rows.map(row=>{
+   if(row.owner!==active.owner)return row;
+   if(row.id===active.id)return {...row,trials:next};
+   if(!changed||!active.companyId||!active.contactId||row.companyId!==active.companyId||row.contactId!==active.contactId)return row;
+   const t=row.trials??summarizeTrials([]);
+   return {...row,trials:{...t,replied:next.replied,replyAt:next.replyAt,
+       exhausted:t.attempts>=3&&!t.connected&&!t.wrong&&!next.replied}};
+ });
 }
 export function suggestedStep(t:Trials) {
  if(t.connected||t.replied||t.wrong||t.exhausted)return null;
@@ -17,4 +32,11 @@ export function suggestedStep(t:Trials) {
  if(t.attempts===1&&!t.whatsapp)return "whatsapp";
  if(t.attempts===2&&!t.linkedin)return "linkedin";
  return "call";
+}
+
+// A confirmed opt-out covers this person, even if they have other phone numbers.
+// Caller-supplied identifiers alone cannot lift a hold. Refresh after a lead review.
+export function reflectStop(rows:WorkspaceTask[],contactId:string,key:string){
+ return rows.map(row=>row.contactId&&row.contactId===contactId?
+  {...row,workspaceStop:{key,crmBlocked:row.workspaceStop?.crmBlocked??row.doNotContact},doNotContact:true}:row);
 }

@@ -91,7 +91,7 @@ test("Cooldown reports the real remaining seconds and survives A → B → A wit
     return Response.json({message:"success",call:{referenceId:100+requests.length}});
   });
   const dial=(id,phone)=>dialWorkspaceTaskDetailed({...input,taskId:id,phone},
-    {...deps,lookup:async()=>({...task,id,phone})});
+    {...deps,lookup:async()=>({...task,id,phone,contactId:id==="43"?"888":task.contactId})});
   const alt="+12025550124";
   assert.deepEqual(await dial(task.id,input.phone),{code:"accepted",retryAfterSeconds:88});
   assert.deepEqual(await dial("99",input.phone),{code:"recent",prior:"same-number",retryAfterSeconds:88});
@@ -218,4 +218,43 @@ test("Connection loss or ambiguous responses never retry, leak upstream text or 
     assert.equal(await dialWorkspaceTask(input, deps), "recent");
     assert.equal(requests.length, 1);
   }
+});
+
+test("a second queue or a delegated manager cannot dial a second number for the same person in the active cooldown",async t=>{
+ const start=Date.now();let now=start;
+ t.mock.method(Date,"now",()=>now);
+ const {deps,env,requests}=mock(t);
+ const first={...task,companyId:"901",contactId:"5443344112233"};
+ const second={...first,id:"67",phone:"+12025550124"};
+ const dial=row=>dialWorkspaceTaskDetailed({owner:row.owner,taskId:row.id,phone:maqsamPhone(row.phone,row.country)},{...deps,lookup:async()=>row});
+ assert.equal((await dial(first)).code,"accepted");
+ now+=45_000;
+ assert.deepEqual(await dial(second),{code:"recent",prior:"same-contact",retryAfterSeconds:45});
+ assert.equal(acceptedDialReceipt(second,env),null);
+ assert.ok(!readFileSync(path.join(env.SDR_WORKSPACE_DIR,"marita.dial"),"utf8").includes(first.contactId));
+ assert.equal(requests.length,1);
+ assert.equal((await dial({...second,contactId:"994",phone:"+12025550125"})).code,"accepted");
+ now+=45_000;
+ assert.equal((await dial(second)).code,"accepted");
+ assert.equal(requests.length,3);
+});
+
+test("a reply recorded on another task is rechecked before a call, Gmail check or chat handoff from a stale screen",async t=>{
+ const {getTrials,recordTrial}=await import("../src/lib/workspace-trials.ts");
+ const {checkMailRecipient}=await import("../src/lib/workspace-verification.ts");
+ const {beginHandoff}=await import("../src/lib/outreach-handoff.ts");
+ const {deps,env,requests}=mock(t);
+ const root=env.SDR_WORKSPACE_DIR;
+ const record={...task,companyId:"29",email:"demo@example.org",phone:input.phone};
+ const lookup=async()=>({...record,trials:await getTrials(record,root)});
+ const m={taskId:task.id,contactId:task.contactId,companyId:record.companyId,to:record.email};
+ await checkMailRecipient(task.owner,m,lookup);
+ const emailTask={...record,id:"1024",phone:"",type:"EMAIL"};
+ await recordTrial(emailTask,{kind:"reply",at:Date.now(),id:"replyfromanothercard"},root);
+ await assert.rejects(checkMailRecipient(task.owner,m,lookup));
+ const current=await lookup();
+ assert.equal(current.trials.replied,true);
+ assert.throws(()=>beginHandoff(task.owner,true,current,{...m,channel:"whatsapp",consent:true,destination:record.phone}),/recipient|permission/);
+ assert.equal((await dialWorkspaceTaskDetailed(input,{...deps,lookup})).code,"task");
+ assert.equal(requests.length,0);
 });

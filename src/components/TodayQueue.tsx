@@ -1,4 +1,5 @@
 "use client";
+import {reflectTrials,reflectStop} from "@/lib/trial-sequence";
 import {useState,useEffect,useMemo,useRef} from "react";
 import {ArrowRight,Clock3,CheckCircle2,Undo2} from "lucide-react";
 import {WorkspaceContact} from "./WorkspaceContact";
@@ -38,8 +39,11 @@ export function TodayQueue({owner,managerMode,today,ai,refresh,openOnlineTask,si
     const visible=simulate?tasks.filter(t=>!simulationDone.includes(t.id)):tasks;
     // Managed stock normally runs immediately. An explicit new time wins
     // until the task is due, then the original lane becomes available again.
-    const timed=visible.map(t=>t.managedNew&&(t.manualDue||scheduled[t.id]===t.due)&&Date.parse(t.due)>clock?
-      {...t,managedNew:false}:t);
+    const timed=visible.map(t=>{
+      if(!t.managedNew||(!t.manualDue&&scheduled[t.id]!==t.due))return t;
+      const waiting=Date.parse(t.due)>clock;
+      return {...t,manualDue:waiting,repScheduled:!waiting};
+    });
     return {...orderQueue(timed,clock,true),simulated:tasks.length-visible.length};
   },[data,clock,simulate,simulationDone,scheduled]);
   const done=stream.completed+simulated;
@@ -108,8 +112,9 @@ export function TodayQueue({owner,managerMode,today,ai,refresh,openOnlineTask,si
       </div>}
     </section>
     <div className={ui.side+" "+s.focus}>
-      {current?<WorkspaceContact key={current.id} task={current} ai={ai} canWork={current.owner===owner} managerMode={managerMode}
-        onProgress={trials=>stream.update(d=>({...d,tasks:d.tasks.map(row=>row.id===current.id?{...row,trials}:row)}))}
+      {current?<WorkspaceContact key={current.id} task={current} siblings={data?.tasks} ai={ai} canWork={current.owner===owner} managerMode={managerMode}
+        onStop={key=>stream.update(data=>({...data,tasks:reflectStop(data.tasks,current.contactId,key)}))}
+        onProgress={trials=>stream.update(d=>({...d,tasks:reflectTrials(d.tasks,current,trials)}))}
         onDirty={value=>{setDirty(value);onDirty?.(value)}} onPending={value=>{setPending(value);onPending?.(value)}}
         onComplete={()=>finish()} onReschedule={finish}/>:scan==="ready"&&<section className={ui.card}>
         <CheckCircle2 size={24}/><h2>{parked.length?"Review skipped tasks":lane!=="all"?"No more tasks in this view":later.length?"You’re caught up for now":"Queue clear"}</h2>

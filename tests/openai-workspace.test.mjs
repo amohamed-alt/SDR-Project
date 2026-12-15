@@ -514,3 +514,87 @@ test("Find news keeps grounded work context in all four channels on a search mis
   }
   assert.equal(requests.length,2);
 });
+
+test("a selected job exercise drives one private channel pack without news, copied CRM facts or an unrelated reference",async t=>{
+ await fixture(t);
+ const inputs=[];
+ const json={subject:"What a refund reply promises",email:"When a refund is delayed, one support reply promises money tomorrow. The other promises a status check today.",
+  call:"An applicant offers an unconfirmed refund date. What would you listen for?",
+  whatsapp:"Two polite replies to a late refund. Only one offers a date the bank never confirmed.",
+  linkedin:"A delayed refund can test more than fluency. Try the same support case in both languages."};
+ globalThis.fetch=async(_,options)=>{inputs.push(JSON.parse(JSON.parse(options.body).messages.find(row=>row.role==="user").content));return completion(json)};
+ const person={...task,sector:"healthcare",context:"a private note and a high-volume recruitment project",caseId:"refund"};
+ const a=await draftTask(person,"en",false);
+ await draftTask({...person,firstName:"Omar"},"en",false);
+ assert.equal(inputs.length,1);
+ assert.match(inputs[0].scene,/refund/i);
+ assert.match(inputs[0].exampleAnswers[1],/update/i);
+ assert.match(inputs[0].decisionCheck,/bank/);
+ assert.doesNotMatch(JSON.stringify(inputs),/high-volume|Saud|Omar|private note|hospital|clinic|nurs|appointment/i);
+ assert.doesNotMatch(a.draft.email,/hospital|clinic|care medical/i);
+ assert.match(a.draft.email,/promises money tomorrow/);
+ await assert.rejects(draftTask(person,"en",true),/choose/i);
+ const b=await draftTask({...person,owner:"marita",caseId:"retail"},"en",false);
+ assert.match(inputs[1].shortlistExample,/branch manager/);
+ assert.equal(inputs[1].exampleAnswers,undefined);
+ assert.doesNotMatch(b.draft.email,/refund|hospital|clinic/i);
+ assert.match(b.draft.email,/branch manager/);
+});
+test("do not send an empty compliment, an agency service, unverifiable software or phantom chronology to a buyer",async t=>{
+ await fixture(t);
+ globalThis.fetch=async()=>completion({
+  call:"When a guest booking disappears, how would you compare the first replies?",
+  whatsapp:"I just emailed you a case about the two guest replies.",
+  linkedin:"We automatically rank your candidates and integrate with every ATS.",
+  email:"We will recruit candidates for you and fill your open positions.",subject:"What a hotel guest hears"});
+ const response=await draftTask({...task,sector:"hospitality"},"en",false);
+ assert.deepEqual(response.localChannels.slice().sort(),["email","linkedin","whatsapp"]);
+ assert.match(response.draft.call,/guest booking disappears/);
+ assert.doesNotMatch(JSON.stringify(response.draft),/just emailed|automatically rank|recruit candidates for you/);
+});
+
+test("manager previews all four channels and two closings from a pair of requests, without producing any link or writes",async t=>{
+ const {requests}=await fixture(t);
+ const {previewCompany}=await import("../src/lib/workspace-copy-ai.ts");
+ const result=await previewCompany("example.org","SA","ar",false,"retail");
+ assert.equal(requests.length,2);
+ for(const p of Object.values(result.drafts)){
+   assert.ok(p.draft.call&&p.draft.linkedin);
+   assert.equal(p.draft.subject,p.reply.subject);
+   assert.doesNotMatch(p.reply.email,/عشر دقايق/);
+   assert.match(p.draft.email,/عشر دقايق/);
+   assert.doesNotMatch(JSON.stringify(p),/@|https|taskId/);
+ }
+});
+
+test("untouched default briefs give the model one hiring decision, not conflicting roles from a second industry example",async t=>{
+ const {requests}=await fixture(t);
+ const prompt=async(person)=>{
+   await draftTask({...task,...person},"en",false);
+   return JSON.parse(JSON.parse(requests.at(-1).body).messages.find(row=>row.role==="user").content);
+ };
+ const context=p=>[p.workSample,p.shortlistExample,p.scene,p.hypotheticalRole,p.decisionCheck,p.example,...(p.exampleAnswers||[])].join(" ");
+ const shop=await prompt({sector:"retail"});
+ assert.match(context(shop),/till|shift/);
+ assert.doesNotMatch(context(shop),/out-of-stock|store sales|alternative product/i);
+ const bpo=await prompt({company:"Fiction BPO"});
+ assert.match(context(bpo),/refund/);
+ assert.doesNotMatch(context(bpo),/twice|unresolved complaint/);
+ const ward=await prompt({owner:"marita",sector:"healthcare"});
+ assert.match(context(ward),/nurs/i);
+ assert.doesNotMatch(context(ward),/appointment|reception/i);
+ const teachers=await prompt({owner:"daniel",sector:"education"});
+ assert.ok(!/fraction|teaching/.test(context(teachers))||!/admissions|application/.test(context(teachers)));
+});
+test("a product belongs in the body and assumptions about a programme, permissions or pricing are filtered",async t=>{
+ await fixture(t);
+ globalThis.fetch=async()=>completion({subject:"One applicant, two teams",
+  call:"With your permission, how do you choose a finalist?",
+  email:"When two leads want the same finalist, one interview note can identify who invites them.",
+  linkedin:"We offer free trials and guaranteed discounts.",
+  whatsapp:"Saw your campus intake. Your team can compare every step side by side."});
+ const {draft,localChannels}=await draftTask({...task,owner:"marita"},"en",false);
+ assert.match(draft.email,/finalist[\s\S]*Talentera[\s\S]*profile[\s\S]*10 minutes/);
+ assert.deepEqual(new Set(localChannels),new Set(["call","linkedin","whatsapp"]));
+ assert.doesNotMatch(JSON.stringify(draft),/Saw your|guaranteed|free trial|with your permission/i);
+});

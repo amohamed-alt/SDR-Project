@@ -52,7 +52,7 @@ test("Google and HubSpot booking flow verifies the contact, both calendars and t
   let writer = true, skipSDR = false, suppressed = false, bassamHosts = false;
   let expectedGuests = [guest, host, bassam];
   let paired = false, consentCheck = false, revoked = false;
-  const meetingNotes = [];
+  const meetingNotes = [], intervals = [];
   let expired = false;
   let identity = "other@bayt.net", actor = "daniel", assigned = "", blocked = host, verified = false;
   const free = { busy: [] }, conflict = { busy: [{ start: "2098-05-15T11:00:00Z", end: "2098-05-15T11:30:00Z" }] };
@@ -109,7 +109,7 @@ test("Google and HubSpot booking flow verifies the contact, both calendars and t
       listOwners: async () => [{ id:consentCheck ? "31558980" : "76369995", email:sales, name:"Sales" },
         { id:reps.BASSAM_OWNER_ID, email:bassam, name:"Bassam" }],
       searchAll: async () => suppressed ? [{ id:"25", properties:{email:extraGuest,hs_email_optout:"true"} }] : [],
-      createMeeting: async details => { meetingNotes.push(details.internalNotes); operations.push("create"); return { id:"101" }; },
+      createMeeting: async details => { meetingNotes.push(details.internalNotes); intervals.push([details.startAt,details.endAt]); operations.push("create"); return { id:"101" }; },
       readActivity: async () => {
         operations.push("verify");
         return { id:"101", properties: { hubspot_owner_id:verified ? (bassamHosts ? reps.BASSAM_OWNER_ID : "76369995") : "wrong", hs_meeting_start_time:"2098-05-15T11:00:00Z" },
@@ -233,6 +233,15 @@ test("Google and HubSpot booking flow verifies the contact, both calendars and t
   assert.equal((await connectApi.GET(get)).status,403);
   assert.equal((await statusApi.DELETE(request("live",{},"daniel",manager,"DELETE"))).status,403);
   assert.equal((await calendarApi.POST(request("simulate",{},"marita"))).status,403);
+  assert.equal((await calendarApi.POST(request("simulate",{durationMinutes:9}))).status,400);
+  assert.equal((await bookingApi.POST(request("live",{durationMinutes:9}))).status,400);
+  const quickCheck = await calendarApi.POST(request("simulate",{durationMinutes:10}));
+  assert.equal(quickCheck.status,200);
+  assert.equal((await quickCheck.json()).status,"available");
+  assert.deepEqual(operations.splice(0),["freebusy"]);
+  assert.equal((await bookingApi.POST(request("live",{durationMinutes:10}))).status,200);
+  assert.deepEqual(operations.splice(0),["freebusy","draft","create","verify","invite"]);
+  assert.deepEqual(intervals.at(-1),["2098-05-15T11:00:00.000Z","2098-05-15T11:10:00.000Z"]);
   const result = await (await calendarApi.POST(request("simulate"))).json();
   assert.equal(result.status,"available");
   assert.match(result.message, /One calendar checked/);

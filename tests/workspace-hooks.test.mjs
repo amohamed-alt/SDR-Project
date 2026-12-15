@@ -40,3 +40,117 @@ test("edited subject cannot be credited to an AI variant and scheduling does not
  const [s]=await hookReport(dir);
  assert.deepEqual([s.label,s.replies,s.meetings],["Edited or local",0,1]);
 });
+
+test("only confirmed, elapsed, associated meetings count as held and late or missing outcomes stay visible",async t=>{
+ const dir=await mkdtemp(path.join(os.tmpdir(),"hook-status-"));
+ const env={GOOGLE_TOKEN_ENCRYPTION_KEY:process.env.GOOGLE_TOKEN_ENCRYPTION_KEY,DEMO_MODE:process.env.DEMO_MODE};
+ Object.assign(process.env,{GOOGLE_TOKEN_ENCRYPTION_KEY:"3".repeat(64),DEMO_MODE:"false"});
+ t.after(async()=>{for(const [k,v] of Object.entries(env))if(v===undefined)delete process.env[k];else process.env[k]=v;
+   await rm(dir,{recursive:true,force:true})});
+ const reportTime=Date.now(),then=reportTime-3600000;
+ t.mock.method(Date,"now",()=>reportTime-86400000);
+ const codes=["COMPLETED","SCHEDULED","NO_SHOW","COMPLETED","SCHEDULED","CANCELED","RESCHEDULED","COMPLETED","COMPLETED"];
+ const meetings=codes.map((status,i)=>({id:"912345670"+i,properties:{hs_meeting_outcome:status,
+  hs_meeting_end_time:new Date([3,4].includes(i)?reportTime+86400000:then).toISOString(),
+  hubspot_owner_id:i===7?"100":"900"}}));
+ const crm={
+  batchRead:async (kind,ids,fields)=>{
+   assert.equal(kind,"meetings");assert.equal(ids.length,9);
+   assert.ok(!fields.some(s=>s.includes("body")||s.includes("notes")));
+   return meetings.filter(m=>ids.includes(m.id));
+  },
+  readAssociations:async (kind,to,ids)=>{
+    assert.equal(kind,"meetings");assert.equal(to,"contacts");
+    return new Map(ids.map(id=>[id,[id.endsWith("8")?"999":"71"+id.at(-1)]]));
+  }
+ };
+ for(const [i,row] of meetings.entries()){
+    const contactId="71"+i;
+    await trackTouch("marita",{taskId:"90"+i,contactId,body:"Private text",channel:"email",subject:"Sample"},dir);
+    for(let j=0;j<2;j++)assert.ok(await trackOutcome("marita",contactId,"meeting",undefined,dir,{id:row.id,ownerId:"900"}));
+ }
+ Date.now.mock.mockImplementation(()=>reportTime);
+ const [report]=await hookReport(dir,crm);
+ assert.equal(report.meetings,9);
+ assert.equal(report.replies,0);
+ assert.deepEqual([report.held,report.upcoming,report.noShows,report.changed,report.unverified],[1,1,1,2,4]);
+ const {readFile,readdir}=await import("node:fs/promises");
+ const folder=path.join(dir,"hooks-v1","outcomes");
+ for(const f of await readdir(folder))assert.doesNotMatch(f+await readFile(path.join(folder,f),"utf8"),/912345670|Private text/);
+ assert.doesNotMatch(JSON.stringify(report),/912345670|Private text/);
+ const [missing]=await hookReport(dir,{...crm,batchRead:async()=>{throw Error("timeout")}});
+ assert.deepEqual([missing.held,missing.unverified,missing.meetings],[0,9,9]);
+ assert.deepEqual(await hookReport(dir,crm,true),[]);
+});
+
+test("duplicate acknowledgments cannot bump a previous message above a later touch or claim a stale reply",async t=>{
+ const dir=await mkdtemp(path.join(os.tmpdir(),"hook-latest-"));
+ t.after(()=>rm(dir,{recursive:true,force:true}));
+ t.mock.method(Date,"now",()=>1790000000000);
+ const send={contactId:"17",taskId:"202",channel:"email",body:"First",subject:"My sample"};
+ await trackTouch("daniel",send,dir);
+ Date.now.mock.mockImplementation(()=>1790000002000);
+ const current={...send,taskId:"203",body:"Second"};
+ await rememberDraft({id:"203",contactId:"17",owner:"daniel",country:"Egypt"},"en",{angle:1,draft:{...current,email:current.body,call:"",whatsapp:"",linkedin:""}},dir);
+ await trackTouch("daniel",current,dir);
+ await trackTouch("daniel",send,dir);
+ assert.ok(await trackOutcome("daniel","17","positive","email",dir));
+ const rows=await hookReport(dir);
+ assert.equal(rows.find(r=>r.label==="Edited or local").positive,0);
+ assert.equal(rows.find(r=>r.label!=="Edited or local").positive,1);
+ Date.now.mock.mockImplementation(()=>1790000002000+15*86400000);
+ assert.equal(await trackOutcome("daniel","17","meeting","email",dir),false);
+ assert.equal((await hookReport(dir,undefined,true)).length,2);
+});
+
+test("separate confirmed reply-first and meeting asks including a manager signature, with no text saved",async t=>{
+ const {replyDraft}=await import("../src/lib/draft-asks.ts");
+ const {templates,withSender}=await import("../src/lib/outreach-copy.ts");
+ const dir=await mkdtemp(path.join(os.tmpdir(),"hook-intent-"));
+ t.after(()=>rm(dir,{recursive:true,force:true}));
+ const task={owner:"marita",id:"30",contactId:"40",company:"Brisk Company",firstName:"Zahra",country:"Saudi Arabia",sector:"retail"};
+ const draft=templates(task,"en"),cold=replyDraft(task,"en",draft);
+ await rememberDraft(task,"en",{angle:2,draft},dir);
+ for(const d of [cold,draft]){
+   const email=withSender(d,task.owner,"en","abdullah").email;
+   await trackTouch(task.owner,{taskId:"30",contactId:"40",channel:"email",body:email,subject:d.subject},dir);
+ }
+ const rows=await hookReport(dir);
+ assert.deepEqual(rows.map(row=>row.label).sort(),["One invitation · Meeting","One invitation · Reply"]);
+ assert.doesNotMatch(JSON.stringify(rows),/Brisk|Zahra|Abdullah/);
+});
+
+test("a booking retry cannot jump to a later touch or claim a phone-first meeting retroactively",async t=>{
+ const dir=await mkdtemp(path.join(os.tmpdir(),"booking-retry-"));t.after(()=>rm(dir,{recursive:true,force:true}));
+ let now=Date.now();t.mock.method(Date,"now",()=>now);
+ const book=(id,contact)=>trackOutcome("marita",contact,"meeting",undefined,dir,{id,ownerId:"1601"});
+ const touch=(contact,channel)=>trackTouch("marita",{channel,contactId:contact,taskId:"123",body:"private test"},dir);
+ await touch("50","email");
+ assert.equal(await book("8000100","50"),true);
+ assert.equal(await book("8000101","51"),false);
+ now+=20*60000;
+ await touch("50","linkedin");await touch("51","whatsapp");
+ await book("8000100","50");await book("8000101","51");
+ const rows=await hookReport(dir);
+ assert.equal(rows.find(x=>x.channel==="email").meetings,1);
+ assert.equal(rows.find(x=>x.channel==="linkedin").meetings,0);
+ assert.equal(rows.find(x=>x.channel==="whatsapp").meetings,0);
+});
+test("group by known example and operator, distinguish repeated sends from distinct people without content",async t=>{
+ const dir=await mkdtemp(path.join(os.tmpdir(),"hook-authorship-"));t.after(()=>rm(dir,{recursive:true,force:true}));
+ const {exampleDraft}=await import("../src/lib/example-draft.ts");
+ const base={owner:"daniel",country:"Egypt",firstName:"Omar",company:"Unknown business",sector:"unknown"};
+ for(const [id,cid,caseId,delegated] of [["50","31","refund",false],["51","31","refund",false],["52","32","refund",false],
+    ["53","31","transfer",false],["54","32","transfer",true]]){
+   const task={...base,id,contactId:cid};
+   const draft=exampleDraft(task,caseId,"en");
+   await rememberDraft(task,"en",{angle:0,caseId,draft},dir);
+   await trackTouch("daniel",{contactId:cid,taskId:id,channel:"email",subject:draft.subject,body:draft.email},dir,delegated);
+ }
+ const rows=await hookReport(dir);
+ assert.equal(rows.length,3);
+ const a=rows.find(r=>r.example==="refund");
+ assert.equal(a.sent,3);assert.equal(a.people,2);
+ assert.equal(rows.filter(r=>r.operator==="manager").length,1);
+ assert.doesNotMatch(JSON.stringify(rows),/Omar|Unknown business|bank|رسالة|@[a-z]/);
+});

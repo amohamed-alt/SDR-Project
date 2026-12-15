@@ -1,0 +1,38 @@
+.dialog {
+  color:#123e34;
+  width:min(620px,calc(100vw - 24px));
+  max-height:min(820px,calc(100dvh - 28px));
+  box-sizing:border-box;
+  border:1px solid #c2ddd5;
+  border-radius:18px;
+  margin:auto;
+  padding:0;
+  background:#fff;
+  box-shadow:0 12px 55px #0a352e35;
+  overscroll-behavior:contain;
+}
+.dialog::backdrop{background:#082b2780}
+.dialog header,.line,.choices,.actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.dialog header,.line{justify-content:space-between}
+.dialog header{padding:14px 20px;border-bottom:1px solid #dbebe6;background:white;position:sticky;top:0;z-index:1}
+.dialog header h2{font-size:1.23em;font-weight:750;color:#073d32;margin:2px 0}
+.content{padding:16px 20px 10px;display:grid;grid-template-columns:minmax(0,1fr);gap:14px}
+.choices{margin-top:8px;gap:6px}
+.choices button{border-radius:20px;background:#fff;color:#184f41;border:1px solid #bbd8cd;min-height:35px;padding:6px 12px;font-size:.86em}
+.choices button[aria-pressed=true]{color:white;background:#075c42;border-color:#075c42}
+.choices button:hover{box-shadow:0 0 0 2px #7ec2a9}
+.content label{display:grid;grid-template-columns:minmax(0,1fr);gap:5px;font-size:.9em;font-weight:650}
+.content select{width:100%;min-height:42px;color:inherit;border-radius:10px;background:white;border:1px solid #accebf;padding:8px}
+.content p{white-space:pre-line;overflow-wrap:anywhere;line-height:1.6;font-weight:500;color:inherit;margin:0}
+.content p[lang=ar]{font:500 17px/1.78 Tahoma,Arial,sans-serif}
+.content small,.dialog header small{color:#486d64;line-height:1.45}
+.sample,.reply,.stop{display:grid;gap:8px;padding:14px;border-radius:10px;justify-items:start}
+.reply{background:#e4f7f0;border-left:4px solid #086548}
+.stop{background:#fff2df;color:#813b0d;border-left:4px solid #b76620}
+.reply strong,.stop strong{font-weight:600;font-size:.9em;line-height:1.5}
+.sample{border:1px solid #d2e7df;background:#f9fcfb;justify-items:stretch}
+.actions:empty{display:none}
+@media(max-width:520px){.dialog header{padding:12px}.content{padding:14px;gap:12px}.sample,.reply,.stop{padding:10px}.choices button{min-height:40px}}
+
+.content label.check {display:flex; align-items:flex-start; gap:8px; font-size:.9em; font-weight:550;}
+.content label.check input {flex:none; margin-top:3px;}

@@ -4,3 +4,18 @@
 .scroll th{background:#eef8f4;position:sticky;top:0;color:#14473b}
 .scroll tr:hover td{background:#f6faf9}
 .scroll td:first-child{min-width:230px;white-space:normal}
+
+.summary{display:flex;align-items:center;flex-wrap:wrap;gap:8px 22px;padding:13px 16px;background:var(--mint);color:#084d37;border-radius:12px;font-variant-numeric:tabular-nums}
+.summary strong{font-size:1.04em}
+small.note{padding:9px 12px;background:#fff5d7;color:#754409;border-radius:8px}
+.scroll:focus-visible{outline:2px solid var(--green);outline-offset:2px}
+@media(max-width:600px){.scroll td,.scroll th{padding:10px 8px}.scroll td:first-child{min-width:160px}.summary{gap:6px 14px}}
+
+.feedback{display:grid;gap:12px;border-top:1px solid #d9e9e4;padding-top:16px}
+.reviews{overflow:auto;max-height:55vh;display:grid;gap:10px}
+.reviewRow{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(220px,1fr);align-items:start;gap:12px;padding:14px;background:#f8fcfb;border:1px solid #d9e9e4;border-radius:12px;overflow-wrap:anywhere}
+.reviewRow>div,.reviewRow label{display:grid;gap:6px;font-size:14px}
+.reviewRow .confirm{grid-template-columns:auto 1fr;align-items:start;font-weight:500}
+.reviewRow .confirm input{width:17px;min-height:17px;margin:1px}
+.reviewRow a{font-size:13px;color:#066648}
+@media(max-width:710px){.reviewRow{grid-template-columns:minmax(0,1fr)}}

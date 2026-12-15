@@ -36,7 +36,7 @@ const messages = {
   unavailable: "Could not verify this task. Refresh your queue first.",
 } as const;
 type Result = keyof typeof messages;
-const previous = ["accepted", "same-number", "uncertain", "another-request"] as const;
+const previous = ["accepted", "same-number", "same-contact", "uncertain", "another-request"] as const;
 type Receipt = { code: Result; prior?: typeof previous[number]; until: number };
 const maxPause = 90;
 const accepted = (r: Receipt) => r.code === "accepted" || (r.code === "recent" && r.prior === "accepted");
@@ -79,6 +79,7 @@ function describe(result: Receipt, rep: string, manager: boolean) {
   if (result.code === "recent") {
     switch (result.prior) {
       case "accepted": return "Maqsam already accepted this task’s request. Check " + dialer + " for the outcome.";
+      case "same-contact": return "Another number for this contact was just dialed on " + dialer + ". Check the first outcome before trying again.";
       case "same-number": return "Maqsam accepted a request for this number on another task. Check " + dialer + " before retrying.";
       case "uncertain": return "The previous request for this number is unconfirmed. Check " + dialer + " before retrying.";
       case "another-request": return "A request for another number is pending on " + dialer + ". No new request was sent.";

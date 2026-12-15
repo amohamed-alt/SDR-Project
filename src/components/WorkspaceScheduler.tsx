@@ -2,6 +2,8 @@
 
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { CalendarDays, ExternalLink, Pin, Plus, Settings2, X } from "lucide-react";
+import {slotTime} from "@/lib/market-time";
+import { meetingDurations } from "@/lib/meeting-time";
 import { regexes } from "zod/v4/core";
 import { actorOrganizer, calendarOrganizer, type CalendarOrganizerId } from "@/lib/calendar-organizers";
 import { BASSAM_OWNER_ID } from "@/lib/sales-reps";
@@ -9,6 +11,7 @@ import { canInvite, organizerSalesIds, validCalendarPair, type SchedulerStatus }
 import { repHeaders, type ManagerMode } from "@/lib/rep-view";
 import type { CalendarAvailabilityStatus } from "@/lib/calendar-availability";
 import type { WorkspaceActor } from "@/lib/workspace-auth";
+import type { Ref } from "react";
 import type { WorkspaceTask } from "@/lib/workspace-task-types";
 import { GmailSettings } from "./WorkspaceGmail";
 import { CalendarReaders } from "./CalendarReaders";
@@ -76,7 +79,8 @@ function useConnection(organizerId: CalendarOrganizerId, managerMode?: ManagerMo
   return { status: status?.organizerId === organizerId ? status : undefined, error };
 }
 
-export function WorkspaceScheduler({ actor, task, managerMode, managerName }: {
+export function WorkspaceScheduler({ actor, task, managerMode, managerName, triggerRef, suggestedAgenda }: {
+  triggerRef?: Ref<HTMLButtonElement>; suggestedAgenda?: string;
   actor: WorkspaceActor; task?: WorkspaceTask; managerMode?: ManagerMode; managerName?: "Abdullah" | "Bassam";
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -104,7 +108,7 @@ export function WorkspaceScheduler({ actor, task, managerMode, managerName }: {
   }, [actor, organizerId, task, managerMode]);
   if (!organizerId) return null;
   return <>
-    <button type="button" className={task ? ui.secondary : ui.light} onClick={() => {
+    <button ref={triggerRef} type="button" className={task ? ui.secondary : ui.light} onClick={() => {
       setOpen(true);
       dialog.current?.showModal();
     }}>
@@ -120,12 +124,13 @@ export function WorkspaceScheduler({ actor, task, managerMode, managerName }: {
         <button type="button" aria-label="Close scheduler" onClick={() => dialog.current?.close()}><X size={18}/></button>
       </div>
       {open && <SchedulerPanel key={[organizerId, task?.id, task?.contactId, task?.email, managerMode].join("/")} organizerId={organizerId}
-        task={task} callback={callback} managerMode={managerMode}/>}
+        task={task} callback={callback} managerMode={managerMode} suggestedAgenda={suggestedAgenda}/>}
     </dialog>
   </>;
 }
 
-function SchedulerPanel({ organizerId, task, callback, managerMode }: {
+function SchedulerPanel({ organizerId, task, callback, managerMode, suggestedAgenda }: {
+  suggestedAgenda?:string;
   organizerId: CalendarOrganizerId; task?: WorkspaceTask; callback: string; managerMode?: ManagerMode;
 }) {
   const { status, error } = useConnection(organizerId, managerMode);
@@ -179,7 +184,7 @@ function SchedulerPanel({ organizerId, task, callback, managerMode }: {
     {!status.configured && <p role="alert">Google OAuth is unavailable. Ask your administrator to check the server configuration.</p>}
     {!managerMode && status.configured && !status.connected && <a className={ui.primary} href={"/api/google/connect?organizer=" + organizerId}>Connect Google account <ExternalLink size={15}/></a>}
     {!managerMode && status.configured && !status.connected && <p>You can check sales availability now. Connect your calendar to book.</p>}
-    <ScheduleForm connection={status} task={task} managerMode={managerMode} refresh={refresh}>
+    <ScheduleForm connection={status} task={task} managerMode={managerMode} refresh={refresh} suggestedAgenda={suggestedAgenda}>
     {!managerMode && !task && status.connected && Object.hasOwn(organizerSalesIds, organizerId) &&
       <div className={styles.identity}>
         <div><strong>Share my free/busy status with the team</strong>
@@ -199,14 +204,15 @@ function localDay(zone: string) {
   return new Intl.DateTimeFormat("sv-SE", { timeZone: zone }).format(new Date());
 }
 
-function ScheduleForm({ connection, task, managerMode, refresh, children }: {
+function ScheduleForm({ connection, task, managerMode, refresh, children, suggestedAgenda }: {
+  suggestedAgenda?:string;
   connection: SchedulerStatus; task?: WorkspaceTask; managerMode?: ManagerMode; refresh: () => void; children: ReactNode;
 }) {
   const sales = connection.salesOwners ?? [];
   const { organizerId, timeZone } = connection;
   const simulate = managerMode === "simulate";
   const storageKey = "sdr-scheduler-defaults-" + (managerMode ? "manager-" : "") + organizerId;
-  const durations = [15, 30, 45, 60];
+  const durations = meetingDurations;
   function calendarFor(id: string) {
     const row = sales.find(owner => owner.id === id);
     if (!row || row.pairInvalid) return undefined;
@@ -254,6 +260,7 @@ function ScheduleForm({ connection, task, managerMode, refresh, children }: {
   const secondaryEmail = slot.secondaryEmail?.trim().toLowerCase() || undefined;
   const invalidPair = !!owner && (owner.pairInvalid || (!!secondaryEmail &&
     (secondaryEmail === connection.email || !validCalendarPair(owner.email, secondaryEmail))));
+  const market=task&&slotTime(task.country,slot.date,slot.time,timeZone);
   const allowed = !task || canInvite(task, organizerId, task.contactId, task.email);
   const reserved = new Set([task?.email, bassamEmail, account, owner?.email, hostEmail, secondaryEmail]
     .map(email => email?.trim().toLowerCase()).filter(Boolean));
@@ -398,6 +405,7 @@ function ScheduleForm({ connection, task, managerMode, refresh, children }: {
         </select></label>
       </div>
       <small>All times in {timeZone}.</small>
+      {market&&<small>Market time · {market} · confirm the guest’s time zone</small>}
       {(invitation || !connection.connected) && <>
         <button type="button" className={connection.connected ? ui.secondary : ui.primary}
           disabled={!owner || invalidPair || !slot.time || !slot.date} onClick={() => preview(false, true)}>
@@ -455,7 +463,11 @@ function ScheduleForm({ connection, task, managerMode, refresh, children }: {
           {duplicate && <p role="alert">Remove {duplicate} from added guests. That address is already in use.</p>}
         </section>
         <label>Meeting title<input value={title} maxLength={180} onChange={e => { invalidate(); setTitle(e.target.value); }}/></label>
-        <label>Agenda · visible to guests<textarea rows={2} maxLength={2000} value={agenda} onChange={e => { invalidate(); setAgenda(e.target.value); }}/></label>
+        {task&&suggestedAgenda&&!agenda&&<button type="button" className={ui.light} disabled={busy} onClick={()=>{
+          invalidate({durationMinutes:10});
+          setAgenda(suggestedAgenda);
+        }}>Use 10-minute agenda</button>}
+        <label>Agenda · visible to guests<textarea dir="auto" rows={agenda?4:2} maxLength={2000} value={agenda} onChange={e => { invalidate(); setAgenda(e.target.value); }}/></label>
       </> : !simulate && <div className={ui.inline}>
         <button type="button" className={ui.secondary} disabled={!owner || invalidPair} onClick={saveSettings}>Save host & duration</button>
         <small>{saved ? "Saved in this browser." : "Used when scheduling from a task on this device."}</small>

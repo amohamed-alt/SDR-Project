@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { sdrAdminAuthorized } from "@/lib/sdr-admin-auth";
 import { workspaceActor } from "@/lib/workspace-auth";
+import { caseIds } from "@/lib/conversation-examples";
 import { previewCompany } from "@/lib/workspace-copy-ai";
 import { newsDomain } from "@/lib/workspace-news";
 
@@ -11,7 +12,8 @@ const bodySchema = z.object({
   country: z.enum(["AE","SA","EG","KW","QA","BH","OM","JO","LB"]),
   lang: z.enum(["ar","en"]),
   research: z.boolean().optional(),
-}).strict();
+  caseId: z.enum(caseIds).optional(),
+}).strict().refine(v=>!v.caseId||v.research===false);
 const reply = (data:unknown,status=200) => NextResponse.json(data,{status,headers:{"Cache-Control":"private, no-store"}});
 
 export async function POST(req:NextRequest) {
@@ -20,7 +22,7 @@ export async function POST(req:NextRequest) {
   if(!parsed.success) return reply({error:"invalid"},400);
   try {
     const {domain,country,lang}=parsed.data;
-    return reply(await previewCompany(domain,country,lang,parsed.data.research));
+    return reply(await previewCompany(domain,country,lang,parsed.data.research,parsed.data.caseId));
   } catch {
     return reply({error:"unavailable"},503);
   }

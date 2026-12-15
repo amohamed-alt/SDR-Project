@@ -42,3 +42,17 @@
 @container outreach (max-width: 535px) {
   .fields { grid-template-columns: minmax(0, 1fr); }
 }
+
+.excerpt {
+  grid-column: 1/-1;
+  min-width: 0;
+  border-top: 1px solid var(--line, #cce4dd);
+  padding-block: 8px 1px;
+  overflow-wrap: anywhere;
+}
+.excerpt > :not(summary) { display: block; margin-block: 9px; }
+.excerpt .links { display: flex; flex-wrap: wrap; gap: 8px 15px; font-size: 13px; }
+.excerpt a { text-decoration: underline; }
+.excerpt label.review { display: flex; align-items: center; gap: 7px; font-weight: 510; }
+.excerpt .review input { flex: 0 0 auto; }
+.excerpt p { font-size: 14px; }
