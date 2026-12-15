@@ -8,9 +8,11 @@ import {maqsamPhone} from "@/lib/maqsam-phone";
 import {localOpening} from "@/lib/local-opening";
 import {MaqsamCallButton} from "./MaqsamCallButton";
 import {WorkspaceAts} from "./WorkspaceAts";
+import {FindPhone} from "./FindPhone";
 import {TrialRecovery} from "./TrialRecovery";
 import {summarizeTrials,suggestedStep} from "@/lib/trial-sequence";
 import {WorkspaceLog} from "./WorkspaceLog";
+import {ExternalOutreach,type PendingMessage} from "./ExternalOutreach";
 import {WorkspaceGmail} from "./WorkspaceGmail";
 import {WorkspaceScheduler} from "./WorkspaceScheduler";
 import {sectorHook} from "@/lib/sector-hooks";
@@ -108,6 +110,7 @@ function Contact({task,ai,onComplete,canWork,onPending,onDirty,managerMode,onPro
  const [message,setMessage]=useState(""),[busy,updateBusy]=useState(false),[confirmDone,setConfirmDone]=useState(false);
  const [logged,record]=useState<Channel[]>(()=>steps.filter(c=>c!=="call"&&progress[c]));
  const [dialedAt,setDialedAt]=useState(0);
+ const [opened,setOpened]=useState<Partial<Record<Channel,PendingMessage>>>({});
  const [sector,chooseSector]=useState(inferSector(task));
  const hook=sectorHook(task,language,sector);
  const setBusy=(value:boolean)=>{updateBusy(value);onPending?.(value)};
@@ -163,7 +166,7 @@ function Contact({task,ai,onComplete,canWork,onPending,onDirty,managerMode,onPro
      record(prev=>prev.filter(k=>k!=="call"));setDialedAt(0);
    }
    setStep(c);setMessage("");setConfirmDone(false);setRequestReplace(undefined)};
- const blocked=task.doNotContact||step==="email"&&task.emailOptOut||step==="whatsapp"&&declined;
+ const blocked=task.doNotContact||task.ownershipConflict||step==="email"&&task.emailOptOut||step==="whatsapp"&&declined;
  async function copy(){
   try{await navigator.clipboard.writeText(draft[step]);setMessage("Copied")}
   catch{field.current?.select();setMessage("Select and copy the text.")}
@@ -228,6 +231,7 @@ function Contact({task,ai,onComplete,canWork,onPending,onDirty,managerMode,onPro
     {task.context&&<details><summary>Task notes</summary><p dir="auto">{task.context}</p></details>}
     <WorkspaceAts key={task.id} task={task} canWork={canWork} ai={ai} onPending={setBusy} disabled={busy} managerMode={managerMode}/>
     {!canWork?<p>Read only. The assigned rep handles contact and completion.</p>:<>
+    {!simulate&&!task.doNotContact&&!task.ownershipConflict&&!paused&&<FindPhone task={task} mode={managerMode} disabled={busy} lock={setBusy}/>}
     {guided&&!recovery&&<div className={styles.row}>
       <small>{progress.connected?"Connected · Review the next step":progress.attempts+" of 3 unsuccessful calls"}</small>
       {!progress.connected&&<small>Call → Email → WhatsApp → Call → LinkedIn → Call</small>}
@@ -314,19 +318,25 @@ function Contact({task,ai,onComplete,canWork,onPending,onDirty,managerMode,onPro
       <MaqsamCallButton phone={task.phone} owner={task.owner} country={task.country} taskId={task.id}
         managerMode={managerMode} onPending={setBusy} onAccepted={()=>{record(prev=>prev.filter(c=>c!=="call"));setDialedAt(Date.now())}} disabled={busy||!normalized} className={styles.primary}/>
       <small>{!normalized?"Check the phone number in HubSpot.":simulate?"Practice without calling the contact.":managerMode==="live"?
-        repLabel(task.owner,"en")+" must be signed in with their Maqsam dialer open. The call starts there.":"Keep your Maqsam dialer open and signed in."}</small>
+        "One click starts a live call on "+repLabel(task.owner,"en")+"’s open Maqsam dialer.":"Keep your Maqsam dialer open and signed in."}</small>
     </>:<small>Maqsam is available for call tasks.</small>}</div>:<>
       {step==="whatsapp"&&!task.whatsappOptIn&&<label className={styles.inline}><input type="checkbox" checked={consent} onChange={e=>setConsent(e.target.checked)}/>Contact consented to WhatsApp messages</label>}
       <div className={styles.row}><bdi dir="ltr">{recipient}</bdi>
        {step==="email"&&href&&!simulate?<WorkspaceGmail task={task} onSent={()=>mark("email")} draft={draft} managerMode={managerMode} onPending={setBusy} disabled={busy}/>:
-        href&&!busy?(simulate?<PreviewMessage task={task} step={step} recipient={recipient} draft={draft} language={language}/>:
-         <a className={styles.primary} href={href} target="_blank" rel="noreferrer" onClick={()=>{if(step==="linkedin")void copy()}}>{step==="linkedin"?"Copy & open profile":"Open "+label(step)} <ExternalLink size={16}/></a>):<small>Check the contact details and permissions.</small>}
-      </div>{(simulate||step!=="email")&&<small>{simulate?"Preview here without opening an external app.":managerMode==="live"?
-        "Verify the sending account and recipient in "+label(step)+" before sending.":
-        step==="linkedin"?"Paste the message into LinkedIn and verify the recipient.":"Review and send in the app."}</small>}
+        href&&simulate&&!busy?<PreviewMessage task={task} step={step} recipient={recipient} draft={draft} language={language}/>:
+        href&&!simulate&&step!=="email"?<ExternalOutreach key={step} task={details} channel={step} href={href}
+          body={draft[step]} managerMode={managerMode} disabled={busy} lock={setBusy} message={opened[step]}
+          remember={value=>setOpened(prev=>({...prev,[step]:value}))} logged={logged.includes(step)}
+          mark={reused=>mark(step,undefined,reused)}/>:<small>Check the contact details and permissions.</small>}
+      </div>{simulate&&<small>Preview here without opening an external app.</small>}
     </>}
-    {step!=="email"&&(step==="call"||href)&&<WorkspaceLog key={step==="call"?step+dialedAt:step} task={{...task,trials:progress}} channel={step} body={draft[step]} managerMode={managerMode} dialedAt={dialedAt}
-      consent={details.whatsappOptIn} disabled={busy} lock={setBusy} logged={logged.includes(step)} mark={(outcome,reused)=>mark(step,outcome,reused)}/>}
+    {(step==="call"||dialedAt>0)&&<div hidden={step!=="call"}>
+      <WorkspaceLog key={"call"+dialedAt} task={{...task,trials:progress}} channel="call" body={draft.call} managerMode={managerMode} dialedAt={dialedAt}
+        consent={false} disabled={busy} lock={setBusy} logged={logged.includes("call")} mark={(outcome,reused)=>mark("call",outcome,reused)}/>
+    </div>}
+    {simulate&&step!=="email"&&step!=="call"&&href&&<WorkspaceLog key={step} task={task} channel={step} body={draft[step]} managerMode={managerMode}
+      consent={details.whatsappOptIn} disabled={busy} lock={setBusy} logged={logged.includes(step)} mark={()=>mark(step)}/>}
+    {step!=="call"&&dialedAt>0&&!simulate&&<small role="status">{logged.includes("call")?"Call logged in HubSpot":"Checking Maqsam call status in the background"}</small>}
     </>}
     </>}
     <div className={styles.row}>

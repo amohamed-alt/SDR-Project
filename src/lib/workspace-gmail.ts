@@ -7,6 +7,7 @@ import { workGoogleClient } from "./work-google-client.ts";
 import { schedulerEmail } from "./workspace-scheduler.ts";
 import { checkMailRecipient, requireVerifiedMailbox } from "./workspace-verification.ts";
 import { FollowupTaskError } from "./rm-task-journal.ts";
+import { openWorkspace, sealWorkspace } from "./workspace-sealed.ts";
 import { SDR_OWNERS, type SdrKey } from "./sdr-owners.ts";
 import type { WorkspaceTask } from "./workspace-task-types.ts";
 
@@ -142,7 +143,9 @@ function rawMail(m:Message) {
   return Buffer.from(["From: "+m.from,"To: "+m.to,"Subject: "+subject,"MIME-Version: 1.0",
     'Content-Type: text/plain; charset="UTF-8"',"Content-Transfer-Encoding: base64","",body,""].join("\r\n")).toString("base64url");
 }
-type Delivery = {fingerprint:string; contact?:string; trial?:string; messageId?:string; sentAt?:string; logged?:boolean};
+type Delivery = {fingerprint:string; contact?:string; trial?:string; messageId?:string; sentAt?:string; logged?:boolean; pendingLog?:string};
+type Target=Pick<Message,"taskId"|"contactId"|"companyId">;
+const logContext=(owner:SdrKey,taskId:string,r:Delivery)=>JSON.stringify(["gmail-log",owner,taskId,r.contact,r.fingerprint,r.messageId,r.sentAt]);
 const trialKey=(t:WorkspaceTask)=>sha([t.owner,t.id,t.contactId,t.companyId,t.phone].join("|"));
 const receiptPath=(owner:SdrKey,taskId:string)=>join(dir(),sha([owner,taskId].join("/"))+".json");
 export async function gmailSentAt(owner:SdrKey,taskId:string,contactId:string,companyId:string):Promise<string|null> {
@@ -156,10 +159,42 @@ export async function gmailSentAt(owner:SdrKey,taskId:string,contactId:string,co
   }
 }
 type MailDeps = {
+  onVerification?:(task:WorkspaceTask,verdict:Awaited<ReturnType<typeof requireVerifiedMailbox>>)=>Promise<unknown>;
   lookup:(owner:SdrKey,taskId:string)=>Promise<WorkspaceTask|null>;
   recordTrial?:(task:WorkspaceTask,event:{id:string;kind:"email";at:number})=>Promise<void>;
   log:(email:Omit<Message,"confirm">&{owner:SdrKey;messageId:string;sentAt:string})=>Promise<boolean>;
 };
+async function receiptFor(owner:SdrKey,target:Target){
+  try{
+    const row:Delivery=JSON.parse(await readFile(/* turbopackIgnore: true */ receiptPath(owner,target.taskId),"utf8"));
+    if(row.contact!==sha([target.contactId,target.companyId].join("/")))return null;
+    return row;
+  }catch(error){
+    if((error as NodeJS.ErrnoException).code==="ENOENT")return null;
+    throw conflict();
+  }
+}
+export async function deliveryStatus(owner:SdrKey,target:Target){
+  const row=await receiptFor(owner,target);
+  if(!row)return null;
+  if(!row.messageId||!row.sentAt)return "uncertain";
+  return row.logged?"logged":row.pendingLog?"retry":"review";
+}
+
+// A log retry has no user-supplied content, access token or Gmail send path.
+// logSentEmail rechecks the original task, contact, company and owner in HubSpot.
+export async function retryGmailLog(owner:SdrKey,target:Target,log:MailDeps["log"]){
+  const row=await receiptFor(owner,target);
+  if(!row?.messageId||!row.sentAt)throw conflict();
+  if(row.logged)return {sent:true,logged:true,reused:true};
+  if(!row.pendingLog)throw conflict();
+  const m=openWorkspace(logContext(owner,target.taskId,row),row.pendingLog) as Message;
+  if(m.taskId!==target.taskId||m.contactId!==target.contactId||m.companyId!==target.companyId||
+    sha([m.contactId,m.companyId,rawMail(m)].join("|"))!==row.fingerprint)throw conflict();
+  const logged=await log({...m,owner,messageId:row.messageId,sentAt:row.sentAt}).catch(()=>false);
+  if(logged)await atomicWrite(receiptPath(owner,target.taskId),JSON.stringify({...row,logged:true,pendingLog:undefined}));
+  return {sent:true,logged,reused:true};
+}
 export async function sendGmail(owner:SdrKey, manager:boolean, m:Message, deps:MailDeps) {
   const c=config(owner,owner==="daniel" && m.from===danielEvalufyEmail()), grant=c && await readGrant(c);
   if (!c || !grant || (manager && !grant.delegated) || m.from!==c.email || m.confirm!==true)
@@ -177,7 +212,7 @@ export async function sendGmail(owner:SdrKey, manager:boolean, m:Message, deps:M
   if (prior && (prior.fingerprint!==fingerprint || !prior.messageId || !prior.sentAt)) throw conflict();
   const result:Delivery=prior||{fingerprint,contact:sha([m.contactId,m.companyId].join("/"))};
   if (!prior) {
-    const verdict=await requireVerifiedMailbox(m.to);
+    const verdict=await requireVerifiedMailbox(m.to,v=>deps.onVerification?.(current,v)??Promise.resolve());
     const access=await token(c,{grant_type:"refresh_token",refresh_token:grant.refresh}).catch(()=>null);
     // Verification may take seconds. Recheck the current CRM address and
     // opt-out flags after any provider round trips, before reserving delivery.
@@ -196,6 +231,7 @@ export async function sendGmail(owner:SdrKey, manager:boolean, m:Message, deps:M
       if (typeof data.id!=="string" || !data.id) throw conflict();
       result.messageId=data.id;
       result.sentAt=new Date().toISOString();
+      result.pendingLog=sealWorkspace(logContext(owner,m.taskId,result),m);
       await atomicWrite(path,JSON.stringify(result));
     } catch { throw conflict(); }
   }
@@ -207,6 +243,6 @@ export async function sendGmail(owner:SdrKey, manager:boolean, m:Message, deps:M
   const {taskId,companyId,contactId,from,to,subject,body}=m;
   result.logged=await deps.log({owner,taskId,companyId,contactId,from,to,subject,body,
     messageId:result.messageId!,sentAt:result.sentAt!}).catch(()=>false);
-  if (result.logged) await atomicWrite(path,JSON.stringify(result)).catch(()=>undefined);
+  if (result.logged) await atomicWrite(path,JSON.stringify({...result,pendingLog:undefined})).catch(()=>undefined);
   return {sent:true,logged:result.logged,reused:!!prior};
 }

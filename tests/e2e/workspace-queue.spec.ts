@@ -11,6 +11,7 @@ for (const width of [1440,390])test("Queue protected timing, confirmed logging a
   const writes:Record<string,string>[]=[];
   await page.route("**/api/workspace/**",async r=>{
     const req=r.request(),url=new URL(req.url());
+    if(url.pathname.endsWith("/handoff"))return r.fulfill({json:{handoff:"mock-receipt",expiresAt:Date.now()+300000}});
     if(req.method()==="POST")writes.push(req.postDataJSON());
     if(url.pathname.endsWith("/session"))return r.fulfill({json:{actor:"marita",ai:true,demo:false}});
     if(url.pathname.endsWith("/requests"))return r.fulfill({json:{items:[]}});
@@ -19,6 +20,7 @@ for (const width of [1440,390])test("Queue protected timing, confirmed logging a
     const second=url.searchParams.has("after");
     return r.fulfill({json:{owner:"marita",tasks:second?all.slice(1):all.slice(0,1),after:second?null:"1",total:3}});
   });
+  await page.context().route(/^https:\/\/(wa\.me|www\.linkedin\.com)\//,r=>r.fulfill({body:"Mock chat"}));
   await page.goto("/");
   const button=(name:string)=>page.getByRole("button",{name,exact:true});
   await expect(button("Sign out")).toBeVisible();
@@ -36,10 +38,25 @@ for (const width of [1440,390])test("Queue protected timing, confirmed logging a
   await expect(page.getByLabel("Draft",{exact:true})).toHaveValue(/هلا سعود.*نادي الاتحاد/);
   await expect(page.getByRole("link",{name:"Open WhatsApp"})).toHaveAttribute("href",/^https:\/\/wa\.me\//);
   expect(writes).toHaveLength(0);
+  await expect(button("I sent it · Log in HubSpot")).toHaveCount(0);
+  const open=async()=>{
+    const pending=page.waitForEvent("popup");
+    await page.getByRole("link",{name:"Open WhatsApp"}).click();
+    const tab=await pending;
+    await tab.waitForURL(/^https:\/\/wa\.me\//);
+    await tab.close();
+  };
+  await open();
+  await button("Not sent").click();
+  await expect(button("I sent it · Log in HubSpot")).toHaveCount(0);
+  expect(writes).toHaveLength(0);
+  await open();
+  await page.getByText("Review or edit the sent text").click();
+  await page.getByLabel("Sent text",{exact:true}).fill("Final sent message");
   await button("I sent it · Log in HubSpot").click();
   await expect(page.getByText("WhatsApp logged in HubSpot")).toBeVisible();
   expect(writes).toHaveLength(1);
-  expect(writes[0]).toMatchObject({channel:"whatsapp",taskId:"101",confirm:true});
+  expect(writes[0]).toMatchObject({channel:"whatsapp",taskId:"101",confirm:true,handoff:"mock-receipt",body:"Final sent message"});
   await page.getByRole("list",{name:"Outreach sequence"}).getByRole("button",{name:"Call",exact:true}).click();
   await expect(button("Log call in HubSpot")).toBeDisabled();
   await page.getByLabel("Call outcome").selectOption("no_answer");

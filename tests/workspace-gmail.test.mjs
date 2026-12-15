@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   connectGmail, disconnectGmail, gmailCookieOptions, gmailGrant, gmailStatus, sendGmail, startGmail, gmailSentAt,
+  deliveryStatus, retryGmailLog,
 } from "../src/lib/workspace-gmail.ts";
 
 const sender = "mock-daniel@bayt.net";
@@ -224,6 +225,31 @@ test("Gmail aborts before delivery if access is revoked during a refresh", async
   await assert.rejects(x.send(), /authorization changed/);
   assert.deepEqual(x.raw, []);
   assert.deepEqual(x.logs, []);
+});
+
+test("an encrypted receipt can repair only the original HubSpot log after a reload", async t => {
+  const x=await fixture(t);
+  await x.connect();x.failLog=true;
+  const target={taskId:message.taskId,contactId:message.contactId,companyId:message.companyId};
+  const log=async row=>{assert.equal(row.to,message.to);assert.equal(row.subject,message.subject);
+    assert.equal(row.body,message.body);assert.equal(row.messageId,x.logs[0].messageId);return true;};
+  assert.equal(await deliveryStatus("daniel",target),null);
+  await assert.rejects(retryGmailLog("daniel",target,log));
+  await x.send();
+  assert.equal(await deliveryStatus("daniel",target),"retry");
+  const path=join(x.dir,(await readdir(x.dir)).find(item=>item.endsWith(".json")));
+  const receipt=await readFile(path,"utf8");
+  assert.ok(JSON.parse(receipt).pendingLog);
+  for(const field of [message.body,message.subject,message.to,sender])assert.ok(!receipt.includes(field));
+  await assert.rejects(retryGmailLog("marita",target,log));
+  await assert.rejects(retryGmailLog("daniel",{...target,contactId:"99"},log));
+  assert.equal((await retryGmailLog("daniel",target,log)).logged,true);
+  assert.equal(await deliveryStatus("daniel",target),"logged");
+  assert.equal(JSON.parse(await readFile(path,"utf8")).pendingLog,undefined);
+  let calls=0;
+  await retryGmailLog("daniel",target,async()=>{calls++;return true;});
+  assert.equal(calls,0);
+  assert.equal(x.raw.length,1);assert.equal(x.checks,1);
 });
 
 test("reviewed Unicode email is sent once as UTF-8 MIME and only failed HubSpot logging can be retried", async t => {

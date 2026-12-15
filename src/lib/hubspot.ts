@@ -678,6 +678,60 @@ export async function updateRecordVerified(objectType: 'deals' | 'meetings' | 'c
   return record;
 }
 
+// Contact lookups use OR groups, with a small upper bound. Never treat a
+// partial search page as proof that a profile or number is unique.
+export async function searchPhoneContacts(filters:SearchFilter[]){
+  if(!filters.length||filters.length>5||filters.some(f=>!["IN","EQ","CONTAINS_TOKEN"].includes(f.operator)))
+    throw Error("Invalid contact lookup");
+  const body=JSON.stringify({filterGroups:filters.map(f=>({filters:[f]})),properties:["hs_object_id"],limit:100});
+  if(body.length>3000)throw Error("Profile too long for a complete search");
+  const page=await scheduleSearch(()=>hubspotRequest<SearchResponse>("/crm/v3/objects/contacts/search",{
+    method:"POST",body,
+  }));
+  if(page.paging?.next||page.total!==page.results.length||page.results.some(r=>r.archived||!r.id))
+    throw Error("Incomplete contact matches");
+  return page.results.map(r=>r.id);
+}
+
+export function primaryContactCompanyType(){
+  return cachedReference("contact-primary-company-type",async()=>{
+    const data=await hubspotRequest<{results:Array<{category:string;typeId:number}>}>("/crm/v4/associations/contacts/companies/labels");
+    const primary=data.results.find(r=>r.category==="HUBSPOT_DEFINED"&&r.typeId===1);
+    if(!primary)throw Error("Primary company association unavailable");
+    return primary.typeId;
+  });
+}
+
+export async function createPhoneContactOnce(properties:Record<string,string>,companyId:string,typeId:number){
+  const allowed=["firstname","lastname","jobtitle","phone","gtm_linkedin_url","company","sdr_owner"];
+  if(!/^[1-9]\d{0,19}$/.test(companyId)||typeId!==1||!properties.firstname||!properties.lastname||
+     !properties.sdr_owner||!properties.gtm_linkedin_url||!/^\+[1-9]\d{7,14}$/.test(properties.phone)||
+     Object.keys(properties).some(k=>!allowed.includes(k)))throw Error("Invalid contact fields");
+  return hubspotRequest<HubSpotRecord>("/crm/v3/objects/contacts",{
+    method:"POST",body:JSON.stringify({properties,associations:[{to:{id:companyId},
+      types:[{associationCategory:"HUBSPOT_DEFINED",associationTypeId:typeId}]}]}),
+  },0);
+}
+
+export async function fillPhoneOnce(id:string,phone:string){
+  if(!/^[1-9]\d{0,19}$/.test(id)||!/^\+[1-9]\d{7,14}$/.test(phone))throw Error("Invalid contact details");
+  await hubspotRequest("/crm/v3/objects/contacts/"+id,{method:"PATCH",body:JSON.stringify({properties:{phone}})},0);
+}
+
+export async function setMailboxStatusOnce(id:string, status:string) {
+  if (!/^[1-9]\d{0,19}$/.test(id) || !["valid","invalid","unknown","catch_all"].includes(status))
+    throw Error("Invalid MillionVerifier status");
+  await hubspotRequest("/crm/v3/objects/contacts/"+id,{
+    method:"PATCH",body:JSON.stringify({properties:{gtm_email_status:status}}),
+  },0);
+}
+
+export function readMailboxContact(id:string) {
+  if (!/^[1-9]\d{0,19}$/.test(id)) throw Error("Invalid contact");
+  return hubspotRequest<HubSpotRecord & {propertiesWithHistory?:{gtm_email_status?:{timestamp:string}[]}}>(
+    "/crm/v3/objects/contacts/"+id+"?properties=email,sdr_owner,gtm_email_status&propertiesWithHistory=gtm_email_status");
+}
+
 // Company research writes are fill-only. A timeout must go to the caller's
 // fresh read, never to a blind PATCH retry after an intervening CRM change.
 export async function updateWorkspaceAtsOnce(id: string, properties: Record<string, string>) {

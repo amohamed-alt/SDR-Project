@@ -8,13 +8,14 @@ import ui from "./OutreachHome.module.css";
 import s from "./WorkspaceLog.module.css";
 
 const names={whatsapp:"WhatsApp",linkedin:"LinkedIn",call:"call"};
-export function WorkspaceLog({task,channel,body,consent,disabled,lock,logged,mark,managerMode,dialedAt=0}:{
+export function WorkspaceLog({task,channel,body,consent,disabled,lock,logged,mark,managerMode,dialedAt=0,handoff,expiresAt,cancel}:{
   task:WorkspaceTask;channel:Exclude<Channel,"email">;body:string;consent:boolean;
-  managerMode?:ManagerMode;dialedAt?:number;
+  managerMode?:ManagerMode;dialedAt?:number;handoff?:string;expiresAt?:number;cancel?:()=>void;
   disabled:boolean;lock:(pending:boolean)=>void;logged:boolean;mark:(outcome?:string,reused?:boolean)=>void;
 }){
   const [outcome,choose]=useState(""),[error,report]=useState("");
   const pending=useRef(false);
+  const [sentText,editSent]=useState(body);
   const call=channel==="call";
   const simulate=managerMode==="simulate";
   const reconcile=call&&!simulate&&!logged&&!!dialedAt&&!!task.contactId&&!!task.companyId;
@@ -46,7 +47,7 @@ export function WorkspaceLog({task,channel,body,consent,disabled,lock,logged,mar
       }catch{if(!signal.aborted)setSync("unknown");}
       finally{checking=false;}
     }
-    // Bounded checks while the call panel is visible. Never post an inferred
+    // Bounded checks while this task is open. Never post an inferred
     // outcome, automatically re-dial, or poll the contact's entire history indefinitely.
     const age=Date.now()-dialedAt;
     const delays=[12_000,60_000,180_000,660_000].filter(at=>at>age).map(at=>at-age);
@@ -56,14 +57,15 @@ export function WorkspaceLog({task,channel,body,consent,disabled,lock,logged,mar
   },[reconcile,dialedAt,task.id,task.owner,managerMode,retry]);
   if(!task.companyId||!task.contactId||(call&&(task.type!=="CALL"||!task.phone)))return null;
   if(logged)return <div className={s.box} role="status"><CheckCircle2 size={16}/> {call?"Call":names[channel]} {simulate?"log simulated. HubSpot is unchanged.":"logged in HubSpot"}{call&&provider&&<strong> · Maqsam · {provider}</strong>}</div>;
-  const ready=call?!!outcome&&sync!=="checking":!!body.trim()&&body.length<=5000&&(channel!=="whatsapp"||consent);
+  const ready=call?!!outcome&&sync!=="checking":(simulate||!!handoff)&&!!sentText.trim()&&sentText.length<=5000&&(channel!=="whatsapp"||consent);
   async function submit(){
     if(pending.current||disabled||!ready)return;
     if(simulate){mark(outcome);return;}
+    if(!call&&(!expiresAt||expiresAt<=Date.now())){report("Confirmation expired. Open the conversation again to verify the message.");return;}
     pending.current=true;
     lock(true);report("");
     const payload={taskId:task.id,companyId:task.companyId,contactId:task.contactId,channel,confirm:true,
-      ...(call?{outcome,...(task.trials?.attempts?{attempt:task.trials.attempts+1}:{})}:{body,consent})};
+      ...(call?{outcome,...(task.trials?.attempts?{attempt:task.trials.attempts+1}:{})}:{body:sentText,consent,handoff})};
     try{
       const r=await fetch("/api/workspace/activity",{method:"POST",headers:{"Content-Type":"application/json",...repHeaders(task.owner,managerMode)},body:JSON.stringify(payload)});
       const data=await r.json();
@@ -85,12 +87,17 @@ export function WorkspaceLog({task,channel,body,consent,disabled,lock,logged,mar
           <option value="">Select outcome</option><option value="connected">Connected</option>
           <option value="no_answer">No answer</option><option value="busy">Busy</option>
           <option value="voicemail">Left voicemail</option><option value="wrong_number">Wrong number</option>
-        </select></label>:<strong>{simulate?names[channel]+" activity":"Sent in "+names[channel]+"?"}</strong>}
+        </select></label>:<strong>{simulate?names[channel]+" activity":"Did you send this to "+(task.firstName||task.company)+" on "+names[channel]+"?"}</strong>}
       <button className={ui.secondary} type="button" disabled={!ready||disabled} onClick={submit}><BookCheck size={16}/>
         {simulate?"Simulate "+names[channel]+" log":call?"Log call in HubSpot":"I sent it · Log in HubSpot"}
       </button>
+      {!call&&!simulate&&<button type="button" className={ui.light} disabled={disabled} onClick={cancel}>Not sent</button>}
     </div>
-    <small>{simulate?"Practice only. No activity will be saved to HubSpot.":call?"After the call, log the outcome only if Maqsam hasn’t logged it.":"Match this draft to what you sent. This logs the text once and keeps the task open."}</small>
+    {!call&&!simulate&&<details><summary>Review or edit the sent text</summary>
+      <textarea aria-label="Sent text" value={sentText} disabled={disabled} maxLength={5000} rows={4}
+        dir="auto" onChange={event=>editSent(event.target.value)}/>
+    </details>}
+    <small>{simulate?"Practice only. No activity will be saved to HubSpot.":call?"After the call, log the outcome only if Maqsam hasn’t logged it.":"Only your confirmation logs this message. The task stays open."}</small>
     {error&&<p className={ui.warning} role="alert">{error}</p>}
   </div>;
 }

@@ -60,7 +60,11 @@ async function workspace(page: Page, options: {
       if (request.method() === "POST") {
         if (request.postDataJSON().action === "verify") {
           checks.push(request.postDataJSON());
-          return send({result:options.verification || "ok",checkedAt:Date.now(),expiresAt:Date.now()+3_600_000});
+          return send({result:options.verification || "ok",sync:"saved",checkedAt:Date.now(),expiresAt:Date.now()+3_600_000});
+        }
+        if(request.postDataJSON().action==="retryLog"){
+          expect(request.postDataJSON()).toEqual({action:"retryLog",taskId:task.id,contactId:task.contactId,companyId:task.companyId});
+          return send({sent:true,logged:true,reused:true});
         }
         sends.push(request.postDataJSON());
         if (options.fail) return route.abort();
@@ -85,6 +89,7 @@ test("a live manager reviews the rep sender and final draft before one Gmail sen
   await expect(dialog).toContainText(account("daniel"));
   await expect(dialog).toContainText(task.email);
   await expect(dialog).toContainText("MillionVerifier · Verified");
+  await expect(dialog).toContainText("Saved in HubSpot");
   await button(page, "Back to draft").click();
   expect(sends).toEqual([]);
   const subject = "Review hiring";
@@ -129,6 +134,8 @@ test("the rep can send privately and must explicitly opt in to manager access", 
   await button(page, "Review email").click();
   await button(page, "Send email").click();
   await expect(page.getByText(/Already sent.*HubSpot logging unconfirmed. Do not resend/)).toBeVisible();
+  await button(page,"Retry HubSpot log only").click();
+  await expect(page.getByText("Email sent · Logged in HubSpot.")).toBeVisible();
   expect(sends).toHaveLength(1);
   await button(page, "Scheduler").click();
   const settings = page.getByRole("region", { name: "Gmail sending" });

@@ -35,6 +35,9 @@ const routes={};
 for(const name of ["tasks","activity","ats","draft","requests","call"]){
   routes[name]=await import("../src/app/api/workspace/"+name+"/route.ts");
 }
+const phoneAdmin=await import("../src/app/api/workspace/phones/settings/route.ts");
+const phones=await import("../src/app/api/workspace/phones/route.ts");
+const handoff=await import("../src/app/api/workspace/handoff/route.ts");
 aliases.deregister();
 
 async function setup(t){
@@ -186,12 +189,39 @@ test("Only live sessions can check accepted calls, scoped to a rep without diali
   assert.equal(calls.length,1);
 });
 
+test("only Abdullah can configure phone lookup, rep sessions can read only their own budget",async t=>{
+  const {manager,rep,calls}=await setup(t);
+  process.env.GOOGLE_REDIRECT_URI="https://example.invalid/api/google/callback";
+  process.env.GOOGLE_TOKEN_ENCRYPTION_KEY=randomBytes(32).toString("hex");
+  const headers={origin:"https://example.invalid"};
+  const limits={action:"limits",limits:{daniel:60,marita:100}};
+  for(const [cookie,delegated,expected] of [[null,{},401],[rep,{},403],[manager,live,403],[manager,sim,403]]){
+    assert.equal((await phoneAdmin.GET(request(cookie,delegated))).status,expected);
+    assert.equal((await phoneAdmin.POST(request(cookie,{...headers,...delegated},limits))).status,expected);
+  }
+  assert.equal((await phoneAdmin.POST(request(manager,{origin:"https://other.invalid"},limits))).status,403);
+  assert.equal((await phoneAdmin.POST(request(manager,headers,limits))).status,200);
+  const status=await (await phoneAdmin.GET(request(manager))).json();
+  assert.equal(status.usage.daniel.limit,60);assert.equal(status.usage.marita.limit,100);
+  assert.equal(JSON.stringify(status).includes("key"),false);
+  assert.deepEqual(await (await phones.GET(request(rep))).json(),status.usage.daniel);
+  assert.equal((await phones.GET(request(manager,sim))).status,403);
+  assert.equal((await phones.GET(request(manager,scope("live","zein")))).status,403);
+  assert.equal((await phones.GET(request(rep,scope("live","marita")))).status,403);
+  assert.equal((await phones.POST(request(manager,sim,{}))).status,403);
+  assert.equal((await handoff.POST(request(manager,sim,{}))).status,403);
+  assert.equal(calls.length,0);
+});
+
 test("Bassam's reporting session cannot initiate a dial or act as a rep",async t=>{
   const {calls,logs}=await setup(t);
   process.env.BASSAM_GOOGLE_EMAIL="second-manager@bayt.net";
   setPinsPaused(true);
   const token=issueVerifiedSession("bassam");
   assert.ok(token);
+  assert.equal((await phoneAdmin.GET(request(token))).status,401);
+  assert.equal((await phones.GET(request(token,live))).status,401);
+  assert.equal((await handoff.POST(request(token,live,{}))).status,401);
   for (const headers of [live,dial,sim]) assert.equal((await post("call",token,headers)).status,401);
   assert.equal(calls.length,0);
   assert.equal(logs.length,0);

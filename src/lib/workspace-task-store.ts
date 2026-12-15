@@ -80,7 +80,7 @@ export function riyadhDay(date = new Date()) {
   return new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Riyadh" }).format(date);
 }
 
-function flags(country:string,contact?: HubSpotRecord) {
+export function workspaceContactFlags(country:string,contact?: HubSpotRecord) {
   const field = (key: string) => value(contact, key);
   const doNotContact = !contact || contactDisposition(contact.properties).stopped ||
     yes(field("do_not_contact")) || yes(field("do_not_call")) ||
@@ -105,7 +105,7 @@ function describe(contact?: HubSpotRecord, company?: HubSpotRecord, selectedCoun
     contactId: contact?.id || "", contactUrl: contact ? hubspotRecordUrl("contact", contact.id) : "",
     companyId: company?.id || "", company: value(company, "name") || get("company"), domain: value(company, "domain"),
     firstName: get("firstname"), lastName: get("lastname"), title: get("jobtitle"), email: get("email"),
-    country, linkedin: contactLinkedInProfile(contact?.properties), ...flags(country,contact),
+    country, linkedin: contactLinkedInProfile(contact?.properties), ...workspaceContactFlags(country,contact),
   };
 }
 

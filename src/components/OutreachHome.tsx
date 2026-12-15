@@ -4,6 +4,7 @@ import {AskTalentera} from "./AskTalentera";
 import {DailyBrief} from "./DailyBrief";
 import {WorkspaceReports} from "./WorkspaceReports";
 import {TeamAccess,usesWorkGoogle} from "./TeamAccess";
+import {PhoneCredits} from "./PhoneCredits";
 import {TaskPlanner} from "./TaskPlanner";
 import {InventoryComparison} from "./InventoryComparison";
 import {KSA,UAE} from "@/lib/country-mix";
@@ -150,7 +151,7 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
  };
  const [usageRevision,refreshUsage]=useState(0);
  const [validateCrm,checkCrm]=useState(0);
- const logCheck=useResource<Record<"calls"|"communications",Record<string,boolean>>>(administrator&&tab==="assign"&&validateCrm?"/api/workspace/activity":"",validateCrm);
+ const logCheck=useResource<Record<"calls"|"communications"|"emails"|"verification"|"phones",Record<string,boolean>>>(administrator&&tab==="assign"&&validateCrm?"/api/workspace/activity":"",validateCrm);
  const aiUsage=useResource<{verifierConfigured?:boolean;configured:boolean;model:string;draft:number;dailyLimit:number;news:number;newsLimit:number;research:boolean}>(administrator&&tab==="assign"?"/api/workspace/ai-check":"",revision+usageRevision);
  async function verifyAI(){
    setCheck("waiting");
@@ -378,16 +379,18 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
       <div className={styles.row}><h1>Assign tasks</h1>{planner}</div>
       <InventoryComparison key={revision} onChanged={reload}/>
       <WorkspaceAssign key={owner} owner={owner} manager={true} today={today} lang="en" onChanged={reload}/>
+      <PhoneCredits/>
       <TeamAccess access={session.access} onChange={access=>setSession(s=>({...s,access}))}
         pinsPaused={session.pinsPaused} googleReady={session.googleReady} onPause={pauseCodes}/>
       <section className={styles.card}>
        <div className={styles.row}><h2>HubSpot activity logging</h2>
         <button className={styles.secondary} onClick={()=>checkCrm(n=>n+1)}>Check CRM fields</button></div>
-       <small>Checks the fields and activity links for calls, WhatsApp and LinkedIn. No activity is created.</small>
+       <small>Read-only checks for contact fields and activity links. No messages, lookups or CRM writes.</small>
        {validateCrm>0&&<div role="status">{logCheck.error?"CRM check unavailable.":logCheck.data?
-         (["calls","communications"] as const).map(k=>{
-           const failures=Object.entries(logCheck.data?.[k]||{}).filter(([,ok])=>!ok).map(([name])=>name);
-           return <p key={k}>{k==="calls"?"Calls":"WhatsApp & LinkedIn"} · {failures.length?"Review "+failures.join(", "):"Fields and links verified"}</p>;
+         (["calls","communications","emails","verification","phones"] as const).map(k=>{
+           const failures=Object.entries(logCheck.data?.[k]||{status:false}).filter(([,ok])=>!ok).map(([name])=>name);
+           const label={calls:"Calls",communications:"WhatsApp & LinkedIn",emails:"Email",verification:"MillionVerifier Status",phones:"Contact creation"};
+           return <p key={k}>{label[k]} · {failures.length?"Review "+failures.join(", "):k==="verification"?"Mapping verified":"Fields and links verified"}</p>;
          }):"Checking HubSpot…"}</div>}
       </section>
       <section className={styles.card}>
