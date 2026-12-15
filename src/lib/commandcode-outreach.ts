@@ -53,21 +53,34 @@ function writeState(file: string, state: Ledger) {
   renameSync(/* turbopackIgnore: true */ temp, /* turbopackIgnore: true */ file);
 }
 
+const memoKey = (kind:"draft"|"news",input:unknown) =>
+  createHash("sha256").update(JSON.stringify([kind,input])).digest("hex");
+function fresh(kind:"draft"|"news",entry?:Entry):entry is Entry {
+  if(!entry)return false;
+  const ttl=kind==="news"?(entry.value==null?dayMs/4:7*dayMs):dayMs;
+  return Date.now()-entry.at<ttl;
+}
+
+// The normal draft path can reuse a previous verified trigger without a
+// search. A cache miss here must never reserve a credit or call a provider.
+export function readNewsMemo(input:unknown):unknown {
+  const entry=readState(commandCodeConfig().statePath).cache[memoKey("news",input)];
+  return fresh("news",entry)?entry.value:undefined;
+}
+
 // The app runs in a single Node process. Reserve synchronously before contacting
 // either provider. LinkedIn and multichannel drafts share one daily allowance.
 export async function outreachMemo<T>(
   kind: "draft" | "news", input: unknown, make: () => Promise<T>
 ): Promise<{ value: T; cached: boolean }> {
   const { statePath, dailyLimit } = commandCodeConfig();
-  const key = createHash("sha256").update(JSON.stringify([kind, input])).digest("hex");
+  const key = memoKey(kind,input);
   const id = statePath + "|" + key;
   const current = pending.get(id);
   if (current) return { value: await current as T, cached: true };
   const state = readState(statePath);
   const prior = state.cache[key];
-  // A missing result should not hide a new press release for the whole week.
-  const ttl = kind === "news" ? (prior?.value == null ? dayMs / 4 : 7 * dayMs) : dayMs;
-  if (prior && Date.now() - prior.at < ttl) {
+  if (fresh(kind,prior)) {
     return { value: prior.value as T, cached: true };
   }
   if (state[kind] >= (kind === "news" ? 15 : dailyLimit)) {

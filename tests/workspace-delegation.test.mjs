@@ -11,7 +11,8 @@ import {SESSION,issueSession,issueVerifiedSession,rotateCode,setPinsPaused,works
 // Run the real route authorization, signed session, request store and dial
 // guards. No CRM, model, Google or telephony connection is used here.
 const fake={
-  "workspace-tasks": 'export const workspaceTasks={list:async owner=>({owner}),complete:async(owner,id)=>({owner,id})};'+
+  "workspace-tasks": 'export const workspaceTasks={list:async owner=>({owner}),complete:async(owner,id)=>({owner,id}),'+
+    'reschedule:async(owner,taskId,expectedDue,due)=>({owner,taskId,expectedDue,due}),online:async(owner,after)=>({owner,after})};'+
     'export const getWorkspaceTask=async(owner,id)=>({owner:id==="2"?"marita":owner,id,company:"Example",'+
     'contactId:"3",type:"CALL",status:"NOT_STARTED",phone:"+12025550125",email:"",doNotContact:false});',
   "hubspot":"export const activityIds=async()=>[];",
@@ -36,6 +37,7 @@ for(const name of ["tasks","activity","ats","draft","requests","call"]){
   routes[name]=await import("../src/app/api/workspace/"+name+"/route.ts");
 }
 const phoneAdmin=await import("../src/app/api/workspace/phones/settings/route.ts");
+const online=await import("../src/app/api/workspace/online-leads/route.ts");
 const phones=await import("../src/app/api/workspace/phones/route.ts");
 const handoff=await import("../src/app/api/workspace/handoff/route.ts");
 aliases.deregister();
@@ -130,6 +132,39 @@ test("live delegation preserves caller identity, requires confirmation and audit
   assert.equal((await post("tasks",manager,live)).status,503);
 });
 
+test("reschedule is explicit and scoped to the rep or a live manager, never a simulation",async t=>{
+  const {manager,rep,logs}=await setup(t);
+  const body={action:"reschedule",taskId:"20",expectedDue:"",due:"2099-12-20T09:30:00.000Z",confirm:true};
+  for(const [cookie,headers,status] of [[null,live,401],[manager,{},403],[manager,sim,403],[rep,live,403]]) {
+    assert.equal((await post("tasks",cookie,headers,body)).status,status);
+  }
+  for(const bad of [{due:"2099-01-02"},{due:"2099-02-31T09:00:00.000Z"},{expectedDue:undefined},
+    {confirm:false},{owner:"marita"},{taskId:"0"}]){
+    assert.equal((await post("tasks",manager,live,{...body,...bad})).status,400);
+  }
+  const result=await post("tasks",manager,scope("live","marita"),body);
+  assert.deepEqual(await result.json(),{owner:"marita",taskId:"20",expectedDue:"",due:body.due});
+  assert.equal((await (await post("tasks",rep,{},body)).json()).owner,"daniel");
+  assert.ok(logs.some(([,d])=>d.action==="reschedule"&&d.manager==="Abdullah"&&d.owner==="marita"));
+});
+
+test("online pages and stable task reads refuse cross-owner queries or impersonation headers",async t=>{
+  const {manager,rep}=await setup(t);
+  for(const read of [online.GET,routes.tasks.GET]){
+    assert.equal((await read(request(null,{},null,"?owner=daniel"))).status,401);
+    assert.equal((await read(request(rep,{},null,"?owner=marita"))).status,403);
+    assert.equal((await read(request(rep,live))).status,403);
+    assert.equal((await read(request(manager,live,null,"?owner=marita"))).status,403);
+    assert.equal((await read(request(rep,{},null,"?owner=marita&owner=daniel"))).status,403);
+    assert.equal((await read(request(manager,{},null,"?owner=daniel&after=invalid"))).status,400);
+    assert.equal((await read(request(manager,{},null,"?owner=daniel"))).status,200);
+  }
+  const page=await online.GET(request(manager,sim,null,"?owner=daniel&after=456"));
+  assert.deepEqual(await page.json(),{owner:"daniel",after:"456"});
+  assert.equal(page.headers.get("Cache-Control"),"private, no-store");
+  assert.equal((await routes.tasks.GET(request(rep,{},null,"?scope=all&paging=stable"))).status,200);
+});
+
 test("rep-specific requests keep the manager-wide inbox intact",async t=>{
   const {manager,rep}=await setup(t);
   const created=await (await post("requests",manager,live)).json();
@@ -219,6 +254,7 @@ test("Bassam's reporting session cannot initiate a dial or act as a rep",async t
   setPinsPaused(true);
   const token=issueVerifiedSession("bassam");
   assert.ok(token);
+  assert.equal((await online.GET(request(token,live))).status,401);
   assert.equal((await phoneAdmin.GET(request(token))).status,401);
   assert.equal((await phones.GET(request(token,live))).status,401);
   assert.equal((await handoff.POST(request(token,live,{}))).status,401);

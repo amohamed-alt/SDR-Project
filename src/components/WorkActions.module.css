@@ -1,6 +1,18 @@
 .card {
   container: outreach / inline-size;
 }
+.dates{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+@media (min-width:961px) and (min-height:660px){
+  [data-focus="work"] .header{padding:9px var(--g);flex:none}
+  [data-focus="work"] .header h2{font-size:1.2em}
+  [data-focus="work"] .header .person p{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  [data-focus="work"] .avatar{width:39px;height:39px}
+  [data-focus="work"] .steps{padding:3px 0}
+  [data-focus="work"] .steps li button{min-height:34px;padding:4px 8px}
+  [data-focus="work"] .card textarea[lang]{line-height:1.5;min-height:80px;height:clamp(88px,10.5vh,140px);padding:9px 12px}
+  [data-focus="work"] .card textarea[rows="7"]{height:clamp(126px,19vh,205px)}
+  [data-focus="work"] .card textarea[lang=ar]{font:500 17px/1.6 Tahoma,Arial,sans-serif}
+}
 
 .card bdi { overflow-wrap: anywhere; }
 

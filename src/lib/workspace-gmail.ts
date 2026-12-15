@@ -2,7 +2,7 @@ import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, 
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { calendarOrganizer } from "./calendar-organizers.ts";
-import { danielEvalufyEmail, pinnedGoogleEmail } from "./workspace-identities.ts";
+import { danielEvalufyEmail, danielTalenteraEmail, pinnedGoogleEmail } from "./workspace-identities.ts";
 import { workGoogleClient } from "./work-google-client.ts";
 import { schedulerEmail } from "./workspace-scheduler.ts";
 import { checkMailRecipient, requireVerifiedMailbox } from "./workspace-verification.ts";
@@ -18,14 +18,20 @@ export const gmailCookieOptions = {
 export const gmailPrefix = "sdr-gmail-v1.";
 const scope = "https://www.googleapis.com/auth/gmail.send";
 const dir = () => join(process.env.SDR_WORKSPACE_DIR || "/app/data/workspace","gmail");
-const file = (owner:SdrKey) => join(dir(),owner+".enc");
+type Mailbox = SdrKey | "abdullah";
+// true keeps the existing signed Daniel Evalufy flow compatible with open consents.
+type Alternate = boolean | "talentera";
+type ReturnRep = "marita" | "daniel";
+export const hasManagerMailbox = (owner:SdrKey):owner is ReturnRep => owner==="marita" || owner==="daniel";
+const file = (owner:Mailbox) => join(dir(),owner+".enc");
 const sha = (s:string) => createHash("sha256").update(s).digest("base64url");
 const conflict = () => new FollowupTaskError("Check Gmail’s Sent folder. A previous send for this task is pending or already recorded.");
 
-function config(owner:SdrKey,evalufy=false) {
-  if (!Object.hasOwn(SDR_OWNERS,owner) || process.env.DEMO_MODE==="true") return null;
+function config(owner:Mailbox,alternate:Alternate=false) {
+  if ((owner!=="abdullah" && !Object.hasOwn(SDR_OWNERS,owner)) || process.env.DEMO_MODE==="true") return null;
+  if (alternate && owner!=="daniel") return null;
   const identity = calendarOrganizer(owner);
-  const email = evalufy ? (owner==="daniel" ? danielEvalufyEmail() : "") :
+  const email = alternate==="talentera" ? danielTalenteraEmail() : alternate ? danielEvalufyEmail() :
     (owner==="zein" || owner==="ursula" ? pinnedGoogleEmail(owner) :
     process.env[identity.emailEnvironmentVariable]?.trim() || identity.email).toLowerCase();
   const oauth = workGoogleClient(email);
@@ -38,18 +44,22 @@ function config(owner:SdrKey,evalufy=false) {
   const url = new URL(redirect);
   if (url.protocol!=="https:" || url.pathname!==gmailCookieOptions.path || url.search || url.hash || url.password || url.username) return null;
   const key = createHmac("sha256",master).update([gmailPrefix,owner,email,client,redirect].join("|")).digest();
-  return { owner,email,client,secret,redirect,key,evalufy };
+  return { owner,email,client,secret,redirect,key,alternate };
 }
 type Settings = NonNullable<ReturnType<typeof config>>;
-function signedState(c:Settings, verifier:string, delegate:boolean, expires:string) {
-  const data = gmailPrefix+[c.evalufy?"daniel-evalufy":c.owner,delegate?"1":"0",expires].join(".");
+function signedState(c:Settings, verifier:string, delegate:boolean, expires:string, worklist?:ReturnRep) {
+  const id = worklist ? "abdullah-"+worklist :
+    c.alternate==="talentera" ? "daniel-talentera" : c.alternate ? "daniel-evalufy" : c.owner;
+  const data = gmailPrefix+[id,delegate?"1":"0",expires].join(".");
   return data+"."+createHmac("sha256",c.key).update(data+"|"+verifier).digest("base64url");
 }
-export function startGmail(owner:SdrKey, delegate:boolean, evalufy=false) {
-  const c = config(owner,evalufy);
+export function startGmail(owner:Mailbox, delegate:boolean, alternate:Alternate=false, worklist?:ReturnRep) {
+  if (owner==="abdullah" && (delegate || alternate)) return null;
+  if (worklist && (owner!=="abdullah" || !hasManagerMailbox(worklist))) return null;
+  const c = config(owner,alternate);
   if (!c) return null;
   const verifier = randomBytes(32).toString("base64url");
-  const state = signedState(c,verifier,delegate,String(Date.now()+gmailCookieOptions.maxAge*1000));
+  const state = signedState(c,verifier,delegate,String(Date.now()+gmailCookieOptions.maxAge*1000),worklist);
   const url = new URL("https://accounts.google.com/o/oauth2/v2/auth");
   url.search = new URLSearchParams({
     client_id:c.client, redirect_uri:c.redirect, response_type:"code", state, scope:"openid email "+scope,
@@ -61,13 +71,17 @@ export function startGmail(owner:SdrKey, delegate:boolean, evalufy=false) {
 export function gmailGrant(state:string, verifier:string) {
   const [,id,flag,exp] = state.split(".");
   const evalufy=id==="daniel-evalufy";
-  const owner = evalufy ? "daniel" : (Object.keys(SDR_OWNERS) as SdrKey[]).find(key=>key===id);
+  const talentera=id==="daniel-talentera";
+  const worklist:ReturnRep|undefined=id==="abdullah-daniel"?"daniel":id==="abdullah-marita"?"marita":undefined;
+  const owner:Mailbox|undefined = id==="abdullah" || worklist ? "abdullah" :
+    evalufy || talentera ? "daniel" : (Object.keys(SDR_OWNERS) as SdrKey[]).find(key=>key===id);
+  if (owner==="abdullah" && flag!=="0") return null;
   if (!owner || !/^\d{13}$/.test(exp) || Number(exp)<=Date.now() || !/^[\w-]{43}$/.test(verifier)) return null;
-  const c = config(owner,evalufy);
+  const c = config(owner,talentera?"talentera":evalufy);
   if (!c) return null;
-  const expected = Buffer.from(signedState(c,verifier,flag==="1",exp)), given=Buffer.from(state);
+  const expected = Buffer.from(signedState(c,verifier,flag==="1",exp,worklist)), given=Buffer.from(state);
   return given.length===expected.length && timingSafeEqual(given,expected)
-    ? {owner,delegate:flag==="1",...(evalufy && {evalufy:true})} : null;
+    ? {owner,delegate:flag==="1",...(evalufy && {evalufy:true}),...(talentera && {talentera:true}),...(worklist && {worklist})} : null;
 }
 async function safeJson(url:string, init:RequestInit) {
   const response = await fetch(url,{...init,signal:AbortSignal.timeout(12000),cache:"no-store",redirect:"error"});
@@ -89,7 +103,7 @@ async function atomicWrite(path:string, value:string) {
 }
 export async function connectGmail(state:string, verifier:string, code:string) {
   const grant = gmailGrant(state,verifier);
-  const c = grant && config(grant.owner,grant.evalufy);
+  const c = grant && config(grant.owner,grant.talentera?"talentera":grant.evalufy);
   if (!grant || !c || !code || code.length>4096) throw Error("Invalid Gmail authorization");
   const {access,refresh} = await token(c,{
     grant_type:"authorization_code",code,redirect_uri:c.redirect,code_verifier:verifier,
@@ -115,16 +129,23 @@ async function readGrant(c:Settings) {
     return {refresh,delegated,version:sha(raw)};
   } catch { return null; }
 }
-export async function gmailStatus(owner:SdrKey, manager:boolean) {
-  const primary=config(owner), alternate=owner==="daniel" ? config(owner,true) : null;
-  const otherGrant=alternate && await readGrant(alternate);
-  const c = otherGrant ? alternate : primary ?? alternate;
-  const grant=otherGrant ?? (c && await readGrant(c));
+export async function gmailStatus(owner:Mailbox, manager:boolean) {
+  const primary=config(owner), evalufy=owner==="daniel" ? config(owner,true) : null;
+  const talentera=owner==="daniel" ? config(owner,"talentera") : null;
+  let c=primary??talentera??evalufy;
+  let grant=null;
+  for(const candidate of [primary,talentera,evalufy]){
+    if(!candidate)continue;
+    grant=await readGrant(candidate);
+    if(grant){c=candidate;break;}
+  }
   return {configured:!!c,email:c?.email || "",connected:!!grant,delegated:!!grant?.delegated,
-    ...(!manager && alternate && {evalufyEmail:alternate.email,primaryEmail:primary?.email}),
+    ...(!manager && (evalufy||talentera) && {primaryEmail:primary?.email}),
+    ...(!manager && evalufy && {evalufyEmail:evalufy.email}),
+    ...(!manager && talentera && {talenteraEmail:talentera.email}),
     canSend:!!grant && (!manager || grant.delegated)};
 }
-export async function disconnectGmail(owner:SdrKey) {
+export async function disconnectGmail(owner:Mailbox) {
   await rm(/* turbopackIgnore: true */ file(owner),{force:true});
 }
 
@@ -196,8 +217,14 @@ export async function retryGmailLog(owner:SdrKey,target:Target,log:MailDeps["log
   return {sent:true,logged,reused:true};
 }
 export async function sendGmail(owner:SdrKey, manager:boolean, m:Message, deps:MailDeps) {
-  const c=config(owner,owner==="daniel" && m.from===danielEvalufyEmail()), grant=c && await readGrant(c);
-  if (!c || !grant || (manager && !grant.delegated) || m.from!==c.email || m.confirm!==true)
+  if (!Object.hasOwn(SDR_OWNERS,owner)) throw new FollowupTaskError("Check the task owner.",403);
+  // Only a verified live manager can select the manager's own grant.
+  // The task and receipt retain their original owner across both sender choices.
+  const own=manager && hasManagerMailbox(owner) ? config("abdullah") : null;
+  const c=own && m.from===own.email ? own : config(owner,
+    owner==="daniel" && m.from===danielTalenteraEmail() ? "talentera" : owner==="daniel" && m.from===danielEvalufyEmail());
+  const grant=c && await readGrant(c);
+  if (!c || !grant || (manager && c.owner!=="abdullah" && !grant.delegated) || m.from!==c.email || m.confirm!==true)
     throw new FollowupTaskError("Connect the correct Gmail account and check sender permissions.",403);
   if (![m.taskId,m.contactId,m.companyId].every(id=>/^[1-9]\d{0,19}$/.test(id)) ||
       !m.body.trim() || !m.subject.trim() || /[\r\n\0]/.test(m.subject+m.to+m.from))
@@ -219,7 +246,7 @@ export async function sendGmail(owner:SdrKey, manager:boolean, m:Message, deps:M
     current=await checkMailRecipient(owner,m,deps.lookup);
     result.trial=trialKey(current);
     if (verdict.expiresAt<=Date.now()) throw new FollowupTaskError("Email verification expired. Review the address again.");
-    if (!access || (await readGrant(c))?.version!==grant.version || config(owner,c.evalufy)?.email!==m.from)
+    if (!access || (await readGrant(c))?.version!==grant.version || config(c.owner,c.alternate)?.email!==m.from)
       throw new FollowupTaskError("Gmail authorization changed. Reconnect this mailbox before sending.",409);
     // Persist a single intent before the only non-idempotent network operation.
     try { await writeFile(/* turbopackIgnore: true */ path,JSON.stringify(result),{flag:"wx",mode:0o600}); }

@@ -1,3 +1,6 @@
+import { createHash } from "node:crypto";
+import { mkdir, readdir, writeFile } from "node:fs/promises";
+import path from "node:path";
 import { getTrials } from "./workspace-trials.ts";
 import { SDR_OWNERS, type SdrKey } from "./sdr-owners.ts";
 import { CONTACT_LINKEDIN_PROPERTIES, contactLinkedInProfile } from "./linkedin-profile.ts";
@@ -12,6 +15,8 @@ import { ATTEMPT_DISPOSITIONS, CONNECTED_DISPOSITIONS, WRONG_NUMBER_DISPOSITION 
 import { createJournaledTask, FollowupTaskError, taskIntentExists } from "./rm-task-journal.ts";
 import { taskKind } from "./workspace-task-kind.ts";
 import { managedNew, SOURCE_FIELDS } from "./workspace-stock.ts";
+import { onlineLeadsPage } from "./workspace-online-leads.ts";
+import { nextObjectId } from "./workspace-task-page.ts";
 import type { HubSpotRecord } from "./types.ts";
 import type { SearchFilter } from "./hubspot.ts";
 import type {
@@ -21,7 +26,7 @@ import type {
 
 type Crm = Pick<typeof import("./hubspot.ts"),
   "readAssociations" | "confirmEmptyHistory" | "batchRead" | "searchWorkspacePage" | "getPropertyDefinitions" |
-  "listOwners" | "availablePropertyNames" | "completeTaskOnce" | "createFollowupTaskOnce">;
+  "listOwners" | "availablePropertyNames" | "completeTaskOnce" | "updateTaskDueDatesOnce" | "createFollowupTaskOnce">;
 export const OPEN = ["NOT_STARTED", "IN_PROGRESS", "WAITING", "DEFERRED"];
 const MARKER = "[SDR · Abdullah]";
 const TASK_FIELDS = ["hs_task_subject", "hs_task_status", "hs_task_type", "hs_timestamp", "hubspot_owner_id",
@@ -124,6 +129,21 @@ function eligibilityMessage(candidate: WorkspaceCandidate) {
 }
 
 export function createWorkspaceTaskStore(crm: Crm, directory = "/app/data/workspace-tasks") {
+  // Keep a fixed time for a manually rescheduled stock task across reloads.
+  // Write intent before the CRM call so a timeout cannot lose the hold. It
+  // only applies if the fresh owner, task ID and exact HubSpot due time match.
+  const holds = (date:Date) => path.join(directory,"manual-due",riyadhDay(date));
+  const holdId = (owner:SdrKey,id:string,at:number) =>
+    createHash("sha256").update([owner,id,at].join("|")).digest("hex");
+  async function reserveTime(owner:SdrKey,id:string,at:number) {
+    const dir = holds(new Date(at));
+    await mkdir(dir,{recursive:true,mode:0o700});
+    try {
+      await writeFile(path.join(dir,holdId(owner,id,at)),"",{flag:"wx",mode:0o600});
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code!=="EEXIST") throw error;
+    }
+  }
   async function contactFields() {
     const available = await crm.availablePropertyNames("contacts");
     return unique([...BASE_CONTACT, ...OPTIONAL_CONTACT.filter(k => available.has(k))]);
@@ -174,7 +194,7 @@ export function createWorkspaceTaskStore(crm: Crm, directory = "/app/data/worksp
     }));
   }
 
-  async function list(owner: SdrKey, scope: WorkspaceScope, after?: string, now = new Date()): Promise<WorkspaceTasksResponse> {
+  async function list(owner: SdrKey, scope: WorkspaceScope, after?: string, now = new Date(), stable = false): Promise<WorkspaceTasksResponse> {
     const filters: SearchFilter[] = [
       { propertyName: "hubspot_owner_id", operator: "EQ", value: SDR_OWNERS[owner].ownerId },
       { propertyName: "hs_task_status", operator: "IN", values: OPEN },
@@ -184,7 +204,12 @@ export function createWorkspaceTaskStore(crm: Crm, directory = "/app/data/worksp
       filters.push({ propertyName: "hs_timestamp", operator: "BETWEEN", value: String(start), highValue: String(start + 86_400_000 - 1) });
     }
     if (scope === "overdue") filters.push({ propertyName: "hs_timestamp", operator: "LT", value: String(now.getTime()) });
-    const page = await crm.searchWorkspacePage("tasks", TASK_FIELDS, filters, "hs_timestamp", 50, after);
+    // Mutable result sets skip rows with offset paging when a task on an earlier page is
+    // completed. The Worklist keeps the initial count and sorts by due date on screen.
+    // Legacy consumers, including the strict morning coverage check, keep offset totals.
+    if (stable && after) filters.push({propertyName:"hs_object_id",operator:"GT",value:after});
+    const page = await crm.searchWorkspacePage("tasks", ["hs_object_id"], filters,
+      stable ? "hs_object_id" : "hs_timestamp", 100, stable ? undefined : after);
     // HubSpot search is eventually consistent. Re-read current ownership and status.
     const fresh = byId(await crm.batchRead("tasks", page.results.map(r => r.id), TASK_FIELDS));
     const active = page.results.flatMap(item => {
@@ -195,7 +220,25 @@ export function createWorkspaceTaskStore(crm: Crm, directory = "/app/data/worksp
       if (scope === "overdue" && !(ts < now.getTime())) return [];
       return [r];
     });
-    return { tasks: await rows(owner, active), owner, total: page.total, after: page.paging?.next?.after ? String(page.paging.next.after) : null };
+    const next = stable ? nextObjectId(page,after) : page.paging?.next?.after ? String(page.paging.next.after) : null;
+    const tasks = await rows(owner,active);
+    // A single local directory read for today's queue, no per-task lookups
+    // or history requests when scanning all open tasks or morning inventory.
+    if (stable && scope==="today" && tasks.some(t=>t.managedNew && when(t.due)>now.getTime())) {
+      const saved = new Set(await readdir(holds(now)).catch(error=>{
+        if (error.code==="ENOENT") return [];
+        throw error;
+      }));
+      for (const task of tasks) {
+        const due = when(task.due);
+        if (task.managedNew && due>now.getTime() && saved.has(holdId(owner,task.id,due))) task.manualDue=true;
+      }
+    }
+    return { tasks, owner, total: page.total, after: next };
+  }
+
+  async function online(owner:SdrKey, after?:string) {
+    return onlineLeadsPage(crm, owner, after, await contactFields(), describe, isOpen);
   }
 
   async function owned(owner: SdrKey, taskId: string) {
@@ -216,18 +259,58 @@ export function createWorkspaceTaskStore(crm: Crm, directory = "/app/data/worksp
       }
     }
   }
-  async function complete(owner: SdrKey, taskId: string) {
-    await verifyOptions({ hs_task_status: "COMPLETED" });
-    const task = await owned(owner, taskId);
-    if (!task) throw new FollowupTaskError("Task not found or reassigned.", 404);
-    if (value(task, "hs_task_status") === "COMPLETED") return { completed: true, taskId, reused: true };
-    if (!isOpen(task)) throw new FollowupTaskError("Unknown task status. Check HubSpot before updating.");
-    await crm.completeTaskOnce(taskId);
-    const result = await owned(owner, taskId);
-    if (value(result || undefined, "hs_task_status") !== "COMPLETED") {
-      throw new FollowupTaskError("Could not verify completion. Review HubSpot before retrying.", 502);
-    }
-    return { completed: true, taskId, reused: false };
+  // Reject overlapping clicks for this task in the current worker. CRM reads
+  // before and after each change also guard against stale tabs and reassignment.
+  const updating = new Set<string>();
+  async function updateOne<T>(id:string, action:()=>Promise<T>) {
+    if (updating.has(id)) throw new FollowupTaskError("This task is being updated. Refresh before retrying.");
+    updating.add(id);
+    try { return await action(); } finally { updating.delete(id); }
+  }
+  function complete(owner:SdrKey, taskId:string) {
+    return updateOne(taskId, async () => {
+      await verifyOptions({ hs_task_status: "COMPLETED" });
+      const task = await owned(owner, taskId);
+      if (!task) throw new FollowupTaskError("Task not found or reassigned.", 404);
+      if (value(task, "hs_task_status") === "COMPLETED") return { completed: true, taskId, reused: true };
+      if (!isOpen(task)) throw new FollowupTaskError("Unknown task status. Check HubSpot before updating.");
+      // A timeout can happen after the write succeeds. Verify instead of retrying it.
+      try { await crm.completeTaskOnce(taskId); } catch { /* Verify the CRM value below. */ }
+      const result = await owned(owner, taskId);
+      if (value(result || undefined, "hs_task_status") !== "COMPLETED") {
+        throw new FollowupTaskError("Could not verify completion. Review HubSpot before retrying.", 502);
+      }
+      return { completed: true, taskId, reused: false };
+    });
+  }
+
+  function reschedule(owner:SdrKey, taskId:string, expectedDue:string, due:string) {
+    return updateOne(taskId, async () => {
+      const target = Date.parse(due);
+      if (!Number.isFinite(target) || new Date(target).toISOString() !== due || target <= Date.now()) {
+        throw new FollowupTaskError("Select a future date and time.",400);
+      }
+      const fields = await crm.getPropertyDefinitions("tasks",["hs_timestamp"]);
+      if (!fields.some(f=>f.name==="hs_timestamp" && f.type==="datetime" && !f.archived &&
+        !f.calculated && !f.modificationMetadata?.readOnlyValue)) {
+        throw new FollowupTaskError("Could not verify the HubSpot due date field.",502);
+      }
+      const task = await owned(owner,taskId);
+      if (!task) throw new FollowupTaskError("Task not found or reassigned.",404);
+      if (!isOpen(task)) throw new FollowupTaskError("Only open tasks can be rescheduled.");
+      const previous = value(task,"hs_timestamp");
+      if (when(previous) === target) return {rescheduled:true,taskId,due,reused:true};
+      if (previous ? when(previous) !== Date.parse(expectedDue) : expectedDue !== "") {
+        throw new FollowupTaskError("The due date changed in HubSpot. Refresh the task and review it again.");
+      }
+      if (managedNew(task)) await reserveTime(owner,taskId,target);
+      try { await crm.updateTaskDueDatesOnce([{id:taskId,target:due}]); } catch { /* Verify after a timeout. */ }
+      const saved = await owned(owner,taskId);
+      if (!saved || !isOpen(saved) || when(value(saved,"hs_timestamp")) !== target) {
+        throw new FollowupTaskError("Could not verify the new due date. Review HubSpot before retrying.",502);
+      }
+      return {rescheduled:true,taskId,due,reused:false};
+    });
   }
 
   // Assignment is based on the entire company, with no reporting-date or rep filter.
@@ -459,5 +542,5 @@ export function createWorkspaceTaskStore(crm: Crm, directory = "/app/data/worksp
     return {items};
   }
 
-  return {list,get,complete,candidates,assign};
+  return {list,get,complete,reschedule,online,candidates,assign};
 }

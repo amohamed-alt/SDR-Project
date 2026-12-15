@@ -8,10 +8,15 @@ for (const width of [1440,390])test("Queue protected timing, confirmed logging a
     ats:{linked:true,vendor:"Talentera",careerUrl:"https://example.com/jobs"},managedNew:true};
   const all=[task,{...task,id:"102",company:"Valley Medical",firstName:"Salma",country:"United Arab Emirates",sector:"healthcare"},
     {...task,id:"103",company:"Harbor Logistics",firstName:"Hani",kind:"followup",subject:"Follow-up",managedNew:false,due:new Date(Date.now()+3600000).toISOString()}];
+  const drafted:Record<string,string>[]=[];
   const writes:Record<string,string>[]=[];
   await page.route("**/api/workspace/**",async r=>{
     const req=r.request(),url=new URL(req.url());
     if(url.pathname.endsWith("/handoff"))return r.fulfill({json:{handoff:"mock-receipt",expiresAt:Date.now()+300000}});
+    if(url.pathname.endsWith("/draft")){
+      drafted.push(req.postDataJSON());
+      return r.fulfill({json:{draft:{subject:"مقابلات المدربين",email:"هلا سعود، كيف ترتبون مقابلات المدربين قبل الموسم؟",whatsapp:"هلا سعود، كيف تختارون مدربين الموسم الجديد؟",linkedin:"هلا سعود",call:"هلا سعود"},cached:false}});
+    }
     if(req.method()==="POST")writes.push(req.postDataJSON());
     if(url.pathname.endsWith("/session"))return r.fulfill({json:{actor:"marita",ai:true,demo:false}});
     if(url.pathname.endsWith("/requests"))return r.fulfill({json:{items:[]}});
@@ -32,10 +37,21 @@ for (const width of [1440,390])test("Queue protected timing, confirmed logging a
   await expect(page.getByRole("heading",{name:"Salma"})).toBeVisible();
   await button("Return to skipped · 1").click();
   await page.getByRole("list",{name:"Outreach sequence"}).getByRole("button",{name:"WhatsApp",exact:true}).click();
-  await button("Arabic").click();
+  await expect(button("Arabic")).toHaveAttribute("aria-pressed","true");
+  const draft=page.getByLabel("Draft",{exact:true});
+  await expect(draft).toHaveValue("هلا سعود، كيف تختارون مدربين الموسم الجديد؟");
+  await button("Email").click();
+  await expect(draft).toHaveValue(/مقابلات المدربين/);
+  await expect(page.getByLabel("Subject",{exact:true})).toHaveValue("مقابلات المدربين");
+  if(process.env.SDR_WALKTHROUGH_DIR)await page.screenshot({path:process.env.SDR_WALKTHROUGH_DIR+"/queue-email-"+width+".png",fullPage:true});
+  if(width>960)expect(await page.evaluate(()=>document.documentElement.scrollHeight<=innerHeight+1)).toBe(true);
+  await button("WhatsApp").click();
+  expect(drafted).toEqual([{taskId:"101",lang:"ar",research:false}]);
   await page.getByText(/Industry hook · Ittihad/).click();
   await button("Use for WhatsApp").click();
   await expect(page.getByLabel("Draft",{exact:true})).toHaveValue(/هلا سعود.*نادي الاتحاد/);
+  const edited=(await draft.inputValue())+"\nموعد الأربعاء ٣؟ & الخميس";
+  await draft.fill(edited);
   await expect(page.getByRole("link",{name:"Open WhatsApp"})).toHaveAttribute("href",/^https:\/\/wa\.me\//);
   expect(writes).toHaveLength(0);
   await expect(button("I sent it · Log in HubSpot")).toHaveCount(0);
@@ -44,6 +60,7 @@ for (const width of [1440,390])test("Queue protected timing, confirmed logging a
     await page.getByRole("link",{name:"Open WhatsApp"}).click();
     const tab=await pending;
     await tab.waitForURL(/^https:\/\/wa\.me\//);
+    expect(new URL(tab.url()).searchParams.get("text")).toBe(edited);
     await tab.close();
   };
   await open();

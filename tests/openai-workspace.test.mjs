@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { commandCodeConfig, commandCodeOutreach } from "../src/lib/commandcode-outreach.ts";
 import { draftTask } from "../src/lib/workspace-copy-ai.ts";
-import { templates } from "../src/lib/outreach-copy.ts";
+import { templates,withSender } from "../src/lib/outreach-copy.ts";
 
 const task = {
   id:"123456789", contactId:"99887766", firstName:"Saud", lastName:"TestName", owner:"daniel",
@@ -89,7 +89,9 @@ test("one OpenAI request covers all channels, names stay local, and both outreac
   assert.doesNotMatch(requests[0].body,/Saud|TestName|Omar|123456789|99887766|not-sent|966500000000|private-notes|Recruitment Leader/);
   assert.doesNotMatch(await readFile(state,"utf8"),/Saud|سعود|Omar|عمر|not-sent|test-secret/);
   assert.equal((await draftTask(task,"ar",false)).local,false);
-  assert.equal((await draftTask(task,"en",false)).local,true);
+  let reason;
+  assert.equal((await draftTask(task,"en",false,value=>reason=value)).local,true);
+  assert.equal(reason,"limit");
   await assert.rejects(commandCodeOutreach({...task,brand:"Evalufy"}),/daily message limit/);
   assert.equal(requests.length,1);
 });
@@ -140,6 +142,10 @@ test("research sends the company domain only and reuses the verified headline",a
   };
   const a=await draftTask(task,"ar",true);
   const b=await draftTask({...task,firstName:"Nora"},"ar",true);
+  const repeat=await draftTask(task,"ar",false);
+  assert.deepEqual(repeat.source,a.source);
+  assert.equal(repeat.cached,true);
+  assert.equal(repeat.newsStatus,"found");
   assert.equal(a.local,false);
   assert.equal(a.source.url,"https://www.example.org/news/hiring");
   assert.deepEqual(b.source,a.source);
@@ -149,6 +155,92 @@ test("research sends the company domain only and reuses the verified headline",a
   assert.doesNotMatch(searches[0],/Saud|TestName|private-notes|not-sent|Example Organization/);
   assert.match(prompts[0],/New branch opens in Riyadh/);
   assert.doesNotMatch(prompts[0],/another company/);
+  const different=await draftTask({...task,domain:"example.com"},"ar",false);
+  assert.equal(different.source,null);
+  assert.equal(searches.length,1);
+  assert.doesNotMatch(prompts.at(-1),/New branch opens in Riyadh/);
+});
+
+test("changing the sender is reversible without changing the recipient, brand or custom copy",()=>{
+  for(const [owner,company,rep] of [["daniel","Evalufy","Daniel"],["marita","Talentera","Marita"]]){
+    for(const lang of ["en","ar"]){
+      const original=templates({...task,country:"Egypt",owner,firstName:rep},lang);
+      const draft=withSender(original,owner,lang,"abdullah");
+      assert.match(draft.email,lang==="ar"?/\nعبدالله\n/:new RegExp("Hi "+rep+",.*\\nAbdullah\\n"+company+"$","s"));
+      for(const channel of ["call","whatsapp","linkedin"]){
+        assert.match(draft[channel],lang==="ar"?/، أنا عبدالله من /:new RegExp("^Hi "+rep+", (it’s )?Abdullah (here )?from "+company));
+      }
+      assert.deepEqual(withSender(draft,owner,lang,"abdullah"),draft);
+      assert.deepEqual(withSender(draft,owner,lang,"rep"),original);
+      const edited={...original,email:original.email+"\ncustom footer",whatsapp:"Hi Daniel,\nDaniel from Evalufy here. Custom copy."};
+      assert.equal(withSender(edited,owner,lang,"abdullah").email,edited.email);
+      assert.equal(withSender(edited,owner,lang,"abdullah").whatsapp,edited.whatsapp);
+    }
+  }
+});
+
+test("one brief per country and angle, with only abstract note and verified application cues",async t=>{
+  const {requests}=await fixture(t);
+  const person={...task,title:"Campus Recruiter",country:"Qatar",
+    context:"Bilingual hiring. Contact private@address.com, do not forward this note.",
+    ats:{linked:true,status:"detected",vendor:"SecretSoftware",careerNotFound:false,careerUrl:"https://example.org/jobs",evidenceUrl:"https://example.org/jobs?token=confidential"}};
+  const first=await draftTask(person,"ar",false);
+  const alternate=await draftTask(person,"ar",false,undefined,true);
+  const repeat=await draftTask(person,"ar",false,undefined,true);
+  assert.equal(first.cached,false);
+  assert.equal(alternate.cached,false);
+  assert.equal(repeat.cached,true);
+  assert.equal(requests.length,2);
+  const data=JSON.parse(JSON.parse(requests[0].body).messages.find(row=>row.role==="user").content);
+  assert.equal(data.market,"QA");
+  assert.match(data.roleLens,/خريجين/);
+  assert.match(data.possibleScenario,/بلغتين/);
+  assert.match(data.applicationContext,/مسار تقديم/);
+  assert.match(requests[0].body,/قطري/);
+  assert.match(requests[1].body,/اختلاف مقيّمين/);
+  assert.doesNotMatch(JSON.stringify(requests),/SecretSoftware|example\.org|confidential|private|Bilingual|Campus Recruiter/);
+  for(const [country,dialect] of [["Egypt","مصري"],["KSA","سعودي"],["UAE","إماراتي"]]){
+    await draftTask({...person,country,ats:{...person.ats,linked:false}},"ar",false);
+    assert.ok(requests.at(-1).body.includes(dialect));
+    assert.doesNotMatch(requests.at(-1).body,/applicationContext/);
+  }
+});
+
+test("a long LinkedIn draft and an invented conversation do not discard a good personalized email",async t=>{
+  await fixture(t);
+  globalThis.fetch=async()=>completion({...ar,linkedin:"مثال على تقييم المرشحين ".repeat(9),whatsapp:"بعد محادثتنا أرسل لك مثال على تقييم المرشحين.",
+    email:"لو مرشحين عندكم ردوا على نفس شكوى العميل، واحد وعد بحل فوري والثاني سأل عن رقم الطلب عشان يتأكد."});
+  const recipient={...task,country:"Qatar",company:"شركة نور"};
+  const result=await draftTask(recipient,"ar",false);
+  assert.equal(result.local,false);
+  assert.deepEqual(result.localChannels,["whatsapp","linkedin"]);
+  assert.match(result.draft.email,/شركة نور.*رقم الطلب/);
+  assert.doesNotMatch(result.draft.whatsapp,/محادثتنا/);
+  assert.match(result.draft.whatsapp,/شنو/);
+  assert.match(withSender(result.draft,"daniel","ar","abdullah").email,/\nعبدالله\nإيفاليوفاي$/);
+});
+
+test("the English draft uses one brief, a localized recipient, one brand and a channel-specific ask",async t=>{
+  const {requests}=await fixture(t);
+  globalThis.fetch=async(url,opts)=>{
+    requests.push(JSON.parse(opts.body));
+    return completion({
+      subject:"One receptionist, two hotels",
+      call:"Who would tell a second hotel that a receptionist has already passed an interview?",
+      email:"If one hotel at your company fills its last shift, a manager could leave one note.\n\n“Ready for evenings. Ask the next property about their rota before inviting her again.”",
+      whatsapp:"A quick note at your company could spare a receptionist a second interview.",
+      linkedin:"One line on a shortlist at your company could help another hotel fill an evening shift."
+    });
+  };
+  const result=await draftTask({...task,owner:"marita",country:"QA",company:"Oasis Hotels",firstName:"سعود",sector:"hospitality"},"en",false);
+  assert.equal(requests.length,1);
+  assert.equal(result.local,false);
+  assert.deepEqual(result.localChannels,[]);
+  const draft=withSender(result.draft,"marita","en","abdullah");
+  assert.match(draft.email,/^Hi Saud,.*at Oasis Hotels.*Ready for evenings.*Rotana.*10 minutes.*\nAbdullah\nTalentera$/s);
+  assert.match(draft.whatsapp,/Hi Saud, Abdullah from Talentera here.*Oasis Hotels.*10 minutes/);
+  assert.match(draft.linkedin,/evening shift.*10 minutes/);
+  assert.doesNotMatch(JSON.stringify(draft),/Marita|Evalufy|at your company|[\u0600-\u06ff]/);
 });
 
 test("search outages do not fabricate a trigger, and provider failures preserve free templates",async t=>{

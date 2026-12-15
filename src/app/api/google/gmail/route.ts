@@ -4,7 +4,8 @@ import * as crm from "@/lib/hubspot";
 import { getWorkspaceTask } from "@/lib/workspace-tasks";
 import { recordTrial } from "@/lib/workspace-trials";
 import { logSentEmail } from "@/lib/workspace-email-log";
-import { deliveryStatus, disconnectGmail, gmailStatus, retryGmailLog, sendGmail } from "@/lib/workspace-gmail";
+import { deliveryStatus, disconnectGmail, gmailStatus, hasManagerMailbox, retryGmailLog, sendGmail } from "@/lib/workspace-gmail";
+import { workspaceManagerName } from "@/lib/workspace-auth";
 import { syncMailboxStatus } from "@/lib/workspace-verification-sync";
 import { checkMailRecipient, verifyMailbox } from "@/lib/workspace-verification";
 import { hasRepHeaders, repApi } from "@/lib/workspace-delegation";
@@ -33,17 +34,26 @@ function sameOrigin(req:NextRequest) {
 }
 const forbidden=()=>taskJson({error:"Verify the selected sender and sign in again."},403);
 export async function GET(req:NextRequest) {
+  if(matches(req,"abdullah"))return taskApi(req,"manager",async()=>{
+    if(hasRepHeaders(req)||workspaceManagerName(req)!=="Abdullah")return forbidden();
+    return taskJson(await gmailStatus("abdullah",false));
+  });
   return repApi(req,"mail",async ({owner})=>{
     if(!matches(req,owner))return forbidden();
     const params=req.nextUrl.searchParams;
     const ids=target.safeParse({taskId:params.get("taskId"),contactId:params.get("contactId"),companyId:params.get("companyId")});
-    const status=await gmailStatus(owner,hasRepHeaders(req));
-    return taskJson({...status,...(ids.success&&{delivery:await deliveryStatus(owner,ids.data)})});
+    const manager=workspaceManagerName(req)==="Abdullah";
+    if (manager!==hasRepHeaders(req))return forbidden();
+    const status=await gmailStatus(owner,manager);
+    return taskJson({...status,...(ids.success&&{delivery:await deliveryStatus(owner,ids.data)}),
+      ...(manager && hasManagerMailbox(owner) && {managerMailbox:await gmailStatus("abdullah",false)})});
   });
 }
 export async function POST(req:NextRequest) {
   return repApi(req,"mail",async ({owner})=>{
     if (!matches(req,owner) || !sameOrigin(req)) return forbidden();
+    const manager=workspaceManagerName(req)==="Abdullah";
+    if (manager!==hasRepHeaders(req))return forbidden();
     const input=await req.json().catch(()=>null);
     const retryInput=retry.safeParse(input);
     if(retryInput.success)return taskJson(await retryGmailLog(owner,retryInput.data,m=>logSentEmail(m,crm)));
@@ -54,21 +64,22 @@ export async function POST(req:NextRequest) {
       const current=await checkMailRecipient(owner,verify.data,getWorkspaceTask);
       const sync=await syncMailboxStatus(current,verdict,crm);
       // Opening an external draft leaves the dashboard. Recheck after all provider round trips.
-      if(verdict.result==="ok"&&!((await gmailStatus(owner,hasRepHeaders(req))).connected))
+      if(verdict.result==="ok"&&!((await gmailStatus(owner,manager)).connected))
         await checkMailRecipient(owner,verify.data,getWorkspaceTask);
       return taskJson({...verdict,sync});
     }
     const parsed=message.safeParse(input);
     if (!parsed.success) return taskJson({error:"Review the task, sender, recipient, subject and message."},400);
-    return taskJson(await sendGmail(owner,hasRepHeaders(req),parsed.data,{
+    return taskJson(await sendGmail(owner,manager,parsed.data,{
       lookup:getWorkspaceTask,recordTrial,log:m=>logSentEmail(m,crm),
       onVerification:(task,v)=>syncMailboxStatus(task,v,crm),
     }));
   });
 }
 export async function DELETE(req:NextRequest) {
-  return taskApi(req,"sdr",async owner=>{
-    if (owner==="manager" || hasRepHeaders(req) || !matches(req,owner) || !sameOrigin(req)) return forbidden();
+  return taskApi(req,"either",async actor=>{
+    const owner=actor==="manager" ? workspaceManagerName(req)==="Abdullah" ? "abdullah" : null : actor;
+    if (!owner || hasRepHeaders(req) || !matches(req,owner) || !sameOrigin(req)) return forbidden();
     await disconnectGmail(owner);
     return taskJson({connected:false});
   });

@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ExternalLink, Mail, Send } from "lucide-react";
 import { calendarOrganizer, type CalendarOrganizerId } from "@/lib/calendar-organizers";
-import type { DraftSet } from "@/lib/outreach-copy";
+import { withSender, type DraftSet, type OutreachLanguage } from "@/lib/outreach-copy";
 import { repHeaders, type ManagerMode } from "@/lib/rep-view";
 import { canInvite, gmailCompose, schedulerEmail } from "@/lib/workspace-scheduler";
 import type { WorkspaceTask } from "@/lib/workspace-task-types";
@@ -11,19 +11,24 @@ import ui from "./OutreachHome.module.css";
 import preview from "./RepMessagePreview.module.css";
 import styles from "./WorkspaceGmail.module.css";
 
-type GmailStatus = {
-  delivery?: "logged" | "retry" | "review" | "uncertain" | null;
+type Mailbox = {
   configured: boolean;
   connected: boolean;
   delegated: boolean;
   email: string;
   evalufyEmail?: string;
+  talenteraEmail?: string;
   primaryEmail?: string;
   canSend: boolean;
+};
+type GmailStatus = Mailbox & {
+  delivery?: "logged" | "retry" | "review" | "uncertain" | null;
+  managerMailbox?: Mailbox;
 };
 type Props = {
   task: WorkspaceTask;
   draft: DraftSet;
+  lang?: OutreachLanguage;
   managerMode?: ManagerMode;
   onPending?: (value: boolean) => void;
   onSent?: () => void;
@@ -78,8 +83,8 @@ function SenderStatus({owner}:{owner:"daniel"|"marita"}){
   return <span>{calendarOrganizer(owner).shortName} · {label}</span>;
 }
 
-function ConnectMailbox({organizerId,status,busy=false,quick=false}:{
-  organizerId:CalendarOrganizerId;status:GmailStatus;busy?:boolean;quick?:boolean;
+function ConnectMailbox({organizerId,status,busy=false,quick=false,worklist}:{
+  organizerId:CalendarOrganizerId;status:Mailbox;busy?:boolean;quick?:boolean;worklist?:"daniel"|"marita";
 }){
   const [delegate,setDelegate]=useState(false);
   const pending=useRef(false);
@@ -95,38 +100,44 @@ function ConnectMailbox({organizerId,status,busy=false,quick=false}:{
     return ()=>window.removeEventListener("focus",onReturn);
   },[quick]);
   const target=quick?{target:"_blank",rel:"noopener",onClick:()=>{pending.current=true;}}:{};
+  const manager=organizerId==="abdullah";
+  const multiple=!!(status.evalufyEmail||status.talenteraEmail);
+  const login="/api/google/gmail/connect?organizer="+organizerId+"&delegate="+(!manager&&delegate?"1":"0")+
+    (manager&&worklist?"&worklist="+worklist:"");
   return <>
-    <label className={styles.consent}>
+    {!manager&&<label className={styles.consent}>
       <input type="checkbox" disabled={busy} checked={delegate} onChange={event => setDelegate(event.target.checked)}/>
       <span>Allow Abdullah to send individual work emails on my behalf after reviewing each message.</span>
-    </label>
+    </label>}
     {status.connected && status.delegated && !delegate && <small>Reconnecting with this box unchecked removes manager access.</small>}
     <div className={ui.inline}>
-      {!busy && (!status.evalufyEmail || status.primaryEmail) && <a className={ui.secondary} {...target} href={"/api/google/gmail/connect?organizer=" + organizerId + "&delegate=" + (delegate ? "1" : "0")}>
-        {status.connected ? "Reconnect Gmail" : "Connect Gmail"}{status.evalufyEmail ? " · Bayt" : ""} <ExternalLink size={15} aria-hidden/>
+      {!busy && (!multiple || status.primaryEmail) && <a className={ui.secondary} {...target} href={login}>
+        {status.connected ? "Reconnect" : "Connect"}{manager?" my Gmail":" Gmail"}{multiple ? " · Bayt" : ""} <ExternalLink size={15} aria-hidden/>
+      </a>}
+      {!busy && status.talenteraEmail && <a className={ui.secondary} {...target} href={"/api/google/gmail/connect?organizer=daniel&account=talentera&delegate=" + (delegate ? "1" : "0")}>
+        Connect Talentera Gmail <ExternalLink size={15} aria-hidden/>
       </a>}
       {!busy && status.evalufyEmail && <a className={ui.secondary} {...target} href={"/api/google/gmail/connect?organizer=daniel&account=evalufy&delegate=" + (delegate ? "1" : "0")}>
         Connect Evalufy Gmail <ExternalLink size={15} aria-hidden/>
       </a>}
       {quick && <button type="button" className={ui.light} onClick={refresh}>Check Gmail connection</button>}
     </div>
-    {status.evalufyEmail && <small>Connecting {status.evalufyEmail} replaces the current sending account. Your calendar stays the same.</small>}
+    {multiple && <small>Connecting another mailbox replaces the current sending account. Your calendar stays the same.</small>}
   </>;
 }
 
-// The Scheduler only mounts this in the signed-in rep's own settings.
+// The Scheduler only mounts this in the signed-in user's own settings.
 // Reconnecting without opting in also revokes an existing delegation.
 export function GmailSettings({ organizerId }: { organizerId: CalendarOrganizerId }) {
-  if (organizerId === "abdullah" || organizerId === "bassam") return null;
+  if (organizerId === "bassam") return null;
   return <OwnGmail key={organizerId} organizerId={organizerId}/>;
 }
 
-function OwnGmail({ organizerId }: { organizerId: CalendarOrganizerId }) {
-  const status = useGmail(organizerId);
+function DisconnectMailbox({ organizerId,status,disabled }: { organizerId: CalendarOrganizerId;status:Mailbox;disabled?:boolean }) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   async function disconnect() {
-    if (busy || !status?.connected ||
+    if (disabled || busy || !status.connected ||
       !window.confirm("Disconnect " + status.email + " and stop all dashboard email sends from this account?")) return;
     setBusy(true);
     setMessage("");
@@ -136,11 +147,19 @@ function OwnGmail({ organizerId }: { organizerId: CalendarOrganizerId }) {
       setMessage("Gmail disconnected.");
       window.dispatchEvent(new Event(changed));
     } catch {
-      setMessage("Could not confirm disconnection. Reopen Scheduler to check.");
+      setMessage("Could not confirm disconnection. Refresh to check.");
     } finally {
       setBusy(false);
     }
   }
+  return <>
+    {status.connected&&<button type="button" className={ui.light} disabled={disabled||busy} onClick={disconnect}>Disconnect Gmail</button>}
+    {message&&<small role="status">{message}</small>}
+  </>;
+}
+
+function OwnGmail({ organizerId }: { organizerId: CalendarOrganizerId }) {
+  const status = useGmail(organizerId);
   return <section className={styles.settings} aria-label="Gmail sending">
     <strong>Gmail · {status?.connected ? "Connected" : "Send from the dashboard"}</strong>
     {status === undefined ? <small>Checking Gmail…</small> : !status ? <small>Could not check Gmail. Reopen Scheduler.</small> :
@@ -148,10 +167,9 @@ function OwnGmail({ organizerId }: { organizerId: CalendarOrganizerId }) {
         <bdi dir="ltr">{status.email}</bdi>
         <small>Send individual emails after review. This connection does not read your inbox.</small>
         {status.connected && <small>{status.delegated ? "Abdullah can currently send on your behalf." : "Only you can currently send."}</small>}
-        <ConnectMailbox key={String(status.connected)} organizerId={organizerId} status={status} busy={busy}/>
-        {status.connected && <button type="button" className={ui.light} disabled={busy} onClick={disconnect}>Disconnect Gmail</button>}
+        <ConnectMailbox key={String(status.connected)} organizerId={organizerId} status={status}/>
+        <DisconnectMailbox organizerId={organizerId} status={status}/>
       </>}
-    {message && <small role="status">{message}</small>}
   </section>;
 }
 
@@ -167,16 +185,30 @@ const verificationLabels = {
 type Verification = {result:keyof typeof verificationLabels; checkedAt:number; expiresAt:number;
   sync?:import("@/lib/workspace-verification-sync").MailboxSync};
 
-function GmailAction({ task, draft, managerMode, onPending, onSent, disabled }: Props) {
-  const status = useGmail(task.owner, managerMode,task);
+type Choice = "abdullah"|"rep";
+function senderPreference(owner:string){
+  try{
+    const value=sessionStorage.getItem("sdr-gmail-choice-"+owner);
+    if(value==="abdullah"||value==="rep")return value;
+  }catch{ /* The sender can still be chosen per task. */ }
+}
+
+function GmailAction({ task, draft, lang="en", managerMode, onPending, onSent, disabled }: Props) {
+  const rep = useGmail(task.owner, managerMode,task);
+  const own = managerMode==="live" ? rep?.managerMailbox : undefined;
+  const [choice,choose] = useState<Choice|undefined>(()=>managerMode==="live"?senderPreference(task.owner):undefined);
+  const sender=own ? choice ?? (own.connected||!rep?.canSend?"abdullah":"rep") : "rep";
+  const status = sender==="abdullah" ? own : rep;
   const [delivery,setDelivery]=useState<GmailStatus["delivery"]>();
-  const name = calendarOrganizer(task.owner).shortName;
+  const repName = calendarOrganizer(task.owner).shortName;
+  const name = sender==="abdullah" ? "Abdullah" : repName;
   const dialog = useRef<HTMLDialogElement>(null);
   const locked = useRef(false);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState("");
   const [error, setError] = useState("");
-  const [reviewing,setReviewing]=useState(false);
+  const [review,setReview]=useState<{from:string;subject:string;body:string}>();
+  const reviewing=!!review && !!status?.canSend && status.connected;
   const [setup,setSetup]=useState(false);
   const [verifying,setVerifying]=useState(false);
   const [verification,setVerification]=useState<Verification>();
@@ -229,7 +261,7 @@ function GmailAction({ task, draft, managerMode, onPending, onSent, disabled }: 
     }catch{setError("Check the HubSpot timeline. This retry did not send an email.");}
     finally{locked.current=false;setBusy(false);onPending?.(false);}
   }
-  const receipt=delivery??status?.delivery;
+  const receipt=delivery??rep?.delivery;
   if(receipt==="uncertain")return <small className={ui.warning} role="alert">Delivery unconfirmed. Check Gmail’s Sent folder before continuing.</small>;
   if(result||receipt)return <div className={styles.action}>
     <small role="status">{result||(receipt==="logged"?"Already sent · Logged in HubSpot.":"Already sent · HubSpot logging unconfirmed. Do not resend.")}</small>
@@ -239,9 +271,36 @@ function GmailAction({ task, draft, managerMode, onPending, onSent, disabled }: 
   </div>;
   if (status === undefined) return <small>Checking Gmail…</small>;
   if (!task.companyId || !canInvite(task,task.owner,task.contactId,task.email)) return <small>Check the contact, company and task ownership in HubSpot.</small>;
-  if (!status?.configured || !schedulerEmail(status.email) || !status.canSend || !status.connected || (managerMode&&!status.delegated)) {
+  const selectSender=own&&rep&&(task.owner==="daniel"||task.owner==="marita")&&<div className={styles.sender}>
+    <label>From
+      <select aria-label="Email sender" value={sender} disabled={disabled||busy||reviewing||verifying}
+        onChange={event=>{
+          const next=event.target.value==="abdullah"?"abdullah":"rep";
+          choose(next);setError("");
+          try{sessionStorage.setItem("sdr-gmail-choice-"+task.owner,next)}catch{ /* Tab storage is optional. */ }
+        }}>
+        <option value="abdullah">Abdullah · My Gmail</option>
+        <option value="rep">{repName}{rep.canSend&&rep.delegated?" · Delegated":" · No permission"}</option>
+      </select>
+    </label>
+    {sender==="abdullah"&&own.configured&&schedulerEmail(own.email)&&(own.connected?
+      <details>
+        <summary>Manage my Gmail</summary>
+        <div className={styles.settings}>
+          <bdi dir="ltr">{own.email}</bdi>
+          <ConnectMailbox organizerId="abdullah" status={own} quick worklist={task.owner} busy={disabled||busy||reviewing}/>
+          <DisconnectMailbox organizerId="abdullah" status={own} disabled={disabled||busy||reviewing}/>
+        </div>
+      </details>:
+      <div className={styles.connect}>
+        <small>Use <bdi dir="ltr">{own.email}</bdi> on {repName}’s tasks. Only sending is requested. Your draft stays here.</small>
+        <ConnectMailbox organizerId="abdullah" status={own} quick worklist={task.owner} busy={disabled||busy}/>
+      </div>)}
+  </div>;
+  if (!status?.configured || !schedulerEmail(status.email) || !status.canSend || !status.connected || (managerMode&&sender==="rep"&&!status.delegated)) {
     const href = !managerMode && status?.configured && !status.connected && verified && !disabled && gmailCompose(task, draft, status.email);
     return <div className={styles.action}>
+      {selectSender}
       {!managerMode && status?.configured && !status.connected && schedulerEmail(status.email) &&
         <><button type="button" className={ui.primary} disabled={disabled||verifying} aria-expanded={setup}
           onClick={()=>setSetup(value=>!value)}><Mail size={16} aria-hidden/>{setup?"Close setup":"Set up Gmail"}</button>
@@ -259,19 +318,25 @@ function GmailAction({ task, draft, managerMode, onPending, onSent, disabled }: 
         onClick={event=>{if (!verification || verification.expiresAt<=Date.now()) {event.preventDefault();setVerification(undefined);}}}>
         <Mail size={15} aria-hidden/>Open Gmail <ExternalLink size={14} aria-hidden/>
       </a>}
-      <small>{!status?.configured?"Gmail unavailable · Check Scheduler settings.":managerMode?
+      {(!status?.configured||sender!=="abdullah")&&<small>{!status?.configured?"Gmail unavailable · Check Scheduler settings.":managerMode?
         name+(status.connected?" must allow manager sending in Scheduler before you can send.":" must connect Gmail from Email or Scheduler and allow Abdullah to send."):
-        "Connect Gmail to send and log automatically. External drafts cannot be tracked here."}</small>
+        "Connect Gmail to send and log automatically. External drafts cannot be tracked here."}</small>}
     </div>;
   }
   // Only the connected sender or their explicit delegate reaches this review.
   const from = status.email;
+  const reviewedDraft = sender==="abdullah" ? withSender(draft,task.owner,lang,sender) : draft;
+  // Hold the reviewed copy steady even if a draft request resolves while the
+  // dialog is open. A changed Gmail account must be reviewed again.
+  const previewMail = {from,subject:reviewedDraft.subject.trim(),body:reviewedDraft.email.trim()};
   const message = {
     taskId: task.id, contactId: task.contactId, companyId: task.companyId,
-    from, to: task.email, subject: draft.subject, body: draft.email, confirm: true,
+    ...(review ?? previewMail), to: task.email, confirm: true,
   };
+  const senderChanged=message.from!==from;
   async function send() {
-    if (locked.current || disabled || !dialog.current?.open || !verified || verification.expiresAt<=Date.now()) return;
+    if (!reviewing || senderChanged || locked.current || disabled || !dialog.current?.open ||
+      !verified || verification.expiresAt<=Date.now()) return;
     locked.current = true;
     setBusy(true);
     onPending?.(true);
@@ -300,8 +365,9 @@ function GmailAction({ task, draft, managerMode, onPending, onSent, disabled }: 
     }
   }
   return <div className={styles.action}>
+    {selectSender}
     <button type="button" className={ui.primary} disabled={disabled || busy} onClick={() => {
-      dialog.current?.showModal(); setReviewing(true); void checkEmail();
+      setReview(previewMail); dialog.current?.showModal(); void checkEmail();
     }}>
       <Mail size={16} aria-hidden/>Review email
     </button>
@@ -309,23 +375,24 @@ function GmailAction({ task, draft, managerMode, onPending, onSent, disabled }: 
     {!reviewing && verdict}
     {!reviewing && error && <small className={ui.warning} role="alert">{error}</small>}
     <dialog className={ui.dialog + " " + preview.modal} ref={dialog} aria-label="Review email"
-      onClose={()=>setReviewing(false)}
+      onClose={()=>setReview(undefined)}
       onCancel={event => { if (locked.current) event.preventDefault(); }}>
       <div className={ui.card}>
         <div className={ui.row}><h2>Review email</h2><strong>Live · {name}</strong></div>
         <div className={preview.address}>
-          <small>From</small><bdi dir="ltr">{from}</bdi>
+          <small>From</small><bdi dir="ltr">{message.from}</bdi>
           <small>To</small><bdi dir="ltr">{message.to}</bdi>
           <small>Subject</small><strong dir="auto">{message.subject}</strong>
         </div>
         <div className={preview.message} dir="auto">{message.body}</div>
+        {senderChanged && <small role="alert" className={ui.warning}>Your Gmail account changed. Return to the draft and review the new sender.</small>}
         {reviewing && verdict}
         {reviewing && error && <small className={ui.warning} role="alert">{error}</small>}
         {!verification && !verifying && <button type="button" className={ui.secondary} onClick={()=>checkEmail()}>Verify email</button>}
-        <small>This sends one email from {name}’s Gmail and logs it in HubSpot.</small>
+        <small>This sends one email from {name}’s Gmail and logs it in HubSpot{sender==="abdullah"?" on "+repName+"’s contact":""}.</small>
         <div className={ui.row}>
           <button type="button" className={ui.secondary} disabled={busy} onClick={() => dialog.current?.close()}>Back to draft</button>
-          <button type="button" className={ui.primary} disabled={busy || disabled || !verified} onClick={send}>
+          <button type="button" className={ui.primary} disabled={senderChanged || busy || disabled || !verified} onClick={send}>
             <Send size={16} aria-hidden/>{busy ? "Sending…" : "Send email"}
           </button>
         </div>

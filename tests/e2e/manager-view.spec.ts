@@ -3,6 +3,13 @@ import {test,expect,type Page} from "@playwright/test";
 const button=(page:Page,name:string)=>page.getByRole("button",{name,exact:true});
 const channel=(page:Page,name:string)=>page.getByRole("list",{name:"Outreach sequence"}).getByRole("button",{name,exact:true});
 const draft=(page:Page)=>page.getByLabel("Draft",{exact:true});
+const arabicDraft={
+  call:"هلا سعود، معك دانيال من إيفاليوفاي. كيف تقارنون خبرة التمريض قبل المقابلة؟",
+  subject:"موقف قصير لمرشحي التمريض",
+  email:"هلا سعود،\n\nلو تقدّم ممرضَين عندكم، كيف تقيّمون ترتيب الحالات قبل المقابلة؟\n\nدانيال\nإيفاليوفاي",
+  whatsapp:"السلام عليكم أستاذ سعود، معك دانيال من إيفاليوفاي. عندي مثال لفرز حالات الطوارئ، يناسبك أرسله؟",
+  linkedin:"هلا سعود، عندي مثال قصير لتقييم التمريض قبل المقابلة. ودّك تشوفه؟",
+};
 const screenshots=async(page:Page,name:string)=>{
   if(!process.env.SDR_WALKTHROUGH_DIR)return;
   await page.evaluate(()=>document.fonts.ready);
@@ -34,7 +41,8 @@ async function mock(page:Page,actor="manager",managerName="Abdullah") {
       if(path.endsWith("/call"))return send({code:"accepted",retryAfterSeconds:45});
       if(path.endsWith("/activity"))return send({logged:true});
       if(path.endsWith("/requests"))return send({...r.postDataJSON(),id:"7",owner:h["x-workspace-owner"],filled:0});
-      if(path.endsWith("/draft"))return send({draft:{call:"Sample opener",subject:"Sample",whatsapp:"Sample message",email:"Sample email",linkedin:"Sample LinkedIn"}});
+      if(path.endsWith("/draft"))return send({local:false,source:null,draft:r.postDataJSON().lang==="ar"?arabicDraft:
+        {call:"Sample opener",subject:"Sample",whatsapp:"Sample message",email:"Sample email",linkedin:"Sample LinkedIn"}});
       return route.fulfill({status:403,json:{}});
     }
     if(path.endsWith("/session"))return send({actor,managerName:actor==="manager"?managerName:undefined,demo:false,ai:true,pinsPaused:true,access:{marita:true,daniel:true}});
@@ -91,9 +99,12 @@ for(const width of [1440,390]){
        await draft(page).fill("هلا سعود، معك ماريتا من تالنتيرا. لو ممرّض قدّم عندكم على فرعين، كيف تعرفون مين تواصل معه من كل فرع؟ أقدر أرسل لك مثال قصير يوضح كيف تجمعون متابعة الفرعين في ملف واحد للمرشح؟");
      }
      if(name==="LinkedIn")await button(page,"English").click();
+     const reviewed=await draft(page).inputValue();
      await button(page,"Preview "+name).click();
      const dialog=page.getByRole("dialog",{name:name+" preview"});
      await expect(dialog).toContainText("Nothing was sent");
+     await expect(dialog).toContainText(reviewed);
+     await expect(dialog).toContainText(name==="WhatsApp"?"+966500000000":name==="Email"?"sample0@example.invalid":"https://www.linkedin.com/in/sample-test/");
      if(width===1440)await screenshots(page,name==="WhatsApp"?"03-whatsapp":name==="Email"?"08-email":"09-linkedin");
      await button(page,"Back to draft").click();
      if(name!=="Email")await button(page,"Simulate "+name+" log").click();
@@ -144,8 +155,8 @@ test("manager can keep an edited draft when changing rows, filters or scope",asy
  await page.goto("/?signin=manager&rep=daniel&screen=worklist");
  await draft(page).fill("Keep this text");
  const other=page.getByRole("button",{name:/Greenfield Academy/});
- await page.getByPlaceholder("Search this page").fill("Saud");
- await page.getByPlaceholder("Search this page").clear();
+ await page.getByPlaceholder("Search all tasks in this view").fill("Saud");
+ await page.getByPlaceholder("Search all tasks in this view").clear();
  for(const target of [other,button(page,"Overdue"),page.getByRole("button",{name:/^Follow-up/})]){
    page.once("dialog",async d=>{expect(d.message()).toContain("Unsaved edits");await d.dismiss()});
    await target.click();
@@ -188,21 +199,28 @@ test("managers start live, preserve optional practice and dial a named rep in on
  expect(posts).toHaveLength(1);
  await channel(page,"Email").click();
  await expect(page.getByText(/Daniel must connect Gmail/)).toBeVisible();
+ await expect(draft(page)).toHaveValue(arabicDraft.email);
+ await expect(page.getByLabel("Subject",{exact:true})).toHaveValue(arabicDraft.subject);
+ expect(posts.at(-1)).toMatchObject({path:"/api/workspace/draft",owner:"daniel",mode:"live",body:{taskId:"100",lang:"ar"}});
  await expect(page.locator('a[href^="mailto:"],a[href*="mail.google.com"]')).toHaveCount(0);
  await channel(page,"WhatsApp").click();
+ await expect(draft(page)).toHaveValue(arabicDraft.whatsapp);
  await expect(button(page,"I sent it · Log in HubSpot")).toHaveCount(0);
  await page.context().route(/^https:\/\/wa\.me\//,r=>r.fulfill({body:"Mock WhatsApp"}));
  const waiting=page.waitForEvent("popup");
  await page.getByRole("link",{name:"Open WhatsApp"}).click();
  const tab=await waiting;
  await tab.waitForURL(/^https:\/\/wa\.me\//);
+ expect(new URL(tab.url()).pathname).toBe("/966500000000");
+ expect(new URL(tab.url()).searchParams.get("text")).toBe(arabicDraft.whatsapp);
+ expect(posts.map(p=>p.path)).toEqual(["/api/workspace/call","/api/workspace/draft"]);
  await tab.close();
  await button(page,"I sent it · Log in HubSpot").click();
  await expect(page.getByText("WhatsApp logged in HubSpot")).toBeVisible();
  await button(page,"Mark done in HubSpot").click();
  await button(page,"Confirm completion").click();
  await expect(button(page,"Ready · 4")).toBeVisible();
- expect(posts.map(p=>[p.path,p.owner,p.mode])).toEqual(["call","activity","tasks"].map(x=>["/api/workspace/"+x,"daniel","live"]));
+ expect(posts.map(p=>[p.path,p.owner,p.mode])).toEqual(["call","draft","activity","tasks"].map(x=>["/api/workspace/"+x,"daniel","live"]));
  await page.getByRole("combobox",{name:"SDR",exact:true}).selectOption("marita");
  await expect(page.getByRole("button",{name:/Call via Maqsam/})).toBeEnabled();
  await expect(draft(page)).toHaveValue(/Marita from Talentera/);
