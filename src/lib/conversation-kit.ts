@@ -31,12 +31,12 @@ export function meetingAgenda(owner:string,id:ExampleId,lang:OutreachLanguage){
 export const responses=[
  ["information","Send an example"],["incumbent","Already covered"],["timing","Call me later"],
  ["pricing","Pricing"],["integration","Integration"],["answered","Already replied"],
- ["referral","Wrong person"],["interested","Let’s meet"],["declined","Not interested"],["stop","Do not contact"],
+ ["referral","Wrong person"],["curious","Interesting idea"],["interested","Let’s meet"],["declined","Not interested"],["stop","Do not contact"],
 ] as const;
 export type BuyerReply=typeof responses[number][0];
 
 export function liveResponse(task:OutreachRecipient,lang:OutreachLanguage,id:ExampleId,reply:BuyerReply){
- const ar=lang==="ar",eg=marketCode(task.country)==="EG",evaluation=task.owner==="daniel";
+ const market=marketCode(task.country),ar=lang==="ar",eg=market==="EG",evaluation=task.owner==="daniel";
  const role=caseFor(id,lang).role;
  const advice=(line:string,next:string,canShare=false)=>({line,next,canShare});
  switch(reply){
@@ -70,6 +70,19 @@ export function liveResponse(task:OutreachRecipient,lang:OutreachLanguage,id:Exa
    (ar?(eg?"لما رأي المدير بيتسجل في النظام، بيبقى واضح مين عليه الخطوة الجاية؟":"لما تنسجل ملاحظة المدير في النظام، يبان مين عليه الخطوة الجاية؟"):
     "When a manager adds feedback to the system, can the next interviewer see what still needs checking?"),
     "Only ask if they want to discuss it. If their current process covers it, thank them and stop.");
+  case "curious":{
+   const levant=market==="JO"||market==="LB",gulf=["SA","AE","QA","KW","BH","OM"].includes(market);
+   const line=evaluation?
+     (eg?"في شغلكم، إيه القرار اللي تحبوا تسمعوا المرشح بيفكر فيه إزاي؟":
+      levant?"بشغلكم، شو القرار اللي بتحبّوا تسمعوا كيف أخده المرشّح؟":
+      gulf?"في شغلكم، أي قرار يهمّكم تسمعون كيف أخذه المرشح؟":"أي قرار من واقع العمل يهمّكم أن يشرحه المرشح؟"):
+     (eg?"لو حد تاني هيكمّل المقابلة، إيه أهم حاجة توصله منكم؟":
+      levant?"لو حدا تاني رح يكمّل المقابلة، شو أهم ملاحظة لازم توصله؟":
+      gulf?"لو شخص ثاني بيكمّل المقابلة، أي ملاحظة يهمّكم توصله؟":"ما أهم ملاحظة يحتاجها من يتولّى المقابلة التالية؟");
+   return advice(ar?line:evaluation?"Which decision from the actual job would you want a candidate to talk through?":
+     "If someone else took the next interview, what would you want them to know?",
+     "A compliment alone doesn’t confirm buying interest. Let them name a real need. If they don’t have one, leave it there.");
+  }
   case "interested":return advice(ar?(evaluation?
      (eg?"ينفع ناخد عشر دقايق نقارن ردّين على موقف من "+role+" ونشوف إيه اللي يستاهل نسأل عنه في المقابلة؟":"يناسبكم نأخذ عشر دقايق نقارن ردّين على موقف من "+role+" ونحدد نقطة للمقابلة؟"):
      (eg?"ينفع ناخد عشر دقايق نجرب ملاحظة مقابلة تخص "+role+" ونحدد مين عليه الخطوة الجاية؟":"يناسبكم نشوف في عشر دقايق مثال لملاحظة مقابلة تخص "+role+" ومين يتابعها؟")):

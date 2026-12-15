@@ -88,6 +88,7 @@ test("Google and HubSpot booking flow verifies the contact, both calendars and t
   }
   const readerCalls = [];
   let domainStatus = "unavailable";
+  let recent,bookingReceipt,held=false;
   const modules = {
     "@/lib/work-google-client": { workGoogleClient: email => workGoogleClient(email, env) },
     "@/lib/domain-freebusy": { readHostFreeBusy: async (...args) => {
@@ -99,7 +100,11 @@ test("Google and HubSpot booking flow verifies the contact, both calendars and t
     "@/lib/workspace-auth": { workspaceManagerName }, "@/lib/meeting-guests": guests,
     "@/lib/meeting-time": time, "@/lib/sales-reps": reps, "@/lib/calendar-access": { calendarAccess: () => actor },
     "@/lib/config": { HUBSPOT_TIMEZONE: "Asia/Riyadh", hubspotRecordUrl: () => "https://example.invalid/contact", hubspotListUrl: () => "https://example.invalid/meetings" },
-    "@/lib/workspace-hooks": {trackOutcome:async()=>true},
+    "@/lib/workspace-hooks": {trackOutcome:async(...args)=>{bookingReceipt=args.at(-1);return true}},
+    "@/lib/meeting-feedback": {
+      recentInvite:async(owner,cid)=>{assert.equal(owner,"daniel");assert.equal(cid,"21");return recent},
+      holdInvitation:()=>held?null:()=>{}
+    },
     "@/lib/workspace-tasks": { getWorkspaceTask: async () => ({
       owner:"daniel", id:"77", contactId:"21", status:"NOT_STARTED", email:guest,
     }) },
@@ -242,7 +247,26 @@ test("Google and HubSpot booking flow verifies the contact, both calendars and t
   assert.equal((await bookingApi.POST(request("live",{durationMinutes:10}))).status,200);
   assert.deepEqual(operations.splice(0),["freebusy","draft","create","verify","invite"]);
   assert.deepEqual(intervals.at(-1),["2098-05-15T11:00:00.000Z","2098-05-15T11:10:00.000Z"]);
+  assert.equal(bookingReceipt.operator,"manager");
+  assert.equal(bookingReceipt.scheduledEnd,Date.parse("2098-05-15T11:10:00.000Z"));
+  recent={at:Date.now()-30000,end:Date.now()+3600000,key:"8".repeat(64),operator:"rep"};
+  const warning=await (await calendarApi.POST(request("live"))).json();
+  assert.deepEqual(warning.previousInvitation,recent);
+  assert.deepEqual(operations.splice(0),["freebusy"]);
+  const stale=await bookingApi.POST(request("live"));
+  assert.equal(stale.status,409);
+  assert.match((await stale.json()).error,/invitation/i);
+  assert.deepEqual(operations,[]);
+  const acknowledged={reviewed:{...input.reviewed,previousInvitation:recent.key}};
+  held=true;
+  assert.equal((await bookingApi.POST(request("live",acknowledged))).status,409);
+  assert.deepEqual(operations,[]);
+  held=false;
+  assert.equal((await bookingApi.POST(request("live",acknowledged))).status,200);
+  assert.deepEqual(operations.splice(0),["freebusy","draft","create","verify","invite"]);
   const result = await (await calendarApi.POST(request("simulate"))).json();
+  assert.equal(result.previousInvitation,undefined);
+  recent=undefined;
   assert.equal(result.status,"available");
   assert.match(result.message, /One calendar checked/);
   assert.ok(!("busy" in result));

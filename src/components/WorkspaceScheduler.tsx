@@ -20,6 +20,7 @@ import styles from "./WorkspaceScheduler.module.css";
 
 type Slot = { date: string; time: string; durationMinutes: number; salesOwnerId: string; secondaryEmail?: string };
 type Check = {
+  previousInvitation?:import("@/lib/meeting-feedback").InviteNotice;
   hostOnly?: boolean;
   status: CalendarAvailabilityStatus;
   message: string;
@@ -316,7 +317,7 @@ function ScheduleForm({ connection, task, managerMode, refresh, children, sugges
     setIssue("");
     try {
       const result = await post<Check>("/api/google/availability", { ...slot, secondaryEmail, organizerId,
-        ...(hostOnly ? {hostOnly: true} : invitation && !simulate && { salesHostBooking: true, includeOrganizerAsAttendee }),
+        ...(hostOnly ? {hostOnly: true} : invitation && !simulate && { salesHostBooking: true, includeOrganizerAsAttendee, ...(task?{taskId:task.id}:{}) }),
       }, managerMode);
       if ((result.hostOnly === true) !== hostOnly || (result.status === "available" && (result.salesOwner?.email !== owner.email
         || result.salesOwner.calendarEmail !== owner.calendarEmail
@@ -341,7 +342,7 @@ function ScheduleForm({ connection, task, managerMode, refresh, children, sugges
         requestId: bookingId.current, organizerId, salesHostBooking: true, includeOrganizerAsAttendee, guestEmails,
         ...(task && { taskId: task.id, contactIds: [task.contactId] }),
         ...slot, secondaryEmail, title, agenda, meetingType: "google-meet",
-        reviewed: { invitationConfirmed: true, ...(task && { contactEmail: task.email }), salesEmail: owner.email,
+        reviewed: { invitationConfirmed: true, ...(task&&check.previousInvitation&&{previousInvitation:check.previousInvitation.key}), ...(task && { contactEmail: task.email }), salesEmail: owner.email,
           guestEmails, includeOrganizerAsAttendee, bassamEmail,
           secondaryEmail, calendarEmail: owner.calendarEmail, organizerEmail: connection.email },
       }, managerMode);
@@ -494,10 +495,16 @@ function ScheduleForm({ connection, task, managerMode, refresh, children, sugges
         <p><b>Host</b> · {owner?.name || "Not selected"}{hostEmail && " · " + hostEmail}</p>
         <p><b>Invitations to</b> · {recipients.join(", ")}</p>
         {agenda && <p>{agenda}</p>}
+        {task&&check.previousInvitation&&<p role="alert" className={styles.notice}>
+          An invitation was already sent for this contact on {new Intl.DateTimeFormat("en-GB",{day:"numeric",month:"short",year:"numeric",hour:"2-digit",minute:"2-digit",timeZone}).format(check.previousInvitation.at)}
+          {check.previousInvitation.operator==="manager"?" by a manager":check.previousInvitation.operator==="rep"?" by the SDR":""}.
+          {check.previousInvitation.end&&<> Original end · {new Intl.DateTimeFormat("en-GB",{day:"numeric",month:"short",year:"numeric",hour:"2-digit",minute:"2-digit",timeZone}).format(check.previousInvitation.end)} ({timeZone}).</>}
+          {" "}Check Calendar for changes. Continue only for a separate agreed meeting.
+        </p>}
         {simulate ? <small>Nothing was sent, booked or logged.</small> : check.canHost !== true ?
           <p role="alert">Booking access could not be verified. Ask {owner?.name} to share their Google Calendar with {account} using “Make changes to events”, then check again.</p> :
           <button type="button" className={ui.primary} disabled={busy} onClick={send}>
-          {busy ? "Rechecking and booking…" : "Send invitations & log in HubSpot"}
+          {busy ? "Rechecking and booking…" : check.previousInvitation ? "Send another invitation & log in HubSpot" : "Send invitations & log in HubSpot"}
         </button>}
       </>}
     </div>}

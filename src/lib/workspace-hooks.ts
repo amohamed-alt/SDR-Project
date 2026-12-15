@@ -13,7 +13,7 @@ const channels=["email","whatsapp","linkedin"] as const;
 type Channel=typeof channels[number];
 type Variant={example?:ExampleId;label:string;lang:string;market:string;sector:string;news:boolean};
 type Touch=Variant&{operator?:"rep"|"manager";at:number;channel:Channel;person:string;owner:string};
-type MeetingLink={id:string;ownerId:string};
+type MeetingLink={id:string;ownerId:string;scheduledEnd?:number;operator?:MeetingRef["operator"]};
 type Crm=Pick<typeof import("./hubspot.ts"),"batchRead"|"readAssociations">;
 type Outcome="held"|"upcoming"|"changed"|"noShows"|"unverified";
 export type HookRow=Omit<Touch,"at"|"person">&Record<Outcome,number>&{
@@ -33,23 +33,24 @@ async function read<T>(file:string):Promise<T|null>{
  try{return JSON.parse(await readFile(file,"utf8")) as T}
  catch(e){if((e as NodeJS.ErrnoException).code==="ENOENT")return null;throw e;}
 }
-type Result={caseId?:ExampleId;source?:unknown;draft:DraftSet;angle?:number;local?:boolean;localChannels?:readonly string[];newsChannels?:readonly string[]};
+type Result={questions?:import("./draft-asks.ts").ReplyQuestions;caseId?:ExampleId;suggestedExample?:ExampleId;source?:unknown;draft:DraftSet;angle?:number;local?:boolean;localChannels?:readonly string[];newsChannels?:readonly string[]};
 // The key is bound to the actual text, including the subject, and to this recipient.
 // Never persist the message, recipient details, or the provider's raw response here.
 export async function rememberDraft(t:Pick<WorkspaceTask,"owner"|"id"|"contactId"|"country"|"sector">,lang:OutreachLanguage,r:Result,root?:string){
  if(!t.contactId||r.local)return;
  const label=copyAngle(t.owner,r.angle).angleLabel;
- const exercise=r.caseId&&caseIds.includes(r.caseId)?r.caseId:undefined;
+ const hint=r.caseId??r.suggestedExample;
+ const exercise=hint&&caseIds.includes(hint)?hint:undefined;
  const done=new Set<string>();
- const reply=replyDraft(t,lang,r.draft);
+ const reply=replyDraft(t,lang,r.draft,r.questions,exercise);
  for(const option of [r.draft,reply])for(const draft of [option,withSender(option,t.owner,lang,"abdullah")]){
   for(const c of channels){
-   if(!draft[c]||r.localChannels?.includes(c))continue;
+   if(!draft[c]||r.localChannels?.includes(c)||r.newsChannels?.includes(c))continue;
    const k=key(t.owner,t.id,t.contactId,c,draft[c],draft.subject);
    if(done.has(k))continue;
    done.add(k);
    const goal=reply[c]===r.draft[c]?"":option===reply?" · Reply":" · Meeting";
-   const variant:Variant={example:exercise,label:label+goal,lang,market:marketCode(t.country),sector:t.sector||"unknown",news:!!r.source||!!r.newsChannels?.includes(c)};
+   const variant:Variant={example:exercise,label:label+goal,lang,market:marketCode(t.country),sector:t.sector||"unknown",news:!!r.source};
    await save(path.join(folder(root),"variants",k),variant);
   }
  }
@@ -64,10 +65,33 @@ export async function trackTouch(owner:string,m:Message,root?:string,delegated=f
  if(!await save(path.join(base,"sent",k),row,true))return;
  await save(path.join(base,"latest",person,m.channel),{k});
 }
+// A pause without a matched touch is not evidence for any angle. Keep
+// one flag per list/contact per day and no message or CRM IDs.
+type Unmatched={at:number;reason:"unknown"|"noSend"};
+async function noteUnmatched(base:string,person:string,channel?:Channel){
+ const event:Unmatched={at:Date.now(),reason:channel?"noSend":"unknown"};
+ const dayKey=Math.floor(event.at/day);
+ await save(path.join(base,"unmatched",person+"."+dayKey),event,true);
+ return false;
+}
+export async function unmatchedReplies(root?:string){
+ const dir=path.join(folder(root),"unmatched"),now=Date.now();
+ const people=new Map<string,Unmatched>();
+ for(const filename of await names(dir)){
+   const key=filename.match(/^([a-f0-9]{64})\.(\d+)$/);
+   if(!key||Number(key[2])<Math.floor((now-30*day)/day))continue;
+   const entry=await read<Unmatched>(path.join(dir,filename));
+   if(!entry||entry.at>now||entry.at<now-30*day||people.has(key[1])&&people.get(key[1])!.at>=entry.at)continue;
+   people.set(key[1],entry);
+ }
+ const unknown=Array.from(people.values()).filter(x=>x.reason==="unknown").length;
+ return {people:people.size,unknown,noSend:people.size-unknown};
+}
 export async function trackOutcome(owner:string,contactId:string,outcome:"reply"|"positive"|"meeting",channel?:Channel,root?:string,meeting?:MeetingLink){
  const base=folder(root),person=sha(owner,contactId);
+ if(outcome!=="meeting"&&!channel)return noteUnmatched(base,person);
  if(outcome==="meeting"&&meeting&&validLink(meeting)){
-   await rememberBooking({id:meeting.id,ownerId:meeting.ownerId,owner,person,at:Date.now()},root).catch(()=>{});
+   await rememberBooking({id:meeting.id,ownerId:meeting.ownerId,owner,person,at:Date.now(),scheduledEnd:meeting.scheduledEnd,operator:meeting.operator},root).catch(()=>{});
  }
  let latest="",at=Date.now()-14*day;
  for(const c of channel?[channel]:channels){
@@ -87,7 +111,7 @@ export async function trackOutcome(owner:string,contactId:string,outcome:"reply"
      return !!existing?.k&&existing.k===latest;
    }
  }
- if(!latest)return false;
+ if(!latest)return outcome==="meeting"?false:noteUnmatched(base,person,channel);
  // A message earns at most one booking. Keep its original verified identity
  // encrypted, with no subject, attendee, contact or notes in the attribution file.
  const event:{at:number;link?:string}={at:Date.now()};

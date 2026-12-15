@@ -1,3 +1,4 @@
+import {workLines} from "./conversation-lines.ts";
 import { caseFor, type ExampleId } from "./conversation-examples.ts";
 import type { OutreachRecipient } from "./outreach-personal.ts";
 import { greeting, invitation, marketCode, repBrand, repLabel, type DraftSet, type OutreachLanguage } from "./outreach-copy.ts";
@@ -60,7 +61,19 @@ const hooks:Record<ExampleId,Record<OutreachLanguage,Hook>>={
    ar:["تكلفة ناقصة في عرض المورد","عرض مورد بدون تكلفة التوصيل","ممكن عرضين يتساوون في السعر وواحد منهم ما يشمل التوصيل."]},
  sales:{
    en:["Before revising the proposal","a buyer asking for another proposal","A buyer can request a second proposal without saying which decision it will help."],
-   ar:["قبل تعديل عرض السعر","طلب عميل تعديل العرض","العميل طلب تعديل العرض، بس القرار اللي بيبنيه عليه لسه مش واضح."]},
+   ar:["قبل تعديل عرض السعر","طلب عميل تعديل العرض","ممكن العميل يطلب تعديل العرض من غير ما يوضح القرار اللي يحتاجه."]},
+ coaching:{
+   en:["The second morning of training","a new colleague opening a store","Opening a store alone takes a different skill from teaching someone else to do it."],
+   ar:["ثاني يوم في تدريب الفرع","موظف يفتح الفرع لأول مرة","المشرف يعرف يفتح الفرع. باقي نعرف كيف يدرّب غيره يفتحه."]},
+ billing:{
+   en:["Why the bill went up","a higher bill with no obvious cause","A fluent reply can still guess why a bill changed."],
+   ar:["سبب الزيادة في الفاتورة","زيادة فاتورة من غير سبب واضح","ممكن الشرح يكون ممتاز والسبب اللي قاله المرشح مجرد تخمين."]},
+ analytics:{
+   en:["Zero, or no figure yet?","a blank in Friday’s report","A blank in Friday’s report can change what a graduate should say about the week."],
+   ar:["خانة فاضية أو صفر","خانة فاضية في التقرير","لو خانة الجمعة فاضية، كتابة صفر مكانها ممكن تغيّر معنى تقرير الأسبوع."]},
+ handover:{
+   en:["Who went back to the passenger?","a colleague waiting for an update","A teammate can get the answer right while the passenger is still waiting."],
+   ar:["مين رجع للمسافر","مسافر ينتظر رد زميلك","ممكن الجواب يوصل للزميل ويظل المسافر ينتظر."]},
  unknown:{
    en:["One update, two waiting teams","two teams waiting for the same update","The team that asked first may be able to keep working. The other one can’t."],
    ar:["فريقان ينتظران نفس التحديث","انتظار فريقين لنفس التحديث","أول فريق طلب التحديث ممكن يقدر يكمل شغله، والثاني متوقف عليه."]},
@@ -77,12 +90,13 @@ export function exampleDraft(task:OutreachRecipient,id:ExampleId,lang:OutreachLa
  const email=(content:string)=>[salutation("email"),content,invitation(task,lang,"email"),sender+"\n"+brand].join("\n\n");
  const message=(k:"whatsapp"|"linkedin",line:string)=>intro(k)+line+" "+invitation(task,lang,k);
  const [subject,situation,observation]=hooks[id][lang];
- const egRefund=eg&&id==="refund";
- const note=ar&&egRefund?"الشرح واضح باللغتين. مشرف الدعم يتأكد إزاي المرشح هيرد لو البنك لسه ما حددش ميعاد.":c.note;
+ const egRefund=eg&&id==="refund",egBill=eg&&id==="billing",hiring=workLines(id,lang,marketCode(task.country));
+ const managerNote=hiring.handOver;
+ const note=ar&&egRefund?"الشرح واضح باللغتين. مشرف الدعم يتأكد إزاي المرشح هيرد لو البنك لسه ما حددش ميعاد.":ar&&egBill?"شرحه واضح بالإنجليزي. المشرف يسأله إزاي عرف سبب الزيادة من الفاتورتين.":c.note;
  const contrast=ar&&egRefund?"ردّين عن استرداد المبلغ بنفس الذوق، بس واحد وعد بميعاد البنك لسه ما أكّدوش.":observation;
- const sameCase=id==="refund"?(ar?eg?"عميل مستني فلوسه والبنك لسه ما حددش ميعاد.":"عميل ينتظر استرداد المبلغ والبنك ما أكّد موعدًا.":"A customer wants a refund date. The bank hasn’t confirmed one."):c.problem;
- const first=ar&&egRefund?"آسف على التأخير. الفلوس هتوصلك بكرة.":c.first;
- const second=ar&&egRefund?"آسف على التأخير. هراجع الطلب وأرجع لك النهارده.":c.second;
+ const sameCase=ar&&egBill?"عميل بيسأل عن زيادة في الفاتورة مع إنه ما غيّرش الباقة.":id==="refund"?(ar?eg?"عميل مستني فلوسه والبنك لسه ما حددش ميعاد.":"عميل ينتظر استرداد المبلغ والبنك ما أكّد موعدًا.":"A customer wants a refund date. The bank hasn’t confirmed one."):c.problem;
+ const first=ar&&egRefund?"آسف على التأخير. الفلوس هتوصلك بكرة.":ar&&egBill?"هشرح له السعر الجديد.":c.first;
+ const second=ar&&egRefund?"آسف على التأخير. هراجع الطلب وأرجع لك النهارده.":ar&&egBill?"هقارن الفاتورتين قبل ما أقوله سبب الفرق.":c.second;
  const comparison=ar?(eg?"في إيفاليوفاي تقدروا تقارنوا الردود":"في إيفاليوفاي تقدرون تقارنون الردود")+
    (id==="refund"?" بالعربي والإنجليزي.":" على نفس الموقف."):
    "In Evalufy you can compare "+(id==="refund"?"Arabic and English replies.":"answers to the same scenario.");
@@ -92,21 +106,21 @@ export function exampleDraft(task:OutreachRecipient,id:ExampleId,lang:OutreachLa
   subject,
   call:intro("call")+(ar?"لو سألنا مرشّح عن "+situation+"، "+what+(eg?" أول حاجة تهمكم في ردّه؟":" أهم شي في ردّه عندكم؟"):
    id==="refund"?"If a support candidate promised a refund tomorrow without a bank date, when would your team catch it?":"For "+situation+", what would you listen for in a candidate’s first reply?"),
-  email:email(ar?"مثال قبل المقابلة. "+sameCase+
+  email:email(ar?(eg?"لو سألنا مرشح عن الموقف ده. ":"لو عرضنا على مرشح هالموقف. ")+sameCase+
     "\n\n«"+first+"»\n«"+second+"»\n\n"+comparison:
-   "A screening example. "+sameCase+"\n\n“"+first+"”\n“"+second+"”\n\n"+comparison),
+   "Imagine giving two applicants the same brief. "+sameCase+"\n\n“"+first+"”\n“"+second+"”\n\n"+comparison),
   whatsapp:message("whatsapp",contrast),
-  linkedin:message("linkedin",ar?"مثال قبل المقابلة — "+situation+".":"One pre-interview exercise I’d try is "+situation+"."),
+  linkedin:message("linkedin",ar?(eg?"جرّبوا تسألوا مرشح عن ":"ممكن نسأل المرشح عن ")+situation+".":"I’d ask a candidate about "+situation+"."),
  };
  return {
-  subject,
+  subject:hiring.subject,
   call:intro("call")+(ar&&where==="SA"&&id==="retail"?"في مقابلات مشرفي الفروع، لو بقيت نقطة عن تغطية الوردية، مين يتابعها عندكم؟":ar?(eg?"لو مرشح اتكلم عن ":"لو مرشّح ذكر ")+situation+"، "+what+(eg?" اللي يستاهل يتكتب للي هيقابله بعدك؟":" أهم نقطة توصل للي بيقابله بعدكم؟"):
     "If a candidate described "+situation+", what should the next interviewer know?"),
-  email:email(ar?contrast+"\n\n"+"في تالنتيرا، فريق التوظيف"+
+  email:email(ar?managerNote+"\n\n"+"في تالنتيرا، فريق التوظيف"+
     (eg?" يقدر يشوف ملاحظة على ملف المرشح زي دي.":" يقدر يشوف ملاحظة مثل هذي على ملف المرشح.")+"\n«"+note+"»":
-    contrast+"\n\nIn Talentera you can share a note on the candidate’s profile. For example,\n“"+note+"”"),
-  whatsapp:message("whatsapp",contrast),
-  linkedin:message("linkedin",ar?"مثال يستاهل ملاحظة بعد المقابلة — "+situation+".":"One topic worth an interview note is "+situation+"."),
+    managerNote+"\n\nIn Talentera you can share a note on the candidate’s profile. For example,\n“"+note+"”"),
+  whatsapp:message("whatsapp",ar?"في مقابلة عن "+situation+(eg?"، سطر واحد ممكن يوضح مين هيتابع وإيه اللي ناقص.":"، سطر واحد يحدد مين يتابع وإيش باقي."):"For "+situation+", a single line can tell the next interviewer what’s left to check."),
+  linkedin:message("linkedin",ar?"لو دار الكلام عن "+situation+".":"Imagine interviewing someone about "+situation+"."),
  };
 }
 
@@ -132,6 +146,10 @@ const terms:Record<ExampleId,RegExp>={
  nursing:/nurs|hospital|branch|site|ward|تمريض|ممرض|فرع|مستشفى/i,
  procurement:/purchas|procure|supplier|delivery|quote|cost|price|توريد|توصيل|مورد|مشتريات|تكلف|سعر|عرض/i,
  sales:/sales|buyer|revision|revise|proposal|deal|pitch|مبيعات|عرض|تعديل|عميل|قرار/i,
+ coaching:/practi[sc]|open|store|shop|coaching|colleague|supervis|branch|تدريب|افتتاح|فتح|موظف|جديد|زميل|فرع|يعلّ?م|يدرّ?ب/i,
+ billing:/bill|invoice|charge|amount|higher|explain|فاتور|فواتير|خصم|المبلغ|الزيادة|الفرق|السبب/i,
+ analytics:/figure|graduate|cell|zero|missing|week|report|data|table|number|gap|count|blank|رقم|أرقام|تقرير|عدد|صفر|خريج|بيانات|جدول|ناقص|فاضي|خانة|فارغ/i,
+ handover:/passenger|cabin|guest|teamwork|colleague|crew|handover|مسافر|ضيف|راكب|طاقم|زميل|رفيق|فريق|تنسيق/i,
  unknown:/team|priorit|handover|waiting|update|فريق|فرق|تحديث|أولو|اولوي|التسليم|ينتظر/i,
 };
 export const fitsCase=(id:ExampleId,text:string)=>terms[id].test(text);

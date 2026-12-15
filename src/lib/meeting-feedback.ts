@@ -9,7 +9,8 @@ type Crm=Pick<typeof import("./hubspot.ts"),"batchRead"|"readAssociations"|"list
 type Reader=Pick<Crm,"batchRead"|"readAssociations">;
 const id=z.string().regex(/^[1-9]\d{0,19}$/);
 const digest=z.string().regex(/^[a-f0-9]{64}$/);
-const booking=z.strictObject({id,ownerId:id,owner:z.enum(["marita","daniel"]),person:digest,at:z.number().int().positive()});
+const booking=z.strictObject({id,ownerId:id,owner:z.enum(["marita","daniel"]),person:digest,at:z.number().int().positive(),
+ scheduledEnd:z.number().int().positive().optional(),operator:z.enum(["rep","manager"]).optional()});
 export type MeetingRef=z.infer<typeof booking>;
 export type CheckedMeeting={status:"held"|"noShows"|"changed"|"upcoming";end:number;contactId:string};
 export const feedbackInput=z.strictObject({
@@ -19,7 +20,7 @@ export const feedbackInput=z.strictObject({
 type ReviewInput=z.infer<typeof feedbackInput>;
 type Feedback={decision:ReviewInput["decision"];revision:number};
 export type MeetingReview=Feedback&Pick<ReviewInput,"key"|"end">&{
- status:CheckedMeeting["status"];owner:string;company:string;host:string;contactUrl:string;
+ status:CheckedMeeting["status"];operator?:MeetingRef["operator"];owner:string;company:string;host:string;contactUrl:string;
 };
 export type MeetingSummary={rows:MeetingReview[];unverified:number};
 
@@ -40,7 +41,9 @@ async function once(filename:string,body:string){
 // No name, email, title, agenda, private feedback or contact ID enters this file.
 export async function rememberBooking(input:unknown,root?:string){
  const value=booking.parse(input),key=keyOf(value);
- return once(path.join(home(root),"booked",key),sealWorkspace("booking-"+key,value));
+ const created=await once(path.join(home(root),"booked",key),sealWorkspace("booking-"+key,value));
+ await once(path.join(home(root),"person",value.person,key),"");
+ return created;
 }
 async function readBooking(key:string,root?:string){
  const raw=await readFile(path.join(home(root),"booked",key),"utf8");
@@ -48,7 +51,37 @@ async function readBooking(key:string,root?:string){
  if(key!==keyOf(value))throw Error("Invalid booking reference");
  return value;
 }
-const active=(value:MeetingRef,now:number)=>value.at<=now&&value.at>=now-30*day;
+const active=(value:MeetingRef,now:number)=>value.at<=now&&(value.scheduledEnd??value.at)>=now-30*day;
+export type InviteNotice={key:string;at:number;end?:number;operator?:MeetingRef["operator"]};
+
+// Only read pointers for a task the current actor is already allowed to invite.
+// A receipt is evidence of a past send, never evidence of current availability.
+export async function recentInvite(owner:string,contactId:string,root?:string):Promise<InviteNotice|undefined>{
+ const person=sha(owner,contactId);
+ const keys=await names(path.join(home(root),"person",person));
+ const now=Date.now();
+ let latest:InviteNotice|undefined;
+ for(const key of keys){
+   if(!digest.safeParse(key).success)continue;
+   const item=await readBooking(key,root);
+   if(item.person!==person||item.owner!==owner||!active(item,now))continue;
+   if(!latest||latest.at<item.at||(latest.at===item.at&&latest.key<key)){
+     latest={key,at:item.at,end:item.scheduledEnd,operator:item.operator};
+   }
+ }
+ return latest;
+}
+
+// One server process handles current task scheduling. Hold concurrent clicks
+// across tabs while writing, then recheck the durable receipt on each attempt.
+const inviting=new Set<string>();
+export function holdInvitation(owner:string,contactId:string){
+ const key=sha(owner,contactId);
+ if(inviting.has(key))return null;
+ inviting.add(key);
+ let held=true;
+ return ()=>{if(held)inviting.delete(key);held=false;};
+}
 
 // The review list and hook analytics use the same CRM evidence. Missing,
 // reassigned or ambiguous records cannot become completed or failed meetings.
@@ -116,7 +149,7 @@ export async function bookingReviews(crm:Crm,root?:string):Promise<MeetingSummar
  for(const [item,{contactId,status,end}] of checked){
   const feedback=status==="held"?await feedbackFor(item,end,root):pending;
   const name=owners.find(x=>x.id===item.ownerId)?.name||"";
-  rows.push({...feedback,key:keyOf(item),owner:item.owner,status,end,
+  rows.push({...feedback,key:keyOf(item),owner:item.owner,operator:item.operator,status,end,
    contactUrl:hubspotRecordUrl("contact",contactId),company:people.get(contactId)||"Linked contact",
    host:name&&!name.includes("@")?name:"Sales host"});
  }

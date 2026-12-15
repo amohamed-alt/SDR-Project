@@ -155,7 +155,7 @@ test("one OpenAI request covers all channels, names stay local, and workspace an
   assert.equal(format.type,"json_schema");
   assert.equal(format.json_schema.strict,true);
   assert.equal(format.json_schema.schema.additionalProperties,false);
-  assert.deepEqual(format.json_schema.schema.required.sort(),Object.keys(ar).sort());
+  assert.deepEqual(format.json_schema.schema.required.sort(),[...Object.keys(ar),"emailQuestion","linkedinQuestion"].sort());
   assert.doesNotMatch(requests[0].body,/Saud|TestName|Omar|123456789|99887766|not-sent|966500000000|private-notes|Recruitment Leader/);
   assert.doesNotMatch(await readFile(state,"utf8"),/Saud|سعود|Omar|عمر|not-sent|test-secret/);
   assert.equal((await draftTask(task,"ar",false)).local,false);
@@ -597,4 +597,147 @@ test("a product belongs in the body and assumptions about a programme, permissio
  assert.match(draft.email,/finalist[\s\S]*Talentera[\s\S]*profile[\s\S]*10 minutes/);
  assert.deepEqual(new Set(localChannels),new Set(["call","linkedin","whatsapp"]));
  assert.doesNotMatch(JSON.stringify(draft),/Saw your|guaranteed|free trial|with your permission/i);
+});
+
+test("a shift starts every day, a new branch needs evidence even in a selected store exercise",async t=>{
+ await fixture(t);
+ let opened=false;
+ globalThis.fetch=async()=>completion({
+  subject:"أول قرار قبل الافتتاح",
+  call:"غاب الكاشير قبل الافتتاح، وش أول قرار تتوقعونه من المشرف؟",
+  whatsapp:"وقت افتتاح الفرع يفرق مين يقدر يفتح الصندوق قبل ما ننقل أحد من الصالة.",
+  email:opened?"افتتاح فرعكم الجديد يحتاج كاشير.":"لو غاب موظف قبل الافتتاح، أول قرار هو مين يغطي الصندوق من غير ما تفضى الصالة.",
+  linkedin:"توزيع الوردية وقت الافتتاح ممكن يبدأ بسؤال مين تدرّب على الصندوق.",
+  emailQuestion:"وش أول قرار يهمكم من المشرف لو غاب الكاشير؟",
+  linkedinQuestion:"كيف تراجعون خطة الوردية؟"
+ });
+ const p={...task,company:"example.org",caseId:"retail"};
+ const a=await draftTask(p,"ar",false);
+ assert.deepEqual(a.localChannels,[]);
+ assert.match(a.draft.email,/لو غاب موظف/);
+ assert.match(a.questions.email,/الكاشير/);
+ assert.match(a.questions.linkedin,/الوردية/);
+ opened=true;
+ const b=await draftTask(p,"ar",false,undefined,1);
+ assert.ok(b.localChannels.includes("email"));
+ assert.doesNotMatch(b.draft.email,/افتتاح فرعكم/);
+ assert.equal(b.questions?.email,undefined);
+});
+
+test("a verified graduate analytics story drives one exercise across the four channels",async t=>{
+ await fixture(t);
+ const inputs=[];
+ globalThis.fetch=async(url,options)=>{
+  if(String(url).includes("tavily.com"))return Response.json({results:[{
+   title:"Etihad Airways invites UAE national graduates to the Bedayati programme",
+   content:"Past participants joined Data Analytics and Human Resources.",
+   url:"https://www.etihad.com/en-ae/news/bedayati-programme",published_date:new Date().toISOString()
+  }]});
+  const json=JSON.parse(options.body);inputs.push(JSON.parse(json.messages.find(row=>row.role==="user").content));
+  return completion({
+    subject:"A blank or a zero",call:"A graduate reads a blank as zero. What should they check first?",
+    whatsapp:"A blank sales figure can hide a missing update.",
+    email:"A graduate sees a blank in a table. One reads it as zero. One checks for a missing update.",
+    linkedin:"A graduate comparing two figures can separate a missing entry from a zero.",
+    emailQuestion:"What would you ask the graduate to check first?",
+    linkedinQuestion:"Which detail changes your reading of the table?"
+  });
+ };
+ const recipient={...task,domain:"etihad.com",company:"Etihad Airways",sector:"airline",country:"AE",title:"Graduate recruiter",context:"passenger service"};
+ const a=await draftTask(recipient,"en",true);
+ const input=inputs[0];
+ assert.doesNotMatch(JSON.stringify(input),/passenger|rebook|connection flight|boarding pass|missed flight/i);
+ assert.match(input.workSample,/missing|blank/i);
+ assert.match(input.exampleAnswers.join(" "),/zero/i);
+ assert.match(a.draft.email,/Bedayati.*[Aa]nalytics/s);
+ assert.match(a.draft.email,/In Evalufy/);
+ assert.match(a.draft.whatsapp,/Bedayati/);
+ assert.match(a.questions.email,/graduate/);
+ const {applyCopy}=await import("../src/lib/workspace-copy-ai.ts");
+ const wrong={subject:"Rebooking passengers",call:"Who would you rebook after a missing flight?",
+   email:"The missing sales figure matters before a graduate explains passenger service and rebooking options.",
+   whatsapp:"Before moving a passenger, check the table for missing sales figures.",linkedin:"The graduate should book the passenger a seat."};
+ const local=applyCopy(recipient,"en",wrong,a.source);
+ assert.doesNotMatch(JSON.stringify(local),/passenger|flight|rebook/i);
+ assert.match(local.email,/Bedayati.*zero/s);
+ assert.match(local.email,/Evalufy/);
+ const arLocal=applyCopy(recipient,"ar",{...ar,subject:"تأخير الرحلة",email:"خريج يشوف جدول ناقص ويراجع الرحلة البديلة للمسافر."},a.source);
+ assert.doesNotMatch(JSON.stringify(arLocal),/مسافر|رحل|حجز|[A-Za-z]{3,} /);
+ assert.match(arLocal.email,/بدايتي.*صفر/s);
+});
+
+test("model questions stay tied to the approved body and never add a second pitch or promise",async t=>{
+ await fixture(t);
+ let turn=0;
+ globalThis.fetch=async()=>completion({
+  subject:"The promise in the refund reply",
+  email:"At your company, a refund promise can outlast the call. Two candidates offer help. Just one promises the money tomorrow.",
+  call:"A candidate promises a refund tomorrow. What would you probe?",
+  whatsapp:"Two polite refund replies differ by a single promise.",
+  linkedin:"A fluent answer can still promise money tomorrow.",
+  emailQuestion:turn===0?"Which refund promise would you challenge first?":turn===1?"Could we book a demo about refunds?":"Can we meet? Would you like free refunds?",
+  linkedinQuestion:turn===0?"Which promise should the bank confirm?":turn===1?"Which bank did you call at bad@example.org?":"As agreed, is the refund today?"
+ });
+ for(turn=0;turn<3;turn++){
+   const p={...task,company:"example.org",caseId:"refund"};
+   const a=await draftTask(p,"en",false,undefined,turn);
+   assert.doesNotMatch(a.draft.email,/at your company/i);
+   const {replyDraft}=await import("../src/lib/draft-asks.ts");
+   const r=replyDraft(p,"en",a.draft,a.questions);
+   assert.doesNotMatch(JSON.stringify(r),/book a demo|free refunds|bad@|as agreed|10 minutes/i);
+   assert.equal((r.email.match(/\?/g)||[]).length,1);
+   if(!turn){
+    assert.match(r.email,/Which refund promise would you challenge first\?/);
+    assert.match(r.linkedin,/Which promise should the bank confirm\?/);
+    assert.doesNotMatch(a.draft.email,/Which refund promise/);
+   }else assert.equal(Object.keys(a.questions||{}).length,0);
+ }
+});
+
+test("unsupported first-touch assertions and generic role-routing questions cannot masquerade as a local hook",async t=>{
+ await fixture(t);
+ globalThis.fetch=async()=>completion({
+  subject:"أول قرار للمشرف",email:"قبل الافتتاح غاب الكاشير. مشرف الفرع يحتاج يراجع مين تدرّب على الصندوق.",
+  call:"لو غاب موظف الصندوق، مين يتولى الافتتاح؟",
+  whatsapp:"عندكم تنسيق المقابلة يوضح الفرق بين خبرة إغلاق الفرع وبين خطة تغطية الصندوق.",
+  linkedin:"عندكم مشرفو الفروع، فحص غياب الكاشير يكشف تقدير أثر القرار على سير العمل.",
+  emailQuestion:"هل إدارة الفرع من اختصاصكم؟",linkedinQuestion:"مين يفتح الصندوق؟"
+ });
+ const a=await draftTask({...task,caseId:"retail"},"ar",false);
+ assert.deepEqual(a.localChannels,["whatsapp","linkedin"]);
+ assert.deepEqual(a.questions,{});
+ assert.doesNotMatch(JSON.stringify(a.draft),/عندكم مشرفو|عندكم تنسيق/);
+});
+
+test("opening a store on a shift is distinct from an unverified new branch announcement",async t=>{
+ await fixture(t);
+ globalThis.fetch=async()=>completion({
+  subject:"أول قرار للمشرف",email:"قبل افتتاح الفرع الجديد عندكم، غاب الكاشير عن الوردية. مشرف الفرع يحتاج يراجع مين تدرّب على الصندوق.",
+  call:"لو غاب موظف الصندوق، مين يتولى الافتتاح؟",
+  whatsapp:"قبل افتتاح الفرع، غاب الكاشير. نحتاج نعرف مين جاهز للصندوق.",
+  linkedin:"شفت خبر افتتاح فرعكم الجديد ولفتني تدريب الكاشير."
+ });
+ const a=await draftTask({...task,caseId:"retail"},"ar",false);
+ assert.deepEqual(a.localChannels,["email","linkedin"]);
+ assert.doesNotMatch(JSON.stringify(a.draft),/الفرع الجديد|افتتاح فرعكم/);
+});
+
+test("a model outage keeps the verified graduate example, attributes local news and suggests the same talk track",async t=>{
+ await fixture(t);
+ globalThis.fetch=async(url)=>String(url).includes("tavily.com")?Response.json({results:[{
+   title:"Etihad Airways invites UAE national graduates to the Bedayati programme",
+   content:"Former graduates joined Data Analytics and Human Resources.",
+   url:"https://www.etihad.com/en-ae/news/bedayati-programme",published_date:new Date().toISOString()
+ }]}):new Response("offline",{status:503});
+ const {previewCompany}=await import("../src/lib/workspace-copy-ai.ts");
+ const a=await previewCompany("etihad.com","AE","en");
+ for(const [who,example] of [["daniel","analytics"],["marita","graduates"]]){
+   const pack=a.drafts[who];
+   assert.equal(pack.local,true);
+   assert.equal(pack.suggestedExample,example);
+   assert.deepEqual(pack.newsChannels,["email","whatsapp"]);
+   assert.match(pack.reply.email,/Bedayati/);assert.match(pack.reply.whatsapp,/Bedayati/);
+   assert.match(pack.reply.email,who==="daniel"?/Friday|zero/i:/coordinator|invitation/i);
+   assert.doesNotMatch(JSON.stringify(pack),/passenger|flight|booking/i);
+ }
 });

@@ -1,5 +1,5 @@
 "use client";
-import {useId,useRef,useState} from "react";
+import {useId,useImperativeHandle,useRef,useState,type Ref} from "react";
 import {CalendarDays,Copy,MessagesSquare,Sparkles,X} from "lucide-react";
 import {caseOptions,liveResponse,responses,sampleText,type BuyerReply,type ExampleId} from "@/lib/conversation-kit";
 import type {WorkspaceTask} from "@/lib/workspace-task-types";
@@ -10,9 +10,9 @@ import s from "./ConversationGuide.module.css";
 type Props={
  task:WorkspaceTask; language:OutreachLanguage; example:ExampleId; onSelect:(id:ExampleId)=>void;
  onLocal?:()=>void; onDraft?:()=>void; onEmail?:()=>void; onCalendar?:()=>void; onPause?:()=>void; onStop?:()=>void;
- pending:boolean; paused:boolean; connected:boolean;
+ pending:boolean; paused:boolean; connected:boolean; stopRef?:Ref<()=>void>;
 };
-export function ConversationGuide({task,language,example,onSelect,onLocal,onDraft,onEmail,onCalendar,onPause,onStop,pending,paused,connected}:Props){
+export function ConversationGuide({task,language,example,onSelect,onLocal,onDraft,onEmail,onCalendar,onPause,onStop,pending,paused,connected,stopRef}:Props){
  const dialog=useRef<HTMLDialogElement>(null),heading=useId();
  const [response,setResponse]=useState<BuyerReply|"">("");
  const [confirmed,setConfirmed]=useState(false);
@@ -20,6 +20,10 @@ export function ConversationGuide({task,language,example,onSelect,onLocal,onDraf
  const reply=response?liveResponse(task,language,example,response):null;
  const sample=sampleText(task.owner,example,language),dir=language==="ar"?"rtl":"ltr";
  const stop=response==="stop"||response==="declined";
+ useImperativeHandle(stopRef,()=>()=>{
+   if(!onStop||pending)return;
+   setStatus("");setConfirmed(false);setResponse("stop");dialog.current?.showModal();
+ },[onStop,pending]);
  const use=(action:()=>void)=>{dialog.current?.close();action();};
  async function copy(){
    try{await navigator.clipboard.writeText(sample);setStatus("Example copied. Nothing sent.");}

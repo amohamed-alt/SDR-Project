@@ -18,7 +18,7 @@ function FeedbackRow({row,busy,save}:{row:MeetingReview;busy:boolean;
  return <div className={s.reviewRow}>
   <div>
    <strong dir="auto">{row.company}</strong>
-   <small>{row.owner==="daniel"?"Daniel · Evalufy":"Marita · Talentera"} · {row.host} · End {date.format(row.end)} Riyadh</small>
+   <small>{row.owner==="daniel"?"Daniel · Evalufy":"Marita · Talentera"} · {row.operator==="manager"?"Booked by manager":row.operator==="rep"?"Booked by SDR":"Booker unknown"} · {row.host} · End {date.format(row.end)} Riyadh</small>
    {row.contactUrl&&<a href={row.contactUrl} target="_blank" rel="noreferrer">Check contact <ExternalLink size={12} aria-hidden/></a>}
   </div>
   <strong>{outcomes[row.status]}</strong>
@@ -71,13 +71,13 @@ export function MeetingFeedback({onSaved}:{onSaved:()=>void}){
  const rows=filter==="pending"?pending:filter==="noShows"?all.filter(x=>x.status==="noShows"):all;
  return <section aria-label="Sales feedback" className={s.feedback}>
   <div className={ui.row}>
-   <b>Workspace meetings · last 30 booking days</b>
+   <b>Workspace meetings · upcoming and last 30 days</b>
    <button type="button" className={ui.secondary} disabled={busy} onClick={()=>void refresh()}>{report?"Refresh sales feedback":"Review sales feedback"}</button>
   </div>
   {busy&&<small role="status">Checking the meeting and sales feedback…</small>}
   {error&&<p className={s.note} role="alert">{error}</p>}
   {report&&<>
-    <small>Daniel and Marita · all new task bookings, including those without a tracked message. Independent of the message filters above. Feedback stays in this workspace. No CRM, calendar or task changes.</small>
+    <small>Daniel and Marita · all new task bookings, including those without a tracked message. Through 30 days after the invited end time. Older receipts fall back to the booking date. Independent of the message filters above. Feedback stays in this workspace. No CRM, calendar or task changes.</small>
     <div className={ui.row}>
      <strong>{held.length} held · {held.filter(x=>x.decision==="qualified").length} qualified · {pending.length} awaiting feedback · {report.unverified} to check</strong>
      <select aria-label="Filter sales feedback" value={filter} onChange={e=>select(e.target.value)}>
