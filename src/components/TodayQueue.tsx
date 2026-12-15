@@ -5,7 +5,7 @@ import {WorkspaceContact} from "./WorkspaceContact";
 import {WorkspaceAssign} from "./WorkspaceAssign";
 import {OnlineLeads} from "./OnlineLeads";
 import {useTaskStream} from "./useTaskStream";
-import {queueLane,orderQueue} from "@/lib/workspace-queue";
+import {queueLane,orderQueue,priorityReason} from "@/lib/workspace-queue";
 import type {WorkspaceTask} from "@/lib/workspace-task-types";
 import type {SdrKey} from "@/lib/sdr-owners";
 import type {ManagerMode} from "@/lib/rep-view";
@@ -40,7 +40,7 @@ export function TodayQueue({owner,managerMode,today,ai,refresh,openOnlineTask,si
     // until the task is due, then the original lane becomes available again.
     const timed=visible.map(t=>t.managedNew&&(t.manualDue||scheduled[t.id]===t.due)&&Date.parse(t.due)>clock?
       {...t,managedNew:false}:t);
-    return {...orderQueue(timed,clock),simulated:tasks.length-visible.length};
+    return {...orderQueue(timed,clock,true),simulated:tasks.length-visible.length};
   },[data,clock,simulate,simulationDone,scheduled]);
   const done=stream.completed+simulated;
   const remaining=Math.max(0,(data?.total??0)-simulated);
@@ -124,7 +124,7 @@ export function TodayQueue({owner,managerMode,today,ai,refresh,openOnlineTask,si
         <div className={s.cards} ref={list}>
           {(current?[current,...queue.filter(t=>t.id!==current.id)]:queue).map(t=><button type="button" key={t.id} className={s.item} disabled={pending} aria-current={current?.id===t.id?"step":undefined}
             onClick={()=>{if(current?.id!==t.id)move(t.id)}}>
-            <strong dir="auto">{label(t)}</strong><small>{time(t)} · {lanes[queueLane(t)]} · {t.country||"No market"}</small>
+            <strong dir="auto">{label(t)}</strong><small>{priorityReason(t)} · {time(t)} · {lanes[queueLane(t)]} · {t.country||"No market"}</small>
           </button>)}
           {!queue.length&&scan==="ready"&&<small>No tasks ready in this view.</small>}
         </div>

@@ -7,6 +7,9 @@ import {TeamAccess,usesWorkGoogle} from "./TeamAccess";
 import {PhoneCredits} from "./PhoneCredits";
 import {GmailReadiness} from "./WorkspaceGmail";
 import {TaskPlanner} from "./TaskPlanner";
+import {InventoryReview} from "./InventoryReview";
+import {HookPerformance} from "./HookPerformance";
+import {QualityMonitor} from "./QualityMonitor";
 import {InventoryComparison} from "./InventoryComparison";
 import {KSA,UAE} from "@/lib/country-mix";
 import {normalizeCountry} from "@/lib/country-normalization";
@@ -59,7 +62,7 @@ function managerDestination() {
  if(!rep||!Object.hasOwn(SDR_OWNERS,rep))return;
  if(screen==="worklist"||screen==="outreach")return {owner:rep as SdrKey,tab:screen==="worklist"?"tasks" as const:"outreach" as const};
 }
-const categories={all:"All types",followup:"Follow-up",new:"New",unknown:"Unclassified"} as const;
+const categories={all:"All types",followup:"Follow-up",new:"New",unknown:"Check history"} as const;
 type Meetings={status:string;performance?:{booked:number;held:number;inbound:number;outbound:number};syncedAt:string};
 type RequestState<T>={data?:T;error?:boolean};
 const request=async(url:string,body?:unknown)=>{
@@ -96,7 +99,11 @@ function MorningNotice({clock,revision}:{clock:number;revision:number}){
  const reps=["marita","daniel"] as const;
  const results=report?.results;
  if(!overdue&&(!report||report.state==="running"))return null;
- if(report?.state==="finished"&&reps.every(rep=>(results?.[rep]?.callable??0)>=CALL_TARGET&&results?.[rep]?.reason==="ready"))return null;
+ if(report?.state==="finished"&&reps.every(rep=>(results?.[rep]?.callable??0)>=CALL_TARGET&&results?.[rep]?.reason==="ready"))return <div className={styles.inline} aria-label="Morning target met">
+   <b>Morning queue · {CALL_TARGET} unique numbers each</b>
+   {reps.map(rep=><small key={rep}>{repLabel(rep,"en")} · {results?.[rep]?.added} added</small>)}
+   <small>Today shows remaining open tasks. The morning run fills once.</small>
+ </div>;
  const heading=error?"Morning queue report unavailable. Refresh to check again.":
   !report?"Morning queue report missing after 7:30 AM Riyadh time.":
   report.state==="running"?"Morning queues are still being prepared.":
@@ -153,10 +160,11 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
      else sessionStorage.removeItem(practiceKey(managerName));
    }catch{ /* The choice still applies until the page closes. */ }
  };
+ const [panel,showPanel]=useState("Assignments");
  const [usageRevision,refreshUsage]=useState(0);
  const [validateCrm,checkCrm]=useState(0);
  const logCheck=useResource<Record<"calls"|"communications"|"emails"|"verification"|"phones",Record<string,boolean>>>(administrator&&tab==="assign"&&validateCrm?"/api/workspace/activity":"",validateCrm);
- const aiUsage=useResource<{verifierConfigured?:boolean;configured:boolean;model:string;draft:number;dailyLimit:number;news:number;newsLimit:number;research:boolean}>(administrator&&tab==="assign"?"/api/workspace/ai-check":"",revision+usageRevision);
+ const aiUsage=useResource<{verifierConfigured?:boolean;configured:boolean;model:string;workspace?:number;workspaceDailyLimit?:number|null;draft:number;dailyLimit:number;news:number;newsLimit:number;research:boolean}>(administrator&&tab==="assign"?"/api/workspace/ai-check":"",revision+usageRevision);
  async function verifyAI(){
    setCheck("waiting");
    try{
@@ -421,6 +429,14 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
         simulationDone={simDone} simulateDone={id=>setSimDone(ids=>[...ids,id])} refresh={reload}/>:work}</>}
     {tab==="assign"&&administrator&&<>
       <div className={styles.row}><h1>Assign tasks</h1>{planner}</div>
+      <div className={styles.categories} role="group" aria-label="Manager tools">
+       {["Assignments","Inventory review","Quality & sync","Hook performance"].map(label=>
+         <button key={label} aria-pressed={panel===label} onClick={()=>showPanel(label)}>{label}</button>)}
+      </div>
+      {panel==="Inventory review"&&<InventoryReview/>}
+      {panel==="Quality & sync"&&<QualityMonitor/>}
+      {panel==="Hook performance"&&<HookPerformance/>}
+      <div hidden={panel!=="Assignments"} style={panel==="Assignments"?{display:"contents"}:undefined}>
       <InventoryComparison key={revision} onChanged={reload}/>
       <WorkspaceAssign key={owner} owner={owner} manager={true} today={today} lang="en" onChanged={reload}/>
       <PhoneCredits/>
@@ -444,12 +460,13 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
         {check==="waiting"?loading:"Test connection"}</button></div>
         {aiUsage.data?<><p><bdi>{aiUsage.data.model}</bdi> · {aiUsage.data.configured?"Key configured":"Not configured"}</p>
         <p>MillionVerifier · {aiUsage.data.verifierConfigured?"Key configured · safe addresses only":"Unavailable · email sending blocked"}</p>
-        {goal("Draft requests",aiUsage.data.draft,aiUsage.data.dailyLimit)}
+        {aiUsage.data.workspace!==undefined&&<p><b>Workspace drafts · {aiUsage.data.workspace}</b> {aiUsage.data.workspaceDailyLimit==null?"requests today · no daily cap":"of "+aiUsage.data.workspaceDailyLimit+" today"} · 30-day reuse for matching inputs</p>}
+        {goal("Other AI requests",aiUsage.data.draft,aiUsage.data.dailyLimit)}
         {aiUsage.data.research?goal("News searches",aiUsage.data.news,aiUsage.data.newsLimit):<p>{"News lookup is disabled"}</p>}</>:<p>{aiUsage.error?"Could not load usage":loading}</p>}
         <small role="status">{check==="ok"?"Live OpenAI request passed.":check==="cached"?"Verified today using the cached check.":check==="error"?"Check failed. Review key access and credit.":"A brief test uses no customer data. Counts include failed attempts."}</small>
         <NewsPreview lang={lang} onChecked={()=>refreshUsage(n=>n+1)}/>
       </section>
-
+      </div>
     </>}
     <footer className={styles.toolbar}><small>Talentera · SDR Command Center</small><div className={styles.inline}><a href={"?acq="+owner+"&view=core&from="+from+"&to="+to}>Inbound vs Outbound <ArrowUpRight size={15}/></a><a href="?acq=intelligence&studio=tools">SDR Tools <ArrowUpRight size={15}/></a></div></footer>
   </main>

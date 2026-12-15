@@ -1,0 +1,27 @@
+.monitor{container-type:inline-size;grid-column:1/-1;overflow-wrap:anywhere}
+.monitor h3{margin:0;font-size:1rem}
+.cards,.totals,.choice{display:grid;gap:12px}
+.cards{grid-template-columns:repeat(2,minmax(0,1fr))}
+.rep,.body,.messages,.prompt,.conversation,.stack{display:grid;align-content:start;gap:9px}
+.rep,.messages,.call,.method,.conversation{background:#fff;border:1px solid var(--line);border-radius:12px;padding:14px}
+.rep{background:linear-gradient(135deg,#effaf6,#fff);font-size:.92em}
+.totals{grid-template-columns:repeat(3,minmax(0,1fr))}
+.totals strong{display:block;font-size:1.65em;font-variant-numeric:tabular-nums}
+.ok,.review{font-weight:650;border-radius:8px;padding:4px 9px;font-size:.88em}
+.ok,.prompt{background:var(--mint);color:var(--green)}
+.review{background:#fff1de;color:#853909}
+.messages>div,.call summary{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.messages>div>strong{min-width:104px}
+.messages>div{border-bottom:1px solid var(--line);padding-bottom:6px;font-size:.92em}
+.messages details,.call summary>span:first-child{flex:1 1 230px}
+.call summary:before{content:"+";color:var(--green)}
+.call[open] summary:before{content:"−"}
+.call[open] summary{border-bottom:1px solid var(--line);padding-bottom:10px;margin-bottom:12px}
+.body{gap:12px}
+.body p,.method p,.messages p{margin-top:5px;line-height:1.65}
+.prompt{padding:12px;border-radius:10px}
+.conversation{max-height:360px;overflow:auto;overscroll-behavior:contain;background:#f9fcfb}
+.conversation p{white-space:pre-line}
+.choice{grid-template-columns:minmax(112px,1fr) minmax(230px,2fr);font-size:.9em}
+@container (max-width:720px){.cards{grid-template-columns:1fr}.call summary>span:first-child{flex-basis:85%}}
+@container (max-width:450px){.choice{grid-template-columns:minmax(0,1fr);width:100%}.call,.messages,.rep{padding:10px}.totals{gap:6px}}

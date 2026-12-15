@@ -39,6 +39,9 @@ export interface WorkspaceTask extends WorkspaceCandidate {
   context: string;
   assignedByAbdullah: boolean;
   managedNew?: boolean;
+  insights?:boolean;
+  recentInbound?:boolean;
+  verifiedSignal?:boolean;
   manualDue?: boolean;
   trials?: import("./trial-sequence").Trials;
   ownershipConflict?: boolean;

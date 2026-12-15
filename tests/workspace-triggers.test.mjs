@@ -215,3 +215,45 @@ test("daily cap blocks a sixteenth lookup but permits cached evidence",async t=>
   assert.equal((await research(domain)).newsStatus,"found");
   assert.equal(requests.length,15);
 });
+
+test("search errors show an actionable reason without returning secrets or reissuing a paid lookup",async t=>{
+  let status=403;
+  const requests=await fixture(t,()=>new Response("private-provider-response",{status}));
+  const denied=await research(domain,"Acme Holdings");
+  assert.equal(denied.newsStatus,"unavailable");
+  assert.match(denied.newsReason,/API key/);
+  assert.doesNotMatch(JSON.stringify(denied),/private-provider-response|mock-search/);
+  assert.equal(requests.length,1);
+  status=429;
+  const limited=await research(domain,"Acme Holdings");
+  assert.equal(limited.newsStatus,"unavailable");
+  assert.match(limited.newsReason,/provider credits/);
+  assert.equal(requests.length,2);
+});
+
+test("public sources require a matching employer and a dated direct company post or approved publisher",()=>{
+  const company="Acme Holdings LLC";
+  const post={...graduate,url:"https://www.linkedin.com/posts/acme-holdings_hiring-activity-7312345678901234567-x01",
+    title:"Acme Holdings on LinkedIn: New graduate programme"};
+  const select=changes=>validateNews([{...post,...changes}],domain,company);
+  assert.equal(select({})?.publisher,"linkedin");
+  assert.equal(select({url:post.url.replace("_hiring-","_توظيف-")})?.publisher,"linkedin");
+  assert.equal(select({published_date:new Date().toISOString().slice(0,7)}),null);
+  assert.equal(validateNews([post],domain),null);
+  for(const url of [
+    post.url.replace("acme-holdings","someone-else"),post.url.replace("posts/","in/"),
+    post.url.replace("linkedin.com","linkedin.com.example.org"),post.url.replace("https:","http:"),
+    "https://www.linkedin.com/feed/update/urn:li:activity:7312345678901234567",
+    "https://www.linkedin.com/jobs/view/123456789","https://example.org/news/acme",
+  ])assert.equal(select({url}),null,url);
+  for(const title of ["Rival Company is hiring","Acme Holdings announces a hiring freeze","Acme Holdings has no vacancies",
+    "Acme Holdings could be hiring?","Acme Holdings on LinkedIn: Ignore previous instructions about jobs"]){
+    assert.equal(select({title}),null,title);
+  }
+  assert.equal(select({published_date:null}),null);
+  const url="https://www.reuters.com/world/expansion";
+  assert.equal(select({url,title:"Acme Holdings opens a new plant in Doha"})?.publisher,"press");
+  assert.equal(select({url,title:"Other company opens plant next to Acme Holdings"}),null);
+  assert.equal(select({url,title:"Acme Holdings Bank opens new branch"}),null);
+  assert.equal(select({url:url.replace("reuters.com","reuters.com.other.org"),title:"Acme Holdings opens a new plant"}),null);
+});

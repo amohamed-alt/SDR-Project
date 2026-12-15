@@ -99,6 +99,7 @@ export function templates(x:OutreachRecipient,lang:OutreachLanguage):DraftSet {
   const at=company?(ar?" في ":" at ")+company:"";
   const angle=industryExample(x);
   const proof=angle?.proof?.[lang];
+  const scene=prompt.split(/[.؟?]/u)[0].trim();
   const intro=(channel:Channel)=>greeting(x,lang,channel)+" "+(ar?(eg?"أنا ":"معك ")+sender+" من "+brand:
     channel==="call"?"it’s "+sender+" from "+brand:sender+" here from "+brand)+". ";
   const email=(example:string)=>[greeting(x,lang,"email"),example,proof,invitation(x,lang,"email"),sender+"\n"+brand].filter(Boolean).join("\n\n");
@@ -111,8 +112,8 @@ export function templates(x:OutreachRecipient,lang:OutreachLanguage):DraftSet {
       const point=role==="manager"?"before you choose whom to interview":role==="recruiter"?"while shortlisting":
         role==="hr"?"with one shared scoring rule":"before interviews";
       return {
-        call:intro("call")+"Would you test whether "+person+" can "+criterion+" before the interview or during it?",
-        subject:"A short "+position+"exercise"+at,
+        call:intro("call")+"Imagine giving two "+position+"candidates"+at+" this case. “"+scene+".” What would you want to hear in the first reply?",
+        subject:job?"Two "+job+" replies, one interview":"The tie-breaker between two CVs"+at,
         email:email("If two "+position+"candidates"+at+" look equally strong on paper, I’d give both the same task.\n\n“"+prompt+"”\n\nYou could compare how they "+criterion+" "+point+"."),
         whatsapp:message("whatsapp","For "+person+", a short reply could show how they "+criterion+" "+point+"."),
         linkedin:message("linkedin","I’d like to share a way to check how "+position+"applicants"+at+" "+criterion+"."),
@@ -122,8 +123,8 @@ export function templates(x:OutreachRecipient,lang:OutreachLanguage):DraftSet {
       role==="manager"?"which names you want the recruiter to invite":
       role==="hr"?"which decisions are holding up interviews":"who should follow up on each name";
     return {
-      call:intro("call")+"Who checks that everyone on "+shortlist+" has a next step?",
-      subject:"Interview notes"+at,
+      call:intro("call")+"If two managers disagree on "+person+", which detail would help you decide whose feedback to follow?",
+      subject:job?"Two opinions on one "+job+" candidate":"One candidate, two hiring decisions"+at,
       email:email("Suppose two people interview "+person+". One is confident the candidate can "+criterion+". The other wants another example.\n\nPutting both notes next to the name on the shortlist would show "+decision+"."),
       whatsapp:message("whatsapp","One column on "+shortlist+" could show "+decision+"."),
       linkedin:message("linkedin","I’d like to share a way to keep feedback on "+position+"candidates"+at+" with the next interviewer."),
@@ -140,8 +141,9 @@ export function templates(x:OutreachRecipient,lang:OutreachLanguage):DraftSet {
     const stage=role==="recruiter"?"وقت الفرز":role==="manager"?"قبل اختيار المرشحين للمقابلة":
       role==="hr"?"بنفس المعيار لكل المرشحين":"قبل المقابلة";
     return {
-      call:intro("call")+(eg?"لو قدامكم ":"لو عندكم ")+person+(eg?"، بتقيّموا إزاي قدرته على ":"، كيف تقيّمون قدرته على ")+criterion+"؟",
-      subject:"تمرين قصير"+(job?forRole:" قبل المقابلة")+at,
+      call:intro("call")+"لو عرضت على "+person+(eg?" الموقف ده":" هالموقف")+" «"+scene+"». "+
+        (eg?"إيه أول حاجة في ردّه تخليك تختاره للمقابلة؟":(sa?"وش":ae?"شو":market==="QA"||market==="KW"?"شنو":"إيش")+" أول شي في ردّه يخليك تختاره للمقابلة؟"),
+      subject:"أول رد من مرشح"+(job?forRole:" قبل المقابلة")+at,
       email:email(compare+forRole+at+(eg?"، جرّبوا تبعتوا للاتنين نفس الموقف.":"، ممكن تعرضون نفس الموقف على المرشحين.")+
         "\n\n«"+prompt+"»\n\n"+(eg?"كده هتشوفوا الفرق في ":ae?"من الرد يبان شو يميّز كل مرشح في ":sa?"من الرد يبان وش يميّز كل مرشح في ":"من الرد يبان الفرق في ")+criterion+" "+stage+"."),
       whatsapp:message("whatsapp",compare+forRole+at+"، "+(eg?"رد قصير على موقف من الشغل يبيّن لك الفرق في ":"رد قصير على موقف من العمل يبيّن لك الفرق في ")+criterion+" "+stage+"."),

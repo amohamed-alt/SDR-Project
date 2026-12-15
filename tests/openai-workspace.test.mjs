@@ -1,9 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { commandCodeConfig, commandCodeOutreach } from "../src/lib/commandcode-outreach.ts";
+import { commandCodeConfig, commandCodeOutreach, outreachUsage } from "../src/lib/commandcode-outreach.ts";
 import { draftTask } from "../src/lib/workspace-copy-ai.ts";
 import { templates,withSender } from "../src/lib/outreach-copy.ts";
 
@@ -66,7 +66,7 @@ async function fixture(t) {
   const dir = await mkdtemp(join(tmpdir(),"openai-draft-"));
   const state = join(dir,"usage.json");
   const vars = {OPENAI_API_KEY:"test-secret",OPENAI_MODEL:"gpt-6-luna",OPENAI_DAILY_LIMIT:"200",
-    OPENAI_STATE_PATH:state,TAVILY_API_KEY:"test-search",DEMO_MODE:"false"};
+    OPENAI_STATE_PATH:state,OPENAI_WORKSPACE_DAILY_LIMIT:"",TAVILY_API_KEY:"test-search",DEMO_MODE:"false"};
   const old = Object.keys(vars).map(k=>[k,process.env[k]]);
   const requests=[];
   // Never allow a test to reach an external service.
@@ -110,10 +110,11 @@ test("reuse a regional draft without mixing employers or accepting bureaucratic 
   }
 });
 
-test("one OpenAI request covers all channels, names stay local, and both outreach routes share a cap",async t=>{
+test("one OpenAI request covers all channels, names stay local, and workspace and legacy ceilings are independent",async t=>{
   const {requests,state}=await fixture(t);
   assert.equal(commandCodeConfig().dailyLimit,100);
   process.env.OPENAI_DAILY_LIMIT="1";
+  process.env.OPENAI_WORKSPACE_DAILY_LIMIT="1";
   const other={...task,firstName:"Omar",id:"77887788"};
   const [a,b]=await Promise.all([draftTask(task,"ar",false),draftTask(other,"ar",false)]);
   assert.equal(a.local,false);
@@ -133,8 +134,12 @@ test("one OpenAI request covers all channels, names stay local, and both outreac
   let reason;
   assert.equal((await draftTask(task,"en",false,value=>reason=value)).local,true);
   assert.equal(reason,"limit");
-  await assert.rejects(commandCodeOutreach({...task,brand:"Evalufy"}),/daily message limit/);
   assert.equal(requests.length,1);
+  globalThis.fetch=async()=>completion({hook:"شو أول شي يلفت نظرك في جواب مرشح خدمة العملاء؟",connection:"السلام عليكم، معك فريق إيفاليوفاي وحبيت نتواصل حول تمارين خدمة العملاء.",message:"شكراً على قبول الإضافة. كيف تختار الرد المناسب على شكوى العميل؟"});
+  await commandCodeOutreach({...task,brand:"Evalufy"});
+  await assert.rejects(commandCodeOutreach({...task,company:"Other",brand:"Evalufy"}),/daily message limit/);
+  assert.equal(outreachUsage().draft,1);
+  assert.equal(outreachUsage().workspace,1);
 });
 
 test("no-news drafts use a fixed role example and a locally spelled employer, with no CRM notes in the prompt",async t=>{
@@ -261,6 +266,27 @@ test("a long LinkedIn draft and an invented conversation do not discard a good p
   assert.match(withSender(result.draft,"daniel","ar","abdullah").email,/\nعبدالله\nإيفاليوفاي$/);
 });
 
+test("Arabic HR terms are expanded safely and a weak opener gets a concrete job exercise in the local dialect",async t=>{
+  const {requests}=await fixture(t);
+  globalThis.fetch=async(url,opts)=>{
+    requests.push(opts.body);
+    return completion({...ar,subject:"سؤال سريع",call:"هل لديك وقت نتكلم عن الفرز؟",linkedin:"شفت إعلانكم عن افتتاح الفرع الجديد في القاهرة.",
+      email:"لو شفت في الـCV خبرة استقبال، جرّب تعرض على المرشح موقف نزيل حجزه مش ظاهر.",
+      whatsapp:"لو فريق HR عندكم راجع طلبين على نظام ATS، أول رد على النزيل بيوضح الفرق."});
+  };
+  const recipient={...task,country:"Egypt",company:"فنادق النيل",sector:"hospitality"};
+  const result=await draftTask(recipient,"ar",false);
+  assert.equal(result.local,false);
+  assert.deepEqual(result.localChannels,["linkedin","call"]);
+  assert.doesNotMatch(result.draft.linkedin,/إعلانكم|افتتاح|القاهرة/);
+  assert.match(result.draft.call,/فنادق النيل.*نزيل.*إيه أول حاجة/);
+  assert.match(result.draft.subject,/استقبال الفندق/);
+  assert.match(result.draft.email,/السيرة الذاتية/);
+  assert.match(result.draft.whatsapp,/الموارد البشرية.*نظام تتبع المتقدمين/);
+  assert.doesNotMatch(result.draft.email+result.draft.whatsapp,/[a-z]|نظام نظام/i);
+  assert.equal(requests.length,1);
+});
+
 test("the English draft uses one brief, a localized recipient, one brand and a channel-specific ask",async t=>{
   const {requests}=await fixture(t);
   globalThis.fetch=async(url,opts)=>{
@@ -282,6 +308,95 @@ test("the English draft uses one brief, a localized recipient, one brand and a c
   assert.match(draft.whatsapp,/Hi Saud, Abdullah from Talentera here.*Oasis Hotels.*10 minutes/);
   assert.match(draft.linkedin,/evening shift.*10 minutes/);
   assert.doesNotMatch(JSON.stringify(draft),/Marita|Evalufy|at your company|[\u0600-\u06ff]/);
+});
+
+test("new angles rotate six distinct briefs, reuse an earlier choice and key only on coarse activity",async t=>{
+  const {requests}=await fixture(t);
+  const labels=new Set();
+  for(let angle=0;angle<6;angle++){
+    const result=await draftTask(task,"ar",false,undefined,angle);
+    assert.equal(result.angle,angle);
+    assert.equal(result.angleCount,6);
+    assert.equal(result.cached,false);
+    labels.add(result.angleLabel);
+  }
+  assert.equal(labels.size,6);
+  assert.equal(new Set(requests.map(row=>JSON.parse(row.body).messages[0].content)).size,6);
+  assert.equal((await draftTask(task,"ar",false,undefined,true)).cached,true);
+  await assert.rejects(draftTask(task,"ar",true,undefined,6),/Invalid angle/);
+  assert.equal(requests.length,6);
+  const changed={...task,trials:{attempts:1,lastAttempt:123456789}};
+  assert.equal((await draftTask(changed,"ar",false)).cached,false);
+  assert.match(requests.at(-1).body,/no_answer/);
+  assert.doesNotMatch(requests.at(-1).body,/123456789|private-notes/);
+  assert.equal((await draftTask({...changed,trials:{attempts:2}},"ar",false)).cached,true);
+  assert.equal((await draftTask({...task,recentInbound:true},"ar",false)).cached,false);
+  assert.match(requests.at(-1).body,/early_interest/);
+});
+
+test("task drafts pass 100, respect the optional ceiling and expire after 30 days without changing web or legacy usage",async t=>{
+  const {requests,state}=await fixture(t);
+  const {day}=outreachUsage();
+  await writeFile(state,JSON.stringify({day,workspace:100,draft:100,news:15,cache:{}}));
+  assert.equal(commandCodeConfig().workspaceDailyLimit,null);
+  const first=await draftTask(task,"ar",false);
+  assert.equal(first.local,false);
+  assert.equal(outreachUsage().workspace,101);
+  assert.equal(outreachUsage().draft,100);
+  assert.equal(outreachUsage().news,15);
+  const dir=state+".drafts";
+  const bucket=join(dir,(await readdir(dir))[0]);
+  const records=JSON.parse(await readFile(bucket,"utf8"));
+  const record=Object.values(records)[0];
+  assert.doesNotMatch(JSON.stringify(records),/private-notes|Saud|سعود|not-sent|test-secret/);
+  process.env.OPENAI_WORKSPACE_DAILY_LIMIT="101";
+  record.at=Date.now()-29*86400000;
+  await writeFile(bucket,JSON.stringify(records));
+  assert.equal((await draftTask(task,"ar",false)).cached,true);
+  record.at=Date.now()-31*86400000;
+  await writeFile(bucket,JSON.stringify(records));
+  assert.equal((await draftTask(task,"ar",false)).local,true);
+  assert.equal(requests.length,1);
+  process.env.OPENAI_WORKSPACE_DAILY_LIMIT="102";
+  assert.equal((await draftTask(task,"ar",false)).cached,false);
+  assert.equal(requests.length,2);
+  assert.equal(outreachUsage().workspace,102);
+});
+
+test("indexed company posts and public press reports have bounded searches, verified links and distinct attribution",async t=>{
+  const {requests}=await fixture(t);
+  const post="https://www.linkedin.com/posts/cedar-hotels_hiring-activity-7312345678901234567-aB12";
+  const press="https://www.zawya.com/en/business/expansion";
+  const items=[{url:post+"?tracking=ignored",title:"Cedar Hotels on LinkedIn: Hiring for reception roles"},
+    {url:press,title:"Palm Hotels opens new hotel in Doha"}];
+  const searches=[];
+  globalThis.fetch=async(url,opts)=>{
+    if(String(url)==="https://api.tavily.com/search"){
+      const item=items[searches.length];
+      searches.push(JSON.parse(opts.body));
+      return Response.json({results:[{...item,published_date:new Date(Date.now()-86400000).toISOString()}]});
+    }
+    requests.push(JSON.parse(opts.body));
+    return completion(ar);
+  };
+  const employer={...task,company:"Cedar Hotels",domain:"cedarhotels.com",sector:"hospitality"};
+  const initial=await draftTask(employer,"ar",true);
+  assert.equal(initial.source.publisher,"linkedin");
+  assert.equal(initial.source.url,post);
+  assert.match(initial.newsReason,/LinkedIn/);
+  assert.match(initial.draft.email,/منشوركم على لينكدإن/);
+  assert.ok(searches[0].include_domains.includes("linkedin.com")&&searches[0].include_domains.includes("zawya.com"));
+  assert.doesNotMatch(JSON.stringify(searches),/Saud|not-sent|private-notes|Recruitment Leader/);
+  const repeat=await draftTask(employer,"ar",false);
+  assert.deepEqual(repeat.source,initial.source);
+  assert.equal(repeat.cached,true);
+  const article=await draftTask({...employer,company:"Palm Hotels",domain:"palmhotels.org"},"ar",true);
+  assert.equal(article.source.publisher,"press");
+  assert.match(article.draft.email,/خبر زاوية/);
+  assert.doesNotMatch(article.draft.email,/إعلانكم|منشوركم/);
+  assert.equal(searches.length,2);
+  assert.equal(requests.length,2);
+  assert.doesNotMatch(JSON.stringify(requests),/tracking=|https:|7312345678901234567/);
 });
 
 test("search outages do not fabricate a trigger, and provider failures preserve free templates",async t=>{

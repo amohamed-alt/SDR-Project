@@ -99,6 +99,7 @@ test("Google and HubSpot booking flow verifies the contact, both calendars and t
     "@/lib/workspace-auth": { workspaceManagerName }, "@/lib/meeting-guests": guests,
     "@/lib/meeting-time": time, "@/lib/sales-reps": reps, "@/lib/calendar-access": { calendarAccess: () => actor },
     "@/lib/config": { HUBSPOT_TIMEZONE: "Asia/Riyadh", hubspotRecordUrl: () => "https://example.invalid/contact", hubspotListUrl: () => "https://example.invalid/meetings" },
+    "@/lib/workspace-hooks": {trackOutcome:async()=>true},
     "@/lib/workspace-tasks": { getWorkspaceTask: async () => ({
       owner:"daniel", id:"77", contactId:"21", status:"NOT_STARTED", email:guest,
     }) },

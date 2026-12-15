@@ -1,0 +1,13 @@
+dialog.modal{width:min(94vw,760px);max-height:92dvh;overscroll-behavior:contain}
+.modal form{gap:13px}
+.choice,.week{display:grid;gap:6px}
+.choice{grid-template-columns:minmax(0,1fr) minmax(0,1.6fr)}
+.week{grid-template-columns:repeat(7,minmax(0,1fr))}
+.load{display:grid;gap:8px}
+.modal .choice button,.modal .week button{border:1px solid var(--line);background:#f8fcfb}
+.modal .week button{display:grid;align-content:start;gap:3px;padding:9px 3px;font-size:.78em;font-weight:500}
+.modal button[data-suggested=true]{border-color:var(--green);background:var(--mint)}
+.modal button[data-suggested=true] span:last-child{font-weight:700}
+.modal .choice button[aria-pressed=true],.modal .week button[aria-pressed=true]{background:var(--green);color:#fff;border-color:var(--green)}
+@media(max-width:740px){.week{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media(max-width:430px){.week{grid-template-columns:repeat(3,minmax(0,1fr))}.modal .choice button{padding:7px}}

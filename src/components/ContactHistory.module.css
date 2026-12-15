@@ -1,0 +1,4 @@
+.box{color:#34594f;font-size:13px;line-height:1.45;border-inline-start:3px solid #2a9473;padding:5px 10px;background:#f2faf7;border-radius:3px 8px 8px 3px;overflow-wrap:anywhere;max-height:8em;overflow:auto}
+.box b{color:#124838}
+.line{display:flex;flex-wrap:wrap;gap:3px 12px}
+.line strong{color:#8b4203}
