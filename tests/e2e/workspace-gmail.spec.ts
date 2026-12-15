@@ -75,8 +75,45 @@ async function workspace(page: Page, options: {
   });
   await page.goto(actor === "manager" ? "/?signin=daniel" : "/");
   if (actor !== "manager") await button(page, "Worklist").click();
-  return { sends, reads, deletes, checks };
+  return { sends, reads, deletes, checks, connectedNow:()=>{connected=true;} };
 }
+
+test("email setup in a task preserves the draft, requires opt-in and does not send or verify",async({page})=>{
+  await page.setViewportSize({width:390,height:840});
+  const {sends,checks,connectedNow}=await workspace(page,{actor:"daniel",connected:false,evalufy:true});
+  const draft=page.getByLabel("Draft",{exact:true});
+  await draft.fill("Keep my message while I connect");
+  await button(page,"Set up Gmail").click();
+  const setup=page.getByRole("region",{name:"Connect your Gmail"});
+  const alt=setup.getByRole("link",{name:"Connect Evalufy Gmail"});
+  await expect(alt).toHaveAttribute("target","_blank");
+  await expect(alt).toHaveAttribute("href","/api/google/gmail/connect?organizer=daniel&account=evalufy&delegate=0");
+  await expect(setup.getByRole("link",{name:"Connect Gmail · Bayt"})).toHaveAttribute("href","/api/google/gmail/connect?organizer=daniel&delegate=0");
+  const permission=setup.getByRole("checkbox",{name:/Allow Abdullah/});
+  await expect(permission).not.toBeChecked();
+  await permission.check();
+  await expect(alt).toHaveAttribute("href","/api/google/gmail/connect?organizer=daniel&account=evalufy&delegate=1");
+  expect(await setup.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+  connectedNow();
+  await button(page,"Check Gmail connection").click();
+  await expect(button(page,"Review email")).toBeVisible();
+  await expect(draft).toHaveValue("Keep my message while I connect");
+  expect([sends,checks]).toEqual([[],[]]);
+});
+
+test("a manager can check both sender grants without connecting, checking an email or sending",async({page})=>{
+  const {reads,sends,checks}=await workspace(page,{connected:false});
+  await expect(page.getByText(/Daniel must connect Gmail/)).toBeVisible();
+  await expect(button(page,"Set up Gmail")).toHaveCount(0);
+  await button(page,"Assign").click();
+  await button(page,"Check CRM fields").click();
+  const readiness=page.getByRole("region",{name:"Gmail connections"});
+  await expect(readiness).toContainText("Daniel · Connect Gmail");
+  await expect(readiness).toContainText("Marita · Connect Gmail");
+  await expect(readiness.getByRole("link")).toHaveCount(0);
+  expect(reads.includes("marita")).toBeTruthy();
+  expect([sends,checks]).toEqual([[],[]]);
+});
 
 test("a live manager reviews the rep sender and final draft before one Gmail send", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 845 });

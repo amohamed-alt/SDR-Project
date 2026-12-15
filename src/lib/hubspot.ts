@@ -91,6 +91,7 @@ export interface HubSpotPropertyDefinition {
   label: string;
   type: string;
   externalOptions?: boolean;
+  referencedObjectType?: string;
   calculated?: boolean;
   archived?: boolean;
   modificationMetadata?: { readOnlyValue?: boolean };
