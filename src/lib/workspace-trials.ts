@@ -13,11 +13,14 @@ const digest=(s:string)=>createHash("sha256").update(s).digest("hex");
 const folder=(t:Task,root?:string)=>path.join(root??process.env.SDR_WORKSPACE_DIR??"/app/data/workspace","trials",
  digest([t.owner,t.id,t.contactId,t.companyId,t.phone].join("|")));
 
-// Only verified CRM activity IDs and confirmed Gmail deliveries reach this
-// journal. The digest binds the original task and phone without storing PII.
+const pauses=(t:Task,root?:string)=>path.join(root??process.env.SDR_WORKSPACE_DIR??"/app/data/workspace","reply-pauses",
+ digest([t.owner,t.contactId,t.companyId].join("|")));
+
+// Keep receipts scoped to a task and number. Only explicit reply reviews
+// cross tasks, and never cross a rep, company or contact boundary.
 export async function recordTrial(task:Task,event:TrialEvent & {id:string},directory?:string) {
  if(!task.companyId||!task.contactId||!event.id)return;
- const dir=folder(task,directory);
+ const dir=event.kind==="reply"||event.kind==="resume"?pauses(task,directory):folder(task,directory);
  const {kind,at}=eventSchema.parse({kind:event.kind,at:event.at});
  const channel=["whatsapp","linkedin","email","reply","resume"].includes(kind)?kind:"call";
  const name=digest(channel+":"+event.id);
@@ -38,10 +41,15 @@ export async function copyTrials(task:Task,nextId:string,directory?:string){
    catch(e){if((e as NodeJS.ErrnoException).code!=="EEXIST")throw e;}
  }
 }
-export async function getTrials(task:Task,directory?:string) {
- const dir=folder(task,directory);
+async function eventsIn(dir:string) {
  const names=await readdir(dir).catch(e=>{if(e.code==="ENOENT")return [];throw e;});
  const events=await Promise.all(names.filter(n=>/^[a-f0-9]{64}$/.test(n)).map(async name=>
   eventSchema.parse(JSON.parse(await readFile(path.join(dir,name),"utf8")))));
- return summarizeTrials(events);
+ return events;
+}
+export async function getTrials(task:Task,directory?:string) {
+ const [local,shared]=await Promise.all([eventsIn(folder(task,directory)),
+  task.companyId&&task.contactId?eventsIn(pauses(task,directory)):[]]);
+ // Existing task-scoped pauses are still honored on their original tasks.
+ return summarizeTrials([...local,...shared.filter(e=>e.kind==="reply"||e.kind==="resume")]);
 }

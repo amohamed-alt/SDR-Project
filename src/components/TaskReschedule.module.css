@@ -4,6 +4,9 @@ dialog.modal{width:min(94vw,760px);max-height:92dvh;overscroll-behavior:contain}
 .choice{grid-template-columns:minmax(0,1fr) minmax(0,1.6fr)}
 .week{grid-template-columns:repeat(7,minmax(0,1fr))}
 .load{display:grid;gap:8px}
+.estimate,.heavy{display:grid;gap:5px;justify-items:start;font-size:.92em}
+.heavy{background:#fff5d7;color:#78440c;border-radius:9px;padding:10px}
+.heavy small{color:inherit}
 .modal .choice button,.modal .week button{border:1px solid var(--line);background:#f8fcfb}
 .modal .week button{display:grid;align-content:start;gap:3px;padding:9px 3px;font-size:.78em;font-weight:500}
 .modal button[data-suggested=true]{border-color:var(--green);background:var(--mint)}

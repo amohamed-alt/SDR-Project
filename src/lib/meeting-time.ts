@@ -1,3 +1,6 @@
+// The short walkthrough offered in outreach must also be bookable.
+export const meetingDurations: readonly number[] = [10, 15, 30, 45, 60];
+
 export function localDateTimeToUtc(date: string, time: string, timeZone: string) {
   const [year, month, day] = date.split("-").map(Number);
   const [hour, minute] = time.split(":").map(Number);

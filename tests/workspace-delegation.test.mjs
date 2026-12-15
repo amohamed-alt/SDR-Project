@@ -14,11 +14,12 @@ const fake={
   "workspace-tasks": 'export const workspaceTasks={list:async owner=>({owner}),complete:async(owner,id)=>({owner,id}),'+
     'reschedule:async(owner,taskId,expectedDue,due)=>({owner,taskId,expectedDue,due}),online:async(owner,after)=>({owner,after})};'+
     'export const getWorkspaceTask=async(owner,id)=>({owner:id==="2"?"marita":owner,id,company:"Example",'+
-    'contactId:"3",type:"CALL",status:"NOT_STARTED",phone:"+12025550125",email:"",doNotContact:false});',
+    'contactId:"3",companyId:"8",type:id==="9"?"EMAIL":"CALL",trials:id==="10"?{replied:true}:undefined,status:"NOT_STARTED",phone:"+12025550125",email:"",doNotContact:false});',
   "hubspot":"export const activityIds=async()=>[];",
   "maqsam-calls":"export const listMaqsamCalls=async()=>[];",
   "workspace-copy-ai":"export const draftTask=async task=>({owner:task.owner});",
   "workspace-hooks":"export const trackTouch=async()=>{},trackOutcome=async()=>false; export const records=[]; export const rememberDraft=async(task,lang,result)=>records.push([task.id,task.owner,lang,result]);",
+  "trial-recovery":"export const recoverTrial=async()=>({});",
   "workspace-ats":"export const checkWorkspaceAts=async(owner,id,company,lookup,crm,search,preview)=>({owner,preview});",
   "workspace-activity":"export const activityReadiness=async()=>({}),logInput={parse:x=>x},logActivity=async owner=>({owner});",
   "workspace-requests":'import {createWorkspaceRequests,requestInput} from "' +
@@ -35,9 +36,11 @@ const aliases=registerHooks({resolve(id,context,next){
 }});
 const routes={};
 const {records}=await import("@/lib/workspace-hooks");
-for(const name of ["tasks","activity","ats","draft","requests","call"]){
+for(const name of ["tasks","activity","ats","draft","requests","call","trials"]){
   routes[name]=await import("../src/app/api/workspace/"+name+"/route.ts");
 }
+const stopApi=await import("../src/app/api/workspace/contact-stop/route.ts");
+const feedbackApi=await import("../src/app/api/workspace/meeting-reviews/route.ts");
 const phoneAdmin=await import("../src/app/api/workspace/phones/settings/route.ts");
 const online=await import("../src/app/api/workspace/online-leads/route.ts");
 const phones=await import("../src/app/api/workspace/phones/route.ts");
@@ -270,9 +273,74 @@ test("Bassam's reporting session cannot initiate a dial or act as a rep",async t
   assert.ok(token);
   assert.equal((await online.GET(request(token,live))).status,401);
   assert.equal((await phoneAdmin.GET(request(token))).status,401);
+  assert.equal((await feedbackApi.GET(request(token))).status,401);
+  assert.equal((await feedbackApi.POST(request(token,{},{}))).status,401);
   assert.equal((await phones.GET(request(token,live))).status,401);
   assert.equal((await handoff.POST(request(token,live,{}))).status,401);
   for (const headers of [live,dial,sim]) assert.equal((await post("call",token,headers)).status,401);
   assert.equal(calls.length,0);
   assert.equal(logs.length,0);
+});
+
+test("reply pause works for email, recovery stays call-only and stale reviews cannot resume over another reply",async t=>{
+ const {manager,rep}=await setup(t);
+ const ids={companyId:"8",contactId:"3",taskId:"9"};
+ assert.equal((await post("trials",manager,sim,{action:"reply",...ids})).status,403);
+ assert.equal((await post("trials",rep,{},{action:"find",...ids})).status,403);
+ const result=await post("trials",rep,{},{action:"reply",...ids,channel:"email",outcome:"positive"});
+ assert.equal(result.status,200);
+ const first=(await result.json()).trials;
+ assert.ok(first.replyAt&&first.replied);
+ const resume={...ids,taskId:"1",action:"resume",reviewedAt:first.replyAt};
+ assert.equal((await post("trials",manager,live,{...resume,reviewedAt:first.replyAt-1})).status,409);
+ assert.equal((await post("trials",manager,live,{...resume,contactId:"7"})).status,403);
+ assert.equal((await post("draft",rep,{}, {...bodies.draft,taskId:"10"})).status,422);
+ const refreshed=await post("trials",manager,live,resume);
+ assert.equal(refreshed.status,200);
+ assert.equal((await refreshed.json()).trials.replied,false);
+});
+
+test("a selected situation accepts only known examples and cannot be mixed with web claims",async t=>{
+ const {rep}=await setup(t);
+ const choose=(caseId,research=false)=>post("draft",rep,{},{...bodies.draft,caseId,research});
+ assert.equal((await choose("refund")).status,200);
+ for(const value of ["__proto__","their confidential note","",{},null])assert.equal((await choose(value)).status,400);
+ assert.equal((await choose("retail",true)).status,400);
+});
+
+test("feedback is manager-only outside delegated worklists and rejects malformed or unconfirmed writes",async t=>{
+ const {manager,rep}=await setup(t);
+ const api=feedbackApi;
+ const body={key:"a".repeat(64),end:Date.now(),revision:0,decision:"qualified",confirm:true};
+ for(const [cookie,headers,status] of [[null,{},401],[rep,{},403],[manager,live,403],[manager,sim,403]]){
+   assert.equal((await api.GET(request(cookie,headers))).status,status);
+   assert.equal((await api.POST(request(cookie,headers,body))).status,status);
+ }
+ const read=await api.GET(request(manager,{}));
+ assert.equal(read.status,200);
+ assert.match(read.headers.get("Cache-Control"),/no-store/);
+ assert.deepEqual(await read.json(),{rows:[],unverified:0});
+ assert.equal((await api.POST(request(manager,{},body))).status,409);
+ for(const fields of [{confirm:false},{decision:"booked"},{owner:"marita"},{revision:-1},{key:"../private"}])
+   assert.equal((await api.POST(request(manager,{},{...body,...fields}))).status,400);
+});
+
+test("contact stop requires an explicit choice, only the live lead can release the exact current hold",async t=>{
+ const {manager,rep,calls}=await setup(t);
+ const stop={taskId:"1",contactId:"3",companyId:"8",action:"stop",confirm:true};
+ const call=(a,h,p)=>stopApi.POST(request(a,h,p));
+ assert.equal((await call(manager,sim,stop)).status,403);
+ assert.equal((await call(rep,{}, {...stop,confirm:false})).status,400);
+ assert.equal((await call(rep,{}, {...stop,contactId:"88"})).status,403);
+ const r=await call(rep,{},stop);
+ assert.equal(r.status,200);
+ const {key}=await r.json();
+ assert.match(key,/^[a-f0-9]{32}$/);
+ const release={...stop,action:"release",key,permissionVerified:true};
+ assert.equal((await call(rep,{},release)).status,403);
+ assert.equal((await call(manager,live,{...release,permissionVerified:false})).status,400);
+ assert.equal((await call(manager,live,{...release,key:"1".repeat(32)})).status,409);
+ assert.equal((await call(manager,live,release)).status,200);
+ assert.equal((await call(manager,live,release)).status,409);
+ assert.equal(calls.length,0);
 });

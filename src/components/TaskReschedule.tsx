@@ -1,7 +1,9 @@
 "use client";
+import {slotTime} from "@/lib/market-time";
 import {useEffect,useRef,useState} from "react";
 import {CalendarClock,X} from "lucide-react";
 import type {WorkspaceTask} from "@/lib/workspace-task-types";
+import {projectedLoad} from "@/lib/workspace-queue";
 import {repHeaders,type ManagerMode} from "@/lib/rep-view";
 import ui from "./OutreachHome.module.css";
 import s from "./WorkActions.module.css";
@@ -29,6 +31,8 @@ export function TaskReschedule({task,mode,disabled,lock,onSaved,onComplete}:{
   const simulate=mode==="simulate";
   const canPlan=!!(task.insights&&!simulate&&onComplete&&task.type==="CALL"&&task.phone?.trim()&&task.contactId&&task.companyId&&
     task.doNotContact===false&&!task.ownershipConflict&&!task.trials?.exhausted&&!task.trials?.wrong&&!task.trials?.replied);
+  const load=projectedLoad(week?.days.find(d=>d.date===day),task);
+  const lighter=load?.heavy&&week?.days.find(d=>d.date===week.suggested&&d.date!==day&&d.open+1<load.open);
   const frozen=disabled||!!uncertain;
   async function weekLoad(){
     pending.current?.abort();
@@ -44,6 +48,7 @@ export function TaskReschedule({task,mode,disabled,lock,onSaved,onComplete}:{
       if(!controller.signal.aborted)setWeek(data);
     }catch{if(!controller.signal.aborted)setWeek(null)}
   }
+  const market=slotTime(task.country,day,time,"Asia/Riyadh");
   const jump=(days:number)=>setDay(dateInRiyadh(new Date(Date.now()+days*86400000)));
   const open=()=>{
     jump(1);setTime(task.due&&Number.isFinite(Date.parse(task.due))?timeInRiyadh(new Date(task.due)):"10:00");
@@ -110,9 +115,17 @@ export function TaskReschedule({task,mode,disabled,lock,onSaved,onComplete}:{
         </section>}
         <div className={ui.inline}>{["Today","Tomorrow","In a week"].map((label,i)=>
           <button type="button" key={label} disabled={frozen} className={ui.secondary} onClick={()=>jump([0,1,7][i])}>{label}</button>)}</div>
+        {load&&<div role="status" className={load.heavy?schedule.heavy:schedule.estimate}>
+          <span><strong>{load.heavy?"Busy day · ":""}{load.open} open tasks</strong> · {load.calls} calls after this change</span>
+          {load.heavy&&<small>Keep any time you promised. These counts include repeat numbers.</small>}
+          {lighter&&<button type="button" className={ui.secondary} disabled={frozen} onClick={()=>setDay(lighter.date)}>
+            Choose {label(lighter.date)} · {lighter.open} open now
+          </button>}
+        </div>}
         <div className={s.dates}>
          <label>Due date<input type="date" required disabled={frozen} min={dateInRiyadh(new Date())} value={day} onChange={e=>setDay(e.target.value)}/></label>
          <label>Time in Riyadh<input type="time" required disabled={frozen} value={time} onChange={e=>setTime(e.target.value)}/></label>
+         {market&&<small>Market time · {market}</small>}
         </div>
         <small>{simulate?"Practice only. HubSpot will stay unchanged.":next?
           "HubSpot will create a separate follow-up for the same contact and owner. The current task closes only after the new call is verified. No call will be placed.":

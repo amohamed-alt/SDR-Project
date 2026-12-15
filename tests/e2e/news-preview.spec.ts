@@ -61,3 +61,42 @@ test("anonymous preview and malformed administrator inputs are denied before res
   expect((await request.post(url,{headers:admin,data:{...data,domain:"linkedin.com"}})).status()).toBe(400);
   expect((await request.post(url,{headers:admin,data})).status()).toBe(503); // Demo stays offline.
 });
+
+test("a manager rehearses all four channels with one example and changes the ask locally",async({page})=>{
+ const posts:unknown[]=[];
+ await page.route("**/api/workspace/**",route=>{
+   const req=route.request(),path=new URL(req.url()).pathname;
+   const json=(body:object)=>route.fulfill({json:body});
+   if(req.method()==="POST")posts.push(req.postDataJSON());
+   if(path.endsWith("/session"))return json({actor:"manager",demo:false,ai:true});
+   if(path.endsWith("/ai-check"))return json({configured:true,model:"test",draft:0,dailyLimit:100,news:0,newsLimit:15,research:true});
+   if(path.endsWith("/preview")){
+    const draft={email:"Hi,\n\nAn example.\n\nMeet for 10 minutes?",subject:"Test",call:"Hi, a call opener",whatsapp:"Hi, one case",linkedin:"Hi, a peer note"};
+    const pack={draft,reply:{...draft,email:"Hi,\n\nAn example.\n\nShall I send it?"},local:false};
+    return json({source:null,newsStatus:"skipped",drafts:{marita:pack,daniel:pack}});
+   }
+   return json({items:[],tasks:[],total:0,after:null});
+ });
+ await page.goto("/");
+ await page.getByRole("button",{name:"Assign",exact:true}).click();
+ const p=page.locator("details").filter({hasText:"Preview without sending"});
+ await p.locator("summary").click();
+ await p.getByLabel("Company domain").fill("example.org");
+ await p.getByLabel(/Check the company website/).uncheck();
+ await p.getByLabel("Work example").selectOption("retail");
+ await p.getByRole("button",{name:/Free preview/}).click();
+ await expect(p.getByText(/local examples.*no credits/i)).toBeVisible();
+ await expect(p.locator("article")).toHaveCount(2);
+ await expect(p.getByText(/In Talentera/)).toBeVisible();
+ await expect(p.getByText(/In Evalufy/)).toBeVisible();
+ expect(posts).toHaveLength(0);
+ await p.getByRole("button",{name:"Preview without news"}).click();
+ await expect(p.getByText(/Shall I send it/)).toHaveCount(2);
+ await p.getByLabel("First name for this preview").fill("Laila");
+ await expect(p.getByText(/Hi Laila, a call opener/)).toHaveCount(2);
+ await expect(p.getByText(/Hi Laila, a peer note/)).toHaveCount(2);
+ await p.getByLabel("Closing question").selectOption("meeting");
+ await expect(p.getByText(/Meet for 10 minutes/)).toHaveCount(2);
+ await expect(p.locator("article :is(a,input,button)")).toHaveCount(0);
+ expect(posts).toEqual([{domain:"example.org",country:"AE",lang:"en",caseId:"retail",research:false}]);
+});

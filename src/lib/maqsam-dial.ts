@@ -37,8 +37,8 @@ function attemptKey(task: Pick<CallTask,"owner"|"id"|"contactId">, phone: string
 }
 
 const cooldown=90_000, lifetime=30*60_000;
-type Reservation = {time:number; fingerprint:string; attempt?:string; accepted?:boolean; sealed?:string};
-type Prior = "accepted" | "same-number" | "uncertain" | "another-request";
+type Reservation = {time:number; fingerprint:string; person?:string; attempt?:string; accepted?:boolean; sealed?:string};
+type Prior = "accepted" | "same-number" | "same-contact" | "uncertain" | "another-request";
 const remaining = (at:number,now=Date.now())=>Math.max(0, Math.min(90,Math.ceil((at+cooldown-now)/1000)));
 const journalPath = (owner:SdrKey,env:Environment)=>path.join(env.SDR_WORKSPACE_DIR || "/app/data/workspace",owner+".dial");
 const dialAuth = (env:Environment)=>maqsamAuthorization(env.MAQSAM_BASIC_AUTH?.trim(),env.MAQSAM_ACCESS_KEY?.trim(),env.MAQSAM_ACCESS_SECRET?.trim());
@@ -149,15 +149,20 @@ export function recentDialTask(owner:SdrKey,phone:string,timestampMs:number,refe
 }
 
 function reserve(file:string,task:CallTask,phone:string,auth:string) {
-  const entry={time:Date.now(),fingerprint:phoneKey(phone,auth),attempt:attemptKey(task,phone,auth)};
+  // One rep and their manager may have different tasks open for the same
+  // contact. Protect both numbers without moving receipts across tasks.
+  const person=createHmac("sha256",auth).update(JSON.stringify(["person",task.owner,task.contactId])).digest("hex");
+  const entry={time:Date.now(),person,fingerprint:phoneKey(phone,auth),attempt:attemptKey(task,phone,auth)};
   const blocked:{prior?:Prior;retryAfterSeconds:number}={retryAfterSeconds:0};
   update(file,rows=>{
     const active=rows.filter(r=>remaining(r.time,entry.time)>0);
     const same=active.find(r=>r.fingerprint===entry.fingerprint);
+    const alternate=active.find(r=>r.accepted&&r.person===person&&r.fingerprint!==entry.fingerprint);
     const pending=active.find(r=>!r.accepted);
-    if(same||pending){
-      blocked.prior=!same?"another-request":!same.accepted?"uncertain":same.attempt===entry.attempt?"accepted":"same-number";
-      blocked.retryAfterSeconds=Math.max(same?remaining(same.time,entry.time):0,pending?remaining(pending.time,entry.time):0);
+    if(same||pending||alternate){
+      blocked.prior=!same?(pending?"another-request":"same-contact"):!same.accepted?"uncertain":same.attempt===entry.attempt?"accepted":"same-number";
+      blocked.retryAfterSeconds=Math.max(same?remaining(same.time,entry.time):0,pending?remaining(pending.time,entry.time):0,
+        alternate?remaining(alternate.time,entry.time):0);
       return false;
     }
     rows.unshift(entry);

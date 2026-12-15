@@ -21,7 +21,7 @@ import {
 import { listOwners } from "@/lib/hubspot";
 import { calendarAccess } from "@/lib/calendar-access";
 import { readHostFreeBusy } from "@/lib/domain-freebusy";
-import { meetingInterval } from "@/lib/meeting-time";
+import { meetingDurations, meetingInterval } from "@/lib/meeting-time";
 import {
   SALES_REP_OWNER_ID_SET,
   SALES_REP_SELECTION_LABEL,
@@ -38,7 +38,7 @@ const availabilitySchema = z.object({
   secondaryEmail: z.string().trim().email().max(254).toLowerCase().optional(),
   date: z.iso.date(),
   time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
-  durationMinutes: z.number().int().refine((value) => [15, 30, 45, 60].includes(value)),
+  durationMinutes: z.number().int().refine((value) => meetingDurations.includes(value)),
 });
 
 function validOrigin(request: NextRequest) {

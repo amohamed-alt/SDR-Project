@@ -2,14 +2,23 @@ import {createHash} from "node:crypto";
 import path from "node:path";
 import {mkdir,readdir,readFile,writeFile} from "node:fs/promises";
 import {marketCode,withSender,type DraftSet,type OutreachLanguage} from "./outreach-copy.ts";
+import {openWorkspace,sealWorkspace} from "./workspace-sealed.ts";
+import {replyDraft} from "./draft-asks.ts";
+import {checkMeetings,feedbackFor,rememberBooking,type MeetingRef} from "./meeting-feedback.ts";
+import {caseIds,type ExampleId} from "./conversation-examples.ts";
 import {copyAngle} from "./workspace-copy-angles.ts";
 import type {WorkspaceTask} from "./workspace-task-types.ts";
 
 const channels=["email","whatsapp","linkedin"] as const;
 type Channel=typeof channels[number];
-type Variant={label:string;lang:string;market:string;sector:string;news:boolean};
-type Touch=Variant&{at:number;channel:Channel;person:string;owner:string};
-export type HookRow=Omit<Touch,"at"|"person">&{sent:number;replies:number;positive:number;meetings:number};
+type Variant={example?:ExampleId;label:string;lang:string;market:string;sector:string;news:boolean};
+type Touch=Variant&{operator?:"rep"|"manager";at:number;channel:Channel;person:string;owner:string};
+type MeetingLink={id:string;ownerId:string};
+type Crm=Pick<typeof import("./hubspot.ts"),"batchRead"|"readAssociations">;
+type Outcome="held"|"upcoming"|"changed"|"noShows"|"unverified";
+export type HookRow=Omit<Touch,"at"|"person">&Record<Outcome,number>&{
+  people:number;sent:number;replies:number;positive:number;meetings:number;fullWindow:number;qualified:number;notQualified:number;
+};
 const day=86400000;
 const sha=(...args:string[])=>createHash("sha256").update(JSON.stringify(args)).digest("hex");
 const folder=(root?:string)=>path.join(root??process.env.SDR_WORKSPACE_DIR??"/app/data/workspace","hooks-v1");
@@ -17,43 +26,49 @@ const key=(owner:string,id:string,cid:string,c:Channel,body:string,subject?:stri
  sha(owner,id,cid,c,body.trim().replace(/\r\n/g,"\n"),c==="email"?subject?.trim()||"":"");
 async function save(file:string,data:object,once=false){
  await mkdir(path.dirname(file),{recursive:true,mode:0o700});
- try{await writeFile(file,JSON.stringify(data),{mode:0o600,flag:once?"wx":"w"})}
- catch(e){if((e as NodeJS.ErrnoException).code!=="EEXIST")throw e;}
+ try{await writeFile(file,JSON.stringify(data),{mode:0o600,flag:once?"wx":"w"});return true}
+ catch(e){if((e as NodeJS.ErrnoException).code!=="EEXIST")throw e;return false;}
 }
 async function read<T>(file:string):Promise<T|null>{
  try{return JSON.parse(await readFile(file,"utf8")) as T}
  catch(e){if((e as NodeJS.ErrnoException).code==="ENOENT")return null;throw e;}
 }
-type Result={source?:unknown;draft:DraftSet;angle?:number;local?:boolean;localChannels?:readonly string[];newsChannels?:readonly string[]};
+type Result={caseId?:ExampleId;source?:unknown;draft:DraftSet;angle?:number;local?:boolean;localChannels?:readonly string[];newsChannels?:readonly string[]};
 // The key is bound to the actual text, including the subject, and to this recipient.
 // Never persist the message, recipient details, or the provider's raw response here.
 export async function rememberDraft(t:Pick<WorkspaceTask,"owner"|"id"|"contactId"|"country"|"sector">,lang:OutreachLanguage,r:Result,root?:string){
  if(!t.contactId||r.local)return;
  const label=copyAngle(t.owner,r.angle).angleLabel;
+ const exercise=r.caseId&&caseIds.includes(r.caseId)?r.caseId:undefined;
  const done=new Set<string>();
- for(const draft of [r.draft,withSender(r.draft,t.owner,lang,"abdullah")]){
+ const reply=replyDraft(t,lang,r.draft);
+ for(const option of [r.draft,reply])for(const draft of [option,withSender(option,t.owner,lang,"abdullah")]){
   for(const c of channels){
    if(!draft[c]||r.localChannels?.includes(c))continue;
    const k=key(t.owner,t.id,t.contactId,c,draft[c],draft.subject);
    if(done.has(k))continue;
    done.add(k);
-   const variant:Variant={label,lang,market:marketCode(t.country),sector:t.sector||"unknown",news:!!r.source||!!r.newsChannels?.includes(c)};
+   const goal=reply[c]===r.draft[c]?"":option===reply?" · Reply":" · Meeting";
+   const variant:Variant={example:exercise,label:label+goal,lang,market:marketCode(t.country),sector:t.sector||"unknown",news:!!r.source||!!r.newsChannels?.includes(c)};
    await save(path.join(folder(root),"variants",k),variant);
   }
  }
 }
 type Message={taskId:string;contactId:string;channel:Channel;body:string;subject?:string};
-export async function trackTouch(owner:string,m:Message,root?:string){
+export async function trackTouch(owner:string,m:Message,root?:string,delegated=false){
  const k=key(owner,m.taskId,m.contactId,m.channel,m.body,m.subject),base=folder(root);
  const variant=await read<Variant>(path.join(base,"variants",k))||
   {label:"Edited or local",lang:/[\u0600-\u06ff]/.test(m.body)?"ar":"en",market:"",sector:"",news:false};
  const person=sha(owner,m.contactId);
- const row:Touch={...variant,at:Date.now(),person,owner,channel:m.channel};
- await save(path.join(base,"sent",k),row,true);
+ const row:Touch={...variant,operator:delegated?"manager":"rep",at:Date.now(),person,owner,channel:m.channel};
+ if(!await save(path.join(base,"sent",k),row,true))return;
  await save(path.join(base,"latest",person,m.channel),{k});
 }
-export async function trackOutcome(owner:string,contactId:string,outcome:"reply"|"positive"|"meeting",channel?:Channel,root?:string){
+export async function trackOutcome(owner:string,contactId:string,outcome:"reply"|"positive"|"meeting",channel?:Channel,root?:string,meeting?:MeetingLink){
  const base=folder(root),person=sha(owner,contactId);
+ if(outcome==="meeting"&&meeting&&validLink(meeting)){
+   await rememberBooking({id:meeting.id,ownerId:meeting.ownerId,owner,person,at:Date.now()},root).catch(()=>{});
+ }
  let latest="",at=Date.now()-14*day;
  for(const c of channel?[channel]:channels){
   const link=await read<{k:string}>(path.join(base,"latest",person,c));
@@ -63,29 +78,83 @@ export async function trackOutcome(owner:string,contactId:string,outcome:"reply"
     at=row.at;latest=link.k;
   }
  }
+ // Freeze the first association even when there was no written message.
+ // A duplicate notification after a later send must never award it a booking.
+ if(outcome==="meeting"&&meeting&&validLink(meeting)){
+   const slot=path.join(base,"bookings",sha("booking",meeting.id));
+   if(!await save(slot,{k:latest},true)){
+     const existing=await read<{k:string}>(slot);
+     return !!existing?.k&&existing.k===latest;
+   }
+ }
  if(!latest)return false;
- await save(path.join(base,"outcomes",latest+"."+outcome),{at:Date.now()},true);
+ // A message earns at most one booking. Keep its original verified identity
+ // encrypted, with no subject, attendee, contact or notes in the attribution file.
+ const event:{at:number;link?:string}={at:Date.now()};
+ if(outcome==="meeting"&&meeting&&validLink(meeting)){
+   try{event.link=sealWorkspace("hook-meeting:"+latest,{id:meeting.id,ownerId:meeting.ownerId})}
+   catch{/* An unavailable storage key must never turn an issued invite into a retry. */}
+ }
+ await save(path.join(base,"outcomes",latest+"."+outcome),event,true);
  return true;
 }
 const names=(dir:string)=>readdir(dir).catch(e=>{if(e.code==="ENOENT")return [] as string[];throw e});
-export async function hookReport(root?:string){
+function validLink(value:unknown):value is MeetingLink{
+ const ref=value as MeetingLink;
+ const id=(v:unknown)=>typeof v==="string"&&/^[1-9]\d{0,19}$/.test(v);
+ return !!ref&&id(ref.id)&&id(ref.ownerId);
+}
+type Booking=MeetingRef&{stats:HookRow};
+
+async function verifyBookings(bookings:Booking[],crm:Crm,now:number,root?:string){
+ const checked=await checkMeetings(bookings,crm,now);
+ for(const [booking,{status,end}] of checked){
+    const {stats}=booking;
+    stats[status]++;stats.unverified--;
+    if(status==="held"){
+     const result=await feedbackFor(booking,end,root).catch(()=>null);
+     if(result?.decision==="qualified")stats.qualified++;
+     else if(result&&result.decision!=="pending")stats.notQualified++;
+    }
+ }
+}
+export async function hookReport(root?:string,crm?:Crm,fullWindow=false){
+ const now=Date.now(),bookings:Booking[]=[];
  const base=folder(root),sent=path.join(base,"sent");
  const keys=await names(sent),outcomes=new Set(await names(path.join(base,"outcomes")));
- const group=new Map<string,HookRow>();
+ const group=new Map<string,HookRow>(),people=new Map<string,Set<string>>();
  for(let i=0;i<keys.length;i+=48){
    await Promise.all(keys.slice(i,i+48).filter(k=>/^[a-f0-9]{64}$/.test(k)).map(async k=>{
     const row=await read<Touch>(path.join(sent,k));
-    if(!row||row.at<Date.now()-30*day||row.at>Date.now())return;
-    const {label,lang,news,channel,owner,market,sector}=row;
-    const id=sha(label,lang,String(news),channel,owner,market,sector);
-    const stats=group.get(id)??{label,lang,news,channel,owner,market,sector,sent:0,replies:0,positive:0,meetings:0};
+    if(!row||!Number.isFinite(row.at)||row.at<now-30*day||row.at>now)return;
+    const mature=row.at<=now-14*day;
+    if(fullWindow&&!mature)return;
+    const {label,lang,news,channel,owner,market,sector,example,operator}=row;
+    const id=sha(label,lang,String(news),channel,owner,market,sector,example||"",operator||"");
+    const stats=group.get(id)??{label,lang,news,channel,owner,market,sector,example,operator,people:0,sent:0,replies:0,positive:0,meetings:0,
+      held:0,qualified:0,notQualified:0,upcoming:0,changed:0,noShows:0,unverified:0,fullWindow:0};
+    const recipients=people.get(id)??new Set<string>();
+    if(row.person)recipients.add(row.person);
+    people.set(id,recipients);
+    stats.people=recipients.size;
     stats.sent++;
+    if(mature)stats.fullWindow++;
     const positive=outcomes.has(k+".positive");
     if(positive||outcomes.has(k+".reply"))stats.replies++;
     if(positive)stats.positive++;
-    if(outcomes.has(k+".meeting"))stats.meetings++;
     group.set(id,stats);
+    if(outcomes.has(k+".meeting")){
+     stats.meetings++;stats.unverified++;
+     if(!crm)return;
+     try{
+      const entry=await read<{at:number;link?:string}>(path.join(base,"outcomes",k+".meeting"));
+      if(!entry?.link||!(entry.at>=row.at&&entry.at<=now))return;
+      const link=openWorkspace("hook-meeting:"+k,entry.link);
+      if(validLink(link)&&(owner==="daniel"||owner==="marita"))bookings.push({...link,owner,person:row.person,stats,at:entry.at});
+     }catch{/* Keep old, unreadable or unlinked invitations in Check. */}
+    }
    }));
  }
- return Array.from(group.values()).sort((a,b)=>b.meetings-a.meetings||b.positive-a.positive||b.replies-a.replies||b.sent-a.sent);
+ if(crm)await verifyBookings(bookings,crm,now,root);
+ return Array.from(group.values()).sort((a,b)=>b.held-a.held||b.meetings-a.meetings||b.positive-a.positive||b.replies-a.replies||b.sent-a.sent);
 }

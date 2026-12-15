@@ -42,7 +42,10 @@ export interface WorkspaceTask extends WorkspaceCandidate {
   insights?:boolean;
   recentInbound?:boolean;
   verifiedSignal?:boolean;
+  workspaceStop?: {key:string;crmBlocked:boolean};
   manualDue?: boolean;
+  /** A rep-set time has arrived. Surface it without changing the task's lane. */
+  repScheduled?: boolean;
   trials?: import("./trial-sequence").Trials;
   ownershipConflict?: boolean;
 }

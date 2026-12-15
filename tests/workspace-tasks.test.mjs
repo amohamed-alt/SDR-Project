@@ -590,7 +590,10 @@ test("a manual stock time survives reload only for the same owner and live futur
   assert.deepEqual((await today()).map(t=>[t.id,t.managedNew,t.manualDue]),[
     ["30",true,true],["31",true,undefined],
   ]);
-  assert.equal((await today("marita",new Date(target)))[0].manualDue,undefined);
+  const released=(await today("marita",new Date(target)))[0];
+  assert.equal(released.manualDue,undefined);
+  assert.equal(released.repScheduled,true);
+  assert.equal((await today("marita",new Date(Date.parse(target)+60000)))[0].repScheduled,true);
   row.hubspot_owner_id=other;
   assert.equal((await today("daniel"))[0].manualDue,undefined);
   row.hubspot_owner_id=owner;
@@ -754,4 +757,34 @@ test("missing company association prevents confirmed creation",async t=>{
     return result;
   };
   assert.equal((await store().assign("marita",["10"],due,true)).items[0].status,"failed");
+});
+
+test("confirmed stop follows the person across owners and phone changes, never suppresses a colleague or removes CRM restrictions",async t=>{
+ const {getStop,addStop,releaseStop}=await import("../src/lib/workspace-contact-stop.ts");
+ const {records,store}=await fixture(t);
+ const prior=process.env,dir=await mkdtemp(path.join(tmpdir(),"workspace-stop-"));
+ process.env={...prior,SDR_WORKSPACE_DIR:dir};
+ t.after(async()=>{process.env=prior;await rm(dir,{recursive:true,force:true})});
+ const current=await store().get("marita","30");
+ assert.equal(current.contactId,"10");
+ assert.equal(current.doNotContact,false);
+ assert.equal(await getStop("10"),"");
+ const key=await addStop("10","marita");
+ assert.equal(await addStop("10","marita"),key);
+ assert.equal((await store().get("marita","30")).doNotContact,true);
+ assert.equal((await store().get("marita","31")).doNotContact,false);
+ records.tasks["30"].properties.hubspot_owner_id=other;
+ records.contacts["10"].properties.mobilephone="+201055555555";
+ assert.equal((await store().get("daniel","30")).workspaceStop?.key,key);
+ assert.equal(await releaseStop("10","bad"),false);
+ assert.ok(await releaseStop("10",key));
+ assert.equal((await store().get("daniel","30")).doNotContact,false);
+ const next=await addStop("10","daniel");
+ assert.notEqual(next,key);
+ assert.equal(await releaseStop("10",key),false);
+ assert.equal(await getStop("10"),next);
+ records.contacts["10"].properties.do_not_contact="true";
+ assert.equal((await store().get("daniel","30")).workspaceStop?.crmBlocked,true);
+ assert.ok(await releaseStop("10",next));
+ assert.equal((await store().get("daniel","30")).doNotContact,true);
 });

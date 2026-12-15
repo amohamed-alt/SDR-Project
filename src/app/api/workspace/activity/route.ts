@@ -26,7 +26,7 @@ export function POST(req:NextRequest) {
       checkHandoff(rep,hasRepHeaders(req),current,input,handoff);
       return current;
     }});
-    if(receipt.logged&&!receipt.reused)await trackTouch(owner,input).catch(()=>{});
+    if(receipt.logged&&!receipt.reused)await trackTouch(owner,input,undefined,hasRepHeaders(req)).catch(()=>{});
     return taskJson(receipt);
   });
 }

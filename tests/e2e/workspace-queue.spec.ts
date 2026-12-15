@@ -6,8 +6,8 @@ for (const width of [1440,390])test("Queue protected timing, confirmed logging a
     firstName:"Saud",country:"Saudi Arabia",title:"Talent Acquisition Lead",type:"CALL",kind:"new",subject:"New account",due:today,
     phone:"+966500000000",email:"test@example.invalid",doNotContact:false,whatsappOptIn:true,linkedin:"https://www.linkedin.com/in/test/",
     ats:{linked:true,vendor:"Talentera",careerUrl:"https://example.com/jobs"},managedNew:true};
-  const all=[task,{...task,id:"102",company:"Valley Medical",firstName:"Salma",country:"United Arab Emirates",sector:"healthcare"},
-    {...task,id:"103",company:"Harbor Logistics",firstName:"Hani",kind:"followup",subject:"Follow-up",managedNew:false,due:new Date(Date.now()+3600000).toISOString()}];
+  const all=[task,{...task,id:"102",companyId:"302",contactId:"202",company:"Valley Medical",firstName:"Salma",country:"United Arab Emirates",sector:"healthcare"},
+    {...task,id:"103",companyId:"303",contactId:"203",company:"Harbor Logistics",firstName:"Hani",kind:"followup",subject:"Follow-up",managedNew:false,due:new Date(Date.now()+3600000).toISOString()}];
   const drafted:Record<string,string>[]=[];
   const writes:Record<string,string>[]=[];
   await page.route("**/api/workspace/**",async r=>{

@@ -1,0 +1,120 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { caseOptions, chooseCase, caseFor, meetingAgenda, liveResponse, sampleText } from "../src/lib/conversation-kit.ts";
+import { templates,withSender } from "../src/lib/outreach-copy.ts";
+import { replyDraft } from "../src/lib/draft-asks.ts";
+
+const client={owner:"daniel",firstName:"Omar",title:"Head of TA",company:"Nile Desk",country:"Egypt",context:"never repeat this"};
+const shop={owner:"marita",firstName:"Noura",company:"مدار",country:"Saudi Arabia",sector:"retail"};
+test("review material for each example is bilingual, product-specific and safe to put on a calendar",()=>{
+ assert.ok(caseOptions.length>=14);
+ for(const {id} of caseOptions)for(const task of [client,shop])for(const lang of ["ar","en"]){
+  const entry=caseFor(id,lang),sample=sampleText(task.owner,id,lang),agenda=meetingAgenda(task.owner,id,lang);
+  assert.ok(entry.role&&entry.problem&&entry.check&&entry.note&&entry.first!==entry.second);
+  assert.ok(sample.includes(task.owner==="daniel"?entry.second:entry.note));
+  assert.ok(agenda.includes(entry.role));
+  assert.ok(agenda.length<420);
+  assert.doesNotMatch(sample+agenda,/never repeat|Omar|Nile Desk|مدار|example\.org|@|https:|\[|\]/);
+  assert.doesNotMatch(sample+agenda,lang==="ar"?/[a-z]/i:/[\u0600-\u06ff]/);
+ }
+});
+test("cases are possibilities, never inferred from a person's name, private data or a conflicting employer",()=>{
+ assert.equal(chooseCase(shop),"retail");
+ assert.equal(chooseCase({...client,company:"ABC Contracting"}),"site");
+ assert.equal(chooseCase({...client,company:"Test BPO"}),"refund");
+ assert.equal(chooseCase({...client,context:"private refund, retail, site"}),"unknown");
+ assert.equal(chooseCase({...client,company:"Example Airline Hospital"}),"unknown");
+ assert.equal(chooseCase({...client,sector:"healthcare",company:"Test BPO"}),"healthcare");
+ assert.match(sampleText("daniel","refund","en"),/tomorrow/);
+ assert.match(sampleText("marita","retail","ar"),/وردية/);
+});
+test("an objection is not intent, a brush-off or opt-out never produces a pitch",()=>{
+ for(const response of ["declined","stop"]){
+  for(const lang of ["ar","en"]){
+   const advice=liveResponse(shop,lang,"retail",response);
+   assert.equal(advice.line,"");assert.equal(advice.canShare,false);assert.match(advice.next,/Stop|Pause/);
+  }
+ }
+ assert.equal(liveResponse(client,"en","refund","information").canShare,true);
+ assert.match(liveResponse(shop,"ar","retail","incumbent").line,/النظام/);
+ assert.match(liveResponse(client,"ar","refund","incumbent").line,/المقابلة/);
+ assert.doesNotMatch(liveResponse(client,"en","refund","referral").line,/email|number/);
+ assert.match(liveResponse(shop,"en","retail","interested").next,/calendar/i);
+});
+test("local reply and meeting choices swap only the app-owned ask, with one question and the correct sender",()=>{
+ for(const t of [client,shop])for(const lang of ["ar","en"]){
+  const original=templates(t,lang),cold=replyDraft(t,lang,original);
+  assert.equal(cold.call,original.call);
+  assert.equal(cold.subject,original.subject);
+  for(const k of ["email","whatsapp","linkedin"]){
+    assert.notEqual(cold[k],original[k]);
+    assert.doesNotMatch(cold[k],/10 minutes|عشر دقايق|عشر دقائق/);
+    assert.match(original[k],/10 minutes|عشر دقايق|عشر دقائق/);
+    assert.equal((cold[k].replace(/«[^»]+»/gu,"").match(/[؟?]/g)||[]).length,1);
+  }
+  assert.match(withSender(cold,t.owner,lang,"abdullah").email,lang==="ar"?/عبدالله/:/Abdullah/);
+  const manual={...original,email:original.email+"\nKeep this line",whatsapp:"I have 10 minutes to finish."};
+  const unchanged=replyDraft(t,lang,manual);
+  assert.equal(unchanged.email,manual.email);
+  assert.equal(unchanged.whatsapp,manual.whatsapp);
+ }
+});
+
+test("every cold role pack fits the channel, has a useful signal and never treats a rehearsal as an open job",async()=>{
+ const {exampleDraft}=await import("../src/lib/example-draft.ts");
+ for(const {id} of caseOptions)for(const t of [client,shop])for(const lang of ["ar","en"]){
+  const p=replyDraft(t,lang,exampleDraft(t,id,lang)),who=[t.owner,id,lang].join("/");
+  for(const [channel,limit] of [["call",32],["email",82],["whatsapp",34],["linkedin",34]]){
+    const body=p[channel],words=body.split(/\s+/).length;
+    assert.ok(words<=limit,who+"/"+channel+" "+words+" · "+body);
+    if(channel==="linkedin")assert.ok(body.length<=192,who+" "+body.length+" · "+body);
+    assert.equal((body.replace(/«[^»]+»|“[^”]+”/gu,"").match(/[؟?]/g)||[]).length,1,who+" "+body);
+    assert.doesNotMatch(body,/current vacancy|your (?:new|open|current) role|إعلانكم|توظفون الآن|أرسلت|tried calling/);
+    assert.doesNotMatch(body,lang==="ar"?/[a-z]/i:/[\u0600-\u06ff]/);
+  }
+  if(id==="retail"&&t.owner==="marita")assert.match(p.email,lang==="ar"?/الصندوق/:/till/);
+  if(id==="refund"&&t.owner==="daniel")assert.match(p.email,lang==="ar"?/بكرة|غدًا/:/tomorrow/);
+ }
+});
+
+test("product fit is visible in the body, the paired quotes remain practical and shop examples never claim a live job",async()=>{
+ const {exampleDraft}=await import("../src/lib/example-draft.ts");
+ const engl=replyDraft(client,"en",exampleDraft(client,"refund","en"));
+ assert.match(engl.email,/In Evalufy|With Evalufy/);
+ assert.match(engl.email,/Arabic and English/);
+ assert.ok(engl.email.split(/\s+/).length<=70);
+ assert.match(engl.whatsapp,/refund/i);
+ const arab=replyDraft(shop,"ar",exampleDraft(shop,"retail","ar"));
+ assert.match(arab.email,/في تالنتيرا/);
+ assert.match(arab.email,/ملف المرش/);
+ assert.doesNotMatch(arab.email,/فرعكم|إعلان|نعرف إنكم/);
+ assert.doesNotMatch(arab.call,/اتكلم/);
+});
+
+test("a sector reference keeps one question and the first touch stays free of a second meeting ask",async()=>{
+ const {sectorHook}=await import("../src/lib/sector-hooks.ts");
+ for(const t of [client,shop])for(const lang of ["ar","en"])for(const sector of ["education","healthcare","sports"]){
+  const packed=sectorHook(t,lang,sector).draft,reply=replyDraft(t,lang,packed);
+  for(const key of ["email","whatsapp","linkedin"]){
+   assert.equal((packed[key].match(/[?؟]/g)||[]).length,1,packed[key]);
+   assert.equal((reply[key].match(/[?؟]/g)||[]).length,1,reply[key]);
+   assert.doesNotMatch(reply[key],/10 minutes|عشر دقايق/);
+   assert.doesNotMatch(reply[key],/I’d like to share an idea|حبيت أشاركك فكرة عن/);
+  }
+ }
+});
+
+test("pricing and technical questions get one scoping question and no claim, no pitch or calendar action",async()=>{
+ const {responses}=await import("../src/lib/conversation-kit.ts");
+ for(const key of ["pricing","integration","answered"]){
+   assert.ok(responses.find(r=>r[0]===key));
+   for(const t of [client,shop]) for(const lang of ["ar","en"]){
+    const r=liveResponse(t,lang,"retail",key);
+    assert.equal(r.canShare,false);
+    if(key==="answered"){assert.match(r.next,/inbox/i);continue}
+    assert.equal((r.line.match(/[?؟]/g)||[]).length,1);
+    assert.doesNotMatch(r.line,/\d|trial|free|guarantee|meeting|اجتماع|مجانا|نضمن|خصم/);
+    assert.doesNotMatch(r.line,lang==="ar"?/[a-z]/i:/[\u0600-\u06ff]/);
+   }
+ }
+});

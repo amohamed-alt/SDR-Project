@@ -33,7 +33,7 @@ import {
   readActivity,
   searchAll,
 } from "@/lib/hubspot";
-import { meetingInterval } from "@/lib/meeting-time";
+import { meetingDurations, meetingInterval } from "@/lib/meeting-time";
 import { calendarAccess } from "@/lib/calendar-access";
 import { assignedInvitee, canInvite, schedulerEmail } from "@/lib/workspace-scheduler";
 import { checkMeetingGuests, validateGuestList } from "@/lib/meeting-guests";
@@ -96,7 +96,7 @@ const bookingSchema = z.object({
   title: z.string().trim().min(3).max(180),
   date: z.iso.date(),
   time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
-  durationMinutes: z.number().int().refine((value) => [15, 30, 45, 60].includes(value)),
+  durationMinutes: z.number().int().refine((value) => meetingDurations.includes(value)),
   meetingType: z.enum(["google-meet", "no-video"]),
   agenda: z.string().trim().max(2_000),
 }).superRefine((input, context) => {
@@ -466,7 +466,7 @@ export async function POST(request: NextRequest) {
     );
 
     if(input.taskId&&(actor==="daniel"||actor==="marita")&&input.contactIds[0]){
-      await trackOutcome(actor,input.contactIds[0],"meeting").catch(()=>{});
+      await trackOutcome(actor,input.contactIds[0],"meeting",undefined,undefined,{id:hubspotMeetingId,ownerId:input.salesOwnerId}).catch(()=>{});
     }
     try {
       revalidateTag("sdr-dashboard", "max");

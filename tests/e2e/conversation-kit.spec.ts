@@ -1,0 +1,184 @@
+import {test,expect,type Page} from "@playwright/test";
+import {exampleDraft} from "../../src/lib/example-draft";
+
+async function example(page:Page,settings:{blocked?:boolean,connected?:boolean,ai?:boolean,linked?:boolean}={}){
+ const posts:{path:string,data:Record<string,unknown>}[]=[];
+ const task={owner:"daniel",id:"30",company:"Nile Desk",domain:"example.org",country:"Egypt",contactId:"44",companyId:"45",
+  phone:"+201000000000",firstName:"Omar",email:"sample@example.org",context:"PRIVATE DETAIL",subject:"Email Omar",
+  type:"EMAIL",kind:"new",due:"2026-12-15T06:00:00Z",doNotContact:!!settings.blocked,insights:true,
+  status:"NOT_STARTED",trials:settings.connected?{connected:true,attempts:0}:undefined};
+ const tasks=settings.linked?[task,{...task,id:"46",kind:"followup",type:"CALL",phone:"+202000000000",
+   subject:"Callback",trials:{attempts:1,email:true},due:"2031-12-15T12:00:00Z"}]:[task];
+ await page.route("**/api/**",route=>{
+   const request=route.request(),path=new URL(request.url()).pathname;
+   const json=(body:object)=>route.fulfill({json:body});
+   if(request.method()==="POST"){
+    const data=request.postDataJSON();posts.push({path,data});
+    if(path.endsWith("/draft"))return json({draft:exampleDraft(task,data.caseId||"unknown",data.lang),angle:0,angleCount:6,source:null});
+    if(path.endsWith("/contact-stop"))return json({key:"e".repeat(32)});
+    if(path.endsWith("/trials"))return json({trials:{attempts:0,replied:data.action==="reply",replyAt:151}});
+    return route.fulfill({status:403});
+   }
+   if(path.endsWith("/session"))return json({actor:"daniel",ai:!!settings.ai,demo:false});
+   if(path.endsWith("/tasks"))return json({owner:"daniel",total:tasks.length,tasks,after:null});
+   if(path.endsWith("/context"))return json({contact:settings.connected?"connected":"none",count:0,company:"none",notesChecked:true});
+   if(path.endsWith("/status"))return json({organizerId:"daniel",configured:true,connected:true,expectedEmail:"test@bayt.net",
+     email:"test@bayt.net",bassamEmail:"lead@talentera.com",timeZone:"Asia/Riyadh",salesOwners:[{id:"76369995",name:"Sales One",email:"sales@talentera.com",secondaryEmail:"sales@bayt.net"}]});
+   return json({items:[],results:[],status:"unavailable",dailyActivities:[]});
+ });
+ await page.goto("/?signin=daniel&rep=daniel&screen=worklist");
+ await page.getByRole("button",{name:"Worklist",exact:true}).click();
+ await expect(page.getByRole("heading",{name:"Omar",exact:true})).toBeVisible();
+ return posts;
+}
+
+test("a first touch offers a reply, a ten-minute ask costs nothing and channel edits survive",async({page})=>{
+ const posts=await example(page);
+ const draft=page.getByLabel("Draft",{exact:true});
+ const close=page.getByRole("group",{name:"Closing question"});
+ await expect(close.getByRole("button",{name:"Reply"})).toHaveAttribute("aria-pressed","true");
+ await expect(draft).not.toHaveValue(/عشر دقايق/);
+ await close.getByRole("button",{name:"Meet · 10 min"}).click();
+ await expect(draft).toHaveValue(/عشر دقايق/);
+ await draft.fill("Keep my text");
+ await expect(close.getByRole("button",{name:"Reply"})).toBeDisabled();
+ await page.getByRole("button",{name:"Talk track",exact:true}).click();
+ const dialog=page.getByRole("dialog",{name:"Conversation guide"});
+ await dialog.getByLabel("Work example").selectOption("refund");
+ await dialog.getByRole("button",{name:"Not interested",exact:true}).click();
+ await expect(dialog.getByText(/Pause outreach/)).toBeVisible();
+ await expect(dialog.getByRole("button",{name:/Use in email|Copy example|Draft this case/})).toHaveCount(0);
+ await page.keyboard.press("Escape");
+ await expect(draft).toHaveValue("Keep my text");
+ expect(posts).toHaveLength(0);
+});
+test("a buyer-selected example becomes a local email or a reviewed ten-minute agenda, without sending or exposing notes",async({page})=>{
+ await page.setViewportSize({width:375,height:812});
+ const posts=await example(page,{connected:true,ai:true});
+ const guide=page.getByRole("dialog",{name:"Conversation guide"});
+ const talk=page.getByRole("button",{name:"Talk track",exact:true});
+ await page.getByRole("button",{name:"English",exact:true}).click();
+ await talk.click();
+ await guide.getByLabel("Work example").selectOption("refund");
+ await guide.getByRole("button",{name:"Send an example"}).click();
+ await expect(guide).toContainText("tomorrow");
+ await expect(guide).toContainText("refund");
+ expect(await guide.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBeTruthy();
+ await guide.getByRole("button",{name:"Use in email"}).click();
+ const draft=page.getByLabel("Draft",{exact:true});
+ await expect(draft).toHaveValue(/tomorrow[\s\S]*Daniel\nEvalufy$/);
+ await expect(draft).not.toHaveValue(/PRIVATE DETAIL|10 min/);
+ await talk.click();
+ await guide.getByRole("button",{name:"Let’s meet"}).click();
+ await guide.getByRole("button",{name:"Open scheduler"}).click();
+ const dialog=page.getByRole("dialog").filter({has:page.getByRole("heading",{name:"Schedule meeting"})});
+ await dialog.getByRole("button",{name:"Use 10-minute agenda"}).click();
+ await expect(dialog.getByLabel("Duration")).toHaveValue("10");
+ const agenda=dialog.getByLabel(/Agenda/);
+ await expect(agenda).toHaveValue(/refund/);
+ await expect(agenda).not.toHaveValue(/Omar|PRIVATE DETAIL|Nile Desk/);
+ await agenda.fill("My own agenda");
+ await expect(dialog.getByRole("button",{name:"Use 10-minute agenda"})).toHaveCount(0);
+ await dialog.getByRole("button",{name:"Close scheduler"}).click();
+ expect(posts).toHaveLength(0);
+});
+test("a selected brief costs one pack and pause on an email task survives return with an explicit review",async({page})=>{
+ const posts=await example(page,{ai:true});
+ const talk=page.getByRole("button",{name:"Talk track",exact:true});
+ await expect.poll(()=>posts.length).toBe(1);
+ await talk.click();
+ const guide=page.getByRole("dialog",{name:"Conversation guide"});
+ await guide.getByLabel("Work example").selectOption("refund");
+ await guide.getByRole("button",{name:"Draft this case"}).click();
+ await expect(page.getByLabel("Draft",{exact:true})).toHaveValue(/الفلوس هتوصلك بكرة[\s\S]+هراجع الطلب وأرجع لك النهارده/);
+ expect(posts[1].data).toMatchObject({taskId:"30",caseId:"refund",research:false});
+ await page.getByRole("button",{name:"Reply received · pause"}).click();
+ const resume=page.getByRole("button",{name:"Resume after reviewing reply"});
+ await expect(resume).toBeVisible();
+ await expect(page.getByLabel("Draft",{exact:true})).toHaveCount(0);
+ await resume.click();
+ await expect(talk).toBeVisible();
+ expect(posts.map(p=>p.data.action)).toEqual([undefined,undefined,"reply","resume"]);
+ expect(posts[3].data.reviewedAt).toBe(151);
+});
+test("CRM blocks cannot be bypassed from the conversation guide or scheduler",async({page})=>{
+ const posts=await example(page,{blocked:true,ai:true});
+ await expect(page.getByText(/Contact blocked by HubSpot/)).toBeVisible();
+ await expect(page.getByRole("button",{name:/Talk track|Schedule meeting|Draft this case/})).toHaveCount(0);
+ expect(posts).toHaveLength(0);
+});
+
+test("a future callback on a second number warns before drafting without taking over either task",async({page})=>{
+ const posts=await example(page,{ai:true,linked:true});
+ const warning=page.getByRole("note",{name:"Related tasks"});
+ await expect(warning).toContainText(/1 other open task/);
+ await expect(warning).toContainText(/Riyadh.*15:00.*Cairo.*14:00/);
+ await expect(page.getByText(/Check your inbox/)).toBeVisible();
+ await expect(page.getByRole("button",{name:"Talk track",exact:true})).toBeEnabled();
+ await page.getByRole("button",{name:"Talk track",exact:true}).click();
+ await page.getByLabel("Work example").selectOption("refund");
+ expect(posts).toHaveLength(0);
+});
+
+test("job evidence is rep-checked and language-specific, costs no credits and resets after edits",async({page})=>{
+ const posts=await example(page);
+ await page.getByText("Personalize",{exact:true}).click();
+ await page.getByText(/Use a published job description/).first().click();
+ const use=page.getByRole("button",{name:"Use as opening"});
+ const phrase=page.getByRole("textbox",{name:/Exact phrase in Arabic/});
+ await phrase.fill("www.example.org");
+ await expect(use).toBeDisabled();
+ await phrase.fill("دعم العملاء بالعربي والإنجليزي");
+ await expect(use).toBeDisabled();
+ await page.getByLabel(/I checked this wording today/).check();
+ await phrase.fill("متابعة شكاوى العملاء");
+ await expect(use).toBeDisabled();
+ await page.getByLabel(/I checked this wording today/).check();
+ await use.click();
+ await expect(page.getByLabel("Draft",{exact:true})).toHaveValue(/لفتتني عبارة «متابعة شكاوى العملاء»/);
+ await page.getByRole("button",{name:"English",exact:true}).last().click();
+ await expect(page.getByLabel("Draft",{exact:true})).not.toHaveValue(/لفتتني/);
+ expect(posts).toHaveLength(0);
+});
+
+test("a do-not-contact choice is a rehearsal until explicitly confirmed, then prevents normal resume, drafts and invitations",async({page})=>{
+ const posts=await example(page);
+ const talk=page.getByRole("button",{name:"Talk track",exact:true});
+ await talk.click();
+ const guide=page.getByRole("dialog",{name:"Conversation guide"});
+ await guide.getByRole("button",{name:"Do not contact",exact:true}).click();
+ const apply=guide.getByRole("button",{name:"Stop outreach for this contact"});
+ await expect(apply).toBeDisabled();
+ expect(posts).toHaveLength(0);
+ await guide.getByLabel(/explicitly asked/).check();
+ await apply.click();
+ await expect(page.getByText(/Workspace stop active/)).toBeVisible();
+ await expect(page.getByRole("button",{name:/Resume after|Schedule meeting|Draft this case|Reply received|Talk track|Use in email/})).toHaveCount(0);
+ await expect(page.getByLabel("Draft",{exact:true})).toHaveCount(0);
+ expect(posts.map(p=>p.path)).toEqual(["/api/workspace/contact-stop"]);
+ expect(posts[0].data).toEqual({action:"stop",taskId:"30",contactId:"44",companyId:"45",confirm:true});
+});
+
+test("use an example pack offline, protect my edits and rehearse commercial questions without requests",async({page})=>{
+ const posts=await example(page);
+ const guide=page.getByRole("dialog",{name:"Conversation guide"});
+ const talk=page.getByRole("button",{name:"Talk track",exact:true});
+ const body=page.getByLabel("Draft",{exact:true});
+ await talk.click();
+ for(const label of ["Pricing","Integration"]){
+  const choice=guide.getByRole("button",{name:label,exact:true});
+  await choice.click();
+  await expect(guide.getByRole("button",{name:/Open scheduler|Use in email|Copy example|Draft this case/})).toHaveCount(0);
+  await choice.click();
+ }
+ await guide.getByLabel("Work example").selectOption("refund");
+ await guide.getByRole("button",{name:/Use local drafts/}).click();
+ await expect(body).toHaveValue(/الفلوس هتوصلك بكرة/);
+ await body.fill("Keep my edits");
+ await talk.click();
+ await guide.getByLabel("Work example").selectOption("teaching");
+ page.once("dialog",dialog=>dialog.dismiss());
+ await guide.getByRole("button",{name:/Use local drafts/}).click();
+ await expect(body).toHaveValue("Keep my edits");
+ expect(posts).toHaveLength(0);
+});

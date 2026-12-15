@@ -85,7 +85,8 @@ test("company preview reuses one search across two distinct drafts and never con
   for(const [key,sender,brand] of [["daniel","دانيال","إيفاليوفاي"],["marita","ماريتا","تالنتيرا"]]){
     const {local,draft}=drafts[key];
     assert.equal(local,false);
-    assert.deepEqual(Object.keys(draft).sort(),["email","subject","whatsapp"]);
+    assert.deepEqual(Object.keys(draft).sort(),["call","email","linkedin","subject","whatsapp"]);
+    assert.ok(draft.call.includes(sender+" من "+brand)&&draft.linkedin.includes(sender+" من "+brand));
     assert.ok(draft.whatsapp.includes(sender+" من "+brand));
     assert.ok(draft.email.endsWith(sender+"\n"+brand));
     assert.match(draft.email,/الخريجين/);
@@ -115,7 +116,15 @@ test("manager can compare sector examples without any news search or CRM request
   assert.equal(requests.length,2);
   for(const req of requests){
     const data=JSON.parse(req.body.messages.find(m=>m.role==="user").content);
-    assert.match(data.example,/المسافرين/);
+    if(data.workSample){
+      assert.match(data.example,/المسافرين/);
+      assert.match(data.workSample,/مسافر/);
+      assert.doesNotMatch(data.example,/الترشيحات الفنية/);
+    }else{
+      assert.match(data.example,/الترشيحات الفنية/);
+      assert.match(data.scene,/فني/);
+      assert.doesNotMatch(data.scene,/المسافرين/);
+    }
     assert.equal(data.headline,null);
   }
 });
