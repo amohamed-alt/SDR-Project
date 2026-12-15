@@ -2,8 +2,8 @@ import { createHash, createHmac, createPublicKey, randomBytes, timingSafeEqual, 
 import { actorOrganizer, calendarOrganizer } from "./calendar-organizers.ts";
 import { sdrAdminSecret } from "./sdr-admin-auth.ts";
 import { schedulerEmail } from "./workspace-scheduler.ts";
-import { danielEvalufyEmail, pinnedGoogleEmail } from "./workspace-identities.ts";
-import { workGoogleClient } from "./work-google-client.ts";
+import { danielEvalufyEmail, danielTalenteraEmail, pinnedGoogleEmail } from "./workspace-identities.ts";
+import { evalufyLoginClient, workGoogleClient } from "./work-google-client.ts";
 
 // This flow authenticates the workspace. Calendar consent and storage stay separate.
 const roles = ["manager", "marita", "daniel", "zein", "ursula"] as const;
@@ -22,7 +22,9 @@ function expectedEmail(role: Role) {
   return (process.env[organizer.emailEnvironmentVariable]?.trim() || organizer.email).toLowerCase();
 }
 
-function config(actor: Role, evalufy = false) {
+type Alternate = "talentera" | "evalufy";
+function config(actor: Role, account?: Alternate) {
+  if (account && actor !== "daniel") return null;
   const redirect = process.env.GOOGLE_REDIRECT_URI?.trim();
   const key = sdrAdminSecret();
   if (process.env.DEMO_MODE === "true" || !redirect || !key) return null;
@@ -32,34 +34,39 @@ function config(actor: Role, evalufy = false) {
       url.pathname !== signInCookieOptions.path) return null;
   const emails = roles.slice(0,3).map(expectedEmail);
   if (!emails.every(schedulerEmail) || new Set(emails).size !== emails.length) return null;
-  const email = evalufy ? (actor === "daniel" ? danielEvalufyEmail() : "") : expectedEmail(actor);
-  const oauth = workGoogleClient(email);
+  const email = account === "evalufy" ? danielEvalufyEmail()
+    : account === "talentera" ? danielTalenteraEmail() : expectedEmail(actor);
+  const oauth = account === "evalufy" ? evalufyLoginClient(email) : workGoogleClient(email);
   if (!oauth) return null;
   const stateKey = createHmac("sha256", key).update([prefix, oauth.client, redirect].join("|")).digest("base64url");
-  return { ...oauth, redirect, key: stateKey, email, evalufy };
+  return { ...oauth, redirect, key: stateKey, email, account };
 }
 
 export function googleSignInConfigured() {
   return roles.slice(0, 3).every(role => !!config(role));
 }
 export function evalufySignInConfigured() {
-  return !!config("daniel", true);
+  return !!config("daniel", "evalufy");
+}
+export function talenteraSignInConfigured() {
+  return !!config("daniel", "talentera");
 }
 
 const digest = (raw: string) => createHash("sha256").update(raw).digest("base64url");
 const roleOf = (actor: string | null) => roles.find(role => role === actor);
 const nonce = (state: string) => digest("nonce|" + state);
-const evalufyId = "daniel-evalufy";
+const alternateOf = (id: string): Alternate | undefined =>
+  id === "daniel-evalufy" ? "evalufy" : id === "daniel-talentera" ? "talentera" : undefined;
 function stateFor(settings: NonNullable<ReturnType<typeof config>>, actor: Role, expires: string, verifier: string) {
-  const data = [prefix, settings.evalufy ? evalufyId : actor, expires].join(".");
+  const data = [prefix, settings.account ? actor + "-" + settings.account : actor, expires].join(".");
   const mac = createHmac("sha256", settings.key).update([data, verifier, settings.email,actor==="manager"?pinnedGoogleEmail("bassam"):""].join("|")).digest("base64url");
   return data + "." + mac;
 }
 
-export function startGoogleSignIn(input: string | null, evalufy = false) {
+export function startGoogleSignIn(input: string | null, account?: Alternate) {
   const actor = roleOf(input);
   if (!actor) return null;
-  const settings = config(actor, evalufy);
+  const settings = config(actor, account);
   if (!settings) return null;
   const verifier = randomBytes(32).toString("base64url");
   const expires = String(Date.now() + lifetime * 1000);
@@ -68,6 +75,7 @@ export function startGoogleSignIn(input: string | null, evalufy = false) {
   url.search = new URLSearchParams({
     client_id: settings.client, redirect_uri: settings.redirect, response_type: "code",
     scope: "openid email", access_type: "online", prompt: "select_account",
+    ...(actor === "daniel" ? { hd: settings.email.split("@")[1] } : {}),
     state, nonce: nonce(state), code_challenge: digest(verifier), code_challenge_method: "S256",
   }).toString();
   return { url, verifier };
@@ -78,9 +86,10 @@ export const isSignInState = (state: string) => state.startsWith(prefix + ".");
 export function signInRole(state: string, verifier: string) {
   if (!isSignInState(state) || state.length > 160 || !/^[\w-]{43}$/.test(verifier)) return null;
   const [, input, expires] = state.split(".");
-  const actor = input === evalufyId ? "daniel" : roleOf(input);
+  const account = alternateOf(input);
+  const actor = account ? "daniel" : roleOf(input);
   if (!actor || !/^\d{13}$/.test(expires) || Number(expires) <= Date.now()) return null;
-  const settings = config(actor, input === evalufyId);
+  const settings = config(actor, account);
   if (!settings) return null;
   const expected = Buffer.from(stateFor(settings, actor, expires, verifier));
   const received = Buffer.from(state);
@@ -109,7 +118,7 @@ async function claimsOf(token: string) {
 export async function verifyGoogleSignIn(state: string, verifier: string, code: string) {
   const actor = signInRole(state, verifier);
   if (!actor || !code || code.length > 4096) return null;
-  const settings = config(actor, state.split(".")[1] === evalufyId);
+  const settings = config(actor, alternateOf(state.split(".")[1]));
   if (!settings) return null;
   try {
     const res = await fetch("https://oauth2.googleapis.com/token", {

@@ -31,6 +31,7 @@ async function fixture(t) {
     DEMO_MODE: "false", SDR_WORKSPACE_DIR: directory, GOOGLE_TOKEN_ENCRYPTION_KEY: randomBytes(32).toString("hex"),
     DANIEL_GOOGLE_EMAIL: sender, MARITA_GOOGLE_EMAIL: other,
     DANIEL_EVALUFY_EMAIL: "", MILLIONVERIFIER_API_KEY:"mock-verifier",
+    EVALUFY_GOOGLE_CLIENT_ID:"mock-evalufy-client", EVALUFY_GOOGLE_CLIENT_SECRET:"mock-evalufy-secret",
     ZEIN_GOOGLE_EMAIL: "mock-zein@bayt.net", URSULA_GOOGLE_EMAIL: "mock-ursula@talentera.com",
     BASSAM_GOOGLE_EMAIL: "mock-manager@bayt.net", ABDULLAH_GOOGLE_EMAIL: "mock-admin@talentera.com",
   };

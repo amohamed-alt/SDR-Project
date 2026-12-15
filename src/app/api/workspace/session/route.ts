@@ -3,7 +3,7 @@ import { validActor, issueSession, rotateCode, SESSION, workspaceActor, workspac
 import { openAIConfig } from "@/lib/openai-provider";
 import { googleActor, outreachActor, pinsPaused, setPinsPaused, workspaceManagerName } from "@/lib/workspace-auth";
 import { pinnedGoogleEmail } from "@/lib/workspace-identities";
-import { googleSignInConfigured, evalufySignInConfigured } from "@/lib/workspace-google";
+import { googleSignInConfigured, evalufySignInConfigured, talenteraSignInConfigured } from "@/lib/workspace-google";
 
 const reply=(body:unknown,status=200)=>NextResponse.json(body,{status,headers:{"Cache-Control":"private, no-store"}});
 const fails=new Map<string, number[]>();
@@ -13,6 +13,7 @@ function sessionInfo(actor:WorkspaceActor|null,managerName:"Abdullah"|"Bassam"|n
   const demo=process.env.DEMO_MODE==="true";
   return {actor,ai:!demo&&!!openAIConfig().apiKey,demo,pinsPaused:!demo&&pinsPaused(),
     googleEvalufy:!demo&&pinsPaused()&&evalufySignInConfigured(),
+    googleTalentera:!demo&&pinsPaused()&&talenteraSignInConfigured(),
     googleExtra:!demo&&pinsPaused()&&!!pinnedGoogleEmail("zein")&&!!pinnedGoogleEmail("ursula"),
     ...(actor==="manager"&&!demo?{managerName,...(managerName==="Abdullah"?{access:workspaceAccess(),googleReady:googleSignInConfigured()}:{})}:{})};
 }

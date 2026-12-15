@@ -40,7 +40,8 @@ function setup(t) {
     DEMO_MODE: "false", SDR_WORKSPACE_DIR: dir, SDR_ADMIN_PASSWORD: randomBytes(32).toString("hex"),
     GOOGLE_CLIENT_ID: "example-client", GOOGLE_CLIENT_SECRET: "example-secret", GOOGLE_REDIRECT_URI: callback,
     MARITA_GOOGLE_EMAIL: expected.marita, DANIEL_GOOGLE_EMAIL: expected.daniel, ABDULLAH_GOOGLE_EMAIL: expected.manager,
-    DANIEL_EVALUFY_EMAIL:"",
+    DANIEL_EVALUFY_EMAIL:"", DANIEL_TALENTERA_EMAIL:"",
+    EVALUFY_GOOGLE_CLIENT_ID:"evalufy-client", EVALUFY_GOOGLE_CLIENT_SECRET:"evalufy-secret",
     BASSAM_GOOGLE_EMAIL: "", ZEIN_GOOGLE_EMAIL: "", URSULA_GOOGLE_EMAIL: "",
   };
   const prior = { ...process.env };
@@ -96,7 +97,7 @@ test("Evalufy is a pinned second sign-in for Daniel only and never a domain wild
   for(const invalid of ["manager&account=evalufy","marita&account=evalufy","daniel&account=fake",actor+"&account=evalufy"]){
     assert.equal((await start(request(invalid))).status,403);
   }
-  exchange.claims={email:"other@evalufy.com",hd:"evalufy.com"};
+  exchange.claims={email:"other@evalufy.com",hd:"evalufy.com",aud:"evalufy-client"};
   assert.equal((await respond(await flow(actor,exchange))).cookies.get(SESSION),undefined);
   exchange.claims.email=address;
   assert.equal((await respond(await flow("daniel",exchange))).cookies.get(SESSION),undefined);
@@ -110,6 +111,40 @@ test("Evalufy is a pinned second sign-in for Daniel only and never a domain wild
   process.env.BASSAM_GOOGLE_EMAIL="";
   process.env.DANIEL_EVALUFY_EMAIL="new@evalufy.com";
   assert.equal((await respond(login)).cookies.get(SESSION),undefined);
+});
+
+test("Talentera selects only Daniel's exact account and leaves his primary and other roles alone", async t => {
+  const exchange = setup(t);
+  const actor = "daniel&account=talentera";
+  assert.equal((await start(request(actor))).status,403);
+  const email = "test-daniel@talentera.com";
+  process.env.DANIEL_TALENTERA_EMAIL = email;
+  for (const invalid of ["manager&account=talentera", "marita&account=talentera", "zein&account=talentera",
+    actor + "&account=evalufy", actor + "&actor=manager", "daniel&account="]) {
+    assert.equal((await start(request(invalid))).status,403);
+  }
+  const primary = await flow("daniel", exchange);
+  assert.equal(primary.params.get("hd"),"bayt.net");
+  const login = await flow(actor,exchange);
+  assert.equal(login.params.get("hd"),"talentera.com");
+  assert.equal(login.params.get("scope"),"openid email");
+  assert.equal(login.params.get("client_id"),"example-client");
+  assert.ok(!login.params.has("login_hint"));
+  for (const wrong of [expected.manager, expected.marita, expected.daniel, "other@talentera.com"]) {
+    exchange.claims = {nonce:login.params.get("nonce"),email:wrong,hd:"talentera.com"};
+    assert.equal((await respond(login)).cookies.get(SESSION),undefined);
+  }
+  exchange.claims.email = email;
+  assert.equal((await respond({...login,state:login.state.replace("daniel-talentera","daniel")})).cookies.get(SESSION),undefined);
+  const result = await respond(login);
+  assert.equal(workspaceActor({cookies:result.cookies}),"daniel");
+  assert.deepEqual(links,[]);
+  process.env.DANIEL_TALENTERA_EMAIL = "changed@talentera.com";
+  assert.equal((await respond(login)).cookies.get(SESSION),undefined);
+  for (const invalid of [expected.manager,expected.marita,"other@evalufy.com"]) {
+    process.env.DANIEL_TALENTERA_EMAIL = invalid;
+    assert.equal((await start(request(actor))).status,403);
+  }
 });
 
 test("PIN mode, demo, invalid roles, duplicate identities and misconfigured callbacks fail closed", async t => {

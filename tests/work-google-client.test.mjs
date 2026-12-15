@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { workGoogleClient } from "../src/lib/work-google-client.ts";
+import { sealWorkspace } from "../src/lib/workspace-sealed.ts";
 import { googleSignInConfigured, signInRole, startGoogleSignIn } from "../src/lib/workspace-google.ts";
 import { startGmail, gmailGrant } from "../src/lib/workspace-gmail.ts";
 import { startReader, readerGrant } from "../src/lib/domain-freebusy.ts";
@@ -50,7 +51,8 @@ test("only exact Bayt domains select the second client, and partial credentials 
   process.env.BAYT_GOOGLE_CLIENT_SECRET = bayt.secret;
   assert.equal(googleSignInConfigured(), true);
   for (const address of [daniel, "rep@bayt.com", "rep@BAYT.NET"]) assert.deepEqual(workGoogleClient(address), bayt);
-  for (const address of [marita, "rep@evalufy.com"]) assert.deepEqual(workGoogleClient(address), primary);
+  assert.deepEqual(workGoogleClient(marita), primary);
+  assert.equal(workGoogleClient("rep@evalufy.com"), null);
   for (const address of ["rep@notbayt.net", "rep@bayt.net.example", "rep@sub.bayt.com", "rep@fake@bayt.net"]) {
     assert.equal(workGoogleClient(address), null);
   }
@@ -85,18 +87,45 @@ test("Daniel's Evalufy mailbox can use an isolated OAuth client without changing
   setup(t);
   process.env.DANIEL_EVALUFY_EMAIL="test-daniel@evalufy.com";
   process.env.EVALUFY_GOOGLE_CLIENT_ID="separate";
-  assert.equal(startGoogleSignIn("daniel",true),null);
+  assert.equal(startGoogleSignIn("daniel","evalufy"),null);
   assert.equal(startGmail("daniel",false,true),null);
   process.env.EVALUFY_GOOGLE_CLIENT_SECRET="private";
-  for(const flow of [startGoogleSignIn("daniel",true),startGmail("daniel",false,true)]){
+  for(const flow of [startGoogleSignIn("daniel","evalufy"),startGmail("daniel",false,true)]){
     assert.equal(flow.url.searchParams.get("client_id"),"separate");
     assert.equal(flow.url.searchParams.get("redirect_uri"),redirect);
     assert.ok(!flow.url.href.includes("private"));
   }
-  assert.equal(startGoogleSignIn("marita",true),null);
+  assert.equal(startGoogleSignIn("marita","evalufy"),null);
   assert.equal(startGoogleSignIn("daniel").url.searchParams.get("client_id"),primary.client);
   assert.deepEqual(workGoogleClient(marita),primary);
   assert.equal(startReader("bayt").url.searchParams.get("client_id"),primary.client);
+});
+
+test("Evalufy login stays isolated from both internal projects and cannot authorize Gmail", t => {
+  setup(t);
+  process.env.DANIEL_EVALUFY_EMAIL = "test-daniel@evalufy.com";
+  process.env.GOOGLE_CLIENT_ID = "11-internal.apps.googleusercontent.com";
+  process.env.BAYT_GOOGLE_CLIENT_ID = "22-internal.apps.googleusercontent.com";
+  process.env.BAYT_GOOGLE_CLIENT_SECRET = bayt.secret;
+  const path = join(process.env.SDR_WORKSPACE_DIR, "evalufy-login.enc");
+  const start = () => startGoogleSignIn("daniel", "evalufy");
+  const save = client => writeFileSync(path, sealWorkspace("evalufy-login-v1", {client,secret:"test-only"}));
+  assert.equal(start(), null);
+  for (const project of [11, 22]) {
+    save(project + "-other.apps.googleusercontent.com");
+    assert.equal(start(), null);
+  }
+  save("33-external.apps.googleusercontent.com");
+  const {url,verifier} = start();
+  assert.equal(url.searchParams.get("scope"),"openid email");
+  assert.equal(url.searchParams.get("client_id"),"33-external.apps.googleusercontent.com");
+  assert.equal(url.searchParams.get("hd"),"evalufy.com");
+  assert.equal(startGmail("daniel",true,true),null);
+  assert.equal(signInRole(url.searchParams.get("state"),verifier),"daniel");
+  save("44-external.apps.googleusercontent.com");
+  assert.equal(signInRole(url.searchParams.get("state"),verifier),null);
+  writeFileSync(path, "damaged");
+  assert.equal(start(),null);
 });
 
 test("workspace, Gmail and free/busy OAuth states are bound to the selected work client", t => {

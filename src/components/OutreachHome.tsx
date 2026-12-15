@@ -29,7 +29,7 @@ import {NewsPreview} from "./NewsPreview";
 import styles from "./OutreachHome.module.css";
 
 type ManagerName="Abdullah"|"Bassam";
-type Session={actor:WorkspaceActor|null;managerName?:ManagerName;ai:boolean;demo:boolean;access?:Record<WorkspaceActor,boolean>;pinsPaused?:boolean;googleReady?:boolean;googleEvalufy?:boolean;googleExtra?:boolean};
+type Session={actor:WorkspaceActor|null;managerName?:ManagerName;ai:boolean;demo:boolean;access?:Record<WorkspaceActor,boolean>;pinsPaused?:boolean;googleReady?:boolean;googleTalentera?:boolean;googleEvalufy?:boolean;googleExtra?:boolean};
 type Tab="today"|"tasks"|"outreach"|"goals"|"performance"|"team"|"assign";
 const reps=Object.keys(SDR_OWNERS) as SdrKey[];
 const returnKey="sdr-manager-return";
@@ -420,14 +420,20 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
      <label>Account<select value={loginAs} disabled={busy||!checked} onChange={e=>{setError("");setRecovery(false);setLoginAs(e.target.value as WorkspaceActor)}}>{["manager",...reps].map(s=><option key={s} value={s}>{s==="manager"&&session.pinsPaused?"Abdullah or Bassam":repLabel(s,lang)} · {s==="manager"?"Manager":repBrand(s,lang)}</option>)}</select></label>
      {!checked&&!error&&<small>Checking sign-in options…</small>}
      {checked&&(googleLogin||optionalGoogle)&&<>
-       <small>{loginAs==="manager"?"Abdullah and Bassam can sign in with their own work Google accounts.":"Choose the work Google account linked to "+repLabel(loginAs,lang)+"."}</small>
+       <small>{loginAs==="manager"?"Abdullah and Bassam can sign in with their own work Google accounts.":
+         loginAs==="daniel"?"Choose the company that matches your primary Google email, then select that account in Google.":
+         "Choose the work Google account linked to "+repLabel(loginAs,lang)+"."}</small>
        <a className={styles.primary} href={"/api/workspace/google?actor="+loginAs} onClick={()=>{
          try{
            const target=managerDestination()??(returnTab==="tasks"||returnTab==="outreach"?{owner,tab:returnTab}:undefined);
            if(loginAs==="manager"&&target)sessionStorage.setItem(returnKey,JSON.stringify({rep:target.owner,screen:target.tab==="tasks"?"worklist":"outreach",expires:Date.now()+600_000}));
          }catch{ /* Continue sign-in even if browser storage is disabled. */ }
-       }}><ShieldCheck size={17}/>Continue with Google</a>
-       {loginAs==="daniel"&&session.googleEvalufy&&<a className={styles.secondary} href="/api/workspace/google?actor=daniel&account=evalufy">Continue with Evalufy</a>}
+       }}><ShieldCheck size={17}/>{loginAs==="daniel"?"Continue with Bayt":"Continue with Google"}</a>
+       {loginAs==="daniel"&&<>
+         {session.googleTalentera&&<a className={styles.secondary} href="/api/workspace/google?actor=daniel&account=talentera">Continue with Talentera</a>}
+         {session.googleEvalufy?<a className={styles.secondary} href="/api/workspace/google?actor=daniel&account=evalufy">Continue with Evalufy</a>:
+           <small>Evalufy sign-in is unavailable. Use your {session.googleTalentera?"Bayt or Talentera":"Bayt"} account.</small>}
+       </>}
        {loginAs==="manager"&&<button type="button" className={styles.light} aria-expanded={recovery} disabled={busy}
          onClick={()=>{setError("");setRecovery(!recovery)}}>Manager recovery</button>}
        {loginAs==="manager"&&recovery&&<label>Admin password<input type="password" name="code" autoComplete="current-password" required disabled={busy}/></label>}
