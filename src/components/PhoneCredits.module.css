@@ -1,0 +1,27 @@
+.launch{display:flex;justify-content:flex-start;align-items:center;min-width:0;gap:10px;flex-wrap:wrap}
+.launch small{font-weight:500}
+.panel{display:grid;gap:14px;overflow-wrap:anywhere}
+.panel>*{min-width:0}
+.panel label{display:grid;gap:5px;font-size:.92em;min-width:0}
+.limits,.person{display:grid;gap:12px;grid-template-columns:repeat(2,minmax(0,1fr))}
+.budget,.answer,.note{background:#f3faf7;border:1px solid var(--line);border-radius:12px;display:grid;gap:9px;min-width:0;padding:13px}
+.budget progress{width:100%;height:9px}
+.budget strong{font-size:1.1em}
+.panel .check{display:flex;align-items:flex-start;gap:10px;font-size:.9em;line-height:1.5}
+.check input{flex:none;margin-top:4px;width:16px;height:16px}
+.panel .flag{border-radius:16px;padding:4px 10px;color:#045535;background:#def8e9;font-size:.85em;font-weight:650}
+.panel .flag[data-ok=false]{color:#895212;background:#fff1d3}
+.panel .number{font-size:1.35em;font-weight:720;white-space:nowrap;font-variant-numeric:tabular-nums}
+.panel .key{font-family:monospace;letter-spacing:.06em}
+.panel .status{display:inline-flex;gap:7px;align-items:center;flex-wrap:wrap;color:var(--green);font-size:.9em}
+.panel .quiet{font-weight:500;color:var(--muted);font-size:.87em}
+.modal[open]{width:min(94vw,550px);max-height:92dvh;overflow:auto;background:white}
+.panel h2,.panel p{margin:0}
+.panel a{justify-self:start}
+.panel .full{grid-column:1/-1}
+@media(max-width:580px){
+  .limits,.person{grid-template-columns:1fr}
+  .panel{gap:12px}
+  .panel button,.panel a{min-height:40px}
+  .panel .number{font-size:1.15em}
+}

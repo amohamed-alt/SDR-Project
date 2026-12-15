@@ -111,9 +111,12 @@ test("verification preflight accepts only a live owner's current CRM recipient a
   assert.equal((await request({},{origin:"https://other.example.invalid"})).status,403);
   const headers={"x-workspace-owner":"daniel","x-workspace-mode":"live"};
   assert.equal((await request({},headers,"bassam")).status,401);
-  assert.equal((await request({},headers,"manager")).status,403);
+  // A live manager can verify CRM data without gaining Gmail send access.
   assert.equal((await request({},{...headers,"x-workspace-mode":"simulate"},"manager")).status,403);
   assert.equal(api.count,0);
+  const preview=await request({},headers,"manager");
+  assert.equal(preview.status,200);
+  assert.equal((await preview.json()).sync,"unconfirmed"); // no CRM write support in this fixture
   const response=await request();
   assert.equal((await response.json()).result,"ok");
   assert.match(response.headers.get("cache-control"),/no-store/);

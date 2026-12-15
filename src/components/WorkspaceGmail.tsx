@@ -12,6 +12,7 @@ import preview from "./RepMessagePreview.module.css";
 import styles from "./WorkspaceGmail.module.css";
 
 type GmailStatus = {
+  delivery?: "logged" | "retry" | "review" | "uncertain" | null;
   configured: boolean;
   connected: boolean;
   delegated: boolean;
@@ -31,7 +32,8 @@ type Props = {
 const url = (organizerId: CalendarOrganizerId) => "/api/google/gmail?organizer=" + organizerId;
 const changed = "sdr-gmail-status";
 
-function useGmail(organizerId: CalendarOrganizerId, mode?: ManagerMode) {
+function useGmail(organizerId: CalendarOrganizerId, mode?: ManagerMode,task?:WorkspaceTask) {
+  const query=task?"&"+new URLSearchParams({taskId:task.id,contactId:task.contactId,companyId:task.companyId}):"";
   const [status, setStatus] = useState<GmailStatus | null>();
   useEffect(() => {
     let controller: AbortController | undefined;
@@ -40,7 +42,7 @@ function useGmail(organizerId: CalendarOrganizerId, mode?: ManagerMode) {
       controller = new AbortController();
       const { signal } = controller;
       try {
-        const response = await fetch(url(organizerId), {
+        const response = await fetch(url(organizerId)+query, {
           headers: repHeaders(organizerId, mode), cache: "no-store", signal,
         });
         if (!response.ok) throw Error();
@@ -56,7 +58,7 @@ function useGmail(organizerId: CalendarOrganizerId, mode?: ManagerMode) {
       controller?.abort();
       window.removeEventListener(changed, load);
     };
-  }, [organizerId, mode]);
+  }, [organizerId, mode, query]);
   return status;
 }
 
@@ -125,10 +127,12 @@ export function WorkspaceGmail(props: Props) {
 const verificationLabels = {
   ok:"Verified", catch_all:"Catch-all", unknown:"Unknown", disposable:"Disposable", invalid:"Invalid", error:"Check failed",
 };
-type Verification = {result:keyof typeof verificationLabels; checkedAt:number; expiresAt:number};
+type Verification = {result:keyof typeof verificationLabels; checkedAt:number; expiresAt:number;
+  sync?:import("@/lib/workspace-verification-sync").MailboxSync};
 
 function GmailAction({ task, draft, managerMode, onPending, onSent, disabled }: Props) {
-  const status = useGmail(task.owner, managerMode);
+  const status = useGmail(task.owner, managerMode,task);
+  const [delivery,setDelivery]=useState<GmailStatus["delivery"]>();
   const name = calendarOrganizer(task.owner).shortName;
   const dialog = useRef<HTMLDialogElement>(null);
   const locked = useRef(false);
@@ -147,10 +151,14 @@ function GmailAction({ task, draft, managerMode, onPending, onSent, disabled }: 
   const verdict=verifying ? <small role="status">Checking with MillionVerifier…</small> :
     verification ? <small role="status" className={verified ? undefined : ui.warning}>
       MillionVerifier · {verificationLabels[verification.result]} · {new Date(verification.checkedAt).toLocaleString("en-GB")}
+      {verification.sync==="saved"?" · Saved in HubSpot":verification.sync==="current"?" · Up to date in HubSpot":
+        verification.sync==="skipped"?" · HubSpot unchanged":verification.sync==="unconfirmed"?" · HubSpot update unconfirmed":null}
       {!verified && " · Sending blocked. Check the address in HubSpot."}
+      {verification.sync==="unconfirmed"&&<button type="button" className={ui.light} disabled={busy||disabled}
+        onClick={()=>checkEmail(true)}>Retry HubSpot sync</button>}
     </small> : null;
-  async function checkEmail() {
-    if (verifying || disabled || locked.current || (verification && verification.expiresAt>Date.now())) return;
+  async function checkEmail(retry=false) {
+    if (verifying || disabled || locked.current || (!retry && verification && verification.expiresAt>Date.now())) return;
     setError(""); setVerifying(true); setVerification(undefined);
     try {
       const response=await fetch(url(task.owner),{
@@ -170,28 +178,46 @@ function GmailAction({ task, draft, managerMode, onPending, onSent, disabled }: 
       setError("Could not verify this address. No email sent.");
     } finally { setVerifying(false); }
   }
-  if (result) return <small role="status">{result}</small>;
+  async function retryLog(){
+    if(locked.current||busy||disabled)return;
+    locked.current=true;setBusy(true);onPending?.(true);setError("");
+    try{
+      const r=await fetch(url(task.owner),{
+        method:"POST",headers:{"Content-Type":"application/json",...repHeaders(task.owner,managerMode)},
+        body:JSON.stringify({action:"retryLog",taskId:task.id,contactId:task.contactId,companyId:task.companyId}),
+      });
+      if(!r.ok||!(await r.json()).logged)throw Error();
+      setDelivery("logged");setResult("Email sent · Logged in HubSpot.");
+    }catch{setError("Check the HubSpot timeline. This retry did not send an email.");}
+    finally{locked.current=false;setBusy(false);onPending?.(false);}
+  }
+  const receipt=delivery??status?.delivery;
+  if(receipt==="uncertain")return <small className={ui.warning} role="alert">Delivery unconfirmed. Check Gmail’s Sent folder before continuing.</small>;
+  if(result||receipt)return <div className={styles.action}>
+    <small role="status">{result||(receipt==="logged"?"Already sent · Logged in HubSpot.":"Already sent · HubSpot logging unconfirmed. Do not resend.")}</small>
+    {receipt==="retry"&&<button type="button" className={ui.secondary} disabled={disabled||busy}
+      onClick={retryLog}>{busy?"Checking HubSpot…":"Retry HubSpot log only"}</button>}
+    {error&&<small role="alert" className={ui.warning}>{error}</small>}
+  </div>;
   if (status === undefined) return <small>Checking Gmail…</small>;
-  if (!status || !status.configured || !schedulerEmail(status.email)) return <small>Gmail unavailable · Check Scheduler settings.</small>;
-  if (!status.connected) {
-    if (managerMode) return <small>{name} must connect Gmail in Scheduler and allow Abdullah to send.</small>;
-    if (!task.companyId || !canInvite(task,task.owner,task.contactId,task.email)) return <small>Check the contact, company and task ownership in HubSpot.</small>;
-    const href = verified && !disabled && gmailCompose(task, draft, status.email);
+  if (!task.companyId || !canInvite(task,task.owner,task.contactId,task.email)) return <small>Check the contact, company and task ownership in HubSpot.</small>;
+  if (!status?.configured || !schedulerEmail(status.email) || !status.canSend || !status.connected || (managerMode&&!status.delegated)) {
+    const href = !managerMode && status?.configured && !status.connected && verified && !disabled && gmailCompose(task, draft, status.email);
     return <div className={styles.action}>
       {verdict}
       {error && <small role="alert" className={ui.warning}>{error}</small>}
       {!verification && <button type="button" className={ui.secondary} disabled={disabled||verifying}
-        onClick={checkEmail}>Verify email</button>}
+        onClick={()=>checkEmail()}>Verify email</button>}
       {href && <a className={ui.secondary} href={href} target="_blank" rel="noreferrer"
         onClick={event=>{if (!verification || verification.expiresAt<=Date.now()) {event.preventDefault();setVerification(undefined);}}}>
         <Mail size={15} aria-hidden/>Open Gmail <ExternalLink size={14} aria-hidden/>
       </a>}
-      <small>Connect Gmail in Scheduler to send from here.</small>
+      <small>{!status?.configured?"Gmail unavailable · Check Scheduler settings.":managerMode?
+        name+(status.connected?" must allow manager sending in Scheduler before you can send.":" must connect Gmail in Scheduler and allow Abdullah to send."):
+        "Connect Gmail in Scheduler to send and log automatically. External drafts cannot be tracked here."}</small>
     </div>;
   }
-  if (managerMode && !status.delegated) return <small>{name} must allow manager sending in Scheduler before you can send.</small>;
-  if (!status.canSend) return <small>{name} must reconnect Gmail in Scheduler.</small>;
-  if (!task.companyId || !canInvite(task, task.owner, task.contactId, task.email)) return <small>Check the contact, company and task ownership in HubSpot.</small>;
+  // Only the connected sender or their explicit delegate reaches this review.
   const from = status.email;
   const message = {
     taskId: task.id, contactId: task.contactId, companyId: task.companyId,
@@ -211,6 +237,8 @@ function GmailAction({ task, draft, managerMode, onPending, onSent, disabled }: 
       if (response.ok && data.sent === true) {
         setResult((data.reused ? "Already sent" : "Email sent") + " from " + from +
           (data.logged ? " · Logged in HubSpot." : " · HubSpot logging unconfirmed. Do not resend."));
+        setDelivery(data.logged?"logged":"retry");
+        setError("");
         onSent?.();
       } else {
         setError(data.error || "Delivery unconfirmed. Check Gmail’s Sent folder before trying again.");
@@ -246,7 +274,7 @@ function GmailAction({ task, draft, managerMode, onPending, onSent, disabled }: 
         <div className={preview.message} dir="auto">{message.body}</div>
         {reviewing && verdict}
         {reviewing && error && <small className={ui.warning} role="alert">{error}</small>}
-        {!verification && !verifying && <button type="button" className={ui.secondary} onClick={checkEmail}>Verify email</button>}
+        {!verification && !verifying && <button type="button" className={ui.secondary} onClick={()=>checkEmail()}>Verify email</button>}
         <small>This sends one email from {name}’s Gmail and logs it in HubSpot.</small>
         <div className={ui.row}>
           <button type="button" className={ui.secondary} disabled={busy} onClick={() => dialog.current?.close()}>Back to draft</button>

@@ -2,3 +2,8 @@
 .box[role=status]{display:flex;align-items:center;color:var(--green);font-size:.91em}
 .box label{display:flex;gap:9px;align-items:center;flex-wrap:wrap;font-size:.9em}
 .box label select{flex:1 0 154px;max-width:100%}
+.handoff{display:grid;flex:1 1 280px;gap:8px;min-width:0;overflow-wrap:anywhere}
+.handoff>a{justify-self:start}
+.handoff details summary{font-size:.87em;color:var(--green);cursor:pointer;font-weight:600}
+.handoff textarea{margin-top:8px}
+.handoff .box[role=status]{flex-wrap:wrap}

@@ -100,8 +100,9 @@ export async function verifyMailbox(address:string) {
   return promise;
 }
 
-export async function requireVerifiedMailbox(address:string) {
+export async function requireVerifiedMailbox(address:string, onResult?:(value:Verdict)=>Promise<unknown>) {
   const verdict=await verifyMailbox(address);
+  await onResult?.(verdict);
   if (verdict.result!=="ok" || verdict.expiresAt<=Date.now())
     throw new FollowupTaskError("MillionVerifier · "+verdict.result.replace("_"," ")+". No email sent. Check the address before trying again.");
   return verdict;

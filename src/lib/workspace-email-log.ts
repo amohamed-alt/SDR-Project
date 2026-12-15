@@ -88,6 +88,7 @@ export async function logSentEmail(email: SentEmail, crm: Crm,
         }
         links=[{id:contactId,typeId:contactLink},{id:companyId,typeId:companyLink}];
       },
+      recoverAfterCheck:()=>existing,
       async create(){
         return existing ? {id:existing} : crm.createActivityOnce("emails",values,links);
       },

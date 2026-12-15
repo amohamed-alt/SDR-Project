@@ -27,6 +27,7 @@ async function mock(page:Page,actor="manager",managerName="Abdullah") {
     const r=route.request(),url=new URL(r.url()),path=url.pathname,h=r.headers();
     const owner=url.searchParams.get("owner")||"marita";
     const send=(json:unknown)=>route.fulfill({json});
+    if(path.endsWith("/handoff"))return send({handoff:"stub-manager",expiresAt:Date.now()+300000});
     if(r.method()!=="GET"){
       posts.push({path,owner:h["x-workspace-owner"],mode:h["x-workspace-mode"],confirm:h["x-workspace-confirm"],body:r.postDataJSON()});
       if(path.endsWith("/tasks"))return send({completed:true});
@@ -158,7 +159,7 @@ test("manager can keep an edited draft when changing rows, filters or scope",asy
  expect(posts).toEqual([]);
 });
 
-test("managers start live, preserve optional practice and confirm dialing for the selected rep",async({page})=>{
+test("managers start live, preserve optional practice and dial a named rep in one click",async({page})=>{
  await page.setViewportSize({width:1440,height:960});
  const posts=await mock(page);
  await page.goto("/?signin=manager&rep=daniel&screen=outreach&mode=simulate");
@@ -174,10 +175,8 @@ test("managers start live, preserve optional practice and confirm dialing for th
  const call=page.getByRole("button",{name:/Call via Maqsam/});
  await expect(call).toBeEnabled();
  await screenshots(page,"06-live");
- page.once("dialog",async d=>{expect(d.message()).toContain("Daniel");await d.dismiss()});
- await call.click();
+ await expect(call).toContainText("Daniel");
  expect(posts).toHaveLength(0);
- page.once("dialog",async d=>d.accept());
  await call.click();
  await expect(page.getByText(/Call requested on Daniel/)).toBeVisible();
  await expect(call).toBeDisabled();
@@ -191,7 +190,13 @@ test("managers start live, preserve optional practice and confirm dialing for th
  await expect(page.getByText(/Daniel must connect Gmail/)).toBeVisible();
  await expect(page.locator('a[href^="mailto:"],a[href*="mail.google.com"]')).toHaveCount(0);
  await channel(page,"WhatsApp").click();
- await expect(page.getByRole("link",{name:"Open WhatsApp"})).toBeVisible();
+ await expect(button(page,"I sent it · Log in HubSpot")).toHaveCount(0);
+ await page.context().route(/^https:\/\/wa\.me\//,r=>r.fulfill({body:"Mock WhatsApp"}));
+ const waiting=page.waitForEvent("popup");
+ await page.getByRole("link",{name:"Open WhatsApp"}).click();
+ const tab=await waiting;
+ await tab.waitForURL(/^https:\/\/wa\.me\//);
+ await tab.close();
  await button(page,"I sent it · Log in HubSpot").click();
  await expect(page.getByText("WhatsApp logged in HubSpot")).toBeVisible();
  await button(page,"Mark done in HubSpot").click();
@@ -221,7 +226,6 @@ test("a previously accepted dial restores only the remaining cooldown and allows
  await page.goto("/?signin=daniel");
  const call=page.getByRole("button",{name:/Call via Maqsam/});
  const timer=page.getByRole("timer");
- page.once("dialog",async dialog=>dialog.accept());
  await call.click();
  await expect(timer).toHaveText("Manual retry in 17s");
  await expect(call).toBeDisabled();
@@ -261,7 +265,6 @@ for(const [prior,text] of [
    });
    await page.goto("/?signin=daniel");
    const call=page.getByRole("button",{name:/Call via Maqsam/});
-   page.once("dialog",async dialog=>dialog.accept());
    await call.click();
    await expect(page.getByRole("timer")).toHaveText("Manual retry in 29s");
    await expect(page.getByText(text,{exact:false})).toContainText("Daniel’s Maqsam dialer");

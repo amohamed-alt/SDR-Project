@@ -3,7 +3,7 @@ import type { SdrKey } from "./sdr-owners.ts";
 import { workspaceManagerName, type WorkspaceActor } from "./workspace-auth.ts";
 import { ownerKey, taskApi, taskJson } from "./workspace-task-api.ts";
 
-type Operation = "tasks" | "requests" | "draft" | "ats" | "activity" | "complete" | "request" | "dial" | "calendar" | "booking" | "mail";
+type Operation = "tasks" | "requests" | "draft" | "ats" | "activity" | "complete" | "request" | "dial" | "calendar" | "booking" | "mail" | "phone";
 type Scope = { owner: SdrKey; preview: boolean };
 const canPreview = new Set<Operation>(["tasks", "requests", "draft", "ats", "calendar"]);
 

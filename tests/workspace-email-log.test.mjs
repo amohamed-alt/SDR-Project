@@ -97,4 +97,10 @@ test("A timeout after the CRM write can never cause a blind retry",async t=>{
   assert.equal(await x.log(),false);
   assert.equal(await x.log(),false);
   assert.equal(x.created.length,1);
+  // After indexing catches up, the original message matches. Read it back,
+  // confirm both associations and recover without posting another activity.
+  x.state.history=[x.state.activity];
+  assert.equal(await x.log(),true);
+  assert.equal(await x.log(),true);
+  assert.equal(x.created.length,1);
 });

@@ -28,6 +28,9 @@ export async function createJournaledTask<T extends { id: string }>(input: {
   payload: unknown;
   directory?: string;
   check: () => Promise<void>;
+  // Optional read-only reconciliation of a timed-out POST. A missing match
+  // never permits a second create. The caller must still verify the record.
+  recoverAfterCheck?: () => string | undefined;
   create: () => Promise<T>;
   verify: (id: string) => Promise<T>;
 }) {
@@ -56,6 +59,15 @@ export async function createJournaledTask<T extends { id: string }>(input: {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
     }
     if (entry) {
+      if (!entry.taskId && entry.fingerprint===fingerprint && input.recoverAfterCheck) {
+        await input.check();
+        const recovered=input.recoverAfterCheck();
+        if(recovered&&/^\d+$/.test(recovered)){
+          const verified=await input.verify(recovered);
+          await save({...entry,taskId:recovered});
+          return {task:verified,reused:true};
+        }
+      }
       if (!entry.taskId) throw new FollowupTaskError('A previous task create could not be confirmed. Review the meeting in HubSpot; another task was not created.');
       if (entry.fingerprint !== fingerprint) throw new FollowupTaskError(`This meeting already has dashboard task ${entry.taskId}. Update that task in HubSpot.`);
       return { task: await input.verify(entry.taskId), reused: true };

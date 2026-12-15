@@ -1,0 +1,44 @@
+import {createHmac,timingSafeEqual} from "node:crypto";
+import {z} from "zod";
+import {safeLinkedInProfileUrl} from "./linkedin-profile.ts";
+import {maqsamPhone} from "./maqsam-phone.ts";
+import {FollowupTaskError} from "./rm-task-journal.ts";
+import {sdrAdminSecret} from "./sdr-admin-auth.ts";
+import type {SdrKey} from "./sdr-owners.ts";
+import type {WorkspaceTask} from "./workspace-task-types.ts";
+
+const id=z.string().regex(/^[1-9]\d{0,19}$/);
+export const handoffInput=z.strictObject({
+  taskId:id,contactId:id,companyId:id,channel:z.enum(["whatsapp","linkedin"]),
+  destination:z.string().min(1).max(1500),consent:z.boolean(),
+});
+type Input=z.infer<typeof handoffInput>;
+const denied=()=>new FollowupTaskError("Open the current conversation first. Check the recipient and permissions in HubSpot.",409);
+const lifetime=30*60_000;
+function destination(t:WorkspaceTask,c:Input["channel"]){
+  return c==="whatsapp"?maqsamPhone(t.phone,t.country):safeLinkedInProfileUrl(t.linkedin);
+}
+
+// This binds an external handoff to one eligible recipient. Only a separate
+// explicit user report can establish that a message was actually sent.
+export function beginHandoff(owner:SdrKey,delegated:boolean,t:WorkspaceTask|null,i:Input,now=Date.now()){
+  const secret=sdrAdminSecret();
+  if(!secret||!t||t.owner!==owner||t.id!==i.taskId||t.companyId!==i.companyId||t.contactId!==i.contactId||
+    t.ownershipConflict||t.doNotContact!==false||!["NOT_STARTED","IN_PROGRESS","WAITING","DEFERRED"].includes(t.status)||
+    t.trials?.replied||t.trials?.wrong||t.trials?.exhausted||t.trials?.[i.channel]||
+    (i.channel==="whatsapp"&&(t.whatsappDeclined||(!t.whatsappOptIn&&!i.consent))))throw denied();
+  const target=destination(t,i.channel);
+  if(!target||target!==i.destination||(i.channel==="linkedin"&&!target.startsWith("https://www.linkedin.com/in/")))throw denied();
+  const mac=createHmac("sha256",secret).update(JSON.stringify(["outreach-open-v1",now,owner,delegated,
+    i.taskId,i.contactId,i.companyId,i.channel,target,i.consent])).digest("base64url");
+  return {handoff:now+"."+mac,expiresAt:now+lifetime};
+}
+
+export function checkHandoff(owner:SdrKey,delegated:boolean,t:WorkspaceTask|null,
+  input:Omit<Input,"consent"|"destination">&{consent?:boolean},handoff:unknown,now=Date.now()){
+  if(!t||typeof handoff!=="string"||!/^\d{13}\.[\w-]{43}$/.test(handoff))throw denied();
+  const started=Number(handoff.slice(0,13));
+  if(started>now||started+lifetime<=now)throw denied();
+  const expected=beginHandoff(owner,delegated,t,{...input,destination:destination(t,input.channel),consent:input.consent===true},started);
+  if(!timingSafeEqual(Buffer.from(handoff),Buffer.from(expected.handoff)))throw denied();
+}

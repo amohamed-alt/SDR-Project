@@ -7,7 +7,7 @@ import { MAQSAM_AGENT_DEFAULTS, MAQSAM_CALLS_API, maqsamAuthorization } from "./
 import { maqsamPhone } from "./maqsam-phone.ts";
 
 type Environment = Record<string, string | undefined>;
-type CallTask = Pick<WorkspaceTask, "id" | "owner" | "type" | "status" | "contactId" | "phone" | "country" | "doNotContact" | "trials">;
+type CallTask = Pick<WorkspaceTask, "id" | "owner" | "type" | "status" | "contactId" | "phone" | "country" | "doNotContact" | "trials" | "ownershipConflict">;
 type Dependencies = {
   actor: () => SdrKey | "manager" | null;
   lookup: (owner: SdrKey, taskId: string) => Promise<CallTask | null>;
@@ -214,7 +214,8 @@ export async function dialWorkspaceTaskDetailed(
   if (actor() !== owner) return {code:"forbidden"};
   if (!task || task.id !== input.taskId || task.owner !== owner || task.type !== "CALL" ||
       !["NOT_STARTED", "IN_PROGRESS", "WAITING", "DEFERRED"].includes(task.status) ||
-      !task.contactId || task.doNotContact !== false || task.trials?.wrong || task.trials?.replied || task.trials?.exhausted) return {code:"task"};
+      !task.contactId || task.ownershipConflict || task.doNotContact !== false ||
+      task.trials?.wrong || task.trials?.replied || task.trials?.exhausted) return {code:"task"};
   const phone = maqsamPhone(task.phone, task.country);
   if (!phone || phone !== input.phone) return {code:"phone"};
 

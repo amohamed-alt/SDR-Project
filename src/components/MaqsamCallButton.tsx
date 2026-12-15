@@ -141,7 +141,7 @@ function CallAction({ owner, taskId, phone, disabled, className, managerMode, on
   async function call() {
     if (requesting.current || blocked) return;
     if (simulate) { setSimulated(true); return; }
-    if (managerMode === "live" && !window.confirm("Call "+phone+" now using "+rep+"’s Maqsam dialer? This starts a real call.")) return;
+    // The live action names the dialer and destination before the single click.
     requesting.current = true;
     setState(null);
     setPending(true);
@@ -177,7 +177,7 @@ function CallAction({ owner, taskId, phone, disabled, className, managerMode, on
     <button type="button" className={[styles.call, className].filter(Boolean).join(" ")} onClick={call}
       disabled={blocked} aria-busy={pending}
       title={simulate ? "Practice without contacting Maqsam" : managerMode==="live" ? "Start a real call on "+rep+"’s dialer" : "Start a call now using your open Maqsam dialer"}>
-      <PhoneCall size={15} aria-hidden="true" /> {label}
+      <PhoneCall size={15} aria-hidden="true" /> {label}{managerMode==="live"&&!pending&&" · "+rep}
       {phone && <bdi dir="ltr">{phone}</bdi>}
     </button>
     {seconds > 0 && <span className={styles.countdown} role="timer" aria-live="off">Manual retry in {seconds}s</span>}
