@@ -6,6 +6,7 @@ import {repHeaders,type ManagerMode} from "@/lib/rep-view";
 import {channelUrl,marketCode,templates,repLabel,repBrand,contactName,type Channel,type DraftSet,type OutreachLanguage} from "@/lib/outreach-copy";
 import {maqsamPhone} from "@/lib/maqsam-phone";
 import {localOpening} from "@/lib/local-opening";
+import {ContactHistory,useHistory} from "./ContactHistory";
 import {MaqsamCallButton} from "./MaqsamCallButton";
 import {WorkspaceAts} from "./WorkspaceAts";
 import {FindPhone} from "./FindPhone";
@@ -27,7 +28,7 @@ import preview from "./RepMessagePreview.module.css";
 const steps: Channel[]=["call","email","whatsapp","linkedin"];
 const names={call:"Call",email:"Email",whatsapp:"WhatsApp",linkedin:"LinkedIn"};
 type Detail={name:string;opening:string};
-type Generation={local?:boolean;cached?:boolean;fallbackReason?:"limit"|"validation"|"unavailable";localChannels?:Channel[];newsChannels?:Channel[]};
+type Generation={angle?:number;angleLabel?:string;angleCount?:number;local?:boolean;cached?:boolean;fallbackReason?:"limit"|"validation"|"unavailable";localChannels?:Channel[];newsChannels?:Channel[]};
 type Edited=Partial<Record<keyof DraftSet,{text:string;source?:string}>>;
 const empty:Detail={name:"",opening:""};
 function checkDetail(value:Detail,lang:OutreachLanguage) {
@@ -99,9 +100,19 @@ function Contact({task,ai,onComplete,onReschedule,canWork,onPending,onDirty,mana
  },[progress,onProgress,simulate]);
  const guided=task.type==="CALL"&&!!task.contactId&&!!task.companyId;
  const recovery=guided&&!progress.connected&&!progress.replied&&(progress.wrong||progress.exhausted);
- const [step,setStep]=useState<Channel>(guided&&progress.attempts?suggestedStep(progress)??"call":task.type==="EMAIL"?"email":task.type==="LINKED_IN_MESSAGE"?"linkedin":"call");
+ const history=useHistory(task,managerMode);
+ const [priorAttempts]=useState(progress.attempts);
+ const [returning]=useState(()=>!!task.insights&&guided&&progress.attempts===1&&!progress.connected&&!progress.wrong&&!progress.replied);
+ const [selectedStep,setStep]=useState<Channel>(returning?"call":guided&&progress.attempts?suggestedStep(progress)??"call":task.type==="EMAIL"?"email":task.type==="LINKED_IN_MESSAGE"?"linkedin":"call");
+ const [response,setResponse]=useState("unknown");
+ const narrow=guided&&task.insights&&!progress.connected&&!recovery&&history?.contact!=="connected"&&
+   (returning||(!priorAttempts&&history?.count===1&&history.contact==="attempted"&&history.lastCall?.outcome==="Unanswered"));
+ // Don't switch away from a channel already open while CRM history is arriving.
+ const short=!!narrow&&selectedStep!=="email"&&selectedStep!=="linkedin";
+ const step=selectedStep;
+ const lane:Channel[]=short?progress.whatsapp&&step!=="whatsapp"?["call"]:["call","whatsapp"]:steps;
  const defaultWritten:OutreachLanguage=!simulate&&marketCode(task.country)!=="OTHER"?"ar":"en";
- const [language,setLanguage]=useState<OutreachLanguage>(step==="call"?"en":defaultWritten);
+ const [language,setLanguage]=useState<OutreachLanguage>(step==="call"&&!task.insights?"en":defaultWritten);
  const [explicitLanguage,chooseLanguage]=useState(step!=="call");
  const [tried,setTried]=useState<Partial<Record<OutreachLanguage,boolean>>>({});
  const [writing,write]=useState(false);
@@ -116,7 +127,7 @@ function Contact({task,ai,onComplete,onReschedule,canWork,onPending,onDirty,mana
  const [logged,record]=useState<Channel[]>(()=>steps.filter(c=>c!=="call"&&progress[c]));
  const [dialedAt,setDialedAt]=useState(0);
  const [opened,setOpened]=useState<Partial<Record<Channel,PendingMessage>>>({});
- const modified=useRef(false);
+ const modified=useRef(false),version=useRef(0);
  const [sector,chooseSector]=useState(inferSector(task));
  const hook=sectorHook(task,language,sector);
  const setBusy=(value:boolean)=>{updateBusy(value);onPending?.(value)};
@@ -127,9 +138,12 @@ function Contact({task,ai,onComplete,onReschedule,canWork,onPending,onDirty,mana
      setBusy(true);
      try{
        const r=await fetch("/api/workspace/trials",{method:"POST",headers,body:JSON.stringify({
-         action:value?"reply":"resume",taskId:task.id,contactId:task.contactId,companyId:task.companyId})});
+         action:value?"reply":"resume",taskId:task.id,contactId:task.contactId,companyId:task.companyId,
+         ...(value&&response!=="unknown"?{channel:response.split("-")[0],outcome:response.split("-")[1]}:{})})});
        if(!r.ok)throw Error();
-       updateProgress((await r.json()).trials);
+       const result=await r.json();
+       updateProgress(result.trials);
+       if(value&&response!=="unknown")setMessage(result.linked?"Reply recorded against the latest confirmed message.":"Outreach paused. No recent confirmed send matched this channel.");
      }catch{setMessage("Could not save the pause. Refresh before continuing.");if(value)setPaused(true);return;}
      finally{setBusy(false)}
    }
@@ -158,7 +172,7 @@ function Contact({task,ai,onComplete,onReschedule,canWork,onPending,onDirty,mana
   if(channel===step)conflict=body.conflict;
  }
  const generated=origin[language],localChannel=generated?.local||generated?.localChannels?.includes(step);
- const source=localChannel?undefined:news[language],pos=steps.indexOf(step);
+ const source=localChannel&&news[language]?.source?undefined:news[language],pos=steps.indexOf(step);
  const label=(k:Channel)=>names[k];
  const declined=("whatsappDeclined" in task&&task.whatsappDeclined===true);
  const researchTask=task.type==="TODO"&&/^Follow-up · (Wrong number|All trials) ·/i.test(task.subject);
@@ -181,33 +195,37 @@ function Contact({task,ai,onComplete,onReschedule,canWork,onPending,onDirty,mana
   try{await navigator.clipboard.writeText(draft[step]);setMessage("Copied")}
   catch{field.current?.select();setMessage("Select and copy the text.")}
  }
- async function generate(research:boolean,replace=false) {
+ async function generate(research:boolean,replace=false,background=false) {
   if(busy||!ai||!allowed||blocked||writing)return;
   if(!replace&&Object.values(manual).some(Boolean)){setRequestReplace(research);return}
   setRequestReplace(undefined);
   setTried(x=>({...x,[language]:true}));
-  setBusy(true);write(true);setMessage("");
+  const revision=version.current;
+  if(!background)setBusy(true);
+  write(true);setMessage("");
   try{
-   const res=await fetch("/api/workspace/draft",{method:"POST",headers,signal:AbortSignal.timeout(45000),body:JSON.stringify({taskId:task.id,lang:language,research,...(!research&&generated&&!generated.local?{alternate:true}:{})})});
+   const res=await fetch("/api/workspace/draft",{method:"POST",headers,signal:AbortSignal.timeout(45000),body:JSON.stringify({taskId:task.id,lang:language,research,...(generated?.angleCount?{angle:((generated.angle??0)+(research?0:1))%generated.angleCount}:!research&&generated&&!generated.local?{alternate:true}:{})})});
    if(!res.ok)throw Error(res.status===429?"limit":"unavailable");
    const result=await res.json() as NewsResult & Generation & {draft:DraftSet};
    if(!result.draft||![...steps,"subject" as const].every(k=>typeof result.draft[k]==="string"&&result.draft[k].trim()))throw Error();
-   setNews(x=>({...x,[language]:(research||result.source)&&!result.local?{source:result.source,newsStatus:result.newsStatus}:undefined}));
-   setOrigin(x=>({...x,[language]:{cached:result.cached,fallbackReason:result.fallbackReason,local:result.local,localChannels:result.localChannels,newsChannels:result.newsChannels}}));
+   if(background&&revision!==version.current)return;
+   setNews(x=>({...x,[language]:(research||result.source)?{source:result.source,newsStatus:result.newsStatus,newsReason:result.newsReason}:undefined}));
+   setOrigin(x=>({...x,[language]:{angle:result.angle,angleLabel:result.angleLabel,angleCount:result.angleCount,cached:result.cached,fallbackReason:result.fallbackReason,local:result.local,localChannels:result.localChannels,newsChannels:result.newsChannels}}));
    setSets(x=>({...x,[language]:result.draft}));
    setEdited(x=>({...x,[language]:{}}));
-   setMessage("");
-  }catch(e){setMessage(e instanceof Error&&e.message==="limit"?"Team AI limit reached. Your draft is unchanged.":"Generation unavailable. Your draft is unchanged.")}
-  finally{write(false);setBusy(false)}
+   if(!background)setMessage("");
+  }catch(e){if(!background||version.current===revision)setMessage(e instanceof Error&&e.message==="limit"?"Team AI limit reached. Your draft is unchanged.":"Generation unavailable. Your draft is unchanged.")}
+  finally{write(false);if(!background)setBusy(false)}
  }
  // One request covers all channels. Let fast navigation settle and never replace manual edits.
- const auto=Boolean(ai&&allowed&&!simulate&&!blocked&&step!=="call"&&task.company&&recipient&&
+ const auto=Boolean(ai&&allowed&&!simulate&&!blocked&&!writing&&task.company&&
+   (step==="call"?task.insights&&guided&&normalized:recipient)&&
    !busy&&!tried[language]&&!generated&&!input.name&&!input.opening&&!Object.values(manual).some(Boolean)&&
    !logged.includes(step)&&!Object.values(opened).some(Boolean)&&!confirmDone);
- const startDraft=useEffectEvent(()=>{if(auto)void generate(false)});
+ const startDraft=useEffectEvent(()=>{if(auto)void generate(false,false,step==="call")});
  useEffect(()=>{
    if(!auto)return;
-   const timer=window.setTimeout(()=>startDraft(),300);
+   const timer=window.setTimeout(()=>startDraft(),step==="call"?1200:300);
    return ()=>window.clearTimeout(timer);
  },[auto,language,step]);
  const preparing=writing||auto;
@@ -223,17 +241,18 @@ function Contact({task,ai,onComplete,onReschedule,canWork,onPending,onDirty,mana
   finally{setBusy(false);setConfirmDone(false)}
  }
  const trial=guided&&progress.attempts>0&&!progress.connected&&!recovery;
- const next=progress.connected||recovery||researchTask?undefined:!trial?steps[pos+1]:
+ const next=progress.connected||recovery||researchTask?undefined:short?
+   step==="call"&&!progress.whatsapp&&!declined?"whatsapp":undefined:!trial?steps[pos+1]:
    step==="call"?suggestedStep(progress):step==="email"?"whatsapp":step==="whatsapp"&&progress.attempts===1?"call":step==="linkedin"?"call":"linkedin";
  const arrow=<ArrowRight size={16}/>;
  const edit=(key:keyof DraftSet,text:string)=>{
-  modified.current=true;onDirty?.(true);
+  version.current++;modified.current=true;onDirty?.(true);
   const source=key!=="subject"&&(detail.name||detail.opening)
    ?localOpening(sets[language][key],language,detail.name,detail.opening):undefined;
   setEdited(x=>({...x,[language]:{...x[language],[key]:{text,source}}}));
  };
  const personalize=(patch:Partial<Detail>)=>{
-  modified.current=true;onDirty?.(true);
+  version.current++;modified.current=true;onDirty?.(true);
   setInputs(x=>({...x,[language]:{...x[language],...patch}}));setMessage("");
  };
  const cp=contactName(task.firstName,"en")||task.firstName||task.company||task.subject;
@@ -251,15 +270,16 @@ function Contact({task,ai,onComplete,onReschedule,canWork,onPending,onDirty,mana
   <div className={styles.inset}>
     <div className={styles.subject}><span dir="auto">{task.subject.replace(/^\[SDR · Abdullah\]\s*/,"")}</span>{task.assignedByAbdullah&&<small>Created by Abdullah</small>}</div>
     {task.context&&<details><summary>Task notes</summary><p dir="auto">{task.context}</p></details>}
+    {task.insights&&<ContactHistory history={history} unknown={task.kind==="unknown"}/>}
     {!canWork?<p>Read only. The assigned rep handles contact and completion.</p>:<>
     {guided&&!recovery&&<div className={styles.row}>
-      <small>{progress.connected?"Connected · Review the next step":progress.attempts+" of 3 unsuccessful calls"}</small>
-      {!progress.connected&&<small>Call → Email → WhatsApp → Call → LinkedIn → Call</small>}
+      <small>{progress.connected?"Connected · Review the next step":short?"Second attempt · keep it brief":progress.attempts+" of 3 unsuccessful calls"}</small>
+      {!progress.connected&&<small>{short?progress.whatsapp?"WhatsApp already logged · call only":"Call → WhatsApp once":"Call → Email → WhatsApp → Call → LinkedIn → Call"}</small>}
     </div>}
     {recovery&&!task.doNotContact?<TrialRecovery task={task} mode={managerMode} wrong={progress.wrong} disabled={busy} lock={setBusy}/>:
     researchTask?<p>Verify the contact details in HubSpot before making another call. See the task instructions above.</p>:<>
     <ol className={action.steps} aria-label="Outreach sequence">
-      {steps.map((k,i)=><li key={k} aria-current={step===k?"step":undefined}>
+      {lane.map((k,i)=><li key={k} aria-current={step===k?"step":undefined}>
         <button type="button" aria-pressed={step===k} disabled={busy} onClick={()=>change(k)}>
           <span aria-hidden>{i+1}</span>{label(k)}
         </button>
@@ -268,7 +288,7 @@ function Contact({task,ai,onComplete,onReschedule,canWork,onPending,onDirty,mana
     {blocked?<p className={styles.warning}>{task.ownershipConflict?"The contact or company has another SDR. Review ownership with Abdullah before outreach.":"Contact blocked by HubSpot preferences. Review the record."}</p>:paused?
     <button className={styles.secondary} disabled={busy} onClick={()=>pause(false)}>Resume after reviewing reply</button>:<>
     <div className={styles.row}><strong>{step==="call"?"Call opener":"Review draft"}</strong>
-      {preparing?<small role="status" className={styles.writing}><Sparkles size={14}/>Writing email and follow-ups…</small>:
+      {preparing?<small role="status" className={styles.writing}><Sparkles size={14}/>{step==="call"?"Preparing opener and messages…":"Writing email and follow-ups…"}</small>:
        !generated&&ai&&!manual[step]&&<small>Local draft · review before use</small>}
       <div className={action.languages} role="group" aria-label="Draft language">
         {(["en","ar"] as const).map(l=><button key={l} type="button" aria-pressed={language===l} disabled={busy}
@@ -285,15 +305,15 @@ function Contact({task,ai,onComplete,onReschedule,canWork,onPending,onDirty,mana
     <textarea lang={language} dir={language==="ar"?"rtl":"ltr"} ref={field} rows={step==="email"?7:4} aria-label="Draft" value={draft[step]} disabled={busy} onChange={ev=>edit(step,ev.target.value)}/>
     <div className={`${styles.inline} ${action.tools}`}>
       <button className={styles.light} disabled={busy||preparing||!draft[step].trim()} onClick={copy}><Copy size={14}/>Copy</button>
-      {ai?<><button className={styles.light} disabled={busy} onClick={()=>generate(false)}><Sparkles size={15}/>{generated&&!generated.local?"New angle":"AI draft"}</button><button className={styles.light} disabled={busy} onClick={()=>generate(true)}><Search size={15}/>Find news & draft</button></>:<small>Free local template</small>}
+      {ai?<><button className={styles.light} disabled={busy||writing} onClick={()=>generate(false)}><Sparkles size={15}/>{generated&&(!generated.local||generated.angleCount)?"New angle":"AI draft"}</button><button className={styles.light} disabled={busy||writing} onClick={()=>generate(true)}><Search size={15}/>Find news & draft</button></>:<small>Free local template</small>}
     </div>
-    {simulate&&ai&&<small>AI drafts and news searches use the team’s daily allowance.</small>}
+    {simulate&&ai&&<small>New AI requests use account credit. News search has a separate daily limit.</small>}
     {requestReplace!==undefined&&<div className={local.notice}>
       <span>Replace your edited {language==="ar"?"Arabic":"English"} drafts? Your personal details will stay.</span>
       <button type="button" className={styles.secondary} onClick={()=>setRequestReplace(undefined)}>Keep edits</button>
       <button type="button" className={styles.primary} onClick={()=>generate(requestReplace,true)}>Replace drafts</button>
     </div>}
-    {generated&&!preparing&&<small role="status">{localChannel?"Local draft · review the details":generated.newsChannels?.includes(step)?"Local draft · company news":source?.source?"AI draft · company news":"AI draft · no news used"}{generated.cached&&!localChannel?" · reused":""}
+    {generated&&!preparing&&<small role="status">{localChannel?"Local draft · review the details":generated.newsChannels?.includes(step)?"Local draft · company news":source?.source?"AI draft · company news":"AI draft · no news used"}{generated.angleLabel&&!localChannel?" · "+generated.angleLabel:""}{generated.cached&&!localChannel?" · reused":""}
       {generated.fallbackReason==="limit"?" · team AI limit reached":generated.fallbackReason==="validation"?" · AI text failed review":generated.fallbackReason==="unavailable"?" · AI unavailable":""}</small>}
     {source&&(simulate&&source.source?<small>Company news · {source.source.date} · <bdi>{source.source.title}</bdi></small>:<NewsEvidence result={source}/>)}
     {step==="call"?<div className={styles.row}>{task.type==="CALL"?<>
@@ -354,7 +374,7 @@ function Contact({task,ai,onComplete,onReschedule,canWork,onPending,onDirty,mana
         {hook.proof?(simulate?<small>{hook.proof.kind} · {hook.proof.name}</small>:<a href={hook.proof.url} target="_blank" rel="noreferrer">{hook.proof.kind} · {hook.proof.name}<ExternalLink size={14}/></a>):<small>Example only · no customer endorsement</small>}
         <button className={styles.secondary} disabled={busy} onClick={()=>{
           if((manual[step]||step==="email"&&manual.subject)&&!window.confirm("Replace your edits for this channel with this example?"))return;
-          modified.current=true;onDirty?.(true);
+          version.current++;modified.current=true;onDirty?.(true);
           setSets(s=>({...s,[language]:{...s[language],[step]:hook.draft[step],...(step==="email"?{subject:hook.draft.subject}:{})}}));
           setEdited(s=>({...s,[language]:{...s[language],[step]:undefined,...(step==="email"?{subject:undefined}:{})}}));
           setOrigin(s=>({...s,[language]:{...s[language],localChannels:[...(s[language]?.localChannels||[]),step]}}));
@@ -367,7 +387,16 @@ function Contact({task,ai,onComplete,onReschedule,canWork,onPending,onDirty,mana
     </>}
     <div className={styles.row}>
      {!task.doNotContact&&!recovery&&!researchTask&&<WorkspaceScheduler actor={task.owner} task={task} managerMode={managerMode}/>}
-     {!paused&&!recovery&&!researchTask&&!task.doNotContact&&<button className={styles.light} disabled={busy} onClick={()=>pause(true)}>Reply received · pause</button>}
+     {!paused&&!recovery&&!researchTask&&!task.doNotContact&&<div className={styles.inline}>
+      {guided&&!simulate&&task.insights&&<select aria-label="Reply channel and outcome" value={response} disabled={busy} onChange={e=>setResponse(e.target.value)}>
+       <option value="unknown">Reply · unknown channel</option>
+       {(["email","whatsapp","linkedin"] as const).map(c=><optgroup key={c} label={names[c]}>
+         <option value={c+"-reply"}>{names[c]} · replied</option>
+         <option value={c+"-positive"}>{names[c]} · positive reply</option>
+       </optgroup>)}
+      </select>}
+      <button className={styles.light} disabled={busy} onClick={()=>pause(true)}>Reply received · pause</button>
+     </div>}
     </div>
     {trial&&!paused&&step==="call"&&!logged.includes("call")&&<small>Use Maqsam for attempt {progress.attempts+1}. A skipped step never counts as a call.</small>}
     </>}
@@ -379,7 +408,7 @@ function Contact({task,ai,onComplete,onReschedule,canWork,onPending,onDirty,mana
   {canWork&&<div className={styles.done}>
     {message&&<p role="status" className={styles.feedback}>{message}</p>}
      {!confirmDone&&next&&next!==step&&!paused&&!task.doNotContact&&<button className={styles.secondary} disabled={busy} onClick={()=>change(next)}>{step==="call"?"No answer · ":"Next · "}{label(next)}{next==="call"?" "+(progress.attempts+1):""} {arrow}</button>}
-    {!confirmDone&&onReschedule&&<TaskReschedule task={task} disabled={busy} mode={managerMode} lock={setBusy} onSaved={onReschedule}/>}
+    {!confirmDone&&onReschedule&&<TaskReschedule task={{...task,trials:progress}} disabled={busy} mode={managerMode} lock={setBusy} onSaved={onReschedule} onComplete={onComplete}/>}
     {confirmDone?<><p>{simulate?"Advance in this simulation? The HubSpot task will stay open.":managerMode==="live"?
       "Complete "+repLabel(task.owner,"en")+"’s task in HubSpot?":"Complete this task in HubSpot?"}</p>
       <button className={styles.secondary} disabled={busy} onClick={()=>setConfirmDone(false)}>Back</button>

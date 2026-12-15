@@ -5,6 +5,7 @@ import { repApi } from "@/lib/workspace-delegation";
 import { crmId, taskJson } from "@/lib/workspace-task-api";
 import { getWorkspaceTask } from "@/lib/workspace-tasks";
 import { recordTrial, getTrials } from "@/lib/workspace-trials";
+import {trackOutcome} from "@/lib/workspace-hooks";
 import { recoverTrial } from "@/lib/trial-recovery";
 
 export const runtime="nodejs";
@@ -13,7 +14,8 @@ const ids={taskId:crmId,companyId:crmId,contactId:crmId};
 const body=z.discriminatedUnion("action",[
  z.strictObject({...ids,action:z.literal("find")}),
  z.strictObject({...ids,action:z.literal("create"),choice:z.string().regex(/^[a-f0-9]{32}$/),confirm:z.literal(true)}),
- z.strictObject({...ids,action:z.enum(["reply","resume"])}),
+ z.strictObject({...ids,action:z.literal("resume")}),
+ z.strictObject({...ids,action:z.literal("reply"),outcome:z.enum(["reply","positive"]).optional(),channel:z.enum(["email","whatsapp","linkedin"]).optional()}),
 ]);
 export function POST(req:NextRequest){
  return repApi(req,"activity",async({owner})=>{
@@ -23,7 +25,8 @@ export function POST(req:NextRequest){
      return taskJson({error:"Recheck this task, its owner and the contact preferences."},403);
    if(input.action==="reply"||input.action==="resume"){
      await recordTrial(task,{id:randomUUID(),kind:input.action,at:Date.now()});
-     return taskJson({trials:await getTrials(task)});
+     const linked=input.action==="reply"&&input.channel?await trackOutcome(owner,task.contactId,input.outcome||"reply",input.channel).catch(()=>false):false;
+     return taskJson({trials:await getTrials(task),linked});
    }
    const state=await getTrials(task);
    if(state.connected||state.replied||(!state.wrong&&!state.exhausted))

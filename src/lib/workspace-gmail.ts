@@ -164,7 +164,8 @@ function rawMail(m:Message) {
   return Buffer.from(["From: "+m.from,"To: "+m.to,"Subject: "+subject,"MIME-Version: 1.0",
     'Content-Type: text/plain; charset="UTF-8"',"Content-Transfer-Encoding: base64","",body,""].join("\r\n")).toString("base64url");
 }
-type Delivery = {fingerprint:string; contact?:string; trial?:string; messageId?:string; sentAt?:string; logged?:boolean; pendingLog?:string};
+type Delivery = {fingerprint:string; contact?:string; trial?:string; messageId?:string; sentAt?:string; logged?:boolean; pendingLog?:string;
+  owner?:SdrKey; startedAt?:string};
 type Target=Pick<Message,"taskId"|"contactId"|"companyId">;
 const logContext=(owner:SdrKey,taskId:string,r:Delivery)=>JSON.stringify(["gmail-log",owner,taskId,r.contact,r.fingerprint,r.messageId,r.sentAt]);
 const trialKey=(t:WorkspaceTask)=>sha([t.owner,t.id,t.contactId,t.companyId,t.phone].join("|"));
@@ -237,7 +238,7 @@ export async function sendGmail(owner:SdrKey, manager:boolean, m:Message, deps:M
   try { prior=JSON.parse(await readFile(/* turbopackIgnore: true */ path,"utf8")); }
   catch(e) { if ((e as NodeJS.ErrnoException).code!=="ENOENT") throw conflict(); }
   if (prior && (prior.fingerprint!==fingerprint || !prior.messageId || !prior.sentAt)) throw conflict();
-  const result:Delivery=prior||{fingerprint,contact:sha([m.contactId,m.companyId].join("/"))};
+  const result:Delivery=prior||{fingerprint,owner,startedAt:new Date().toISOString(),contact:sha([m.contactId,m.companyId].join("/"))};
   if (!prior) {
     const verdict=await requireVerifiedMailbox(m.to,v=>deps.onVerification?.(current,v)??Promise.resolve());
     const access=await token(c,{grant_type:"refresh_token",refresh_token:grant.refresh}).catch(()=>null);

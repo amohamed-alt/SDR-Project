@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import { mkdir, readdir, writeFile } from "node:fs/promises";
 import path from "node:path";
+import {cachedNews} from "./workspace-news.ts";
+import {planCall} from "./workspace-followups.ts";
 import { getTrials } from "./workspace-trials.ts";
 import { SDR_OWNERS, type SdrKey } from "./sdr-owners.ts";
 import { CONTACT_LINKEDIN_PROPERTIES, contactLinkedInProfile } from "./linkedin-profile.ts";
@@ -35,7 +37,7 @@ const COMPANY_FIELDS = ["name", "domain", "country", "gtm_country", "notes_next_
 const INDUSTRY_FIELDS = ["gtm_industry", "industry"];
 const BASE_CONTACT = ["firstname", "lastname", "country", "jobtitle", "mobilephone", "phone", "email", "company",
   "company_id", "notes_next_activity_date", "hs_email_optout", "hs_lead_status"];
-const OPTIONAL_CONTACT = [...CONTACT_LINKEDIN_PROPERTIES, ...CONTACT_REVIEW_FIELDS, "hs_email_bounce",
+const OPTIONAL_CONTACT = [...CONTACT_LINKEDIN_PROPERTIES, ...CONTACT_REVIEW_FIELDS, "hs_email_bounce", "hs_analytics_source","createdate",
   "associatedcompanyid","phone_number_status", "sdr_outreach_outcome", "sdr_followup_signal", "hs_sequences_is_enrolled", "do_not_contact", "do_not_call",
   "whatsapp_opt_in", "whatsapp_opt_out", "hs_whatsapp_opt_out", "do_not_whatsapp"];
 // HubSpot can return 207 for a mix of linked and unlinked tasks. Accept only
@@ -179,11 +181,14 @@ export function createWorkspaceTaskStore(crm: Crm, directory = "/app/data/worksp
       if(ownershipConflict)details.doNotContact=true;
       const body = value(task, "hs_task_body");
       const due = when(value(task, "hs_timestamp"));
+      const created=when(value(contact,"createdate"));
+      const recentInbound=created<=Date.now()&&created>Date.now()-7*86400000&&
+        /^(ORGANIC_SEARCH|PAID_SEARCH|EMAIL_MARKETING|SOCIAL_MEDIA|REFERRALS|OTHER_CAMPAIGNS|DIRECT_TRAFFIC|PAID_SOCIAL|AI_REFERRALS)$/.test(value(contact,"hs_analytics_source"));
       const trials = details.contactId && details.companyId && value(task,"hs_task_type")==="CALL"
         ? await getTrials({...details,id:task.id,owner}) : undefined;
       return {
         ...(trials && (trials.attempts||trials.wrong||trials.connected||trials.replied||trials.email||trials.linkedin||trials.whatsapp) ? {trials}:{}),
-        ...details, ownershipConflict, owner, id: task.id, subject, due: Number.isFinite(due) ? new Date(due).toISOString() : "",
+        ...details,...(linked&&!ownershipConflict?{insights:true}:{}),...(recentInbound?{recentInbound:true}:{}), ownershipConflict, owner, id: task.id, subject, due: Number.isFinite(due) ? new Date(due).toISOString() : "",
         ats: company ? workspaceAtsInfo(company.properties, linked) : undefined,
         type: value(task, "hs_task_type"), priority: value(task, "hs_task_priority"), status: value(task, "hs_task_status"),
         assignedByAbdullah: subject.startsWith(MARKER + " "),
@@ -222,6 +227,9 @@ export function createWorkspaceTaskStore(crm: Crm, directory = "/app/data/worksp
     });
     const next = stable ? nextObjectId(page,after) : page.paging?.next?.after ? String(page.paging.next.after) : null;
     const tasks = await rows(owner,active);
+    if(scope==="today")for(const task of tasks){
+      if(task.insights&&task.domain&&cachedNews(task.domain,task.company)?.source)task.verifiedSignal=true;
+    }
     // A single local directory read for today's queue, no per-task lookups
     // or history requests when scanning all open tasks or morning inventory.
     if (stable && scope==="today" && tasks.some(t=>t.managedNew && when(t.due)>now.getTime())) {
@@ -542,5 +550,11 @@ export function createWorkspaceTaskStore(crm: Crm, directory = "/app/data/worksp
     return {items};
   }
 
-  return {list,get,complete,reschedule,online,candidates,assign};
+  function nextCall(owner:SdrKey,input:Parameters<typeof planCall>[2]){
+    return updateOne(input.taskId,async()=>{
+      await verifyOptions({hs_task_status:"COMPLETED",hs_task_type:"CALL"});
+      return planCall({crm,directory,get,done:async(o,id)=>value(await owned(o,id)??undefined,"hs_task_status")==="COMPLETED"},owner,input);
+    });
+  }
+  return {list,get,complete,reschedule,nextCall,online,candidates,assign};
 }

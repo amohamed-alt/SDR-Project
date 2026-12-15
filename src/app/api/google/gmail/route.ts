@@ -1,4 +1,5 @@
 import type { NextRequest } from "next/server";
+import {trackTouch} from "@/lib/workspace-hooks";
 import { z } from "zod";
 import * as crm from "@/lib/hubspot";
 import { getWorkspaceTask } from "@/lib/workspace-tasks";
@@ -70,10 +71,12 @@ export async function POST(req:NextRequest) {
     }
     const parsed=message.safeParse(input);
     if (!parsed.success) return taskJson({error:"Review the task, sender, recipient, subject and message."},400);
-    return taskJson(await sendGmail(owner,manager,parsed.data,{
+    const receipt=await sendGmail(owner,manager,parsed.data,{
       lookup:getWorkspaceTask,recordTrial,log:m=>logSentEmail(m,crm),
       onVerification:(task,v)=>syncMailboxStatus(task,v,crm),
-    }));
+    });
+    if(receipt.sent&&!receipt.reused)await trackTouch(owner,{...parsed.data,channel:"email"}).catch(()=>{});
+    return taskJson(receipt);
   });
 }
 export async function DELETE(req:NextRequest) {

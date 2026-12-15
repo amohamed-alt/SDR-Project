@@ -25,6 +25,19 @@ export async function recordTrial(task:Task,event:TrialEvent & {id:string},direc
  try {await writeFile(path.join(dir,name),JSON.stringify({kind,at}),{flag:"wx",mode:0o600});}
  catch(e){if((e as NodeJS.ErrnoException).code!=="EEXIST")throw e;}
 }
+
+// Inherit only the exact confirmed history of the same person and number.
+// Preserve event IDs so a retry cannot add an extra call to the count.
+export async function copyTrials(task:Task,nextId:string,directory?:string){
+ const src=folder(task,directory),dest=folder({...task,id:nextId},directory);
+ const names=await readdir(src).catch(e=>{if(e.code==="ENOENT")return [];throw e});
+ for(const name of names.filter(x=>/^[a-f0-9]{64}$/.test(x))){
+   const event=eventSchema.parse(JSON.parse(await readFile(path.join(src,name),"utf8")));
+   await mkdir(dest,{recursive:true,mode:0o700});
+   try{await writeFile(path.join(dest,name),JSON.stringify(event),{flag:"wx",mode:0o600})}
+   catch(e){if((e as NodeJS.ErrnoException).code!=="EEXIST")throw e;}
+ }
+}
 export async function getTrials(task:Task,directory?:string) {
  const dir=folder(task,directory);
  const names=await readdir(dir).catch(e=>{if(e.code==="ENOENT")return [];throw e;});

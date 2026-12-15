@@ -5,6 +5,7 @@ import {SDR_OWNERS,type SdrKey} from "./sdr-owners.ts";
 import {createJournaledTask,FollowupTaskError} from "./rm-task-journal.ts";
 import {acceptedDialReceipt,acceptedDialTime} from "./maqsam-dial.ts";
 import {maqsamPhone} from "./maqsam-phone.ts";
+import {trackConfirmation} from "./quality-receipts.ts";
 
 const id=z.string().regex(/^[1-9]\d{0,19}$/);
 const shared={taskId:id,contactId:id,companyId:id,confirm:z.literal(true)};
@@ -143,6 +144,10 @@ async function writeActivity(owner:SdrKey,input:Input,{crm,lookup,directory,now=
     values.hs_call_title="Outbound call · SDR workspace · All trials done";
   }
   const key=[owner,input.taskId,input.channel].join("/")+(attempt>1?"/"+attempt:"");
+  // Only a validated, explicit send confirmation gets a marker. Opening a link
+  // is not evidence of a send. The normal CRM journal remains authoritative.
+  if(input.channel!=="call")await trackConfirmation(key,owner,input.channel,now(),directory)
+    .catch(()=>console.warn("Message confirmation monitor unavailable"));
   let links:{id:string;typeId:number}[]=[];
   const journal=await createJournaledTask({
     key, lockKey:[owner,input.contactId,input.channel].join("/"),

@@ -18,6 +18,7 @@ const fake={
   "hubspot":"export const activityIds=async()=>[];",
   "maqsam-calls":"export const listMaqsamCalls=async()=>[];",
   "workspace-copy-ai":"export const draftTask=async task=>({owner:task.owner});",
+  "workspace-hooks":"export const trackTouch=async()=>{},trackOutcome=async()=>false; export const records=[]; export const rememberDraft=async(task,lang,result)=>records.push([task.id,task.owner,lang,result]);",
   "workspace-ats":"export const checkWorkspaceAts=async(owner,id,company,lookup,crm,search,preview)=>({owner,preview});",
   "workspace-activity":"export const activityReadiness=async()=>({}),logInput={parse:x=>x},logActivity=async owner=>({owner});",
   "workspace-requests":'import {createWorkspaceRequests,requestInput} from "' +
@@ -33,6 +34,7 @@ const aliases=registerHooks({resolve(id,context,next){
   return next(id==="next/server"?"next/server.js":id,context);
 }});
 const routes={};
+const {records}=await import("@/lib/workspace-hooks");
 for(const name of ["tasks","activity","ats","draft","requests","call"]){
   routes[name]=await import("../src/app/api/workspace/"+name+"/route.ts");
 }
@@ -91,6 +93,18 @@ test("manager headers cannot replace a session or elevate a rep, and manager sco
   assert.equal((await routes.tasks.GET(request(rep,live))).status,403);
   assert.equal((await routes.requests.GET(request(rep,sim))).status,403);
   assert.equal(calls.length,0);
+});
+
+test("only live draft requests register a hook, and invalid angle values never reach the composer",async t=>{
+  const {manager,rep}=await setup(t);
+  const before=records.length;
+  assert.equal((await post("draft",manager,sim)).status,200);
+  for(const angle of [-1,0.4,6,100,"2"]){
+    assert.equal((await post("draft",manager,live,{...bodies.draft,angle})).status,400);
+  }
+  assert.equal(records.length,before);
+  assert.equal((await post("draft",rep,{}, {...bodies.draft,lang:"ar",angle:5})).status,200);
+  assert.deepEqual(records.slice(before),[["1","daniel","ar",{owner:"daniel"}]]);
 });
 
 test("simulation allows owner-specific reads, ATS preview and draft only",async t=>{

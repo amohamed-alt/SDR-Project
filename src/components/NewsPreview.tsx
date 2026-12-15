@@ -16,30 +16,35 @@ const triggers={
 };
 const noNews={
  skipped:"News search skipped.",
- empty:"No relevant recent news from the company website.",
+ empty:"No source matched the company, a hiring signal and a date in the last 90 days. Check the company domain in HubSpot.",
  missing_domain:"Add the company's official domain to search.",
  unavailable:"News search is temporarily unavailable.",
  limit:"Daily news search limit reached.",
  disabled:"News search is disabled."
 };
 export type NewsResult={
- source:{url:string;title:string;date:string;kind:keyof typeof triggers}|null;
+ source:{url:string;title:string;date:string;kind:keyof typeof triggers;publisher?:"company"|"linkedin"|"press"}|null;
  newsStatus:"found"|keyof typeof noNews;
+ newsReason?:string;
 };
 type Preview=NewsResult & {
  drafts:Record<"daniel"|"marita",{draft:Pick<DraftSet,"email"|"subject"|"whatsapp">;local:boolean;localChannels?:string[];newsChannels?:string[]}>;
 };
 
 export function NewsEvidence({result}:{result:NewsResult}){
- const {source,newsStatus}=result;
+ const {source,newsStatus,newsReason}=result;
  if(!source){
-   const reason=newsStatus==="found"?noNews.empty:noNews[newsStatus]??noNews.empty;
-   return <p className={styles.warning}>{reason} The draft uses a work example instead.</p>;
+   const reason=newsReason||(newsStatus==="found"?noNews.empty:noNews[newsStatus]??noNews.empty);
+   return <p className={styles.warning}>{reason} The draft uses a work example.</p>;
  }
+ const publisher=source.publisher==="linkedin"?"LinkedIn company post":source.publisher==="press"?"Press coverage":
+   source.publisher==="company"?"Company website":"Public source";
  return <div className={styles.newsEvidence}>
    <strong>{triggers[source.kind]??"Company news"}</strong>
+   <span>{publisher}</span>
    <time dir="ltr" dateTime={source.date}>{source.date}</time>
-   <a href={source.url} target="_blank" rel="noreferrer"><bdi>{source.title}</bdi><ExternalLink size={15} aria-hidden/></a>
+   <a href={source.url} target="_blank" rel="noreferrer" style={{overflowWrap:"anywhere"}}><bdi>{source.title}</bdi><ExternalLink size={15} aria-hidden/></a>
+   {newsReason&&source.publisher!=="company"&&<small>{newsReason}</small>}
  </div>;
 }
 

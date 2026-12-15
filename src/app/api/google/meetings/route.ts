@@ -1,3 +1,4 @@
+import {trackOutcome} from "@/lib/workspace-hooks";
 import { revalidateTag } from "next/cache";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
@@ -464,6 +465,9 @@ export async function POST(request: NextRequest) {
       bookingCalendar,
     );
 
+    if(input.taskId&&(actor==="daniel"||actor==="marita")&&input.contactIds[0]){
+      await trackOutcome(actor,input.contactIds[0],"meeting").catch(()=>{});
+    }
     try {
       revalidateTag("sdr-dashboard", "max");
     } catch (cacheError) {

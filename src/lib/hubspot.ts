@@ -376,7 +376,7 @@ function onlyMissingAssociationSources(response: AssociationResponse, batch: Ass
 
 // A batch OBJECT_NOT_FOUND is not evidence of zero calls. Check one source
 // directly before accepting an empty history for an assignment.
-export async function confirmEmptyHistory(from:"companies"|"contacts"|"tasks",to:OutreachObject|"meetings"|"tasks"|"companies"|"contacts",id:string) {
+export async function confirmEmptyHistory(from:"companies"|"contacts"|"tasks",to:OutreachObject|"meetings"|"tasks"|"companies"|"contacts"|"notes",id:string) {
   if (!/^[1-9]\d*$/.test(id)) return false;
   const data = await hubspotRequest<{results?:unknown[]; paging?:unknown; errors?:unknown[]; numErrors?:number; status?:string}>(
     `/crm/v4/objects/${from}/${id}/associations/${to}?limit=1`, {}, 0,
