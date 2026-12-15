@@ -10,11 +10,14 @@ import s from "./QualityMonitor.module.css";
 const stamp=(at:number)=>new Date(at).toLocaleString("en-GB",{timeZone:"Asia/Riyadh",day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"});
 const endpoint="/api/workspace/quality?days=";
 const channels={gmail:"Gmail",whatsapp:"WhatsApp",linkedin:"LinkedIn"};
-const sync={logged:"Logged",missing:"No CRM match",ambiguous:"Multiple or conflicting matches",pending:"Awaiting sync",unknown:"Match unknown"};
+const sync={logged:"Confirmed",probable:"Probable match",review:"Needs review · same-day log",missing:"No CRM match",
+  ambiguous:"Needs review · conflicting matches",pending:"Awaiting sync",unknown:"Needs review · incomplete data"};
 const filters={
   all:["All calls",()=>true],
   missing:["No CRM match",r=>r.sync==="missing"],
-  check:["Check links",r=>r.sync==="unknown"||r.sync==="ambiguous"||!r.contactUrl],
+  probable:["Probable match",r=>r.sync==="probable"],
+  check:["Needs review",r=>["review","unknown","ambiguous"].includes(r.sync)],
+  unlinked:["No linked contact",r=>!r.contactUrl],
   negative:["Negative",r=>r.quality.negative],
   notes:["Notes & transcripts",r=>!!(r.quality.notes||r.quality.summary||r.quality.hasTranscript)],
   booked:["Meeting booked",r=>r.meeting==="booked"],
@@ -75,6 +78,8 @@ function Review({row,days}:{row:QualityRow;days:number}){
         row.meeting==="none"?"No subsequent booking found":"Booking link unknown"}
         {q.recording?" · Recording listed":""}</small>
       {row.sync!=="logged"&&<small className={ui.warning}>Check the contact timeline for this time and number before logging anything. A Maqsam note alone does not establish a CRM call.</small>}
+      {row.sync==="probable"&&<small>A unique nearby CRM entry has a matching contact or number, but the number or direction is incomplete.</small>}
+      {row.sync==="review"&&<small>This rep has a call on the same contact that day. It may have been logged manually at another time. Check the original record before linking it.</small>}
       <small>Maqsam sentiment · {q.sentiment||"Unavailable"}{q.tags.length?" · "+q.tags.join(", "):""}
         {q.noteStatus!=="not_applicable"?" · CRM note "+q.noteStatus.replaceAll("_"," "):""}</small>
       {q.summary&&<section><strong>Maqsam summary</strong><p dir="auto">{q.summary}</p></section>}
@@ -154,12 +159,14 @@ export function QualityMonitor(){
             {([["Maqsam calls",rep.provider],["HubSpot calls",rep.crm],["Matched",rep.matched]] as const)
               .map(([title,value])=><div key={title}><strong>{value??"—"}</strong><small>{title}</small></div>)}
           </div>
-          <small>{rep.pending??"—"} awaiting sync · {rep.unresolved??"—"} unclear · {rep.negative??"—"} negative</small>
+          <small>HubSpot · {rep.crmOutbound??"—"} outbound · {rep.crmInbound??"—"} inbound · {rep.crmUnknown??"—"} direction unknown</small>
+          <small>{rep.probable??"—"} probable · {rep.unresolved??"—"} need review · {rep.pending??"—"} awaiting sync · {rep.negative??"—"} negative</small>
           <strong>{rep.answered??"—"} answered · {rep.converted??"—"} / {rep.attributable??"—"} contacts with a later booking</strong>
         </section>)}
       </div>
       <details className={s.method}><summary>What counts as a match or a booking?</summary>
-        <p>Each outbound Maqsam ID counts once. A CRM match needs a unique outbound call by the same rep within 90 seconds, with the same normalized number or a shared contact when a number is unavailable. We allow ten minutes after the call for sync. CRM totals can also include calls outside Maqsam.</p>
+        <p>HubSpot totals include all call directions. Only outbound or unspecified calls enter matching. Each outbound Maqsam ID counts once. A confirmed match needs the same rep, outbound direction and number within 90 seconds, with a unique match in both systems.</p>
+        <p>Probable matches share a number or linked contact and time but lack a number or direction. Other same-day contact logs and conflicting matches need review. We allow ten minutes after the call for sync.</p>
         <p>Answered requires positive duration and a completed Maqsam state. We count each linked person once if that SDR created a scheduled, rescheduled or completed meeting after an answered call in this period. A booking marker takes precedence over the CRM creator. This shows timing only. Unlinked contacts are excluded.</p>
         <p>Negative labels come from Maqsam. Coaching prompts use text matches or a review checklist. They are suggestions for a human reviewer.</p>
       </details>

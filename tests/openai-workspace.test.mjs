@@ -248,6 +248,8 @@ test("one brief per country and angle, with only abstract note and verified appl
   for(const [country,dialect] of [["Egypt","مصري"],["KSA","سعودي"],["UAE","إماراتي"]]){
     await draftTask({...person,country,ats:{...person.ats,linked:false}},"ar",false);
     assert.ok(requests.at(-1).body.includes(dialect));
+    assert.doesNotMatch(requests.at(-1).body,/«هيه»/);
+    assert.match(requests.at(-1).body,/سؤال واحد فقط/);
     assert.doesNotMatch(requests.at(-1).body,/applicationContext/);
   }
 });
