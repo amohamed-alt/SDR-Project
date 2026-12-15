@@ -87,6 +87,34 @@ async function fixture(t) {
   return {requests,state};
 }
 
+test("Emirates graduate outreach keeps invitation ownership separate from the assessment brief in both languages",async t=>{
+  await fixture(t);
+  const prompts=[];
+  globalThis.fetch=async(url,opts)=>{
+    if(String(url).includes("tavily.com"))return Response.json({results:[{
+      title:"Emirates invites UAE national graduates to its graduate programme",
+      url:"https://www.emirates.com/newsroom/graduates",published_date:new Date().toISOString()
+    }]});
+    const input=JSON.parse(JSON.parse(opts.body).messages.find(m=>m.role==="user").content);
+    prompts.push(input);
+    return completion(input.lang==="ar"?{...ar,email:"لو فريقين اختاروا نفس الخريج، دعوة واحدة تكفي مع إبقاء شرح البدائل للمسافر ضمن سياقه المنفصل."}:
+      {subject:"One graduate",call:"Who sends the invitation?",email:"The teams could agree on one invitation while keeping passenger rebooking in its separate context.",
+        whatsapp:"One invitation owner makes the decision clear.",linkedin:"One graduate might interest two different teams."});
+  };
+  const recipient={...task,company:"Emirates",country:"AE",domain:"emirates.com",sector:"airline",title:"Training Manager",context:"bilingual assessment"};
+  for(const lang of ["ar","en"]){
+    const result=await draftTask({...recipient,owner:"marita"},lang,true);
+    const brief=prompts.at(-1);
+    assert.match(brief.shortlistExample,/دعوة|invitation/);
+    assert.doesNotMatch(JSON.stringify(brief),/workSample|hypotheticalRole|possibleScenario|مسافر|رحلة الربط|passenger|rebook|trainer|تدريب/i);
+    assert.doesNotMatch(JSON.stringify(result.draft),/سياقه المنفصل|مسافر|رحلة الربط|passenger|rebook|separate context/i);
+    assert.match(result.draft.email,/دعوة|invitation/);
+    await draftTask(recipient,lang,true);
+    assert.match(prompts.at(-1).workSample,/مسافر|passenger/i);
+    assert.equal(prompts.at(-1).shortlistExample,undefined);
+  }
+});
+
 test("reuse a regional draft without mixing employers or accepting bureaucratic hooks",async t=>{
   const {requests}=await fixture(t);
   globalThis.fetch=async(url,opts)=>{

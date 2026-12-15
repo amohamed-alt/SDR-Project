@@ -20,7 +20,7 @@ const row = (page: Page, company: string) => page.getByRole("button", { name: ne
 const country = (page: Page) => page.getByRole("combobox", { name: "Country", exact: true });
 const progress = (page: Page) => page.getByRole("progressbar", { name: "Tasks resolved in this view" });
 
-async function worklist(page: Page, writes: "forbid" | "confirm" | "reject" = "forbid") {
+async function worklist(page: Page, writes: "forbid" | "confirm" | "reject" = "forbid", transient = false) {
   const reads: string[] = [], leadReads: string[] = [], unexpected: string[] = [];
   const posts: unknown[] = [];
   await page.clock.setFixedTime(new Date("2026-12-15T06:00:00Z"));
@@ -48,6 +48,10 @@ async function worklist(page: Page, writes: "forbid" | "confirm" | "reject" = "f
     if (pathname === "/api/workspace/tasks") {
       const scope = searchParams.get("scope");
       reads.push([owner, scope, searchParams.get("paging"), after ?? "first"].join("/"));
+      if(transient&&after){
+        transient=false;
+        return route.fulfill({status:429,json:{error:"Try again"},headers:{"Retry-After":"1"}});
+      }
       const tail = scope === "all" ? [last, online] : [last];
       return send({ owner, tasks: after ? tail : first, after: after ? null : "102",
         total: after ? tail.length : first.length + tail.length });
@@ -66,6 +70,13 @@ async function worklist(page: Page, writes: "forbid" | "confirm" | "reject" = "f
   await expect(page.getByText("4 of 4 shown", { exact: true })).toBeVisible();
   return { reads, leadReads, posts, unexpected };
 }
+
+test("a rate limit resumes only the current worklist page and never repeats a mutation",async({page})=>{
+  const {reads,posts,unexpected}=await worklist(page,"forbid",true);
+  expect(reads).toEqual(["daniel/today/stable/first","daniel/today/stable/102","daniel/today/stable/102"]);
+  expect([...posts,...unexpected]).toEqual([]);
+  await expect(row(page,"Palm Studio")).toHaveCount(1);
+});
 
 test("country and search filters cover all HubSpot pages without manual paging", async ({ page }) => {
   const { reads, unexpected } = await worklist(page);
