@@ -49,7 +49,28 @@ function tooGeneric(text:string) {
  if(/(?:دور|منصب|مثال|موقف|سيناريو|وظيفة|حالة)\s+افتراض|بما أن الخبر|(?:يشير|ورد) (?:في )?الخبر|لفتني (?:ال)?إعلان|(?:^|[.؟]\s+)عندكم،|افترض أن|hypothetical (?:role|position|scenario)|as (?:an? )?(?:AI|language model)|according to the headline/i.test(text))return true;
  return /هل يناسبك(?:م)? التواصل|(?:نناقش|لمناقشة|بخصوص) (?:تنظيم مراحل التوظيف|آلية التوظيف|حلول التوظيف)|أود التواصل|يسعدني التواصل معك|نحدد (?:موعد|وقت)|(?:schedule|book|arrange|hop on) (?:a )?(?:quick |brief |short )?(?:demo|call|meeting)|(?:connect|chat|talk) (?:to discuss|about) (?:your )?(?:recruiting|hiring|recruitment) (?:process|needs)|hope (?:you are|you're|this finds you) well/i.test(text);
 }
+// A question in a work sample is not a meeting request. Only drop a closing
+// question if a complete example survives. Keep quoted dialogue and a single
+// standalone hook intact, including when replaying a cached provider response.
+function writtenText(text:string){
+  const clean=text.trim().replace(/([؟?])(?:[ \t]*[.۔])+([”»"']?)(?=\s|$)/gu,"$1$2");
+  if(!/[؟?]$/u.test(clean))return clean;
+  const last=clean.match(/^([\s\S]+?[.!…۔])\s+([^.!؟?…۔]+[؟?])$/u);
+  if(!last||last[1].split(/\s+/u).length<6||/[«“"”»]/u.test(last[2]))return clean;
+  return last[1];
+}
+function standaloneQuestion(text:string,task:DraftContext,lang:OutreachLanguage){
+  // Preserve the hook. Add an offer, not a second question. Never repeat a
+  // meeting invitation or offer the model already included.
+  if(!/[؟?]$/u.test(text)||/(?:عشر\s*(?:دقايق|دقائق)|يناسبك|ممكن أشارك|ينفع أ|أرسل لك|\b(?:10|ten)[ -]minutes?\b|\b(?:could|can|may|shall) (?:I|we)\b)/iu.test(text))return "";
+  const assessment=task.owner==="daniel";
+  if(lang==="en")return assessment?"I can show you two answers and how to score them in 10 minutes.":"I can walk you through the decision on a sample shortlist in 10 minutes.";
+  const eg=marketCode(task.country)==="EG";
+  return assessment?(eg?"ممكن نقارن إجابتين على نفس الموقف سوا في عشر دقايق.":"نقدر نقارن ردّين على نفس الموقف في عشر دقايق."):
+    (eg?"أقدر أوريك القرار جنب اسم المرشّح في عشر دقايق.":"أقدر أعرض لك مثال على القرار بجانب اسم المرشّح في عشر دقايق.");
+}
 function needsReview(key:keyof DraftSet,text:string){
+ if(key!=="call"&&key!=="subject")text=writtenText(text);
  if(text.length>({subject:90,email:850,whatsapp:280,call:340,linkedin:185})[key])return true;
  if(/[%٪]|تكلمنا|مكالمتنا|بعد محادثتنا|تكمل[ةً]* لمحادثتنا|عملنا مع|من عملاء|our last (?:call|conversation)|following (?:up on )?our|you mentioned|we (?:reduced|saved|increased)|trusted by|our partnership|thanks for (?:your|the) (?:time|chat|call)/i.test(text))return true;
  if(/(?:من متابعي|أتابع(?:كم)?|متابع(?:ين)?|عملائنا|عملاؤنا|كما اتفقنا|سبق وتواصلنا|تجربتنا مع|شركاؤنا|we (?:helped|worked with|partnered with)|our (?:customers|clients)|I(?:['’]ve been| am)? follow(?:ing)?\b|as we discussed|as agreed)/iu.test(text))return true;
@@ -112,14 +133,16 @@ export function applyCopy(task: DraftContext,lang:OutreachLanguage,raw:unknown,s
     if(alternative&&(k==="whatsapp"||k==="email"||k==="subject"))result[k]=alternative[k];
     continue;
   }
-  const line=localCompany(s.trim().replace(/[؛;]/g,ar?"،":","),company,ar);
+  const body=k==="call"||k==="subject"?s.trim():writtenText(s);
+  const line=localCompany(body.replace(/[؛;]/g,ar?"،":","),company,ar);
   if(k==="subject"){ result.subject=line.replace(/\s+/g," "); continue; }
   const lead=greeting(task,lang,k);
   if(k==="call"){result.call=lead+" "+who+line; continue;}
   // One decision and one ask. The model writes the lead-in and sector
   // example. Local code supplies the CTA, signature and vetted reference.
-  let ask=/[؟?]/.test(line)?"":invitation(task,lang,k);
-  if(company&&!line.toLowerCase().includes(company.toLowerCase())&&ask){
+  const question=/[؟?]$/u.test(line);
+  let ask=question?standaloneQuestion(line,task,lang):invitation(task,lang,k);
+  if(company&&!line.toLowerCase().includes(company.toLowerCase())&&!question){
     const eg=marketCode(task.country)==="EG";
     const example=task.owner==="daniel"?"نقارن ردّين على موقف من شغل فريق ":
       (eg?"أوريك مثال لفريق ":"أعرض لك مثال لفريق ");

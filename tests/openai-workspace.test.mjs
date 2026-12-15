@@ -21,6 +21,47 @@ const completion = body => Response.json({
   choices:[{message:{content:JSON.stringify(body)},finish_reason:"stop"}],
   usage:{prompt_tokens:350,completion_tokens:50,total_tokens:400}
 });
+test("a question used as the whole hook gets an offer without adding a second question",async t=>{
+  await fixture(t);
+  globalThis.fetch=async()=>completion({...ar,
+    whatsapp:"شنو يفرّق بين إجابتين قبل المقابلة؟.",
+    linkedin:"يناسبك نقارن ردّين في عشر دقايق؟"});
+  const {draft}=await draftTask({...task,country:"QA"},"ar",false);
+  assert.match(draft.whatsapp,/شنو يفرّق بين إجابتين قبل المقابلة؟ نقدر نقارن/);
+  for(const text of [draft.whatsapp,draft.linkedin]){
+    assert.equal(text.match(/عشر دقايق/g)?.length,1);
+    assert.equal(text.match(/؟/g)?.length,1);
+  }
+});
+test("unrequested closing questions do not displace a meeting or damage quoted examples on cache hits",async t=>{
+  await fixture(t);
+  let calls=0;
+  globalThis.fetch=async()=>{
+    calls++;
+    return completion({...ar,
+      subject:"دعوة واحدة للمعلم",
+      email:"لو اختارت مدرستان المعلم نفسه، تحدد الملاحظة من يرسل الدعوة.\n\nيقدر المدير يحدد المستند الناقص قبل تثبيت المقابلة. شو يفرّق عندك في توحيد هالخطوة بين الأقسام؟.",
+      whatsapp:"لو ظهر اسم المعلم عند قسمين، يكفي تحديد من يدعوه. كيف تنسقونها؟.",
+      linkedin:"سؤال واحد في ملاحظة الترشيح يوضح المسؤول عن الدعوة «مين بيتابع؟»"});
+  };
+  const example={...task,country:"AE",owner:"marita",sector:"education",company:"مدرسة النور"};
+  for(const cached of [false,true]){
+    const response=await draftTask(example,"ar",false);
+    assert.equal(response.cached,cached);
+    assert.equal(response.local,false);
+    assert.deepEqual(response.localChannels,[]);
+    const {email,whatsapp,linkedin,call}=response.draft;
+    assert.match(email,/المستند الناقص/);
+    assert.match(linkedin,/«مين بيتابع؟»/);
+    assert.match(call,/كيف ترتّبون التقييم قبل المقابلات؟$/);
+    for(const channel of [email,whatsapp,linkedin]){
+      assert.doesNotMatch(channel,/شو يفرّق|كيف تنسقونها|؟\./);
+      assert.equal(channel.match(/عشر دقايق/g)?.length,1);
+    }
+  }
+  assert.equal(calls,1);
+});
+
 async function fixture(t) {
   const dir = await mkdtemp(join(tmpdir(),"openai-draft-"));
   const state = join(dir,"usage.json");
