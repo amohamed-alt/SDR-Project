@@ -99,7 +99,9 @@ function standaloneQuestion(text:string,task:DraftContext,lang:OutreachLanguage)
   return assessment?(eg?"ممكن نقارن إجابتين على نفس الموقف سوا في عشر دقايق.":"نقدر نقارن ردّين على نفس الموقف في عشر دقايق."):
     (eg?"أقدر أوريك القرار جنب اسم المرشّح في عشر دقايق.":"أقدر أعرض لك مثال على القرار بجانب اسم المرشّح في عشر دقايق.");
 }
-function needsReview(key:keyof DraftSet,text:string,source:News|null){
+function needsReview(key:keyof DraftSet,text:string,source:News|null,owner:string){
+ if(/(?:ضمن|في) سياق(?:ه|ها)? (?:ال)?منفصل|مع إبقاء|تعليمات النموذج|(?:in|within) (?:its |a )?(?:own |separate )?context|separate context|\b(?:roleLens|workSample|shortlistExample|possibleScenario|hypotheticalRole)\b/iu.test(text))return true;
+ if(owner!=="daniel"&&source?.kind==="graduates"&&/المسافر|مسافر|رحلة الربط|تمرين عملي|ردّ?ين على|passenger|rebook|connecting flight|work sample|scoring rubric/i.test(text))return true;
  // Evidence for one event or publisher never substantiates a different one.
  if(!source&&/noticed|I saw|read your|congratulat|you(?:'re| are) (?:now |currently )?(?:hiring|recruiting|opening|expanding)|your (?:recent|latest) (?:announcement|expansion|launch|job posting)|مبروك|شفت|لاحظت|قرأت|إعلانكم|افتتاح|توسّ?عكم (?:الجديد|الأخير)|أعلنت(?:م|وا)|بما (?:أنكم|إنكم) (?:توظف|بتوظف)/i.test(text.replace(/(?:لو|إذا|اذا)\s+(?:شفت|لاحظت|قرأت)|if you noticed/giu,"")))return true;
  if(source?.publisher!=="linkedin"&&/(?:your|the company's) (?:recent )?(?:post on LinkedIn|LinkedIn post)|منشوركم على لينكد/i.test(text))return true;
@@ -148,14 +150,27 @@ function graduateAlternative(task:DraftContext,source:News|null,hi:string,who:st
  return {subject:"خريج واحد وفريقين مهتمين فيه",whatsapp:hi+" "+who+intro+"لو فريقين اختاروا نفس الخريج، "+whoDecides,
    email:hi+"\n\n"+intro+"تخيّل إن خريج وصل للقائمة القصيرة عند فريقين، وكل فريق جاهز يحدد له مقابلة.\n\nاقتراحي إن اسم الخريج يظهر مرة وحدة، وجنبه الفريقين المهتمين فيه واسم الشخص اللي بيرسل الدعوة. كذا تقدر تعرف من ملفه إذا أحد تواصل معاه.\n\nأرسل لك مثال يوضح شكل القائمة؟"+signature};
 }
+function safeBase(task:DraftContext,lang:OutreachLanguage,source:News|null){
+ if(source?.kind!=="graduates"||task.owner==="daniel")return templates(task,lang);
+ const ar=lang==="ar",brand=repBrand(task.owner,lang),sender=repLabel(task.owner,lang);
+ const intro=(key:"call"|"linkedin"|"whatsapp")=>greeting(task,lang,key)+" "+(ar?(marketCode(task.country)==="EG"?"أنا ":"معك ")+sender+" من "+brand:sender+" from "+brand+" here")+". ";
+ const sample=ar?"لو فريقين اختاروا نفس الخريج، اسم الشخص المسؤول عن الدعوة بجانب اسمه يوضح للفريقين من بيتواصل معه.":"If two teams shortlist the same graduate, putting one invitation owner beside their name tells both teams who will reach out.";
+ return {
+   call:intro("call")+(ar?"لو فريقين اختاروا نفس الخريج، كيف تحددون من يرسل له دعوة المقابلة؟":"If two teams shortlist the same graduate, who sends the interview invitation?"),
+   subject:ar?"خريج واحد ودعوة واحدة":"One graduate, one invitation",
+   email:[greeting(task,lang,"email"),sample,invitation(task,lang,"email"),sender+"\n"+brand].join("\n\n"),
+   whatsapp:intro("whatsapp")+sample+" "+invitation(task,lang,"whatsapp"),
+   linkedin:intro("linkedin")+sample+" "+invitation(task,lang,"linkedin"),
+ };
+}
 export function applyCopy(task: DraftContext,lang:OutreachLanguage,raw:unknown,source:News|null){
- const base=templates(task,lang),sender=repLabel(task.owner,lang),brand=repBrand(task.owner,lang);
+ const base=safeBase(task,lang,source),sender=repLabel(task.owner,lang),brand=repBrand(task.owner,lang);
  const ar=lang==="ar",hi=greeting(task,lang,"email");
  const who=ar?(marketCode(task.country)==="EG"?"أنا ":"معك ")+sender+" من "+brand+". ":sender+" from "+brand+" here. ";
  const result={...base};
  const company=employerDisplay(task,lang);
  const alternative=ar?graduateAlternative(task,source,greeting(task,lang,"whatsapp"),who):null;
- const proof=industryExample(task)?.proof?.[lang];
+ const proof=source?.kind==="graduates"?undefined:industryExample(task)?.proof?.[lang];
  let replaceSubject=false;
  if(!raw||typeof raw!=="object")throw Error("format");
  for(const k of Object.keys(base) as Array<keyof DraftSet>){
@@ -166,7 +181,7 @@ export function applyCopy(task: DraftContext,lang:OutreachLanguage,raw:unknown,s
   if((ar?/[a-z]/i.test(s)||!/[\u0621-\u064a]/.test(s):/[\u0600-\u06ff]/.test(s)||!/[a-z]/i.test(s))||
      /talentera|evalufy|تالنتيرا|[اإ]يفاليوفاي/i.test(s))throw Error("format");
   // Replace a generic pitch channel by channel, without a second paid call.
-  if(needsReview(k,s,source)){
+  if(needsReview(k,s,source,task.owner)){
     if(k==="email")replaceSubject=true;
     if(alternative&&(k==="whatsapp"||k==="email"||k==="subject"))result[k]=alternative[k];
     continue;
@@ -273,30 +288,36 @@ function decisionContext(task:DraftContext,lang:OutreachLanguage) {
 
 function brief(task:DraftContext,lang:OutreachLanguage,source:News|null){
  const ar=lang==="ar",assessment=task.owner==="daniel";
- const {job,prompt,criterion}=outreachExample(task,lang);
+ const {job,prompt}=outreachExample(task,lang);
  const graduate=source?.kind==="graduates";
  const analytics=source?.topics?.includes("analytics");
+ // One hiring decision throughout the brief. A graduate announcement does
+ // not establish an open role or suggest a candidate assessment exercise.
+ if(graduate&&!assessment)return {
+   example:ar?"تنسيق دعوة مقابلة خريج بين فريقين":"Coordinating one graduate interview across two teams",
+   scene:ar?"لو قسمان اختارا نفس الخريج، كيف يعرف المسؤول من سيتواصل معه حتى لا تصله دعوتان؟":
+     "Two teams shortlist the same graduate. Who sends the only invitation and how does the other team know?",
+   roleLens:ar?"مسؤول تنسيق مقابلات الخريجين يتابع قرار كل قسم ومن يرسل الدعوة":"Graduate recruitment coordinator tracking the teams’ decisions and the invitation owner",
+   shortlistExample:ar?"اسم خريج واحد، الأقسام المهتمة، وشخص واحد يرسل الدعوة":"One graduate, interested teams, one person who sends the invitation",
+   ...(ar&&programmeLabel(source)?{verifiedProgramme:programmeLabel(source)}:{}),
+ };
  const scene=ar?(
-   graduate?(assessment?
-     "خريجان متقاربان في التخصص والمعدل. اسأل المسؤول كيف يميز من يستحق المقابلة قبل ما تكون عنده خبرة وظيفية.":
-     "لو قسمان اختارا نفس الخريج، كيف يعرف المسؤول من سيتواصل معه حتى لا تصله دعوتان؟"):
+   graduate?"خريجان متقاربان في التخصص والمعدل. اسأل المسؤول كيف يميز من يستحق المقابلة قبل ما تكون عنده خبرة وظيفية.":
    assessment?"لو وصلتك سيرتان متشابهتان، ما الدليل العملي الذي تحتاجه قبل اختيار من تقابل؟":
      "لو مدير القسم طلب قائمة ترشيحات ثانية، كيف يوصلك سبب رفض الأسماء الأولى حتى ترسل أسماء أنسب؟"
  ):(
-   graduate?(assessment?"Similar grades, little work history. What evidence earns a graduate an interview?":
-     "Two teams might shortlist the same graduate. How would the recruiter prevent duplicate invitations?"):
+   graduate?"Similar grades, little work history. What evidence earns a graduate an interview?":
    assessment?"What evidence moves someone with a similar CV to the interview stage?":
      "A manager passes on a shortlist. How does the recruiter learn the one thing to change in the next batch?"
  );
  const exercise=analytics?(ar?"أمامك جدول فيه أرقام مبيعات ناقصة. اكتب لمديرك في سطرين ما تقدر تستنتجه وما تحتاج تتأكد منه.":
    "Some sales figures are missing. Write two lines to your manager on what the table shows and what you still need to check."):prompt;
  return {
+   example:assessment?personalAngle(task,lang):[job,ar?"تنسيق قرار الترشيح ومتابعة الخطوة التالية":"Shortlist decision and next owner"].filter(Boolean).join(" · "),
    scene:graduate?scene:industryExample(task)?.[lang][1]??scene,
    roleLens:roleLens(task.title,lang),
    ...decisionContext(task,lang),
-   ...(assessment?{workSample:exercise}:{shortlistExample:graduate?
-     (ar?"اسم خريج واحد، الأقسام المهتمة، وشخص واحد يرسل الدعوة":"One graduate, interested teams, one person who sends the invitation"):
-     (ar?"ملاحظة قرار عند اسم المرشح عن "+criterion:"One note on whether the candidate can "+criterion)}),
+   ...(assessment?{workSample:exercise}:{shortlistExample:ar?"ملاحظة واحدة باسم صاحب القرار والخطوة التالية وموعدها":"One note with the decision owner, next step and due date"}),
    ...(job?{hypotheticalRole:job}:{}),
    ...(source?.topics?.length?{exampleTopics:source.topics}:{}),
    ...(ar&&programmeLabel(source)?{verifiedProgramme:programmeLabel(source)}:{}),
@@ -361,7 +382,7 @@ function canDraft() {
 }
 
 async function compose(task:DraftContext,lang:OutreachLanguage,evidence?:NewsResult,onFailure?:(category:string)=>void,selection?:number) {
- const local=()=>({draft:templates(task,lang),local:true,...(evidence??{source:null})});
+ const local=()=>({draft:safeBase(task,lang,evidence?.source??null),local:true,...(evidence??{source:null})});
  const cfg=commandCodeConfig();
  try {
    const source=evidence?.source??null;
@@ -373,7 +394,7 @@ async function compose(task:DraftContext,lang:OutreachLanguage,evidence?:NewsRes
    const user=JSON.stringify({
      lang,market:marketCode(task.country),topic,signal:priorSignal(task),focus:angleLabel,
      ...(source?{verifiedEvent:source.kind,publication:source.publisher,published:source.date}:{}),
-     ...outreachProfile(task.company,task.title),example:personalAngle(task,lang),...brief(task,lang,source),headline:headlineForCopy(source,lang),
+     ...outreachProfile(task.company,task.title),...brief(task,lang,source),headline:headlineForCopy(source,lang),
    });
    const {value,cached}=await outreachMemo(selection===undefined?"draft":"workspace",[cfg.model,task.owner,newsDomain(task.domain||""),system,user,source?.url],async()=>{
      const {content}=await openAIChat({model:cfg.model,system,user,json:true,fields,maxOutputTokens:1050,timeoutMs:22_000});
@@ -385,7 +406,7 @@ async function compose(task:DraftContext,lang:OutreachLanguage,evidence?:NewsRes
      return raw;
    });
    const draft=applyCopy(task,lang,value,source);
-   const reviewed=(["email","whatsapp","linkedin","call"] as const).filter(k=>needsReview(k,value[k],source));
+   const reviewed=(["email","whatsapp","linkedin","call"] as const).filter(k=>needsReview(k,value[k],source,task.owner));
    const grounded=lang==="ar"&&reviewed.length&&graduateAlternative(task,source,"","");
    const newsChannels=reviewed.filter(k=>grounded&&(k==="whatsapp"||k==="email"));
    const localChannels=reviewed.filter(k=>!newsChannels.includes(k));

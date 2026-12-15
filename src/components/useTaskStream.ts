@@ -14,6 +14,28 @@ const initial=(key:string):Snapshot=>({key,scan:"loading",completed:0,moved:0});
 const byDue=(a:WorkspaceTask,b:WorkspaceTask)=>
   (Date.parse(a.due)||Number.MAX_SAFE_INTEGER)-(Date.parse(b.due)||Number.MAX_SAFE_INTEGER);
 
+// GET pages are safe to retry. Keep the same cursor while an inventory check
+// shares HubSpot's request budget, and abandon retries on an owner change.
+async function readPage(params:URLSearchParams,signal:AbortSignal) {
+  for(let attempt=0;attempt<4;attempt++){
+    signal.throwIfAborted();
+    const response=await fetch("/api/workspace/tasks?"+params,{cache:"no-store",
+      signal:AbortSignal.any([signal,AbortSignal.timeout(60000)])}).catch(()=>null);
+    signal.throwIfAborted();
+    if(response?.ok)return await response.json() as WorkspaceTasksResponse;
+    if(attempt===3||response&&response.status!==429&&response.status<500)break;
+    const delay=response?.headers.get("Retry-After");
+    const wait=delay?(/^\d+$/.test(delay)?Number(delay)*1000:Date.parse(delay)-Date.now()):0;
+    if(wait>60000)break;
+    await new Promise<void>(resolve=>{
+      const finish=()=>{clearTimeout(timer);signal.removeEventListener("abort",finish);resolve()};
+      const timer=setTimeout(finish,Math.max(1000*2**attempt,wait||0));
+      signal.addEventListener("abort",finish,{once:true});
+    });
+  }
+  throw Error("Task page unavailable");
+}
+
 // Keep the current rows interactive while reading each subsequent HubSpot page.
 // The stable cursor is an object ID, so completing a task cannot shift an offset.
 export function useTaskStream(owner:SdrKey,scope:WorkspaceScope,revision:number,enabled=true){
@@ -29,10 +51,7 @@ export function useTaskStream(owner:SdrKey,scope:WorkspaceScope,revision:number,
       do{
         const params=new URLSearchParams({owner,scope,paging:"stable"});
         if(after)params.set("after",after);
-        const resp=await fetch("/api/workspace/tasks?"+params,{cache:"no-store",
-          signal:AbortSignal.any([controller.signal,AbortSignal.timeout(60000)])});
-        if(!resp.ok)throw Error();
-        const page=await resp.json() as WorkspaceTasksResponse;
+        const page=await readPage(params,controller.signal);
         if(controller.signal.aborted)return;
         if(page.owner!==owner||!Array.isArray(page.tasks)||page.tasks.some(row=>row.owner!==owner||!row.id))throw Error();
         const incoming=page.tasks.filter(row=>{
