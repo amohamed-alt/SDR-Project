@@ -13,7 +13,7 @@ import {personProfile,phonePrice,type PhoneAnswer,type ProfileDetails} from "./p
 import {createPhoneLedger,phoneDirectory,type PhoneLedger,type PhoneScope} from "./phone-ledger.ts";
 
 type Crm=Pick<typeof import("./hubspot.ts"),"batchRead"|"activityIds"|"readAssociations"|"availablePropertyNames"|
-  "getPropertyDefinitions"|"searchPhoneContacts"|"primaryContactCompanyType"|"createPhoneContactOnce"|"fillPhoneOnce">;
+  "getPropertyDefinitions"|"listOwners"|"searchPhoneContacts"|"primaryContactCompanyType"|"createPhoneContactOnce"|"fillPhoneOnce">;
 type Context={crm:Crm;lookup:(owner:PhoneScope["owner"],taskId:string)=>Promise<WorkspaceTask|null>;
   ledger?:PhoneLedger;directory?:string};
 const id=z.string().regex(/^[1-9]\d{0,19}$/);
@@ -40,15 +40,21 @@ const details=["firstname","lastname","phone","mobilephone","country","jobtitle"
   "phone_number_status","do_not_contact","do_not_call","sdr_outreach_outcome","sdr_followup_signal","hs_lead_status",
   "rm_meeting_outcome","rm_validation_reason","unqualified_sub_reason"];
 const written=["firstname","lastname","phone","gtm_linkedin_url","sdr_owner","company","jobtitle"];
-export async function checkPhoneSchema(crm:Pick<Crm,"getPropertyDefinitions"|"primaryContactCompanyType">){
+export async function checkPhoneSchema(crm:Pick<Crm,"getPropertyDefinitions"|"listOwners"|"primaryContactCompanyType">){
   const [defs,primary]=await Promise.all([crm.getPropertyDefinitions("contacts",written),crm.primaryContactCompanyType()]);
   const valid=written.every(key=>{
     const d=defs.find(item=>item.name===key);
     return d&&!d.archived&&!d.calculated&&!d.modificationMetadata?.readOnlyValue&&
-      (key==="sdr_owner"?["daniel","marita"].every(rep=>d.options?.some(o=>!o.hidden&&
-        o.value===SDR_OWNERS[rep as PhoneScope["owner"]].ownerId)):d.type==="string");
+      d.type===(key==="sdr_owner"?"enumeration":"string");
   });
-  if(!valid||primary!==1)throw new FollowupTaskError("Review HubSpot contact fields and the primary company association before using credits.",503);
+  const field=defs.find(d=>d.name==="sdr_owner");
+  // HubSpot owner dropdowns normally return no inline options. Only a
+  // confirmed OWNER reference can use the active owner directory.
+  const allowed=field?.externalOptions
+    ? field.referencedObjectType==="OWNER"?(await crm.listOwners()).map(owner=>owner.id):[]
+    : field?.options?.filter(option=>!option.hidden).map(option=>option.value)??[];
+  const both=[SDR_OWNERS.daniel,SDR_OWNERS.marita].every(rep=>allowed.includes(rep.ownerId));
+  if(!valid||!both||primary!==1)throw new FollowupTaskError("Review HubSpot contact fields and the primary company association before using credits.",503);
   return primary;
 }
 function eligible(t:WorkspaceTask|null,scope:PhoneScope,r:Request):asserts t is WorkspaceTask{
@@ -97,7 +103,7 @@ async function inspect(crm:Crm,task:WorkspaceTask,scope:PhoneScope,phone?:string
   if(found.length>1)throw duplicate();
   const existing:HubSpotRecord|undefined=found[0];
   if(phone&&rows.some(row=>row.id!==existing?.id&&(numbers.includes(row.id)||samePhone(row,phone,task.country))))throw duplicate();
-  if(!existing)return {linked};
+  if(!existing)return {linked,cols};
   const accounts=await crm.activityIds("contacts",existing.id,"companies");
   if(!ids.includes(existing.id)||profiles(existing).length!==1||accounts.length!==1||accounts[0]!==companyId||
     ["company_id","associatedcompanyid"].some(k=>field(existing,k)&&field(existing,k)!==companyId))throw duplicate();
@@ -106,7 +112,7 @@ async function inspect(crm:Crm,task:WorkspaceTask,scope:PhoneScope,phone?:string
   const incorrect=task.contactId===existing.id&&task.trials?.wrong;
   const canFill=!field(existing,"phone")&&!field(existing,"mobilephone")&&!incorrect&&
     !/wrong|invalid|exhausted/i.test(field(existing,"phone_number_status"));
-  return {existing,linked,canFill,phone:incorrect?"":flags.phone};
+  return {existing,linked,cols,canFill,phone:incorrect?"":flags.phone};
 }
 
 const normalized=(s:string)=>s.normalize("NFKC").replace(/\s+/g," ").trim().toLowerCase();
@@ -174,10 +180,10 @@ export async function phoneRequest(rep:string,r:Request,ctx:Context):Promise<Pho
     },
     async verify(id){
       const [rows,companies]=await Promise.all([
-        crm.batchRead("contacts",[id],written),crm.activityIds("contacts",id,"companies"),
+        crm.batchRead("contacts",[id],unique([...written,...review.cols])),crm.activityIds("contacts",id,"companies"),
       ]);
       if(rows.length!==1||rows[0].id!==id||rows[0].archived||companies.length!==1||companies[0]!==r.companyId||
-        (existing&&id!==existing.id)||!profiles(rows[0]).includes(r.profile)||
+        (existing&&id!==existing.id)||profiles(rows[0]).length!==1||!profiles(rows[0]).includes(r.profile)||
         Object.entries(values).some(([k,v])=>field(rows[0],k)!==v))throw incomplete();
       return {id};
     },

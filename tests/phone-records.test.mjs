@@ -77,6 +77,44 @@ test("check is free, poll is idempotent, only the final explicit create associat
   assert.equal((await x.do("check")).contactId,"77");
   assert.equal(x.creates,1);assert.equal(x.patches,0);
 });
+test("a HubSpot external OWNER field uses the active directory before billing and again before writing",async t=>{
+  const x=await fixture(t);
+  const definitions=x.crm.getPropertyDefinitions;
+  let override={externalOptions:true,referencedObjectType:"OWNER",options:[]};
+  x.crm.getPropertyDefinitions=async(...args)=>(await definitions(...args)).map(d=>d.name==="sdr_owner"?{...d,...override}:d);
+  let active=[{id:owner}];
+  x.crm.listOwners=async()=>active;
+  await assert.rejects(x.find(),{status:503});
+  active.push({id:SDR_OWNERS.marita.ownerId});
+  for(const invalid of [
+    {referencedObjectType:"TEAM"},{referencedObjectType:undefined},{type:"string"},
+    {archived:true},{calculated:true},{modificationMetadata:{readOnlyValue:true}},
+    {externalOptions:false,options:[{value:owner},{value:SDR_OWNERS.marita.ownerId,hidden:true}]},
+  ]){
+    const original=override;override={...original,...invalid};
+    await assert.rejects(x.find(),{status:503});override=original;
+  }
+  assert.equal(x.starts,0);
+  assert.equal((await x.find()).status,"pending");
+  await x.do("poll");assert.equal(x.starts,1);
+  active=active.slice(1);
+  await assert.rejects(x.create(),{status:503});assert.equal(x.creates,0);
+  active.push({id:owner});
+  assert.equal((await x.create()).status,"created");assert.equal(x.creates,1);
+});
+test("an existing profile in another LinkedIn field is read back when adding the missing phone",async t=>{
+  const x=await fixture(t);
+  x.person.properties.hs_linkedin_url=profile;
+  const names=x.crm.availablePropertyNames;
+  x.crm.availablePropertyNames=async()=>(await names()).add("hs_linkedin_url");
+  const read=x.crm.batchRead;
+  x.crm.batchRead=async(kind,ids,fields)=>(await read(kind,ids)).map(row=>({...row,
+    properties:Object.fromEntries(Object.entries(row.properties).filter(([k])=>fields.includes(k)))}));
+  await x.find();
+  assert.equal((await x.do("poll")).canFill,true);
+  const answer=await x.do("fill",{lookupId:x.cache.id,confirm:true,existingId:"21"});
+  assert.equal(answer.status,"updated");assert.equal(x.patches,1);assert.equal(x.creates,0);
+});
 test("an exact existing number bypasses paid enrichment, a missing number requires explicit fill",async t=>{
   const x=await fixture(t);
   Object.assign(x.person.properties,{gtm_linkedin_url:profile+"/?tracking=1",phone});
