@@ -1,11 +1,12 @@
 import {expect,test,type Page} from "@playwright/test";
 
-async function workspace(page:Page,options:{paused:boolean;manager?:boolean;configured?:boolean;googleExtra?:boolean}) {
+async function workspace(page:Page,options:{paused:boolean;manager?:boolean;configured?:boolean;googleExtra?:boolean;googleTalentera?:boolean;googleEvalufy?:boolean}) {
   let paused=options.paused;
   let manager=!!options.manager;
   const writes:unknown[]=[];
   const access={manager:true,marita:true,daniel:true,ursula:false,zein:false};
   const session=()=>({actor:manager?"manager":null,pinsPaused:paused,demo:false,ai:false,googleExtra:options.googleExtra,
+    googleTalentera:options.googleTalentera,googleEvalufy:options.googleEvalufy,
     ...(manager?{googleReady:options.configured??true,access}:{})});
 
   await page.route("**/api/**",route=>{
@@ -43,9 +44,12 @@ test("paused accounts use work sign-in, with recovery only for Abdullah",async({
   const recovery=dialog.getByRole("button",{name:"Manager recovery"});
   await expect(dialog.getByRole("alert")).toContainText("Google sign-in failed");
   await expect(choice).toHaveValue("daniel");
+  await expect(dialog.getByRole("link")).toHaveCount(1);
+  await expect(dialog.getByText("Evalufy sign-in is unavailable. Use your Bayt account.")).toBeVisible();
   for(const key of ["daniel","marita","manager"]){
     await choice.selectOption(key);
-    await expect(google).toHaveAttribute("href","/api/workspace/google?actor="+key);
+    const primary=key==="daniel"?dialog.getByRole("link",{name:"Continue with Bayt"}):google;
+    await expect(primary).toHaveAttribute("href","/api/workspace/google?actor="+key);
     await expect(dialog.locator("input")).toHaveCount(0);
     await expect(recovery).toHaveCount(key==="manager"?1:0);
   }
@@ -59,6 +63,36 @@ test("paused accounts use work sign-in, with recovery only for Abdullah",async({
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBeTruthy();
   expect(writes).toEqual([]);
 });
+
+for(const googleEvalufy of [false,true]){
+  test("Daniel sees only configured Google sign-in options with Evalufy "+(googleEvalufy?"enabled":"unavailable"),async({page})=>{
+    await page.setViewportSize({width:375,height:667});
+    const writes=await workspace(page,{paused:true,googleTalentera:true,googleEvalufy});
+    await page.goto("/?signin=daniel");
+    const dialog=page.getByRole("dialog",{name:"Sign in"});
+    const link=(name:string)=>dialog.getByRole("link",{name:"Continue with "+name,exact:true});
+    const base="/api/workspace/google?actor=daniel";
+    await expect(dialog.getByText(/primary Google email/)).toBeVisible();
+    await expect(link("Bayt")).toHaveAttribute("href",base);
+    await expect(link("Talentera")).toHaveAttribute("href",base+"&account=talentera");
+    if(googleEvalufy){
+      await expect(link("Evalufy")).toHaveAttribute("href",base+"&account=evalufy");
+      await expect(dialog.getByText(/Evalufy sign-in is unavailable/)).toHaveCount(0);
+    }else{
+      await expect(link("Evalufy")).toHaveCount(0);
+      await expect(dialog.getByText("Evalufy sign-in is unavailable. Use your Bayt or Talentera account.")).toBeVisible();
+    }
+    await expect(dialog.getByRole("link")).toHaveCount(googleEvalufy?3:2);
+    expect(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth)).toBeTruthy();
+    for(const actor of ["marita","manager"]){
+      await dialog.getByRole("combobox",{name:"Account"}).selectOption(actor);
+      await expect(dialog.getByRole("link")).toHaveCount(1);
+      await expect(link("Google")).toHaveAttribute("href","/api/workspace/google?actor="+actor);
+      await expect(dialog.getByText(/Evalufy sign-in is unavailable/)).toHaveCount(0);
+    }
+    expect(writes).toEqual([]);
+  });
+}
 
 test("extra Google accounts keep the personal code option",async({page})=>{
   await workspace(page,{paused:true,googleExtra:true});

@@ -16,6 +16,7 @@ function workIdentities() {
     const data = JSON.parse(readFileSync(/* turbopackIgnore: true */ path, "utf8"));
     for (const id of extraIdentities) extra[id] = data?.[id];
     extra.danielEvalufy = data?.danielEvalufy;
+    extra.danielTalentera = data?.danielTalentera;
   } catch { /* Optional file. Environment overrides still work. */ }
   const ids = ["abdullah","marita","daniel", ...extraIdentities] as const;
   const emails = ids.map(id => {
@@ -32,15 +33,21 @@ export function pinnedGoogleEmail(role: ExtraIdentity) {
   return email && schedulerEmail(email) && emails.filter(x=>x===email).length===1 ? email : "";
 }
 
-// Daniel's verified second mailbox is a single explicit exception. Never
-// derive other accounts just by swapping the domain on a user-provided name.
-export function danielEvalufyEmail() {
+// The two known work addresses apply only to the pinned Bayt identity.
+// A custom primary must opt in to each alternate address explicitly.
+function danielAlternate(account: "evalufy" | "talentera") {
   const {ids,emails,extra} = workIdentities();
   const primary = emails[ids.indexOf("daniel")];
   const confirmed = createHash("sha256").update(primary).digest("hex") ===
     "dc572c2e511d9b88ec5bd2c5ab3d68cba0c4fb7832eb49eec74322b43b95013f";
-  const raw = (process.env.DANIEL_EVALUFY_EMAIL?.trim() || extra.danielEvalufy) ??
-    (confirmed ? primary.replace(/@bayt\.net$/, "@evalufy.com") : "");
+  const domain = account === "evalufy" ? "@evalufy.com" : "@talentera.com";
+  const configured = account === "evalufy"
+    ? process.env.DANIEL_EVALUFY_EMAIL?.trim() || extra.danielEvalufy
+    : process.env.DANIEL_TALENTERA_EMAIL?.trim() || extra.danielTalentera;
+  const raw = configured ?? (confirmed ? primary.replace(/@bayt\.net$/, domain) : "");
   const email = typeof raw === "string" ? raw.trim().toLowerCase() : "";
-  return schedulerEmail(email) && email.endsWith("@evalufy.com") && !emails.includes(email) ? email : "";
+  return schedulerEmail(email) && email.endsWith(domain) && !emails.includes(email) ? email : "";
 }
+
+export const danielEvalufyEmail = () => danielAlternate("evalufy");
+export const danielTalenteraEmail = () => danielAlternate("talentera");
