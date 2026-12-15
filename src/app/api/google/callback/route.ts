@@ -69,7 +69,11 @@ export async function GET(request: NextRequest) {
     const location=new URL("/",process.env.GOOGLE_REDIRECT_URI || "https://sdr.dashboardtalentera.tech");
     let status="error";
     if (grant && params.getAll("state").length===1) {
-      location.searchParams.set("signin",grant.owner);
+      location.searchParams.set("signin",grant.owner==="abdullah"?"manager":grant.owner);
+      if(grant.owner==="abdullah" && grant.worklist){
+        location.searchParams.set("rep",grant.worklist);
+        location.searchParams.set("screen","worklist");
+      }
       if (params.has("error")) status="denied";
       else if (params.getAll("code").length===1) {
         try {

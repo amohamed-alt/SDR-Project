@@ -1,4 +1,4 @@
-import { outreachMemo } from "./commandcode-outreach.ts";
+import { outreachMemo, readNewsMemo } from "./commandcode-outreach.ts";
 import { isThirdPartyCompanyDomain } from "./company-domain-safety.ts";
 
 export type News = {
@@ -92,13 +92,29 @@ export function validateNews(items: unknown, rawDomain: string): News | null {
   return matches.sort((a,b)=>score[b.kind]-score[a.kind] || b.date.localeCompare(a.date))[0] ?? null;
 }
 
+const newsKey=(domain:string)=>["company-topics-v3",domain];
+
+export function cachedNews(rawDomain:string):NewsResult|undefined {
+  const domain=newsDomain(rawDomain||"");
+  if(!domain)return;
+  try {
+    const value=readNewsMemo(newsKey(domain)) as News|undefined;
+    if(!value)return;
+    const source=validateNews([{...value,published_date:value.date}],domain);
+    if(!source)return;
+    const verifiedTopics=areas.map(([label])=>label).filter(label=>value.topics?.includes(label)).slice(0,3);
+    if(verifiedTopics.length)source.topics=verifiedTopics;
+    return {source,newsStatus:"found"};
+  }catch{ return; }
+}
+
 export async function research(rawDomain: string): Promise<NewsResult> {
   const domain = newsDomain(rawDomain);
   if (!domain) return {source:null,newsStatus:"missing_domain"};
   const token = process.env.TAVILY_API_KEY?.trim();
   if (!token || process.env.DEMO_MODE === "true") return {source:null,newsStatus:"disabled"};
   try {
-    const {value} = await outreachMemo("news", ["company-topics-v3",domain], async () => {
+    const {value} = await outreachMemo("news", newsKey(domain), async () => {
       const now = Date.now();
       const res = await fetch("https://api.tavily.com/search", {
         method:"POST", headers:{"Content-Type":"application/json", Authorization:"Bearer "+token},

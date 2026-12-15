@@ -16,6 +16,11 @@
   .people{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
   .band>div:nth-child(2){margin-left:auto}
 }
+@media(min-width:961px) and (min-height:660px){
+  [data-focus="work"] .band{padding:5px 12px;border-radius:11px;gap:6px;font-size:.94em}
+  [data-focus="work"] .badge{padding:5px 10px}
+  [data-focus="work"] .band button[type=button]{min-height:32px;padding:5px 9px}
+}
 @media(max-width:560px){
   .people button[type=button]{gap:8px;padding:12px 9px}
   .people button>span{width:30px;height:30px;font-size:11px}

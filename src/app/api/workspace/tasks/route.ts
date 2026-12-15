@@ -2,29 +2,37 @@ import type { NextRequest } from "next/server";
 import { z } from "zod";
 import { crmId, cursor, ownerKey, taskApi, taskJson } from "@/lib/workspace-task-api";
 import { workspaceTasks } from "@/lib/workspace-tasks";
-import { hasRepHeaders, repApi, repScope } from "@/lib/workspace-delegation";
+import { auditDelegation, repScope } from "@/lib/workspace-delegation";
+import { taskReadOwner } from "@/lib/workspace-task-scope";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
-const list = z.object({ owner:ownerKey.optional(), scope:z.enum(["today","overdue","all"]).default("today"), after:cursor }).strict();
+const list = z.object({
+  owner:ownerKey.optional(), scope:z.enum(["today","overdue","all"]).default("today"),
+  after:cursor, paging:z.literal("stable").optional(),
+}).strict();
 const complete = z.object({action:z.literal("complete"), taskId:crmId, confirm:z.literal(true)}).strict();
+const reschedule = z.object({
+  action:z.literal("reschedule"), taskId:crmId, confirm:z.literal(true),
+  expectedDue:z.union([z.iso.datetime(),z.literal("")]), due:z.iso.datetime({precision:3}),
+}).strict();
+const change = z.discriminatedUnion("action",[complete,reschedule]);
 
 export function GET(req:NextRequest) {
   return taskApi(req, "either", async actor => {
     const query = list.parse(Object.fromEntries(req.nextUrl.searchParams));
-    const scope = repScope(req,actor,"tasks");
-    if ((!scope && hasRepHeaders(req)) || (scope && query.owner && query.owner !== scope.owner)) {
-      return taskJson({error:"Check the selected team member."},403);
-    }
-    const owner = scope?.owner ?? query.owner;
-    if (!owner) return taskJson({error:"Select a team member."},400);
-    return taskJson(await workspaceTasks.list(owner,query.scope,query.after));
+    const owner = taskReadOwner(req,actor,query.owner);
+    return taskJson(await workspaceTasks.list(owner,query.scope,query.after,new Date(),query.paging==="stable"));
   });
 }
 
 export function POST(req:NextRequest) {
-  return repApi(req, "complete", async ({owner}) => {
-    const { taskId } = complete.parse(await req.json());
-    return taskJson(await workspaceTasks.complete(owner,taskId));
+  return taskApi(req, "either", async actor => {
+    const data = change.parse(await req.json());
+    const scope = repScope(req,actor,data.action);
+    if (!scope || scope.preview) return taskJson({error:"Select a rep and switch to live mode."},403);
+    auditDelegation(actor,scope,data.action,req);
+    return taskJson(data.action==="complete" ? await workspaceTasks.complete(scope.owner,data.taskId)
+      : await workspaceTasks.reschedule(scope.owner,data.taskId,data.expectedDue,data.due));
   });
 }

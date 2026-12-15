@@ -16,6 +16,34 @@
 }
 .consent input { margin-top: 3px; }
 .action { justify-items: start; gap: 5px; }
+.sender, .connect {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  max-width: 100%;
+  min-width: 0;
+}
+.sender label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  font-size: 13px;
+  font-weight: 600;
+}
+.sender label select {
+  min-width: 0;
+  padding: 6px 8px;
+  cursor: pointer;
+}
+.sender summary {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--green);
+  cursor: pointer;
+}
+.sender details { min-width: 0; max-width: 100%; }
 .readiness {
   display: flex;
   flex-wrap: wrap;

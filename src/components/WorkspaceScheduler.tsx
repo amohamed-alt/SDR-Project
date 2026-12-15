@@ -188,7 +188,7 @@ function SchedulerPanel({ organizerId, task, callback, managerMode }: {
         <button type="button" className={ui.secondary} onClick={() => setSharing(!status.shareOwnAvailability)}
           disabled={disconnecting}>{status.shareOwnAvailability ? "Stop sharing" : "Share availability"}</button>
       </div>}
-    {!managerMode && !task && organizerId !== "abdullah" && organizerId !== "bassam" &&
+    {!managerMode && !task && organizerId !== "bassam" &&
       <GmailSettings organizerId={organizerId}/>}
     {!managerMode && !task && organizerId==="abdullah" && <CalendarReaders callback={callback}/>}
     </ScheduleForm>

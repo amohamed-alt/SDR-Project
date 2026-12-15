@@ -19,9 +19,12 @@ async function workspace(page: Page, options: {
   fail?: boolean;
   verification?: string;
   evalufy?: boolean;
+  own?: boolean;
+  talentera?: boolean;
 } = {}) {
   const actor = options.actor ?? "manager";
   let connected = options.connected ?? true;
+  let own = options.own;
   const delegated = options.delegated ?? true;
   const sends: unknown[] = [];
   const checks: unknown[] = [];
@@ -45,16 +48,22 @@ async function workspace(page: Page, options: {
     if (path === "/api/google/gmail") {
       const owner = url.searchParams.get("organizer")!;
       const headers = request.headers();
-      expect(headers["x-workspace-mode"]).toBe(actor === "manager" ? "live" : undefined);
-      expect(headers["x-workspace-owner"]).toBe(actor === "manager" ? owner : undefined);
+      const managed=actor==="manager" && owner!=="abdullah";
+      expect(headers["x-workspace-mode"]).toBe(managed ? "live" : undefined);
+      expect(headers["x-workspace-owner"]).toBe(managed ? owner : undefined);
+      const managerMailbox={configured:true,connected:!!own,delegated:false,email:account("abdullah"),canSend:!!own};
       if (request.method() === "GET") {
         reads.push(owner);
+        if(owner==="abdullah") return send(managerMailbox);
         return send({ configured: true, connected, delegated, email: account(owner), canSend: connected && (actor !== "manager" || delegated),
+          ...(managed && own!==undefined && {managerMailbox}),
+          ...(options.talentera && {talenteraEmail:"daniel@talentera.com",primaryEmail:account(owner)}),
           ...(options.evalufy && {evalufyEmail:"test@evalufy.com",primaryEmail:account(owner)}) });
       }
       if (request.method() === "DELETE") {
         deletes.push(owner);
-        connected = false;
+        if(owner==="abdullah")own=false;
+        else connected = false;
         return send({ disconnected: true });
       }
       if (request.method() === "POST") {
@@ -75,12 +84,12 @@ async function workspace(page: Page, options: {
   });
   await page.goto(actor === "manager" ? "/?signin=daniel" : "/");
   if (actor !== "manager") await button(page, "Worklist").click();
-  return { sends, reads, deletes, checks, connectedNow:()=>{connected=true;} };
+  return { sends, reads, deletes, checks, connectedNow:()=>{connected=true;},ownConnected:()=>{own=true;} };
 }
 
 test("email setup in a task preserves the draft, requires opt-in and does not send or verify",async({page})=>{
   await page.setViewportSize({width:390,height:840});
-  const {sends,checks,connectedNow}=await workspace(page,{actor:"daniel",connected:false,evalufy:true});
+  const {sends,checks,connectedNow}=await workspace(page,{actor:"daniel",connected:false,evalufy:true,talentera:true});
   const draft=page.getByLabel("Draft",{exact:true});
   await draft.fill("Keep my message while I connect");
   await button(page,"Set up Gmail").click();
@@ -88,6 +97,7 @@ test("email setup in a task preserves the draft, requires opt-in and does not se
   const alt=setup.getByRole("link",{name:"Connect Evalufy Gmail"});
   await expect(alt).toHaveAttribute("target","_blank");
   await expect(alt).toHaveAttribute("href","/api/google/gmail/connect?organizer=daniel&account=evalufy&delegate=0");
+  await expect(setup.getByRole("link",{name:"Connect Talentera Gmail"})).toHaveAttribute("href","/api/google/gmail/connect?organizer=daniel&account=talentera&delegate=0");
   await expect(setup.getByRole("link",{name:"Connect Gmail · Bayt"})).toHaveAttribute("href","/api/google/gmail/connect?organizer=daniel&delegate=0");
   const permission=setup.getByRole("checkbox",{name:/Allow Abdullah/});
   await expect(permission).not.toBeChecked();
@@ -99,6 +109,57 @@ test("email setup in a task preserves the draft, requires opt-in and does not se
   await expect(button(page,"Review email")).toBeVisible();
   await expect(draft).toHaveValue("Keep my message while I connect");
   expect([sends,checks]).toEqual([[],[]]);
+});
+
+test("Abdullah can connect and review his own sender on an unconnected rep worklist",async({page})=>{
+  await page.setViewportSize({width:390,height:845});
+  const {ownConnected,sends,checks}=await workspace(page,{own:false,connected:false,delegated:false});
+  const sender=page.getByRole("combobox",{name:"Email sender"});
+  await expect(sender).toHaveValue("abdullah");
+  const connect=page.getByRole("link",{name:"Connect my Gmail"});
+  await expect(connect).toHaveAttribute("href","/api/google/gmail/connect?organizer=abdullah&delegate=0&worklist=daniel");
+  await expect(connect).toHaveAttribute("target","_blank");
+  await expect(page.getByRole("checkbox",{name:/allow Abdullah/i})).toHaveCount(0);
+  await button(page,"English").click();
+  const body="Hi Saud,\nWould a skills test help?\n\nDaniel\nEvalufy";
+  const draft=page.getByLabel("Draft",{exact:true});
+  await draft.fill(body);
+  ownConnected();
+  await button(page,"Check Gmail connection").click();
+  await expect(button(page,"Review email")).toBeVisible();
+  await expect(draft).toHaveValue(body);
+  expect([sends,checks]).toEqual([[],[]]);
+  await button(page,"Review email").click();
+  const dialog=page.getByRole("dialog",{name:"Review email"});
+  await expect(dialog).toContainText(account("abdullah"));
+  await expect(dialog).toContainText(task.email);
+  await expect(dialog).toContainText("Abdullah Evalufy");
+  await expect(dialog).toContainText("MillionVerifier · Verified");
+  expect(sends).toHaveLength(0);
+  await button(page,"Send email").click();
+  await expect(page.getByText(/Email sent from .*Logged in HubSpot/)).toBeVisible();
+  expect(sends).toHaveLength(1);
+  expect(sends[0]).toMatchObject({from:account("abdullah"),to:task.email,body:body.replace("Daniel","Abdullah")});
+});
+
+test("Abdullah chooses between his own address and a delegated rep, and disconnects only his mailbox",async({page})=>{
+  const {deletes,sends}=await workspace(page,{own:true});
+  const sender=page.getByRole("combobox",{name:"Email sender"});
+  await expect(sender).toHaveValue("abdullah");
+  await sender.selectOption("rep");
+  await button(page,"Review email").click();
+  const review=page.getByRole("dialog",{name:"Review email"});
+  await expect(review).toContainText(account("daniel"));
+  await button(page,"Back to draft").click();
+  await sender.selectOption("abdullah");
+  await page.getByText("Manage my Gmail",{exact:true}).click();
+  page.once("dialog",async dialog=>dialog.accept());
+  await button(page,"Disconnect Gmail").click();
+  await expect(page.getByRole("link",{name:"Connect my Gmail"})).toBeVisible();
+  expect(deletes).toEqual(["abdullah"]);
+  await sender.selectOption("rep");
+  await expect(button(page,"Review email")).toBeVisible();
+  expect(sends).toHaveLength(0);
 });
 
 test("a manager can check both sender grants without connecting, checking an email or sending",async({page})=>{

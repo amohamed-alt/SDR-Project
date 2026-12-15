@@ -39,6 +39,7 @@ export interface WorkspaceTask extends WorkspaceCandidate {
   context: string;
   assignedByAbdullah: boolean;
   managedNew?: boolean;
+  manualDue?: boolean;
   trials?: import("./trial-sequence").Trials;
   ownershipConflict?: boolean;
 }
@@ -48,6 +49,19 @@ export interface WorkspaceTasksResponse {
   after: string | null;
   total: number;
   owner: SdrKey;
+}
+export interface WorkspaceOnlineLead extends WorkspaceCandidate {
+  source: string;
+  createdAt: string;
+  leadStatus: string;
+  taskId?: string;
+}
+export interface WorkspaceOnlineLeadsResponse {
+  owner: SdrKey;
+  items: WorkspaceOnlineLead[];
+  after: string | null;
+  scanned: number;
+  unverified: number;
 }
 export interface WorkspaceCandidatesResponse {
   items: WorkspaceCandidate[];

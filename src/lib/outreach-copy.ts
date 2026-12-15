@@ -19,6 +19,30 @@ export function repLabel(owner:string,lang:OutreachLanguage) {
 export function repBrand(owner:string,lang:OutreachLanguage) {
   return owner.toLowerCase()==="daniel"?(lang==="ar"?"إيفاليوفاي":"Evalufy"):(lang==="ar"?"تالنتيرا":"Talentera");
 }
+
+// Switch only an app-written introduction or the exact trailing signature.
+// The owner still determines the product. A prospect may share the sender's
+// first name, and an edited message must not get a new footer by surprise.
+export function withSender(draft:DraftSet,owner:string,lang:OutreachLanguage,sender:"abdullah"|"rep"):DraftSet {
+  const rep=repLabel(owner,lang),manager=repLabel("manager",lang),brand=repBrand(owner,lang);
+  const [from,to]=sender==="abdullah"?[rep,manager]:[manager,rep];
+  const intro=(text:string)=>{
+    const prefixes=lang==="ar"?["، معك ","، أنا "]:[", it’s ",", "];
+    const suffixes=lang==="ar"?[" من "+brand+". "]:[" from "+brand+" here. "," here from "+brand+". "," from "+brand+". "];
+    for(const prefix of prefixes)for(const suffix of suffixes){
+      const marker=prefix+from+suffix;
+      const at=text.indexOf(marker);
+      if(at>0&&at<80&&!text.slice(0,at).includes("\n"))return text.replace(marker,prefix+to+suffix);
+    }
+    return text;
+  };
+  let email=draft.email;
+  for(const nl of ["\n","\r\n"]){
+    const end=nl+from+nl+brand;
+    if(email.endsWith(end))email=email.slice(0,-end.length)+nl+to+nl+brand;
+  }
+  return {...draft,email,call:intro(draft.call),whatsapp:intro(draft.whatsapp),linkedin:intro(draft.linkedin)};
+}
 export function marketCode(country="") {
   const c=normalizeCountry(country).toLowerCase();
   return (Object.entries({SA:["sa","ksa","saudi arabia","السعودية","المملكة العربية السعودية"],EG:["eg","egypt","مصر"],AE:["ae","uae","united arab emirates","الإمارات"],KW:["kw","kuwait","الكويت"],QA:["qa","qatar","قطر"],BH:["bh","bahrain","البحرين"],OM:["om","oman","عمان"],LB:["lb","lebanon","لبنان"],JO:["jo","jordan","الأردن"]}).find(([,vals])=>vals.includes(c))?.[0])||"OTHER";
@@ -54,6 +78,9 @@ export function invitation(task:OutreachRecipient,lang:OutreachLanguage,channel:
     (eg?"ينفع أوريك شكل القائمة في عشر دقايق؟":"يناسبك أعرض لك القائمة في عشر دقايق؟");
   if(channel==="whatsapp"){
     if(eg)return alternate?"ينفع نجرّبها سوا في عشر دقايق الأسبوع ده؟":"إيه رأيك نشوف مثال سوا في عشر دقايق؟";
+    if(market==="QA")return assessment?"يناسبك ناخذ عشر دقايق هالأسبوع ونشوف شنو يفرّق بين ردّين؟":"عندك عشر دقايق هالأسبوع نشوف منو يتابع مع المرشّح؟";
+    if(market==="AE")return assessment?"شو رايك نقارن ردّين في عشر دقايق هالأسبوع؟":"شو رايك نشوف مثال على القائمة في عشر دقايق؟";
+    if(market==="SA")return assessment?"ودّك نقارن ردّين سوا في عشر دقايق هالأسبوع؟":"ودّك نشوف شكل القائمة في عشر دقايق هالأسبوع؟";
     if(gulf)return alternate?"يناسبك نجرّبها سوا في عشر دقايق هالأسبوع؟":"عندك عشر دقايق هالأسبوع نشوف مثال سوا؟";
     return "ممكن نراجع مثال مع بعض في عشر دقايق هالأسبوع؟";
   }

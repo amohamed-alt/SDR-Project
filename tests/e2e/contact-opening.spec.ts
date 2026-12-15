@@ -1,6 +1,14 @@
 import { expect, test, type Page } from "@playwright/test";
 
-async function openContact(page: Page) {
+const saudiDraft = {
+  call:"هلا جوردن، معك دانيال من إيفاليوفاي. كيف تقارنون المرشحين قبل المقابلة؟",
+  subject:"موقف قصير لمرشحي خدمة العملاء",
+  email:"هلا جوردن،\n\nإذا وصل طلبين في نفس الوقت، كيف يختار مرشح خدمة العملاء الأولوية؟\n\nدانيال\nإيفاليوفاي",
+  whatsapp:"السلام عليكم جوردن، معك دانيال من إيفاليوفاي. يناسبك أرسل لك مثال على تقييم الأولويات قبل المقابلة؟",
+  linkedin:"هلا جوردن، عندي مثال قصير لتقييم أولويات مرشحي خدمة العملاء. ودّك تشوفه؟",
+};
+
+async function openContact(page: Page, language: "en" | "default" = "en") {
   const task = {
     id: "123", contactId:"41",companyId:"52",status:"NOT_STARTED",firstName: "Jordan", subject: "Follow up with the recruiting team", owner: "daniel",
     company: "Example Group", country: "Saudi Arabia", type: "CALL", due: "2026-12-14T09:00:00Z",
@@ -26,6 +34,7 @@ async function openContact(page: Page) {
       return route.fulfill({json:{result:"ok",checkedAt:Date.now(),expiresAt:Date.now()+60_000}});
     if (path === "/api/workspace/draft" && req.method() === "POST") {
       calls.push(req.postDataJSON());
+      if(language==="default")return route.fulfill({json:{draft:saudiDraft,local:false,source:null}});
       const body = "Hi Jordan, Daniel here from Evalufy. Would you like an example?";
       const draft = { call: body, whatsapp: body, linkedin: body, email: body, subject: "Hiring" };
       if (calls.length === 1) return route.fulfill({ json: {
@@ -42,6 +51,7 @@ async function openContact(page: Page) {
   await page.getByRole("button", { name: "Worklist", exact: true }).click();
   const draft = page.getByLabel("Draft", { exact: true });
   await expect(draft).toBeVisible();
+  if(language==="en") await page.getByRole("group", {name:"Draft language"}).getByRole("button",{name:"English"}).click();
   const name = page.getByLabel("Recipient first name", { exact: true });
   const opening = page.getByLabel("Personal opening", { exact: true });
   await expect(opening).toBeHidden();
@@ -49,6 +59,36 @@ async function openContact(page: Page) {
   const step = (name: string) => page.getByRole("list", { name: "Outreach sequence" }).getByRole("button", { name, exact: true });
   return { draft, name, opening, step, calls, unexpected };
 }
+
+test("a Saudi task prepares one Arabic draft set on the first written step and keeps the destination fixed",async({page})=>{
+  const {draft,step,calls,unexpected}=await openContact(page,"default");
+  expect(calls).toEqual([]);
+  await step("Email").click();
+  await expect(draft).toHaveAttribute("lang","ar");
+  await expect(draft).toHaveValue(saudiDraft.email);
+  await expect(page.getByLabel("Subject",{exact:true})).toHaveValue(saudiDraft.subject);
+  await expect(page.getByRole("link",{name:"Open Gmail"})).toHaveCount(0);
+  await page.getByRole("button",{name:"Verify email",exact:true}).click();
+  const compose=page.getByRole("link",{name:"Open Gmail"});
+  await expect(compose).toBeVisible();
+  const url=new URL((await compose.getAttribute("href"))!);
+  expect(url.origin).toBe("https://mail.google.com");
+  expect(url.searchParams.get("to")).toBe("test@example.invalid");
+  expect(url.searchParams.get("authuser")).toBe("demo@bayt.net");
+  expect(url.searchParams.get("su")).toBe(saudiDraft.subject);
+  expect(url.searchParams.get("body")).toBe(saudiDraft.email);
+  await step("WhatsApp").click();
+  await expect(draft).toHaveValue(saudiDraft.whatsapp);
+  const link=page.getByRole("link",{name:"Open WhatsApp"});
+  const target=new URL((await link.getAttribute("href"))!);
+  expect(target.origin+target.pathname).toBe("https://wa.me/966500000000");
+  expect(target.searchParams.get("text")).toBe(saudiDraft.whatsapp);
+  await step("LinkedIn").click();
+  await expect(draft).toHaveValue(saudiDraft.linkedin);
+  expect(calls).toHaveLength(1);
+  expect(calls[0]).toMatchObject({taskId:"123",lang:"ar"});
+  expect(unexpected).toEqual([]);
+});
 
 test("a local detail follows the editable body across channels, without leaking to other languages or tasks", async ({ page }) => {
   const { draft, name, opening, step, calls, unexpected } = await openContact(page);
@@ -63,7 +103,9 @@ test("a local detail follows the editable body across channels, without leaking 
     if (channel === "Email" || channel === "WhatsApp") {
       if (channel==="Email") await page.getByRole("button",{name:"Verify email",exact:true}).click();
       const link = await page.getByRole("link", { name: channel==="Email"?"Open Gmail":"Open WhatsApp" }).getAttribute("href");
-      expect(new URL(link!).searchParams.get(channel === "Email" ? "body" : "text")).toBe(text);
+      const target=new URL(link!);
+      expect(target.searchParams.get(channel === "Email" ? "body" : "text")).toBe(text);
+      expect(channel==="Email"?target.searchParams.get("to"):target.pathname).toBe(channel==="Email"?"test@example.invalid":"/966500000000");
     }
   }
   const before = await draft.inputValue();
@@ -72,15 +114,24 @@ test("a local detail follows the editable body across channels, without leaking 
   await expect(draft).toHaveValue(before.replace(sentence, "Thanks for walking me through your hiring plans.") + "\nOne extra line.");
   if (process.env.SDR_BRIEF_IMAGE) await page.screenshot({ path: process.env.SDR_BRIEF_IMAGE + "personalize.png" });
   const languages = page.getByRole("group", { name: "Draft language" });
+  // Set up the Arabic opening before entering a written channel, just as for English.
+  await step("Call").click();
   await languages.getByRole("button", { name: "Arabic" }).click();
   await expect(opening).toHaveValue("");
   await name.fill("جود");
   await opening.fill("شكرًا على وقتك في اللقاء الأخير.");
+  await step("Email").click();
   await expect(draft).toHaveValue(/جود،\s+شكرًا على وقتك في اللقاء الأخير\./);
   await expect(draft).not.toHaveValue(/Jamie|Thanks/);
   await languages.getByRole("button", { name: "English" }).click();
   await expect(draft).toHaveValue(/One extra line\.$/);
-  await page.getByRole("button", { name: /Second Office/ }).click();
+  const second=page.getByRole("button", { name: /Second Office/ });
+  page.once("dialog",async dialog=>{expect(dialog.message()).toContain("Unsaved edits");await dialog.dismiss()});
+  await second.click();
+  await expect(draft).toHaveValue(/One extra line\.$/);
+  page.once("dialog",async dialog=>dialog.accept());
+  await second.click();
+  await expect(page.getByRole("heading",{name:"Sam",exact:true})).toBeVisible();
   await expect(draft).not.toHaveValue(/Jamie|Thanks|One extra line/);
   expect(calls).toEqual([]);
   expect(unexpected).toEqual([]);

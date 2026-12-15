@@ -1,4 +1,7 @@
 import test from "node:test";
+import { registerHooks } from "node:module";
+import { NextRequest } from "next/server.js";
+import { SESSION, issueVerifiedSession, rotateCode, setPinsPaused } from "../src/lib/workspace-auth.ts";
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
 import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
@@ -30,7 +33,8 @@ async function fixture(t) {
     GOOGLE_CLIENT_ID: "mock-client", GOOGLE_CLIENT_SECRET: "mock-secret", GOOGLE_REDIRECT_URI: callback,
     DEMO_MODE: "false", SDR_WORKSPACE_DIR: directory, GOOGLE_TOKEN_ENCRYPTION_KEY: randomBytes(32).toString("hex"),
     DANIEL_GOOGLE_EMAIL: sender, MARITA_GOOGLE_EMAIL: other,
-    DANIEL_EVALUFY_EMAIL: "", MILLIONVERIFIER_API_KEY:"mock-verifier",
+    DANIEL_EVALUFY_EMAIL: "", DANIEL_TALENTERA_EMAIL:"", MILLIONVERIFIER_API_KEY:"mock-verifier",
+    SDR_ADMIN_PASSWORD:randomBytes(32).toString("hex"),
     EVALUFY_GOOGLE_CLIENT_ID:"mock-evalufy-client", EVALUFY_GOOGLE_CLIENT_SECRET:"mock-evalufy-secret",
     ZEIN_GOOGLE_EMAIL: "mock-zein@bayt.net", URSULA_GOOGLE_EMAIL: "mock-ursula@talentera.com",
     BASSAM_GOOGLE_EMAIL: "mock-manager@bayt.net", ABDULLAH_GOOGLE_EMAIL: "mock-admin@talentera.com",
@@ -67,7 +71,7 @@ async function fixture(t) {
       x.tokens.push(fields);
       if (fields.grant_type === "refresh_token") {
         assert.equal(fields.refresh_token, x.refresh);
-        if (x.revokeOnRefresh) await disconnectGmail("daniel");
+        if (x.revokeOnRefresh) await disconnectGmail(x.revokeOwner||"daniel");
         return Response.json({ access_token: "mock-send", scope: x.scope });
       }
       return Response.json({ access_token: "mock-connect", refresh_token: x.refresh, scope: x.scope });
@@ -228,6 +232,99 @@ test("Gmail aborts before delivery if access is revoked during a refresh", async
   assert.deepEqual(x.logs, []);
 });
 
+test("a manager grant is private, bound to Abdullah and tied to the signed return worklist",async t=>{
+  const x=await fixture(t);
+  const admin=process.env.ABDULLAH_GOOGLE_EMAIL;
+  assert.equal(startGmail("abdullah",true),null);
+  assert.equal(startGmail("abdullah",false,true),null);
+  assert.equal(startGmail("abdullah",false,false,"unknown"),null);
+  assert.equal(startGmail("daniel",false,false,"marita"),null);
+  const {url,verifier}=startGmail("abdullah",false,false,"daniel");
+  const state=url.searchParams.get("state");
+  assert.equal(url.searchParams.get("login_hint"),admin);
+  assert.equal(url.searchParams.get("scope"),"openid email "+scope);
+  assert.deepEqual(gmailGrant(state,verifier),{owner:"abdullah",delegate:false,worklist:"daniel"});
+  assert.equal(gmailGrant(state.replace("daniel","marita"),verifier),null);
+  assert.equal(gmailGrant(state.replace("abdullah-daniel","daniel"),verifier),null);
+  assert.equal(gmailGrant(state.replace(".0.",".1."),verifier),null);
+  await assert.rejects(connectGmail(state,verifier,"mock"),/verification failed/);
+  x.identity.email=admin;
+  await connectGmail(state,verifier,"mock");
+  assert.deepEqual(await gmailStatus("abdullah",false),{
+    configured:true,connected:true,email:admin,canSend:true,delegated:false,
+  });
+  assert.equal((await gmailStatus("daniel",false)).connected,false);
+  assert.equal((await gmailStatus("marita",false)).connected,false);
+  const file=await readFile(join(x.dir,"abdullah.enc"),"utf8");
+  assert.ok(!file.includes(admin)&&!file.includes(x.refresh));
+  assert.equal(x.checks,0);
+  assert.deepEqual(x.raw,[]);
+});
+
+for(const owner of ["daniel","marita"]){
+  test("Abdullah can send from his own Gmail on "+owner+" tasks without rep access, with one shared receipt",async t=>{
+    const x=await fixture(t);
+    const from=process.env.ABDULLAH_GOOGLE_EMAIL;
+    const m={from,body:"Hello,\nAbdullah"};
+    x.identity.email=from;
+    x.task={...x.task,owner};
+    const {url,verifier}=startGmail("abdullah",false,false,owner);
+    await connectGmail(url.searchParams.get("state"),verifier,"mock");
+    await assert.rejects(x.send(m,false,owner),{status:403});
+    await assert.rejects(x.send({from:sender},true,owner),{status:403});
+    await assert.rejects(x.send({from:other},true,owner),{status:403});
+    await assert.rejects(x.send(m,true,"zein"),{status:403});
+    await assert.rejects(x.send(m,true,"abdullah"),{status:403});
+    assert.equal(x.checks,0);
+    x.failLog=true;
+    assert.deepEqual(await x.send(m,true,owner),{sent:true,logged:false,reused:false});
+    assert.equal(x.raw.length,1);
+    assert.ok(Buffer.from(x.raw[0],"base64url").toString().startsWith("From: "+from+"\r\n"));
+    assert.equal(x.logs[0].owner,owner);
+    assert.equal(x.logs[0].from,from);
+    assert.equal(x.logs[0].body,m.body);
+    const target={taskId:message.taskId,contactId:message.contactId,companyId:message.companyId};
+    assert.equal(await deliveryStatus(owner,target),"retry");
+    assert.equal(await gmailSentAt(owner,target.taskId,target.contactId,target.companyId),x.logs[0].sentAt);
+    assert.equal((await retryGmailLog(owner,target,async row=>{
+      assert.equal(row.owner,owner);assert.equal(row.from,from);return true;
+    })).logged,true);
+    assert.equal((await x.send(m,true,owner)).reused,true);
+    x.identity.email=owner==="daniel"?sender:other;
+    const rep=startGmail(owner,false);
+    await connectGmail(rep.url.searchParams.get("state"),rep.verifier,"mock");
+    await assert.rejects(x.send({from:x.identity.email},false,owner),{status:409});
+    await disconnectGmail("abdullah");
+    assert.equal((await gmailStatus(owner,false)).connected,true);
+    assert.equal((await gmailStatus("abdullah",false)).connected,false);
+    assert.equal(x.raw.length,1);
+    assert.equal(x.checks,1);
+    assert.equal(x.trials.size,1);
+  });
+}
+
+test("Abdullah's own Gmail still requires safe verification, task ownership and active consent",async t=>{
+  const x=await fixture(t);
+  const from=x.identity.email=process.env.ABDULLAH_GOOGLE_EMAIL;
+  const {url,verifier}=startGmail("abdullah",false);
+  await connectGmail(url.searchParams.get("state"),verifier,"mock");
+  x.task={...verified,owner:"marita"};
+  await assert.rejects(x.send({from}),/task or recipient/);
+  x.task={...verified,emailOptOut:true};
+  await assert.rejects(x.send({from}),/task or recipient/);
+  x.task=verified;
+  x.verification.result="catch_all";
+  await assert.rejects(x.send({from}),/catch all/);
+  const afterExpiry=Date.now()+3*3600_000;
+  t.mock.method(Date,"now",()=>afterExpiry);
+  x.verification.result="ok";
+  x.revokeOnRefresh=true;
+  x.revokeOwner="abdullah";
+  await assert.rejects(x.send({from}),/authorization changed/);
+  assert.deepEqual(x.raw,[]);
+  assert.deepEqual(x.logs,[]);
+});
+
 test("an encrypted receipt can repair only the original HubSpot log after a reload", async t => {
   const x=await fixture(t);
   await x.connect();x.failLog=true;
@@ -360,4 +457,101 @@ test("only Daniel can switch to an exact pinned Evalufy grant and the old identi
   assert.equal((await gmailStatus("daniel",true)).connected,false);
   assert.equal(gmailGrant(state,verifier),null);
   await assert.rejects(x.send({from:alt}),{status:403});
+});
+
+test("Daniel may switch to his pinned Talentera Gmail without sharing the other mailboxes",async t=>{
+  const x=await fixture(t);
+  const alt="mock-daniel@talentera.com";
+  assert.equal(startGmail("daniel",false,"talentera"),null);
+  process.env.DANIEL_TALENTERA_EMAIL=alt;
+  assert.equal(startGmail("marita",false,"talentera"),null);
+  assert.equal(startGmail("abdullah",false,"talentera"),null);
+  const {url,verifier}=startGmail("daniel",false,"talentera");
+  assert.equal(url.searchParams.get("login_hint"),alt);
+  const state=url.searchParams.get("state");
+  assert.deepEqual(gmailGrant(state,verifier),{owner:"daniel",delegate:false,talentera:true});
+  assert.equal(gmailGrant(state.replace("daniel-talentera","daniel"),verifier),null);
+  await x.connect();
+  await assert.rejects(connectGmail(state,verifier,"mock"),/verification failed/);
+  x.identity.email=alt;
+  await connectGmail(state,verifier,"mock");
+  assert.equal((await gmailStatus("daniel",false)).talenteraEmail,alt);
+  assert.equal((await gmailStatus("daniel",false)).email,alt);
+  await assert.rejects(x.send({from:alt},true),{status:403});
+  await assert.rejects(x.send({},false),{status:403});
+  assert.equal((await x.send({from:alt},false)).sent,true);
+  assert.equal(x.logs[0].from,alt);
+});
+
+test("Gmail routes expose manager controls only to Abdullah and return to the authorized worklist without sending",async t=>{
+  const x=await fixture(t);
+  rotateCode("daniel");rotateCode("marita");setPinsPaused(true);
+  const hooks=registerHooks({resolve(id,context,next){
+    if(id==="@/lib/hubspot")return {url:"data:text/javascript,export default {}",shortCircuit:true};
+    if(id==="@/lib/google-calendar")return {url:"data:text/javascript,export function connectGoogleCalendar(){throw Error()}",shortCircuit:true};
+    if(id==="@/lib/workspace-tasks")return {url:"data:text/javascript,export const getWorkspaceTask=async()=>("+encodeURIComponent(JSON.stringify(verified))+")",shortCircuit:true};
+    if(id.startsWith("@/lib/"))return next("../src/"+id.slice(2)+".ts",{...context,parentURL:import.meta.url});
+    return next(id==="next/server"?"next/server.js":id,context);
+  }});
+  t.after(()=>hooks.deregister());
+  const {GET,DELETE,POST}=await import("../src/app/api/google/gmail/route.ts");
+  const {GET:start}=await import("../src/app/api/google/gmail/connect/route.ts");
+  const {GET:finish}=await import("../src/app/api/google/callback/route.ts");
+  const origin=new URL(callback).origin;
+  const live={"x-workspace-owner":"daniel","x-workspace-mode":"live"};
+  const grant="abdullah&delegate=0&worklist=daniel";
+  const request=(actor,organizer,headers={},method="GET",body)=>{
+    const path=organizer.includes("&delegate")?"/api/google/gmail/connect":"/api/google/gmail";
+    return new NextRequest(origin+path+"?organizer="+organizer,{
+      method,headers:{origin,cookie:SESSION+"="+issueVerifiedSession(actor),"sec-fetch-site":"same-origin",...headers},
+      body:body?JSON.stringify(body):undefined,
+    });
+  };
+  for(const actor of ["daniel","marita","bassam"]){
+    assert.ok((await GET(request(actor,"abdullah"))).status>=400);
+    assert.equal((await start(request(actor,grant))).status,403);
+    assert.ok((await DELETE(request(actor,"abdullah",{},"DELETE"))).status>=400);
+  }
+  assert.equal((await GET(request("manager","abdullah",live))).status,403);
+  assert.equal((await GET(request("manager","daniel",{...live,"x-workspace-mode":"simulate"}))).status,403);
+  assert.equal((await GET(request("manager","daniel"))).status,403);
+  assert.equal((await GET(request("bassam","daniel",live))).status,401);
+  assert.equal((await start(request("manager",grant,live))).status,403);
+  for(const query of ["abdullah&delegate=1",grant+"&worklist=marita",grant+"&account=talentera","daniel&delegate=0","abdullah&delegate=0&worklist=manager"]){
+    assert.equal((await start(request("manager",query))).status,403);
+  }
+  const admin=process.env.ABDULLAH_GOOGLE_EMAIL;
+  const flow=await start(request("manager",grant));
+  const url=new URL(flow.headers.get("location"));
+  assert.equal(url.searchParams.get("login_hint"),admin);
+  x.identity.email=admin;
+  const result=await finish(new NextRequest(callback+"?code=mock&state="+encodeURIComponent(url.searchParams.get("state")),{
+    headers:{cookie:"sdr_gmail_grant="+flow.cookies.get("sdr_gmail_grant").value},
+  }));
+  const dest=new URL(result.headers.get("location"));
+  assert.deepEqual(Object.fromEntries(dest.searchParams),{
+    signin:"manager",rep:"daniel",screen:"worklist",gmail:"connected",
+  });
+  assert.equal(result.cookies.get(SESSION),undefined);
+  assert.equal((await (await GET(request("manager","abdullah"))).json()).email,admin);
+  assert.equal((await (await GET(request("daniel","daniel"))).json()).managerMailbox,undefined);
+  const status=await (await GET(request("manager","daniel",live))).json();
+  assert.equal(status.managerMailbox.email,admin);
+  assert.equal(status.managerMailbox.canSend,true);
+  assert.equal(status.connected,false);
+  assert.equal(x.raw.length,0);
+  const body={...message,from:admin};
+  assert.equal((await POST(request("daniel","daniel",{},"POST",body))).status,403);
+  assert.equal((await POST(request("bassam","daniel",live,"POST",body))).status,401);
+  assert.equal((await POST(request("manager","daniel",{...live,origin:"https://elsewhere.invalid"},"POST",body))).status,403);
+  assert.equal((await POST(request("manager","daniel",{...live,"x-workspace-mode":"simulate"},"POST",body))).status,403);
+  assert.equal(x.checks,0);
+  assert.equal(x.raw.length,0);
+  const sent=await POST(request("manager","daniel",live,"POST",body));
+  assert.equal(sent.status,200);
+  assert.equal((await sent.json()).sent,true);
+  assert.equal(x.raw.length,1);
+  assert.equal((await DELETE(request("manager","daniel",live,"DELETE"))).status,403);
+  assert.equal((await DELETE(request("manager","abdullah",{},"DELETE"))).status,200);
+  assert.equal((await gmailStatus("abdullah",false)).connected,false);
 });

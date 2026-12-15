@@ -507,6 +507,190 @@ test("complete updates only owned open tasks once, verifies result and handles r
   await assert.rejects(store().complete("marita","31"),{status:502});
 });
 
+test("stable paging uses the last scanned HubSpot ID even if an earlier task was completed or reassigned",async t=>{
+  const {crm,records,store}=await fixture(t);
+  const seen=[];
+  crm.searchWorkspacePage=async (kind,props,filters,sort,limit,offset)=>{
+    assert.equal(kind,"tasks");
+    assert.equal(sort,"hs_object_id");
+    assert.equal(limit,100);
+    assert.equal(offset,undefined);
+    const gt=filters.find(q=>q.propertyName==="hs_object_id");
+    seen.push(gt);
+    const results=Object.values(records.tasks).filter(row=>!gt||BigInt(row.id)>BigInt(gt.value));
+    return {results:results.slice(0,2),total:results.length};
+  };
+  const list=after=>store().list("marita","all",after,now,true);
+  const first=await list();
+  assert.equal(first.after,"31");
+  assert.deepEqual(first.tasks.map(row=>row.id),["30","31"]);
+  delete records.tasks["30"];
+  const next=await list(first.after);
+  assert.deepEqual(next.tasks.map(row=>row.id),["32"]);
+  assert.equal(next.after,"33");
+  const last=await list(next.after);
+  assert.deepEqual(last.tasks,[]);
+  assert.equal(last.after,null);
+  assert.deepEqual(seen,[undefined,{propertyName:"hs_object_id",operator:"GT",value:"31"},
+    {propertyName:"hs_object_id",operator:"GT",value:"33"}]);
+  crm.searchWorkspacePage=async()=>({results:[records.tasks["32"]],total:2});
+  await assert.rejects(list("32"),{status:502});
+});
+
+test("reschedule moves only the selected task after checking the original deadline, verifies ambiguous writes",async t=>{
+  const {crm,records,updates,store}=await fixture(t);
+  const previous="2026-11-13T21:00:00.000Z", target="2099-10-12T07:30:00.000Z";
+  const row=records.tasks["30"].properties;
+  row.hs_task_subject="Follow up as agreed";
+  const before={...row},otherTask={...records.tasks["31"].properties};
+  const service=store();
+  const move=(id="30",current=previous,newDue=target)=>service.reschedule("marita",id,current,newDue);
+  const dates=[];
+  crm.updateTaskDueDatesOnce=async changes=>{
+    dates.push(changes);
+    row.hs_timestamp=String(Date.parse(changes[0].target));
+    throw Error("time out after acceptance");
+  };
+  await assert.rejects(move(),{status:502});
+  crm.getPropertyDefinitions=async()=>[{name:"hs_timestamp",type:"datetime"}];
+  await assert.rejects(move("33"),{status:404});
+  await assert.rejects(move("34"),{status:409});
+  await assert.rejects(move("30",""),{status:409});
+  await assert.rejects(move("30","2026-11-14T21:00:00.000Z"),{status:409});
+  await assert.rejects(move("30",previous,"2020-01-01T00:00:00.000Z"),{status:400});
+  await assert.rejects(move("30",previous,"2099-02-31T09:00:00.000Z"),{status:400});
+  assert.deepEqual(dates,[]);
+  assert.deepEqual(await move(),{rescheduled:true,taskId:"30",due:target,reused:false});
+  assert.equal((await move()).reused,true);
+  assert.deepEqual(dates,[[{id:"30",target}]]);
+  assert.deepEqual(row,{...before,hs_timestamp:String(Date.parse(target))});
+  assert.deepEqual(records.tasks["31"].properties,otherTask);
+  assert.deepEqual(updates,[]);
+  row.hs_timestamp=null;
+  crm.updateTaskDueDatesOnce=async()=>{};
+  await assert.rejects(move("30",""),{status:502});
+  crm.updateTaskDueDatesOnce=async()=>{row.hs_timestamp=target;row.hubspot_owner_id=other};
+  await assert.rejects(move("30",""),{status:502});
+});
+
+test("a manual stock time survives reload only for the same owner and live future HubSpot due date",async t=>{
+  const {crm,records,store}=await fixture(t);
+  const target="2099-10-12T07:30:00.000Z",before=new Date("2099-10-12T06:00:00.000Z");
+  const row=records.tasks["30"].properties;
+  const stock={hs_object_source_label:"INTEGRATION",hs_object_source_detail_1:"extensive-lighter"};
+  Object.assign(row,stock);
+  Object.assign(records.tasks["31"].properties,stock,{hs_timestamp:target});
+  crm.getPropertyDefinitions=async()=>[{name:"hs_timestamp",type:"datetime"}];
+  crm.updateTaskDueDatesOnce=async changes=>{
+    row.hs_timestamp=String(Date.parse(changes[0].target));
+    throw Error("timeout after acceptance");
+  };
+  const today=async(owner="marita",at=before)=>(await store().list(owner,"today",undefined,at,true)).tasks;
+  await store().reschedule("marita","30",row.hs_timestamp,target);
+  assert.deepEqual((await today()).map(t=>[t.id,t.managedNew,t.manualDue]),[
+    ["30",true,true],["31",true,undefined],
+  ]);
+  assert.equal((await today("marita",new Date(target)))[0].manualDue,undefined);
+  row.hubspot_owner_id=other;
+  assert.equal((await today("daniel"))[0].manualDue,undefined);
+  row.hubspot_owner_id=owner;
+  row.hs_timestamp="2099-10-12T08:30:00.000Z";
+  assert.equal((await today())[0].manualDue,undefined);
+  crm.updateTaskDueDatesOnce=async()=>{throw Error("timeout without acceptance")};
+  await assert.rejects(store().reschedule("marita","30",row.hs_timestamp,"2099-10-12T09:30:00.000Z"),{status:502});
+  assert.equal((await today())[0].manualDue,undefined);
+});
+
+test("completion recovers a confirmed timeout without retrying and blocks concurrent edits",async t=>{
+  const {crm,records,store,updates}=await fixture(t);
+  const service=store();
+  let finish;
+  const paused=new Promise(resolve=>{finish=resolve});
+  crm.completeTaskOnce=async id=>{
+    updates.push(id);
+    await paused;
+    records.tasks[id].properties.hs_task_status="COMPLETED";
+    throw Error("timeout");
+  };
+  const first=service.complete("marita","30");
+  await assert.rejects(service.complete("marita","30"),{status:409});
+  await assert.rejects(service.reschedule("marita","30","","2099-10-12T07:30:00.000Z"),{status:409});
+  finish();
+  assert.equal((await first).completed,true);
+  assert.equal((await service.complete("marita","30")).reused,true);
+  assert.deepEqual(updates,["30"]);
+});
+
+test("online leads recheck the SDR and source, exclude disqualified and customer records, and surface only exact owned tasks",async t=>{
+  const {records,links,queries,store,creates,updates}=await fixture(t);
+  const add=(id,overrides={})=>records.contacts[id]={id,properties:{
+    sdr_owner:owner,hs_analytics_source:"ORGANIC_SEARCH",hs_lead_status:"NEW",company_id:"20",...overrides,
+  }};
+  add("10",{firstname:"Taylor",createdate:"2025-01-03T13:05:00Z",notes_last_contacted:"2025-01-03"});
+  add("11",{hs_analytics_source:"PAID_SOCIAL"});
+  add("12",{sdr_owner:other});
+  add("13",{hs_analytics_source:"OFFLINE"});
+  add("14",{hs_analytics_source:"UNKNOWN"});
+  add("15",{hs_lead_status:"UNQUALIFIED"});
+  add("16",{hs_lead_status:"Existing Client"});
+  add("17",{lifecyclestage:"customer"});
+  add("18",{do_not_contact:"true"});
+  add("19",{hs_analytics_source:""});
+  add("20",{rm_meeting_outcome:"Unqualified"});
+  add("21",{company_id:"21"});
+  add("22",{company_id:"22"});
+  add("23",{company_id:"23"});
+  add("24",{email:"internal@bayt.net"});
+  records.companies["21"]={id:"21",properties:{account_type:"Retention"}};
+  records.companies["22"]={id:"22",properties:{sdr_owner:other}};
+  links["contacts/tasks"]["10"]=["30","32","34"];
+  links["contacts/tasks"]["11"]=["32","33"];
+  const result=await store().online("marita","9");
+  assert.deepEqual(queries[0].filters[0],{propertyName:"sdr_owner",operator:"EQ",value:owner});
+  assert.equal(queries[0].filters[1].propertyName,"hs_analytics_source");
+  assert.ok(!queries[0].filters[1].values.includes("OFFLINE"));
+  assert.deepEqual(queries[0].filters[2],{propertyName:"hs_object_id",operator:"GT",value:"9"});
+  assert.equal(queries[0].limit,50);
+  assert.equal(result.scanned,15);
+  assert.equal(result.unverified,1);
+  assert.equal(result.after,"24");
+  assert.deepEqual(result.items.map(r=>[r.contactId,r.source,r.taskId]),[["10","Organic Search","30"],["11","Paid Social",undefined]]);
+  assert.ok(result.items[0].contactUrl.includes("10"));
+  assert.deepEqual([creates,updates],[[],[]]);
+});
+
+test("online leads use all contact calls, skip unknown histories and keep unanswered leads",async t=>{
+  const {crm,records,links,store}=await fixture(t);
+  const add=(id,calls)=>{
+    records.contacts[id]={id,properties:{sdr_owner:owner,hs_analytics_source:"DIRECT_TRAFFIC",
+      hs_lead_status:"ATTEMPTED_TO_CONTACT",phone:"+201010101010",whatsapp_opt_in:"true"}};
+    links["contacts/calls"][id]=calls;
+  };
+  add("10",["101","102"]);
+  add("11",["101"]);
+  add("12",["103"]);
+  add("13",["104"]);
+  add("14",["105"]);
+  add("15",null);
+  add("16",null);
+  add("17",["106"]);
+  const call=(id,hs_call_disposition,hs_call_status)=>records.calls[id]={id,properties:{hs_call_disposition,hs_call_status,
+    hubspot_owner_id:other,hs_timestamp:"2022-01-01T00:00:00Z"}};
+  call("101","73a0d17f-1163-4015-bdd5-ec830791da20","COMPLETED");
+  call("102",[...CONNECTED_DISPOSITIONS][0],"COMPLETED");
+  call("103","unknown","COMPLETED");
+  call("104","","NO_ANSWER");
+  call("106",WRONG_NUMBER_DISPOSITION,"COMPLETED");
+  crm.confirmEmptyHistory=async(from,to,id)=>from==="contacts"&&to==="calls"&&id==="16";
+  const result=await store().online("marita");
+  assert.equal(result.unverified,3);
+  assert.deepEqual(result.items.map(row=>row.contactId),["11","13","16","17"]);
+  assert.equal(result.items.at(-1).phone,"");
+  assert.equal(result.items.at(-1).whatsappOptIn,false);
+  crm.readAssociations=async()=>{throw Error("incomplete HubSpot batch")};
+  await assert.rejects(store().online("marita"),/incomplete/);
+});
+
 test("one candidate per company, historic calls and other contacts' activity excluded",async t=>{
   const {store,links,records,queries}=await fixture(t);
   assert.deepEqual((await store().candidates("marita","9")).items.map(c=>c.contactId),["10"]);
