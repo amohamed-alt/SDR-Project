@@ -19,6 +19,8 @@ import {
   disconnectGoogleCalendar,
 } from "@/lib/google-calendar";
 import { listOwners } from "@/lib/hubspot";
+import { getWorkspaceTask } from "@/lib/workspace-tasks";
+import { recentInvite, type InviteNotice } from "@/lib/meeting-feedback";
 import { calendarAccess } from "@/lib/calendar-access";
 import { readHostFreeBusy } from "@/lib/domain-freebusy";
 import { meetingDurations, meetingInterval } from "@/lib/meeting-time";
@@ -31,6 +33,7 @@ export const runtime = "nodejs";
 
 const availabilitySchema = z.object({
   hostOnly: z.boolean().optional(),
+  taskId: z.string().regex(/^[1-9]\d{0,19}$/).optional(),
   salesHostBooking: z.boolean().optional(),
   includeOrganizerAsAttendee: z.boolean().optional(),
   organizerId: z.enum(CALENDAR_ORGANIZER_IDS).default("marita"),
@@ -140,10 +143,19 @@ export async function POST(request: NextRequest) {
     // Free/busy consent cannot create a meeting on someone else's calendar.
     const canHost = booking && availability.status === "available" && request.headers.get("x-workspace-mode") !== "simulate"
       ? await canWriteSalesCalendar(input.organizerId, selection.calendarId) : undefined;
+    // Keep host-only lookups independent from contact and invitation history.
+    let previousInvitation:InviteNotice|undefined;
+    if(canHost&&input.taskId&&(actor==="daniel"||actor==="marita")){
+      const task=await getWorkspaceTask(actor,input.taskId);
+      if(task?.id!==input.taskId||task.owner!==actor||!task.contactId||task.ownershipConflict||task.doNotContact||task.emailOptOut||task.status==="COMPLETED"){
+        return NextResponse.json({error:"Check task access and contact preferences before inviting."},{status:409});
+      }
+      previousInvitation=await recentInvite(actor,task.contactId);
+    }
     const blocked = availability.blockedBy === "organizer" ? organizer.shortName
       : availability.blockedBy === "secondary" ? selection.secondaryCalendarId : selection.calendarId;
     return NextResponse.json({
-      canHost,
+      canHost,previousInvitation,
       ...(actor !== "legacy" || selection.secondaryCalendarId ? { status: availability.status, hostStatus: availability.hostStatus,
         salesStatus: availability.salesStatus, secondaryStatus: availability.secondaryStatus,
         checkedAt: availability.checkedAt } : availability),

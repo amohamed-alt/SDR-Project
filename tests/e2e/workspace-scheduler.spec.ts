@@ -11,7 +11,7 @@ test("scheduler checks both calendars, previews the exact guest and books only a
   };
   const sales = { id: "76369995", name: "Sales One", email: "sales@talentera.com", secondaryEmail: "sales@bayt.net" };
   const email = "test@bayt.net";
-  let busy = true, canHost = false, bookings = 0;
+  let busy = true, canHost = false, bookings = 0, existing=false;
   const guestEmails = ["hr@example.org", "ceo@example.org"];
   await page.route("**/api/**", route => route.fulfill({ json: { items: [] } }));
   await page.route("**/api/workspace/**", route => {
@@ -36,9 +36,10 @@ test("scheduler checks both calendars, previews the exact guest and books only a
     }
     if (url.pathname.endsWith("/availability")) {
       const body = route.request().postDataJSON();
-      expect(body).toMatchObject({ organizerId: "daniel", salesOwnerId: sales.id, durationMinutes: 45,
+      expect(body).toMatchObject({ taskId:task.id, organizerId: "daniel", salesOwnerId: sales.id, durationMinutes: 45,
         secondaryEmail: sales.secondaryEmail, salesHostBooking: true, includeOrganizerAsAttendee: expect.any(Boolean) });
       return route.fulfill({ json: {
+        previousInvitation:existing?{key:"a".repeat(64),at:Date.parse("2026-12-15T11:00Z"),end:Date.parse("2026-12-18T10:30Z"),operator:"manager"}:undefined,
         canHost, hostStatus: body.includeOrganizerAsAttendee ? "available" : "skipped",
         salesStatus: "available", secondaryStatus: busy ? "busy" : "available", salesOwner: sales,
         status: busy ? "busy" : "available", message: busy ? "Bayt calendar is busy." : "All calendars are free.",
@@ -48,7 +49,7 @@ test("scheduler checks both calendars, previews the exact guest and books only a
       expect(route.request().postDataJSON()).toMatchObject({
         organizerId: "daniel", salesOwnerId: sales.id, durationMinutes: 45, taskId: task.id, contactIds: [task.contactId],
         salesHostBooking: true, includeOrganizerAsAttendee: false, guestEmails,
-        reviewed: { invitationConfirmed: true, contactEmail: task.email, organizerEmail: email, salesEmail: sales.email,
+        reviewed: { previousInvitation:"a".repeat(64), invitationConfirmed: true, contactEmail: task.email, organizerEmail: email, salesEmail: sales.email,
           secondaryEmail: sales.secondaryEmail, bassamEmail, guestEmails, includeOrganizerAsAttendee: false },
       });
       bookings++;
@@ -116,13 +117,17 @@ test("scheduler checks both calendars, previews the exact guest and books only a
   await expect(review).toContainText([task.email, bassamEmail, ...guestEmails].join(", "));
   await expect(review).not.toContainText(email);
   await expect(send).toBeVisible();
+  existing=true;
   await dialog.getByLabel("Meeting title").fill("New subject");
   await expect(send).toHaveCount(0);
   await check.click();
-  await expect(send).toBeVisible();
+  await expect(send).toHaveCount(0);
+  await expect(dialog.getByRole("alert").filter({hasText:"An invitation was already"})).toContainText(/already sent.*15 Dec.*manager.*18 Dec/);
+  const another=dialog.getByRole("button",{name:"Send another invitation & log in HubSpot"});
+  await expect(another).toBeVisible();
   expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
   expect(bookings).toBe(0);
-  await send.click();
+  await another.click();
   await expect(dialog.getByText(/Invitations sent/)).toBeVisible();
   expect(bookings).toBe(1);
 });

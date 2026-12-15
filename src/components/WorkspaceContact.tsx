@@ -37,7 +37,7 @@ import preview from "./RepMessagePreview.module.css";
 const steps: Channel[]=["call","email","whatsapp","linkedin"];
 const names={call:"Call",email:"Email",whatsapp:"WhatsApp",linkedin:"LinkedIn"};
 type Detail={name:string;opening:string};
-type Generation={caseId?:ExampleId;angle?:number;angleLabel?:string;angleCount?:number;local?:boolean;cached?:boolean;fallbackReason?:"limit"|"validation"|"unavailable";localChannels?:Channel[];newsChannels?:Channel[]};
+type Generation={differentEmail?:boolean;questions?:import("@/lib/draft-asks").ReplyQuestions;caseId?:ExampleId;suggestedExample?:ExampleId;angle?:number;angleLabel?:string;angleCount?:number;local?:boolean;cached?:boolean;fallbackReason?:"limit"|"validation"|"unavailable";localChannels?:Channel[];newsChannels?:Channel[]};
 type Edited=Partial<Record<keyof DraftSet,{text:string;source?:string}>>;
 const empty:Detail={name:"",opening:""};
 function checkDetail(value:Detail,lang:OutreachLanguage) {
@@ -125,6 +125,7 @@ function Contact({task,siblings,onStop,ai,onComplete,onReschedule,canWork,onPend
  const [returning]=useState(()=>!!task.insights&&guided&&progress.attempts===1&&!progress.connected&&!progress.wrong&&!progress.replied);
  const [selectedStep,setStep]=useState<Channel>(returning?"call":guided&&progress.attempts?suggestedStep(progress)??"call":task.type==="EMAIL"?"email":task.type==="LINKED_IN_MESSAGE"?"linkedin":"call");
  const [response,setResponse]=useState("unknown");
+ const stopDialog=useRef<(()=>void)|null>(null);
  const narrow=guided&&task.insights&&!progress.connected&&!recovery&&history?.contact!=="connected"&&
    (returning||(!priorAttempts&&history?.count===1&&history.contact==="attempted"&&history.lastCall?.outcome==="Unanswered"));
  // Don't switch away from a channel already open while CRM history is arriving.
@@ -179,7 +180,7 @@ function Contact({task,siblings,onStop,ai,onComplete,onReschedule,canWork,onPend
      try{
        const r=await fetch("/api/workspace/trials",{method:"POST",headers,body:JSON.stringify({
          action:value?"reply":"resume",taskId:task.id,contactId:task.contactId,companyId:task.companyId,
-         ...(!value?{reviewedAt:progress.replyAt}:{}),
+         ...(!value?{reviewedAt:progress.replyAt}:attribute?{}:{pauseOnly:true}),
          ...(attribute&&value&&response!=="unknown"?{channel:response.split("-")[0],outcome:response.split("-")[1]}:{})})});
        if(!r.ok)throw Error();
        const result=await r.json();
@@ -209,7 +210,7 @@ function Contact({task,siblings,onStop,ai,onComplete,onReschedule,canWork,onPend
  }
  const field=useRef<HTMLTextAreaElement>(null);
  const input=inputs[language],detail=checkDetail(input,language),manual=edited[language];
- const meeting=sets[language],cold=replyDraft(task,language,meeting);
+ const meeting=sets[language],cold=replyDraft(task,language,meeting,origin[language]?.questions,origin[language]?.differentEmail?undefined:origin[language]?.caseId??origin[language]?.suggestedExample);
  const base={...meeting};
  for(const k of steps)if(!meetingAsks[language][k])base[k]=cold[k];
  const draft={...base,subject:manual.subject?.text??base.subject};
@@ -219,7 +220,8 @@ function Contact({task,siblings,onStop,ai,onComplete,onReschedule,canWork,onPend
   draft[channel]=body.text;
   if(channel===step)conflict=body.conflict;
  }
- const generated=origin[language],localChannel=generated?.local||generated?.localChannels?.includes(step);
+ const generated=origin[language],localWithNews=generated?.newsChannels?.includes(step)&&!generated?.localChannels?.includes(step);
+ const localChannel=!localWithNews&&(generated?.local||generated?.localChannels?.includes(step));
  const source=localChannel&&news[language]?.source?undefined:news[language],pos=steps.indexOf(step);
  const label=(k:Channel)=>names[k];
  const declined=("whatsappDeclined" in task&&task.whatsappDeclined===true);
@@ -258,7 +260,9 @@ function Contact({task,siblings,onStop,ai,onComplete,onReschedule,canWork,onPend
    if(!result.draft||![...steps,"subject" as const].every(k=>typeof result.draft[k]==="string"&&result.draft[k].trim()))throw Error();
    if(background&&revision!==version.current)return;
    setNews(x=>({...x,[language]:(research||result.source)?{source:result.source,newsStatus:result.newsStatus,newsReason:result.newsReason}:undefined}));
-   setOrigin(x=>({...x,[language]:{caseId,angle:result.angle,angleLabel:result.angleLabel,angleCount:result.angleCount,cached:result.cached,fallbackReason:result.fallbackReason,local:result.local,localChannels:result.localChannels,newsChannels:result.newsChannels}}));
+   setOrigin(x=>({...x,[language]:{caseId,suggestedExample:result.suggestedExample,questions:result.questions,angle:result.angle,angleLabel:result.angleLabel,angleCount:result.angleCount,cached:result.cached,fallbackReason:result.fallbackReason,local:result.local,localChannels:result.localChannels,newsChannels:result.newsChannels}}));
+   const hint=result.suggestedExample;
+   if(!caseId&&hint)selectExample(current=>current===example?hint:current);
    setSets(x=>({...x,[language]:result.draft}));
    setEdited(x=>({...x,[language]:{}}));
    if(!background)setMessage("");
@@ -342,6 +346,7 @@ function Contact({task,siblings,onStop,ai,onComplete,onReschedule,canWork,onPend
   <div className={styles.inset}>
     <div className={styles.subject}><span dir="auto">{task.subject.replace(/^\[SDR · Abdullah\]\s*/,"")}</span>{task.assignedByAbdullah&&<small>Created by Abdullah</small>}</div>
     {task.context&&<details><summary>Task notes</summary><p dir="auto">{task.context}</p></details>}
+    {linked&&!related&&!task.doNotContact&&<small>Loaded list only · Check All open for other callbacks.</small>}
     {related&&<div role="note" aria-label="Related tasks" className={local.notice}>
      {related.count} other open task{related.count===1?"":"s"} for this contact in the loaded list.
      {related.scheduled&&<> Next follow-up · {timeLabels.join(" / ")}. Check before reaching out.</>}
@@ -363,7 +368,7 @@ function Contact({task,siblings,onStop,ai,onComplete,onReschedule,canWork,onPend
       </li>)}
     </ol>
     {canWork&&!task.doNotContact&&!task.ownershipConflict&&!recovery&&!researchTask&&<div className={styles.row}>
-      <ConversationGuide task={task} language={language} example={example} onSelect={selectExample}
+      <ConversationGuide stopRef={stopDialog} task={task} language={language} example={example} onSelect={selectExample}
        paused={paused} connected={!!progress.connected} pending={busy}
        onCalendar={!task.emailOptOut&&task.email?()=>scheduler.current?.click():undefined}
        onStop={linked&&!simulate&&onStop?stopOutreach:undefined}
@@ -407,7 +412,7 @@ function Contact({task,siblings,onStop,ai,onComplete,onReschedule,canWork,onPend
       <button type="button" className={styles.secondary} onClick={()=>setRequestReplace(undefined)}>Keep edits</button>
       <button type="button" className={styles.primary} onClick={()=>generate(requestReplace.research,true,false,requestReplace.caseId)}>Replace drafts</button>
     </div>}
-    {generated&&!preparing&&<small role="status">{generated.caseId?"Work example · ":""}{localChannel?"Local draft · review the details":generated.newsChannels?.includes(step)?"Local draft · company news":source?.source?"AI draft · company news":"AI draft · no news used"}{generated.angleLabel&&!localChannel?" · "+generated.angleLabel:""}{generated.cached&&!localChannel?" · reused":""}
+    {generated&&!preparing&&<small role="status">{generated.caseId?"Work example · ":""}{localChannel?"Local draft · review the details":localWithNews?"Local draft · company news":source?.source?"AI draft · company news":"AI draft · no news used"}{generated.angleLabel&&!localChannel&&!localWithNews?" · "+generated.angleLabel:""}{generated.cached&&!localChannel?" · reused":""}
       {generated.fallbackReason==="limit"?" · team AI limit reached":generated.fallbackReason==="validation"?" · AI text failed review":generated.fallbackReason==="unavailable"?" · AI unavailable":""}</small>}
     {source&&(simulate&&source.source?<small>Company news · {source.source.date} · <bdi>{source.source.title}</bdi></small>:<NewsEvidence result={source}/>)}
     {step==="call"?<div className={styles.row}>{task.type==="CALL"?<>
@@ -473,7 +478,7 @@ function Contact({task,siblings,onStop,ai,onComplete,onReschedule,canWork,onPend
           version.current++;modified.current=true;onDirty?.(true);
           setSets(s=>({...s,[language]:{...s[language],[step]:hook.draft[step],...(step==="email"?{subject:hook.draft.subject}:{})}}));
           setEdited(s=>({...s,[language]:{...s[language],[step]:undefined,...(step==="email"?{subject:undefined}:{})}}));
-          setOrigin(s=>({...s,[language]:{...s[language],localChannels:[...(s[language]?.localChannels||[]),step]}}));
+          setOrigin(s=>({...s,[language]:{...s[language],differentEmail:step==="email"||s[language]?.differentEmail,questions:{...s[language]?.questions,[step]:undefined},localChannels:[...(s[language]?.localChannels||[]),step]}}));
           setMessage("Industry hook applied to "+label(step)+". Review before using.");
         }}>Use for {label(step)}</button>
        </>}
@@ -485,8 +490,12 @@ function Contact({task,siblings,onStop,ai,onComplete,onReschedule,canWork,onPend
      {!task.doNotContact&&!recovery&&!researchTask&&<WorkspaceScheduler actor={task.owner} task={task} managerMode={managerMode} triggerRef={scheduler}
        suggestedAgenda={meetingAgenda(task.owner,example,language)}/>}
      {!paused&&!recovery&&!researchTask&&!task.doNotContact&&<div className={styles.inline}>
-      {linked&&!simulate&&task.insights&&<select aria-label="Reply channel and outcome" value={response} disabled={busy} onChange={e=>setResponse(e.target.value)}>
+      {linked&&!simulate&&(task.insights||onStop)&&<select aria-label="Reply channel and outcome" value={response} disabled={busy} onChange={e=>{
+        if(e.target.value==="stop"){setResponse("unknown");stopDialog.current?.();return;}
+        setResponse(e.target.value);
+       }}>
        <option value="unknown">Reply · unknown channel</option>
+       {onStop&&!task.ownershipConflict&&<option value="stop">Asked for no further contact…</option>}
        {(["email","whatsapp","linkedin"] as const).map(c=><optgroup key={c} label={names[c]}>
          <option value={c+"-reply"}>{names[c]} · replied</option>
          <option value={c+"-positive"}>{names[c]} · positive reply</option>

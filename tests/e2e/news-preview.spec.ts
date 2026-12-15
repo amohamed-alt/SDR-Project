@@ -73,7 +73,7 @@ test("a manager rehearses all four channels with one example and changes the ask
    if(path.endsWith("/preview")){
     const draft={email:"Hi,\n\nAn example.\n\nMeet for 10 minutes?",subject:"Test",call:"Hi, a call opener",whatsapp:"Hi, one case",linkedin:"Hi, a peer note"};
     const pack={draft,reply:{...draft,email:"Hi,\n\nAn example.\n\nShall I send it?"},local:false};
-    return json({source:null,newsStatus:"skipped",drafts:{marita:pack,daniel:pack}});
+    return json({source:null,newsStatus:"skipped",drafts:{marita:{...pack,localChannels:["linkedin","call"]},daniel:pack}});
    }
    return json({items:[],tasks:[],total:0,after:null});
  });
@@ -91,6 +91,7 @@ test("a manager rehearses all four channels with one example and changes the ask
  await expect(p.getByText(/In Evalufy/)).toBeVisible();
  expect(posts).toHaveLength(0);
  await p.getByRole("button",{name:"Preview without news"}).click();
+ await expect(p.getByText(/6 AI-generated · 2 local/)).toBeVisible();
  await expect(p.getByText(/Shall I send it/)).toHaveCount(2);
  await p.getByLabel("First name for this preview").fill("Laila");
  await expect(p.getByText(/Hi Laila, a call opener/)).toHaveCount(2);

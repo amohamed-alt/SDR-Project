@@ -154,3 +154,39 @@ test("group by known example and operator, distinguish repeated sends from disti
  assert.equal(rows.filter(r=>r.operator==="manager").length,1);
  assert.doesNotMatch(JSON.stringify(rows),/Omar|Unknown business|bank|رسالة|@[a-z]/);
 });
+
+test("a reply with no channel cannot credit the last message and unlinked contacts are counted once on each list",async t=>{
+ const dir=await mkdtemp(path.join(os.tmpdir(),"unmatched-reply-"));
+ t.after(()=>rm(dir,{recursive:true,force:true}));
+ const start=Date.now();t.mock.method(Date,"now",()=>start);
+ const {unmatchedReplies}=await import("../src/lib/workspace-hooks.ts");
+ await trackTouch("daniel",{taskId:"3",contactId:"100",channel:"email",body:"Test message"},dir);
+ const unknown=()=>trackOutcome("daniel","100","positive",undefined,dir);
+ assert.equal(await unknown(),false);assert.equal(await unknown(),false);
+ assert.equal(await trackOutcome("daniel","100","reply","whatsapp",dir),false);
+ assert.equal(await trackOutcome("marita","200","reply","linkedin",dir),false);
+ assert.deepEqual(await unmatchedReplies(dir),{unknown:1,noSend:1,people:2});
+ assert.equal((await hookReport(dir))[0].positive,0);
+ assert.equal((await hookReport(dir))[0].replies,0);
+ assert.equal(await trackOutcome("daniel","100","reply","email",dir),true);
+ assert.equal((await hookReport(dir))[0].replies,1);
+ Date.now.mock.mockImplementation(()=>start+31*86400000);
+ assert.deepEqual(await unmatchedReplies(dir),{unknown:0,noSend:0,people:0});
+});
+
+test("only the confirmed body with its generated ask earns that angle, including a suggested talk track",async t=>{
+ const dir=await mkdtemp(path.join(os.tmpdir(),"hook-asked-"));t.after(()=>rm(dir,{recursive:true,force:true}));
+ const {exampleDraft}=await import("../src/lib/example-draft.ts"),{replyDraft}=await import("../src/lib/draft-asks.ts");
+ const task={id:"151",contactId:"92",owner:"daniel",firstName:"Omar",country:"United Arab Emirates"};
+ const draft=exampleDraft(task,"analytics","en"),questions={email:"Which figure should the graduate check first?"};
+ const sender={taskId:task.id,contactId:task.contactId,channel:"email",subject:draft.subject};
+ const reply=replyDraft(task,"en",draft,questions,"analytics");
+ await rememberDraft(task,"en",{draft,angle:2,questions,suggestedExample:"analytics",source:{kind:"graduates"},newsChannels:["whatsapp"]},dir);
+ for(const body of [reply.email,reply.email.replace("figure","report")])await trackTouch(task.owner,{...sender,body},dir);
+ await trackTouch(task.owner,{...sender,channel:"whatsapp",body:reply.whatsapp},dir);
+ const report=await hookReport(dir);
+ const matched=report.find(r=>r.example==="analytics"&&r.channel==="email");
+ assert.ok(matched);assert.equal(matched.sent,1);assert.match(matched.label,/Reply/);assert.equal(matched.news,true);
+ assert.equal(report.filter(r=>r.label==="Edited or local").length,2);
+ assert.doesNotMatch(JSON.stringify(report),/Omar|graduate check|Which figure/);
+});

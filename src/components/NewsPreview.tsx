@@ -35,6 +35,9 @@ type Preview=NewsResult & {
  drafts:Record<"daniel"|"marita",{draft:DraftSet;reply?:DraftSet;local:boolean;localChannels?:string[];newsChannels?:string[]}>;
 };
 
+function countLocal(data:Preview){
+ return Object.values(data.drafts).reduce((n,p)=>n+(p.local?4:new Set([...(p.localChannels??[]),...(p.newsChannels??[])]).size),0);
+}
 export function NewsEvidence({result}:{result:NewsResult}){
  const {source,newsStatus,newsReason}=result;
  if(!source){
@@ -71,7 +74,7 @@ export function NewsPreview({onChecked}:{lang?:OutreachLanguage;onChecked:()=>vo
   if(busy||searchNews||!selected)return;
   const practice=(owner:"daniel"|"marita")=>{
     const person={owner,country},draft=exampleDraft(person,selected.id,language);
-    return {draft,reply:replyDraft(person,language,draft),local:true};
+    return {draft,reply:replyDraft(person,language,draft,undefined,selected.id),local:true};
   };
   clear();
   setResult({offline:true,source:null,newsStatus:"skipped",drafts:{daniel:practice("daniel"),marita:practice("marita")}});
@@ -134,7 +137,8 @@ export function NewsPreview({onChecked}:{lang?:OutreachLanguage;onChecked:()=>vo
      }</p>}
      <div role="status">{busy?(searchNews?"Checking company news and preparing drafts…":"Preparing example drafts…"):
        result?.offline?"Local examples · no credits used. Company domain and news are ignored.":result?<NewsEvidence result={result}/>:null}</div>
-     {result&&<div className={styles.row}>
+     {result&&!result.offline&&<small>Channel drafts · {8-countLocal(result)} AI-generated · {countLocal(result)} local. Counts include reused drafts.</small>}
+      {result&&<div className={styles.row}>
        <label>First name for this preview
          <input dir={direction} lang={language} value={name} maxLength={40} autoComplete="off"
            onChange={e=>setName(e.target.value)} placeholder={language==="ar"?"سعود":"Saud"}/>
@@ -151,7 +155,7 @@ export function NewsPreview({onChecked}:{lang?:OutreachLanguage;onChecked:()=>vo
        const draft=!meeting&&reply?reply:original;
        return <article key={owner}>
          <h3>{repLabel(owner,"en")} · <bdi>{repBrand(owner,"en")}</bdi></h3>
-         {local&&!result.offline&&<p className={styles.warning}>Local draft using a work example, without news.</p>}
+         {local&&!result.offline&&<p className={styles.warning}>{newsChannels?.length?"Local examples. Channels using the source are marked.":"Local draft using a work example, without news."}</p>}
          {draft.call&&<>
            <strong className={styles.inline}><Phone size={16} aria-hidden/>Call opener</strong>
            {!local&&localChannels?.includes("call")&&<small>Local draft · no news used</small>}

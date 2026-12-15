@@ -95,3 +95,52 @@ test("changed contact, reassigned host, stale meeting and CRM outage are unresol
  assert.deepEqual((await report()).rows,[]);
  assert.equal((await saveSalesReview({key:r.key,end:r.end,revision:0,decision:"no_need",confirm:true},crm,root)).ok,false);
 });
+
+test("a booking made 40 days ago remains reviewable for 30 days after its scheduled end and reports its real operator",async t=>{
+ const {crm,root,report,now,row}=await fixture(t);
+ const day=86400000,end=now-5*day;
+ Date.now.mock.mockImplementation(()=>now-40*day);
+ row.properties.hs_meeting_end_time=String(end);
+ const {recentInvite}=await import("../src/lib/meeting-feedback.ts");
+ const ref={id:row.id,ownerId:row.properties.hubspot_owner_id,scheduledEnd:end,operator:"manager"};
+ await trackOutcome("daniel","87654321","meeting",undefined,root,ref);
+ Date.now.mock.mockImplementation(()=>now);
+ const result=await report();
+ assert.equal(result.rows.length,1);
+ const [r]=result.rows;
+ assert.deepEqual([r.status,r.operator,r.decision],["held","manager","pending"]);
+ assert.ok((await saveSalesReview({key:r.key,end,revision:0,decision:"qualified",confirm:true},crm,root)).ok);
+ const notice=await recentInvite("daniel","87654321",root);
+ assert.equal(notice.end,end);
+ assert.equal(notice.key,r.key);
+ assert.equal(notice.operator,"manager");
+ assert.deepEqual(Object.keys(notice).sort(),["at","end","key","operator"]);
+ assert.equal(await recentInvite("marita","87654321",root),undefined);
+ assert.equal(await recentInvite("daniel","1111",root),undefined);
+ Date.now.mock.mockImplementation(()=>end+31*day);
+ assert.deepEqual((await report()).rows,[]);
+ assert.equal(await recentInvite("daniel","87654321",root),undefined);
+ assert.equal((await saveSalesReview({key:r.key,end,revision:1,decision:"pending",confirm:true},crm,root)).ok,false);
+});
+
+test("a later invitation on the same list wins, old duplicate callbacks never mask it and simultaneous sends are held",async t=>{
+ const {root,now,row}=await fixture(t);
+ const {recentInvite,holdInvitation}=await import("../src/lib/meeting-feedback.ts");
+ const a={id:row.id,ownerId:row.properties.hubspot_owner_id,scheduledEnd:now+60000,operator:"rep"};
+ const b={...a,id:"88888",operator:"manager"};
+ const send=v=>trackOutcome("daniel","87654321","meeting",undefined,root,v);
+ const active=()=>recentInvite("daniel","87654321",root);
+ const release=holdInvitation("daniel","87654321");
+ assert.equal(holdInvitation("daniel","87654321"),null);
+ release();
+ const next=holdInvitation("daniel","87654321");
+ assert.equal(typeof next,"function");next();
+ await send(a);
+ const first=await active();assert.equal(first.operator,"rep");
+ Date.now.mock.mockImplementation(()=>now);
+ await send(b);await send(a);
+ const current=await active();
+ assert.equal(current.operator,"manager");
+ assert.notEqual(first.key,current.key);
+ assert.equal(current.at,now);
+});

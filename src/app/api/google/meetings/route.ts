@@ -1,3 +1,4 @@
+import {holdInvitation,recentInvite} from "@/lib/meeting-feedback";
 import {trackOutcome} from "@/lib/workspace-hooks";
 import { revalidateTag } from "next/cache";
 import { NextRequest, NextResponse } from "next/server";
@@ -75,6 +76,7 @@ const bookingSchema = z.object({
   taskId: z.string().regex(/^[1-9]\d{0,19}$/).optional(),
   reviewed: z.object({
     invitationConfirmed: z.literal(true),
+    previousInvitation: z.string().regex(/^[a-f0-9]{64}$/).optional(),
     contactEmail: normalizedEmailSchema.optional(),
     bassamEmail: normalizedEmailSchema,
     guestEmails: z.array(normalizedEmailSchema).max(20),
@@ -258,6 +260,7 @@ export async function POST(request: NextRequest) {
   let calendarAccessToken = "";
   let bookingCalendar: string | undefined;
   let hubspotMeetingId = "";
+  let releaseInvite:(()=>void)|null=null;
 
   try {
     const connection = await calendarConnectionStatus(input.organizerId);
@@ -276,6 +279,12 @@ export async function POST(request: NextRequest) {
       if (task?.id !== input.taskId || !reviewed?.contactEmail ||
           !canInvite(task, actor, input.contactIds[0], reviewed.contactEmail)) {
         return NextResponse.json({ error: "Task access, contact preferences or addresses changed. Refresh and review." }, { status: 409 });
+      }
+      releaseInvite=holdInvitation(actor,task.contactId);
+      if(!releaseInvite)return NextResponse.json({error:"An invitation is in progress for this contact. Check Calendar before retrying."},{status:409});
+      const last=await recentInvite(actor,task.contactId);
+      if(last?.key!==reviewed.previousInvitation){
+        return NextResponse.json({error:"Another invitation was recorded or changed. Review the latest invitation before sending."},{status:409});
       }
     }
     const [emailContactDetails, legacyContactRecords, owners] = await Promise.all([
@@ -466,7 +475,7 @@ export async function POST(request: NextRequest) {
     );
 
     if(input.taskId&&(actor==="daniel"||actor==="marita")&&input.contactIds[0]){
-      await trackOutcome(actor,input.contactIds[0],"meeting",undefined,undefined,{id:hubspotMeetingId,ownerId:input.salesOwnerId}).catch(()=>{});
+      await trackOutcome(actor,input.contactIds[0],"meeting",undefined,undefined,{id:hubspotMeetingId,ownerId:input.salesOwnerId,scheduledEnd:Date.parse(interval.endUtc),operator:delegated?"manager":"rep"}).catch(()=>{});
     }
     try {
       revalidateTag("sdr-dashboard", "max");
@@ -542,5 +551,7 @@ export async function POST(request: NextRequest) {
       }`,
       requestId: input.requestId,
     }, { status: status >= 400 && status < 600 ? status : 500 });
+  } finally {
+    releaseInvite?.();
   }
 }

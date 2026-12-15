@@ -1,7 +1,7 @@
 import {test,expect,type Page} from "@playwright/test";
 import {exampleDraft} from "../../src/lib/example-draft";
 
-async function example(page:Page,settings:{blocked?:boolean,connected?:boolean,ai?:boolean,linked?:boolean}={}){
+async function example(page:Page,settings:{blocked?:boolean,connected?:boolean,ai?:boolean,linked?:boolean,suggested?:boolean}={}){
  const posts:{path:string,data:Record<string,unknown>}[]=[];
  const task={owner:"daniel",id:"30",company:"Nile Desk",domain:"example.org",country:"Egypt",contactId:"44",companyId:"45",
   phone:"+201000000000",firstName:"Omar",email:"sample@example.org",context:"PRIVATE DETAIL",subject:"Email Omar",
@@ -14,6 +14,7 @@ async function example(page:Page,settings:{blocked?:boolean,connected?:boolean,a
    const json=(body:object)=>route.fulfill({json:body});
    if(request.method()==="POST"){
     const data=request.postDataJSON();posts.push({path,data});
+    if(path.endsWith("/draft")&&settings.suggested&&!data.caseId)return json({draft:exampleDraft(task,"analytics",data.lang),suggestedExample:"analytics",angle:0,angleCount:6,source:null});
     if(path.endsWith("/draft"))return json({draft:exampleDraft(task,data.caseId||"unknown",data.lang),angle:0,angleCount:6,source:null});
     if(path.endsWith("/contact-stop"))return json({key:"e".repeat(32)});
     if(path.endsWith("/trials"))return json({trials:{attempts:0,replied:data.action==="reply",replyAt:151}});
@@ -165,7 +166,7 @@ test("use an example pack offline, protect my edits and rehearse commercial ques
  const talk=page.getByRole("button",{name:"Talk track",exact:true});
  const body=page.getByLabel("Draft",{exact:true});
  await talk.click();
- for(const label of ["Pricing","Integration"]){
+ for(const label of ["Pricing","Integration","Interesting idea"]){
   const choice=guide.getByRole("button",{name:label,exact:true});
   await choice.click();
   await expect(guide.getByRole("button",{name:/Open scheduler|Use in email|Copy example|Draft this case/})).toHaveCount(0);
@@ -181,4 +182,33 @@ test("use an example pack offline, protect my edits and rehearse commercial ques
  await guide.getByRole("button",{name:/Use local drafts/}).click();
  await expect(body).toHaveValue("Keep my edits");
  expect(posts).toHaveLength(0);
+});
+
+test("the reply picker routes a removal request to the existing team block without logging an ordinary reply",async({page})=>{
+ const posts=await example(page);
+ await expect(page.getByText(/Loaded list only/)).toBeVisible();
+ await page.getByLabel("Reply channel and outcome").selectOption("stop");
+ const guide=page.getByRole("dialog",{name:"Conversation guide"});
+ const apply=guide.getByRole("button",{name:"Stop outreach for this contact"});
+ await expect(guide).toBeVisible();await expect(apply).toBeDisabled();
+ await guide.getByRole("button",{name:"Close guide"}).click();
+ expect(posts).toHaveLength(0);
+ await page.getByLabel("Reply channel and outcome").selectOption("stop");
+ await guide.getByLabel(/explicitly asked/).check();
+ await apply.click();
+ await expect(page.getByText(/Workspace stop active/)).toBeVisible();
+ expect(posts.map(p=>p.path)).toEqual(["/api/workspace/contact-stop"]);
+ await expect(page.getByText(/Resume after reviewing/)).toHaveCount(0);
+});
+
+test("a verified work example preselects the matching talk track without forcing a manual selection on later requests",async({page})=>{
+ const posts=await example(page,{ai:true,suggested:true});
+ await expect(page.getByLabel("Draft",{exact:true})).toHaveValue(/صفر/);
+ await page.getByRole("button",{name:"Talk track",exact:true}).click();
+ const guide=page.getByRole("dialog",{name:"Conversation guide"});
+ await expect(guide.getByLabel("Work example")).toHaveValue("analytics");
+ await guide.getByRole("button",{name:"Close guide"}).click();
+ await page.getByRole("button",{name:/New angle/}).click();
+ await expect.poll(()=>posts.length).toBe(2);
+ expect(posts[1].data.caseId).toBeUndefined();
 });

@@ -10,13 +10,14 @@ export function HookPerformance(){
  const [rows,set]=useState<HookRow[]|null>(),[rep,choose]=useState("all");
  const [period,select]=useState("all"),[operator,setOperator]=useState("all"),[channel,setChannel]=useState("all");
  const [refresh,reload]=useState(0);
+ const [unmatched,setUnmatched]=useState<{unknown:number;noSend:number;people:number}>();
  useEffect(()=>{
   const ctrl=new AbortController();
   const url="/api/workspace/hooks"+(period==="full"?"?window=full":"");
   fetch(url,{cache:"no-store",signal:ctrl.signal}).then(async r=>{
    if(!r.ok)throw Error();
    const v=await r.json();if(!Array.isArray(v.rows))throw Error();
-   if(!ctrl.signal.aborted)set(v.rows);
+   if(!ctrl.signal.aborted){set(v.rows);setUnmatched(v.unmatched)}
   }).catch(()=>{if(!ctrl.signal.aborted)set(null)});
   return ()=>ctrl.abort();
  },[period,refresh]);
@@ -41,6 +42,9 @@ export function HookPerformance(){
     <button type="button" className={styles.secondary} disabled={rows===undefined} onClick={()=>{set(undefined);reload(n=>n+1)}}>Refresh outcomes</button>
    </div>
   </div>
+  {rows&&unmatched&&unmatched.people>0&&<small className={css.note}>
+    {unmatched.people} contacts with unlinked replies · {unmatched.unknown} unknown channel · {unmatched.noSend} without a recent matching send. Both lists, last 30 days, regardless of filters. Excluded from hook credit.
+  </small>}
   {list.length===0?<p role="status">{rows===undefined?"Checking confirmed activity…":rows===null?"Activity is unavailable. Try refreshing outcomes.":"No confirmed messages for this view yet. Previews and generated drafts never count as sends."}</p>:<>
    <div className={css.summary}>
     <strong>{total("sent")} sent</strong><strong>{total("replies")} replied</strong><strong>{total("positive")} positive</strong>
@@ -54,11 +58,11 @@ export function HookPerformance(){
      <thead><tr>{["Angle & context","Channel","Sent","Replied","Positive","Booked","Held","Qualified","Check"].map(k=><th key={k}>{k}</th>)}</tr></thead>
      <tbody>{list.map((r,i)=><tr key={i}><td><b>{r.label}</b><br/><small>{[r.owner,r.operator==="manager"?"Manager":r.operator==="rep"?"SDR":"Operator unknown",r.lang.toUpperCase(),r.market,caseOptions.find(c=>c.id===r.example)?.label||r.sector,r.news?"Verified news":""].filter(Boolean).join(" · ")}</small></td>
       <td>{r.channel}</td><td>{r.sent}<br/><small>{r.people!=null&&<>{r.people} {r.people===1?"person":"people"} · </>}{r.fullWindow} with 14 days</small></td>
-      <td>{r.replies} · {Math.round(100*r.replies/r.sent)}%{r.sent<20&&<><br/><small>Small sample</small></>}</td>
+      <td>{r.replies} {r.sent>0&&r.fullWindow===r.sent?<>· {Math.round(100*r.replies/r.sent)}%</>:<small>· Window open</small>}{r.sent<20&&<><br/><small>Small sample</small></>}</td>
       <td>{r.positive}</td><td>{r.meetings}</td><td>{r.held}</td><td>{r.qualified??0}</td><td>{r.unverified}</td></tr>)}</tbody>
     </table>
    </div>
-   <small>Rows below 20 sends are flagged for review. Compare similar audiences and give each send 14 days. These counts cannot prove a hook caused a meeting.</small>
+   <small>Rates appear when all sends in a row have had 14 days. Rows below 20 sends are flagged for review. Compare similar audiences and give each send 14 days. These counts cannot prove a hook caused a meeting.</small>
   </>}
   <details><summary>How outcomes are counted</summary>
    <p>Gmail is send-only. WhatsApp and LinkedIn require confirmation. Reps mark replies by channel. Edited messages are grouped separately. Each send can count once at each stage. People are distinct within a row and may appear in other rows. The operator is the person using the workspace, regardless of the sending mailbox.</p>

@@ -1,3 +1,5 @@
+import type { ExampleId } from "./conversation-examples.ts";
+import { workLines } from "./conversation-lines.ts";
 import { invitation, marketCode, repBrand, repLabel, type DraftSet, type OutreachLanguage } from "./outreach-copy.ts";
 import { employerDisplay, type OutreachRecipient } from "./outreach-personal.ts";
 
@@ -28,15 +30,15 @@ function replyAsk(task:OutreachRecipient,lang:OutreachLanguage,channel:Written,i
  const company=includeEmployer?employerDisplay(task,lang):"";
  if(lang==="en"){
    const location=company?" at "+company:"";
-   if(channel==="linkedin")return evaluation?"Does screening sit with you"+location+"?":"Do you handle manager feedback"+location+"?";
+   if(channel==="linkedin")return evaluation?"Would you try this before interviewing"+location+"?":"What would you want on the interview note"+location+"?";
    if(channel==="whatsapp")return evaluation?"Can I share the two replies here?":"Can I share a sample interview note here?";
    return evaluation?"Would you test this before the interview"+location+" or during it?":
      "Would a note like this be useful"+location+" at the next interview?";
  }
  const eg=market==="EG",at=company?" في "+company:"";
  if(channel==="linkedin")return evaluation?
-    (eg?"الفرز المبدئي من شغلكم":"الفرز الأولي من اختصاصكم")+at+"؟":
-    (eg?"متابعة رأي المدير من شغلكم":"متابعة رأي المدير من اختصاصكم")+at+"؟";
+    (eg?"ينفع تجرّبوا ده قبل المقابلة":"يناسبكم تجرّبون الفكرة قبل المقابلة")+at+"؟":
+    (eg?"إيه اللي يهمكم يتسجّل بعد المقابلة":"أي نقطة يهمّكم توثيقها بعد المقابلة")+at+"؟";
  if(channel==="whatsapp"){
    const asset=evaluation?(eg?"الردّين":"مثال الردّين"):"مثال للملاحظة";
    if(eg)return "أبعتلك "+asset+" هنا؟";
@@ -51,7 +53,8 @@ function replyAsk(task:OutreachRecipient,lang:OutreachLanguage,channel:Written,i
 
 // Called only with the pristine generated pack. Never find-and-replace arbitrary
 // digits, questions, quoted examples, or a rep's edits. Preserve sender footers.
-export function replyDraft(task:OutreachRecipient,lang:OutreachLanguage,meeting:DraftSet):DraftSet{
+export type ReplyQuestions=Partial<Record<"email"|"linkedin",string>>;
+export function replyDraft(task:OutreachRecipient,lang:OutreachLanguage,meeting:DraftSet,questions?:ReplyQuestions,example?:ExampleId):DraftSet{
  const result={...meeting};
  for(const k of ["email","whatsapp","linkedin"] as const){
   const sep=k==="email"?"\n\n":" ";
@@ -64,7 +67,11 @@ export function replyDraft(task:OutreachRecipient,lang:OutreachLanguage,meeting:
   const suffix=[own,company,offer].find(v=>v&&message.endsWith(sep+v));
   if(!suffix)continue;
   const lead=message.slice(0,-(sep.length+suffix.length));
-  result[k]=lead+(suffix===offer?"":sep+replyAsk(task,lang,k,suffix===company))+end;
+  const fromModel=k==="whatsapp"?undefined:questions?.[k];
+  const local=example&&k==="email"?workLines(example,lang,marketCode(task.country)):undefined;
+  const concrete=local&&(task.owner==="daniel"?local.assessment:local.interview);
+  const closing=fromModel||concrete||replyAsk(task,lang,k,suffix===company);
+  result[k]=lead+(suffix===offer?"":sep+closing)+end;
  }
  return result;
 }

@@ -63,7 +63,7 @@ test("local reply and meeting choices swap only the app-owned ask, with one ques
 test("every cold role pack fits the channel, has a useful signal and never treats a rehearsal as an open job",async()=>{
  const {exampleDraft}=await import("../src/lib/example-draft.ts");
  for(const {id} of caseOptions)for(const t of [client,shop])for(const lang of ["ar","en"]){
-  const p=replyDraft(t,lang,exampleDraft(t,id,lang)),who=[t.owner,id,lang].join("/");
+  const p=replyDraft(t,lang,exampleDraft(t,id,lang),undefined,id),who=[t.owner,id,lang].join("/");
   for(const [channel,limit] of [["call",32],["email",82],["whatsapp",34],["linkedin",34]]){
     const body=p[channel],words=body.split(/\s+/).length;
     assert.ok(words<=limit,who+"/"+channel+" "+words+" · "+body);
@@ -116,5 +116,42 @@ test("pricing and technical questions get one scoping question and no claim, no 
     assert.doesNotMatch(r.line,/\d|trial|free|guarantee|meeting|اجتماع|مجانا|نضمن|خصم/);
     assert.doesNotMatch(r.line,lang==="ar"?/[a-z]/i:/[\u0600-\u06ff]/);
    }
+ }
+});
+
+test("training, data, billing and crew examples give different written openings to each product",async()=>{
+ const {exampleDraft}=await import("../src/lib/example-draft.ts");
+ for(const id of ["coaching","analytics","billing","handover"])assert.ok(caseOptions.some(o=>o.id===id),id);
+ for(const {id} of caseOptions)for(const lang of ["ar","en"]){
+  const t={owner:"daniel",country:"EG"},o={...t,owner:"marita"};
+  const a=exampleDraft(t,id,lang),b=exampleDraft(o,id,lang);
+  assert.notEqual(a.subject,b.subject,id);
+  const body=x=>x.split(/\.\s/).slice(1,-1).join(" ").trim();
+  assert.notEqual(body(a.whatsapp),body(b.whatsapp),id);
+  assert.equal((a.subject+b.subject).includes("undefined"),false);
+  const first=replyDraft(t,lang,a),second=replyDraft(o,lang,b);
+  assert.notEqual(first.email.split("\n\n").at(-2),second.email.split("\n\n").at(-2));
+ }
+ const t={owner:"daniel",country:"AE"},s=exampleDraft(t,"analytics","en");
+ assert.match(replyDraft(t,"en",s).email,/zero|missing/i);
+ const reply=replyDraft(t,"en",s,{email:"What would you check before filling that blank?"});
+ assert.match(reply.email,/What would you check/);
+ assert.doesNotMatch(reply.email,/10 minutes|\?[^]*\?/);
+});
+
+test("when the example is interesting, ask about a real use before offering time, and keep market language consistent",async()=>{
+ const {exampleDraft}=await import("../src/lib/example-draft.ts");
+ const {responses}=await import("../src/lib/conversation-kit.ts");
+ assert.ok(responses.some(([k])=>k==="curious"));
+ for(const t of [client,shop])for(const lang of ["en","ar"]){
+   const response=liveResponse(t,lang,"refund","curious");
+   assert.equal(response.line.match(/[?؟]/g)?.length,1);
+   assert.doesNotMatch(response.line,/10|ten minutes|عشر|حجز|مكالمة|meeting/i);
+   assert.match(response.next,/permission|interest|response|choice/i);
+ }
+ for(const id of ["billing","coaching","retail","analytics","transfer","sales","teaching"])for(const t of [shop,client]){
+   const a=replyDraft(t,"ar",exampleDraft(t,id,"ar"),undefined,id);
+   const body=Object.values(a).join(" ");
+   assert.doesNotMatch(body,t===shop?/إيه|إزاي|إمتى|اتقيّم|ما تقولش|إزّاي|مفيش|هتشرح/:/وش أول|إيش|شلون|شنو|ودّك|مين ودّكم|وش تتوقعون|شو أول|تخلّيكم/);
  }
 });
