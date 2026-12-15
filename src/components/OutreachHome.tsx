@@ -5,6 +5,7 @@ import {DailyBrief} from "./DailyBrief";
 import {WorkspaceReports} from "./WorkspaceReports";
 import {TeamAccess,usesWorkGoogle} from "./TeamAccess";
 import {PhoneCredits} from "./PhoneCredits";
+import {GmailReadiness} from "./WorkspaceGmail";
 import {TaskPlanner} from "./TaskPlanner";
 import {InventoryComparison} from "./InventoryComparison";
 import {KSA,UAE} from "@/lib/country-mix";
@@ -385,13 +386,14 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
       <section className={styles.card}>
        <div className={styles.row}><h2>HubSpot activity logging</h2>
         <button className={styles.secondary} onClick={()=>checkCrm(n=>n+1)}>Check CRM fields</button></div>
-       <small>Read-only checks for contact fields and activity links. No messages, lookups or CRM writes.</small>
+       <small>Read-only checks for contact fields, activity links and Gmail connections. No messages, paid lookups or CRM writes.</small>
        {validateCrm>0&&<div role="status">{logCheck.error?"CRM check unavailable.":logCheck.data?
          (["calls","communications","emails","verification","phones"] as const).map(k=>{
            const failures=Object.entries(logCheck.data?.[k]||{status:false}).filter(([,ok])=>!ok).map(([name])=>name);
            const label={calls:"Calls",communications:"WhatsApp & LinkedIn",emails:"Email",verification:"MillionVerifier Status",phones:"Contact creation"};
            return <p key={k}>{label[k]} · {failures.length?"Review "+failures.join(", "):k==="verification"?"Mapping verified":"Fields and links verified"}</p>;
          }):"Checking HubSpot…"}</div>}
+       {validateCrm>0&&<GmailReadiness key={validateCrm}/>}
       </section>
       <section className={styles.card}>
         <div className={styles.row}><h2>{"Team usage today"} · OpenAI</h2>

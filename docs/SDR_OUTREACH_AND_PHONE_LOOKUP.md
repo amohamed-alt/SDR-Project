@@ -4,6 +4,8 @@
 
 In Worklist or Outreach, open a task assigned to you. Keep your Maqsam dialer online. A single click on **Call via Maqsam** requests a live call on the named rep's dialer. A successful request does not prove a call was answered. The existing sync reconciles final outcomes against HubSpot. A pending or uncertain request must be checked before redialing.
 
+The first time you use **Email**, choose **Set up Gmail** from your own task. Pick your work account and approve sending in the new tab. Return to your draft and choose **Check Gmail connection** if it has not refreshed. You can also connect or disconnect in **Scheduler**. Choose the optional manager permission only if you want Abdullah to send individual emails for you.
+
 Open **Email** and choose **Review email**. A current MillionVerifier verdict is required even when the HubSpot contact already has a status. The workspace writes the result to the contact's **MillionVerifier Status** field and verifies it by reading it back. The portal maps the provider's values as follows.
 
 | MillionVerifier | HubSpot value | Can send |
@@ -37,6 +39,6 @@ Confirm the current tariff in lemlist credit history before enabling the key. Th
 
 The workspace stores credentials and lookup records in an authenticated encrypted file in its persistent workspace volume. Disconnect removes the saved credential and retains usage and cached results. Revoke a retired key in lemlist. Do not put credentials in client configuration, URLs, logs, screenshots or issues.
 
-**Check CRM fields** validates property metadata and association types without a contact mutation. It does not test live delivery, billed lookup or HubSpot write permissions. Use the contact timeline and the returned read-back confirmation for each real activity.
+**Check CRM fields** checks property metadata, both active SDR owners for external HubSpot owner fields, primary company associations and the two Gmail connection states. A rep with no connection can use **Set up Gmail** from an email task. The check does not test live delivery, billed lookup or HubSpot write permissions. Use the contact timeline and the returned read-back confirmation for each real activity.
 
 References include the [lemlist enrichment contract](https://developer.lemlist.com/api-reference/endpoints/enrich/enrich-data), [result states](https://developer.lemlist.com/api-reference/endpoints/enrich/get-enrichment-result), [credit policy](https://help.lemlist.com/en/articles/8944295-credits-how-they-work) and [HubSpot association types](https://developers.hubspot.com/docs/api-reference/crm-associations-v4/guide).

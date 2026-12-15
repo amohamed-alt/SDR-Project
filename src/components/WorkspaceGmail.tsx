@@ -62,6 +62,58 @@ function useGmail(organizerId: CalendarOrganizerId, mode?: ManagerMode,task?:Wor
   return status;
 }
 
+// The readiness check exposes no grant controls or mailbox addresses.
+export function GmailReadiness(){
+  return <section aria-label="Gmail connections" className={styles.readiness}>
+    <strong>Gmail connections</strong>
+    <SenderStatus owner="daniel"/><SenderStatus owner="marita"/>
+    <small>Each rep can connect from Email in a task. The rep decides whether to allow manager sending.</small>
+  </section>;
+}
+
+function SenderStatus({owner}:{owner:"daniel"|"marita"}){
+  const status=useGmail(owner,"live");
+  const label=status===undefined?"Checking…":!status?"Check unavailable":!status.configured?"Check Google settings":
+    !status.connected?"Connect Gmail":status.delegated&&status.canSend?"Rep and Abdullah can send":"Rep only";
+  return <span>{calendarOrganizer(owner).shortName} · {label}</span>;
+}
+
+function ConnectMailbox({organizerId,status,busy=false,quick=false}:{
+  organizerId:CalendarOrganizerId;status:GmailStatus;busy?:boolean;quick?:boolean;
+}){
+  const [delegate,setDelegate]=useState(false);
+  const pending=useRef(false);
+  const refresh=()=>window.dispatchEvent(new Event(changed));
+  useEffect(()=>{
+    if(!quick)return;
+    const onReturn=()=>{
+      if(!pending.current)return;
+      pending.current=false;
+      window.dispatchEvent(new Event(changed));
+    };
+    window.addEventListener("focus",onReturn);
+    return ()=>window.removeEventListener("focus",onReturn);
+  },[quick]);
+  const target=quick?{target:"_blank",rel:"noopener",onClick:()=>{pending.current=true;}}:{};
+  return <>
+    <label className={styles.consent}>
+      <input type="checkbox" disabled={busy} checked={delegate} onChange={event => setDelegate(event.target.checked)}/>
+      <span>Allow Abdullah to send individual work emails on my behalf after reviewing each message.</span>
+    </label>
+    {status.connected && status.delegated && !delegate && <small>Reconnecting with this box unchecked removes manager access.</small>}
+    <div className={ui.inline}>
+      {!busy && (!status.evalufyEmail || status.primaryEmail) && <a className={ui.secondary} {...target} href={"/api/google/gmail/connect?organizer=" + organizerId + "&delegate=" + (delegate ? "1" : "0")}>
+        {status.connected ? "Reconnect Gmail" : "Connect Gmail"}{status.evalufyEmail ? " · Bayt" : ""} <ExternalLink size={15} aria-hidden/>
+      </a>}
+      {!busy && status.evalufyEmail && <a className={ui.secondary} {...target} href={"/api/google/gmail/connect?organizer=daniel&account=evalufy&delegate=" + (delegate ? "1" : "0")}>
+        Connect Evalufy Gmail <ExternalLink size={15} aria-hidden/>
+      </a>}
+      {quick && <button type="button" className={ui.light} onClick={refresh}>Check Gmail connection</button>}
+    </div>
+    {status.evalufyEmail && <small>Connecting {status.evalufyEmail} replaces the current sending account. Your calendar stays the same.</small>}
+  </>;
+}
+
 // The Scheduler only mounts this in the signed-in rep's own settings.
 // Reconnecting without opting in also revokes an existing delegation.
 export function GmailSettings({ organizerId }: { organizerId: CalendarOrganizerId }) {
@@ -71,7 +123,6 @@ export function GmailSettings({ organizerId }: { organizerId: CalendarOrganizerI
 
 function OwnGmail({ organizerId }: { organizerId: CalendarOrganizerId }) {
   const status = useGmail(organizerId);
-  const [delegate, setDelegate] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   async function disconnect() {
@@ -82,7 +133,6 @@ function OwnGmail({ organizerId }: { organizerId: CalendarOrganizerId }) {
     try {
       const response = await fetch(url(organizerId), { method: "DELETE" });
       if (!response.ok) throw Error();
-      setDelegate(false);
       setMessage("Gmail disconnected.");
       window.dispatchEvent(new Event(changed));
     } catch {
@@ -98,21 +148,8 @@ function OwnGmail({ organizerId }: { organizerId: CalendarOrganizerId }) {
         <bdi dir="ltr">{status.email}</bdi>
         <small>Send individual emails after review. This connection does not read your inbox.</small>
         {status.connected && <small>{status.delegated ? "Abdullah can currently send on your behalf." : "Only you can currently send."}</small>}
-        <label className={styles.consent}>
-          <input type="checkbox" disabled={busy} checked={delegate} onChange={event => setDelegate(event.target.checked)}/>
-          <span>Allow Abdullah to send individual work emails on my behalf after reviewing each message.</span>
-        </label>
-        {status.connected && status.delegated && !delegate && <small>Reconnecting with this box unchecked removes manager access.</small>}
-        <div className={ui.inline}>
-          {!busy && (!status.evalufyEmail || status.primaryEmail) && <a className={ui.secondary} href={"/api/google/gmail/connect?organizer=" + organizerId + "&delegate=" + (delegate ? "1" : "0")}>
-            {status.connected ? "Reconnect Gmail" : "Connect Gmail"}{status.evalufyEmail ? " · Bayt" : ""} <ExternalLink size={15} aria-hidden/>
-          </a>}
-          {!busy && status.evalufyEmail && <a className={ui.secondary} href={"/api/google/gmail/connect?organizer=daniel&account=evalufy&delegate=" + (delegate ? "1" : "0")}>
-            Connect Evalufy Gmail <ExternalLink size={15} aria-hidden/>
-          </a>}
-          {status.connected && <button type="button" className={ui.light} disabled={busy} onClick={disconnect}>Disconnect Gmail</button>}
-        </div>
-        {status.evalufyEmail && <small>Connecting {status.evalufyEmail} replaces the current sending account. Your calendar stays the same.</small>}
+        <ConnectMailbox key={String(status.connected)} organizerId={organizerId} status={status} busy={busy}/>
+        {status.connected && <button type="button" className={ui.light} disabled={busy} onClick={disconnect}>Disconnect Gmail</button>}
       </>}
     {message && <small role="status">{message}</small>}
   </section>;
@@ -140,6 +177,7 @@ function GmailAction({ task, draft, managerMode, onPending, onSent, disabled }: 
   const [result, setResult] = useState("");
   const [error, setError] = useState("");
   const [reviewing,setReviewing]=useState(false);
+  const [setup,setSetup]=useState(false);
   const [verifying,setVerifying]=useState(false);
   const [verification,setVerification]=useState<Verification>();
   useEffect(()=>{
@@ -204,6 +242,15 @@ function GmailAction({ task, draft, managerMode, onPending, onSent, disabled }: 
   if (!status?.configured || !schedulerEmail(status.email) || !status.canSend || !status.connected || (managerMode&&!status.delegated)) {
     const href = !managerMode && status?.configured && !status.connected && verified && !disabled && gmailCompose(task, draft, status.email);
     return <div className={styles.action}>
+      {!managerMode && status?.configured && !status.connected && schedulerEmail(status.email) &&
+        <><button type="button" className={ui.primary} disabled={disabled||verifying} aria-expanded={setup}
+          onClick={()=>setSetup(value=>!value)}><Mail size={16} aria-hidden/>{setup?"Close setup":"Set up Gmail"}</button>
+          {setup&&<section aria-label="Connect your Gmail" className={styles.settings}>
+            <strong>Connect your Gmail</strong>
+            <small>Google opens in a new tab. Return here to keep your draft. This allows sending only, without inbox access.</small>
+            <bdi dir="ltr">{status.email}</bdi>
+            <ConnectMailbox organizerId={task.owner} status={status} quick/>
+          </section>}</>}
       {verdict}
       {error && <small role="alert" className={ui.warning}>{error}</small>}
       {!verification && <button type="button" className={ui.secondary} disabled={disabled||verifying}
@@ -213,8 +260,8 @@ function GmailAction({ task, draft, managerMode, onPending, onSent, disabled }: 
         <Mail size={15} aria-hidden/>Open Gmail <ExternalLink size={14} aria-hidden/>
       </a>}
       <small>{!status?.configured?"Gmail unavailable · Check Scheduler settings.":managerMode?
-        name+(status.connected?" must allow manager sending in Scheduler before you can send.":" must connect Gmail in Scheduler and allow Abdullah to send."):
-        "Connect Gmail in Scheduler to send and log automatically. External drafts cannot be tracked here."}</small>
+        name+(status.connected?" must allow manager sending in Scheduler before you can send.":" must connect Gmail from Email or Scheduler and allow Abdullah to send."):
+        "Connect Gmail to send and log automatically. External drafts cannot be tracked here."}</small>
     </div>;
   }
   // Only the connected sender or their explicit delegate reaches this review.

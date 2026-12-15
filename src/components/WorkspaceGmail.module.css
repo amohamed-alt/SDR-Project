@@ -16,3 +16,13 @@
 }
 .consent input { margin-top: 3px; }
 .action { justify-items: start; gap: 5px; }
+.readiness {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 18px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.readiness small { flex-basis: 100%; }
+.readiness span { font-weight: 600; }
