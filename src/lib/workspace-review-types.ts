@@ -52,13 +52,14 @@ export function summarizeReview(rows:ReviewRow[],owner?:ReviewOwner){
 }
 export type ReviewCounts=ReturnType<typeof summarizeReview>;
 export type ReviewReport={
+  outdated?:boolean;
   startedAt:string;finishedAt:string;rows:ReviewRow[];team:ReviewCounts;
   byOwner:Record<ReviewOwner,ReviewCounts>;changed:number;
 };
 export type ReviewView={
   progress:null|{
     startedAt:string;stage:ReviewOwner|"companies";scanned:number;unclassified:number;companies:number;checked:number;
-    total:Partial<Record<ReviewOwner,number>>;verifying?:number;
+    total:Partial<Record<ReviewOwner,number>>;verifying?:number;refreshing?:boolean;mismatch?:boolean;
   };
   latest:ReviewReport|null;
 };

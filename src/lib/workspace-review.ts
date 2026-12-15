@@ -9,7 +9,7 @@ import {summarizeReview,type ReviewReport,type ReviewView,type ReviewRow} from "
 type Progress=NonNullable<ReviewView["progress"]>;
 type Run={progress:Progress;after?:string;groups:Group[];rows:ReviewRow[];changed:number;
   pending?:Awaited<ReturnType<typeof reviewCompanies>>};
-type State={version:1;active?:Run;latest:ReviewReport|null};
+type State={version:1;active?:Run;latest:ReviewReport|null;classifier?:2;labels?:Run};
 const batchSize=70;
 function newRun():Run{
   return {progress:{startedAt:new Date().toISOString(),stage:"marita",scanned:0,unclassified:0,
@@ -54,6 +54,36 @@ function finish(run:Run):ReviewReport{
     byOwner:{marita:summarizeReview(rows,"marita"),daniel:summarizeReview(rows,"daniel")}};
 }
 
+// Refresh card labels only when the complete set of tasks still belongs to
+// the same owners and companies. Never discard in-flight association work.
+function refreshLabels(state:State,scan:Run){
+  const previous=state.active?[...state.active.groups,...state.active.rows.filter(r=>!r.companyId)]:state.latest!.rows;
+  const current=new Map([...scan.groups,...scan.rows].flatMap(g=>g.tasks.map(t=>[t.id,{company:g.companyId,task:t}] as const)));
+  const same=(group:Group)=>group.tasks.every(t=>{
+    const item=current.get(t.id);
+    return item?.company===group.companyId&&item.task.owner===t.owner;
+  });
+  const savedRows=state.active?[...state.active.rows,...state.active.pending?.provisional??[]]:state.latest!.rows;
+  if(scan.changed||previous.reduce((n,g)=>n+g.tasks.length,0)!==current.size||!previous.every(same)||!savedRows.every(same)){
+    scan.progress.mismatch=true;
+    return;
+  }
+  for(const group of previous)group.tasks=group.tasks.map(t=>current.get(t.id)!.task);
+  for(const row of savedRows){
+    row.tasks=row.tasks.map(t=>current.get(t.id)!.task);
+    if(row.tasks.some(t=>!t.managed)){row.eligible=false;row.protected=true}
+  }
+  if(state.active)state.active.progress.unclassified=scan.progress.unclassified;
+  else if(state.latest){
+    const report=state.latest;
+    report.team=summarizeReview(report.rows);
+    report.byOwner={marita:summarizeReview(report.rows,"marita"),daniel:summarizeReview(report.rows,"daniel")};
+    delete report.outdated;
+  }
+  state.classifier=2;
+  delete state.labels;
+}
+
 // One atomic checkpoint per read-only batch. A failed scan never replaces
 // the last complete report. No untrusted cursors or CRM IDs come from the UI.
 export function createInventoryReview(crm:ReviewCrm,
@@ -64,25 +94,38 @@ export function createInventoryReview(crm:ReviewCrm,
     try{
       const state=JSON.parse(await readFile(/* turbopackIgnore: true */ file,"utf8")) as State;
       if(state.version!==1)throw Error("Invalid snapshot");
+      if(state.classifier!==2){
+        if(state.latest)state.latest.outdated=true;
+        if(state.active?.progress.stage==="companies"||!state.active&&state.latest){
+          state.labels??=newRun();
+          state.labels.progress.refreshing=true;
+        }
+      }
       return state;
     }catch(error){
-      if((error as NodeJS.ErrnoException).code==="ENOENT")return {version:1,latest:null};
+      if((error as NodeJS.ErrnoException).code==="ENOENT")return {version:1,classifier:2,latest:null};
       throw error;
     }
   }
   let busy=false;
-  const view=(state:State):ReviewView=>({progress:state.active?.progress??null,latest:state.latest});
+  const view=(state:State):ReviewView=>({progress:state.labels?.progress??state.active?.progress??null,latest:state.latest});
   async function step(action:"start"|"continue"|"restart"){
     if(busy)throw new FollowupTaskError("A review batch is already running. Resume in a moment.");
     busy=true;
     try{
       const state=await read();
-      if(action==="restart"||(!state.active&&action==="start"))state.active=newRun();
+      if(action==="restart"||(!state.active&&!state.labels&&action==="start")){
+        state.active=newRun();state.classifier=2;delete state.labels;
+      }
       const run=state.active;
-      if(!run)return view(state);
-      const p=run.progress;
-      if(p.stage!=="companies")await indexNext(crm,run);
+      if(state.labels){
+        if(state.labels.progress.mismatch)return view(state);
+        await indexNext(crm,state.labels);
+        if(state.labels.progress.stage==="companies")refreshLabels(state,state.labels);
+      }else if(!run)return view(state);
+      else if(run.progress.stage!=="companies")await indexNext(crm,run);
       else{
+        const p=run.progress;
         if(run.pending)await confirmReviewBatch(crm,run.pending);
         else run.pending=await reviewCompanies(crm,run.groups.slice(p.checked,p.checked+batchSize),await dial());
         p.verifying=run.pending.checks.length;
@@ -92,7 +135,7 @@ export function createInventoryReview(crm:ReviewCrm,
           delete run.pending;
         }
       }
-      if(p.stage==="companies"&&p.checked===p.companies){
+      if(run&&state.classifier===2&&run.progress.stage==="companies"&&run.progress.checked===run.progress.companies){
         state.latest=finish(run);
         delete state.active;
       }

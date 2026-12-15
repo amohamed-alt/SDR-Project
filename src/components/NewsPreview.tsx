@@ -82,7 +82,7 @@ export function NewsPreview({onChecked}:{lang?:OutreachLanguage;onChecked:()=>vo
    <div className={styles.previewBody}>
      <small>Up to two draft requests. Preview sends no messages and makes no HubSpot changes.</small>
      <label className={styles.inline}><input type="checkbox" checked={searchNews} disabled={busy}
-       onChange={e=>{setSearchNews(e.target.checked);clear()}}/>Look for a recent announcement on the company website</label>
+       onChange={e=>{setSearchNews(e.target.checked);clear()}}/>Check the company website, indexed LinkedIn posts and supported news outlets</label>
      <form className={styles.previewForm} onSubmit={preview} onChange={clear}>
        <label>Company domain
          <input dir="ltr" inputMode="url" placeholder="example.com" autoComplete="off" autoCapitalize="none" spellCheck={false}

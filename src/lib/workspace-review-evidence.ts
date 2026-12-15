@@ -23,7 +23,16 @@ const evidenceFields=["country","phone","sdr_owner","hs_lead_status","lifecycles
   "num_contacted_notes","hs_last_logged_call_date","hs_last_sales_activity_timestamp"];
 const links={complete:true,allowMissingSources:true} as const;
 const valid=(id:string)=>/^[1-9]\d{0,19}$/.test(id);
+const single=(ids?:string[])=>ids?.length===1?ids[0]:"";
+const companyOf=(row?:HubSpotRecord)=>val(row,"associatedcompanyid")||val(row,"company_id");
 const currentKind=(row:HubSpotRecord)=>managedNew(row)?"new":taskKind(val(row,"hs_task_subject"),val(row,"hs_task_body"));
+// Match the worklist's single-contact choice and primary company precedence.
+// The stricter whole-account checks below are independent of card labels.
+function card(row:HubSpotRecord,owner:ReviewOwner,contact?:HubSpotRecord,company?:HubSpotRecord):ReviewSeed{
+  const conflict=[contact,company].some(r=>val(r,"sdr_owner")&&val(r,"sdr_owner")!==SDR_OWNERS[owner].ownerId);
+  const managed=managedNew(row)&&!conflict;
+  return {id:row.id,owner,managed,kind:managed?"new":taskKind(val(row,"hs_task_subject"),val(row,"hs_task_body"))};
+}
 
 export async function reviewSeeds(crm:ReviewCrm,owner:ReviewOwner,after?:string){
   const ownerId=SDR_OWNERS[owner].ownerId;
@@ -40,13 +49,19 @@ export async function reviewSeeds(crm:ReviewCrm,owner:ReviewOwner,after?:string)
     crm.readAssociations("tasks","companies",ids,links),crm.readAssociations("tasks","contacts",ids,links),
   ]);
   const people=flat(linked);
-  const parents=await crm.readAssociations("contacts","companies",people.slice(0,600),links);
+  const [parents,contactsById]=await Promise.all([
+    crm.readAssociations("contacts","companies",people.slice(0,600),links),
+    crm.batchRead("contacts",unique(ids.map(id=>single(linked.get(id)))),["associatedcompanyid","company_id","sdr_owner"]).then(index),
+  ]);
+  const companyIds=unique([...ids.map(id=>single(direct.get(id))),...[...contactsById.values()].map(companyOf)]);
+  const companiesById=index(await crm.batchRead("companies",companyIds,["sdr_owner"]));
   const items=ids.map(id=>{
     const row=fresh.get(id)!;
     const contacts=linked.get(id)||[];
     const accounts=unique([...(direct.get(id)||[]),...contacts.flatMap(c=>parents.get(c)||[])]);
     const companyId=accounts.length===1&&valid(accounts[0])&&contacts.every(c=>parents.get(c)?.length===1)?accounts[0]:"";
-    const task:ReviewSeed={id,owner,managed:managedNew(row),kind:currentKind(row)};
+    const contact=contactsById.get(single(contacts));
+    const task=card(row,owner,contact,companiesById.get(companyOf(contact)||single(direct.get(id))));
     return {companyId,task};
   });
   return {items,next,total:page.total,changed:page.results.length-ids.length};
@@ -148,8 +163,13 @@ export async function reviewCompanies(crm:ReviewCrm,groups:Group[],dial:DialLook
     const associated=unique([...(companyTasks.get(id)||[]),...siblings.flatMap(c=>personTasks.get(c)||[])]);
     const all=associated.flatMap(task=>history.has(task)?[history.get(task)!]:[]);
     const open=all.filter(t=>OPEN.includes(val(t,"hs_task_status")));
-    const stale=group.tasks.some(t=>!open.some(row=>row.id===t.id&&val(row,"hubspot_owner_id")===SDR_OWNERS[t.owner].ownerId&&
-      t.kind===currentKind(row)&&t.managed===managedNew(row)));
+    const stale=group.tasks.some(t=>{
+      const task=open.find(r=>r.id===t.id);
+      if(!task||val(task,"hubspot_owner_id")!==SDR_OWNERS[t.owner].ownerId)return true;
+      const contact=people.get(single(taskPeople.get(t.id)));
+      const current=card(task,t.owner,contact,companies.get(companyOf(contact)||single(taskCompanies.get(t.id))));
+      return t.kind!==current.kind||t.managed!==current.managed;
+    });
     const changedLinks=open.some(t=>{
       const direct=taskCompanies.get(t.id),linked=taskPeople.get(t.id);
       return !direct||!linked||direct.some(key=>key!==id)||linked.some(key=>!siblings.includes(key))||

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {mkdtemp,readFile,rm} from "node:fs/promises";
+import {mkdtemp,readFile,writeFile,rm} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import path from "node:path";
 import {registerHooks} from "node:module";
@@ -42,8 +42,8 @@ async function fixture(t){
         t.properties.hs_task_status!=="COMPLETED"&&Number(t.id)>Number(cursor));
       return {results:matches.slice(0,limit),total:matches.length};
     },
-    batchRead:async(kind,ids)=>{
-      if(kind==="companies")scans.push(...ids);
+    batchRead:async(kind,ids,fields)=>{
+      if(kind==="companies"&&fields.includes("name"))scans.push(...ids);
       return ids.map(id=>db[kind][id]).filter(Boolean);
     },
     readAssociations:async(from,to,ids,opts)=>{
@@ -207,4 +207,59 @@ test("sparse 207 associations resume in bounded batches without publishing pendi
   assert.equal(checks.length,100);assert.equal(scans.length,50);
   assert.equal(progress.latest.team.eligible,49);assert.equal(progress.latest.team.noConnected,50);
   assert.equal(progress.latest.rows.find(r=>r.companyId==="149").verdict,"unknown");
+});
+test("managed legacy briefs follow direct contact and primary company ownership like the worklist",async t=>{
+  const {db,add,finish}=await fixture(t);
+  for(let i=1;i<=4;i++){
+    add(String(i),String(100+i),String(200+i),{managed:true,subject:"Call Redwood"});
+    db.tasks[i].properties.hs_task_body="AI SDR BRIEF for new projects";
+  }
+  db.contacts["201"].properties.sdr_owner=owner("daniel");
+  db.companies["102"].properties.sdr_owner=owner("daniel");
+  db.companies["103"].properties.sdr_owner=owner("daniel");
+  db.contacts["203"].properties.associatedcompanyid="104";
+  const report=await finish();
+  assert.equal(report.team.unclassified,2);
+  assert.equal(report.team.newTasks,2);
+  assert.deepEqual(report.rows.map(row=>row.tasks[0].managed),[false,false,true,true]);
+  assert.equal(report.rows[0].conflict,true);
+});
+test("legacy in-flight review checks labels then resumes the original pending checks without repeating company reads",async t=>{
+  const {dir,db,missing,crm,add,fresh,scans}=await fixture(t);
+  add("1","101","201",{managed:true,subject:"Call Redwood"});
+  db.tasks["1"].properties.hs_task_body="AI SDR BRIEF";
+  db.contacts["201"].properties.sdr_owner=owner("daniel");
+  missing.add("companies/101/calls");
+  crm.confirmEmptyHistory=async()=>true;
+  await fresh().step("start");
+  await fresh().step("continue");
+  await fresh().step("continue");
+  const file=path.join(dir,"snapshot.json");
+  const saved=JSON.parse(await readFile(file,"utf8"));
+  delete saved.classifier;
+  saved.active.progress.unclassified=0;
+  for(const row of [...saved.active.groups,...saved.active.pending.provisional]){
+    Object.assign(row.tasks[0],{managed:true,kind:"new"});
+  }
+  await writeFile(file,JSON.stringify(saved));
+  assert.equal((await fresh().get()).progress.refreshing,true);
+  await fresh().step("continue");
+  const current=await fresh().step("continue");
+  assert.equal(current.progress.verifying,1);assert.equal(current.progress.unclassified,1);
+  const report=(await fresh().step("continue")).latest;
+  assert.equal(report.team.unclassified,1);
+  assert.equal(report.rows[0].tasks[0].kind,"unknown");
+  assert.deepEqual(scans,["101"]);
+});
+test("legacy completed reports remain intact when owner or membership changed",async t=>{
+  const {dir,add,finish,fresh,db}=await fixture(t);
+  add("1","101","201");
+  const report=await finish();
+  await writeFile(path.join(dir,"snapshot.json"),JSON.stringify({version:1,latest:report}));
+  db.tasks["1"].properties.hubspot_owner_id=owner("daniel");
+  await fresh().step("continue");
+  const result=await fresh().step("continue");
+  assert.equal(result.progress.mismatch,true);assert.equal(result.latest.outdated,true);
+  assert.deepEqual(result.latest.team,report.team);
+  assert.equal((await fresh().step("restart")).progress.stage,"daniel");
 });

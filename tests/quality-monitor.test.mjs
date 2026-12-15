@@ -59,11 +59,37 @@ test("ambiguous or recent events cannot masquerade as confirmed or missing call 
   const other=mock([base],[{...entry,properties:{...entry.properties,hs_call_to_number:"+966500000001"}}]);
   assert.equal((await qualityReport(1,other,now)).team[0].matched,0);
   const noNumber=mock([base],[{...entry,properties:{...entry.properties,hs_call_to_number:""}}]);
-  assert.equal((await qualityReport(1,noNumber,now)).team[0].matched,1);
+  const manual=(await qualityReport(1,noNumber,now)).team[0];
+  assert.deepEqual([manual.matched,manual.probable,manual.missing],[0,1,0]);
   noNumber.crm.readAssociations=async()=>{throw Error("unavailable")};
   const incomplete=(await qualityReport(1,noNumber,now)).team[0];
   assert.equal(incomplete.rows[0].sync,"unknown");
   assert.equal(incomplete.missing,0);
+});
+test("manual calls with missing direction or number stay in totals and late logs require review",async()=>{
+  const manual=(id,patch)=>({id,properties:{...entry.properties,hs_call_direction:null,hs_call_to_number:null,...patch}});
+  const log=manual("500",{hs_call_body:"Unconfirmed note"});
+  const deps=mock([base],[log,log,manual("501",{hs_call_direction:"INBOUND"})]);
+  const search=deps.crm.searchAll;
+  deps.crm.searchAll=async(kind,fields,filters)=>{
+    if(kind==="calls")assert.equal(filters.some(f=>f.propertyName==="hs_call_direction"),false);
+    return search(kind);
+  };
+  const first=(await qualityReport(1,deps,now)).team[0];
+  assert.deepEqual([first.crm,first.crmOutbound,first.crmInbound,first.crmUnknown],[2,0,1,1]);
+  assert.deepEqual([first.probable,first.missing,first.matched],[1,0,0]);
+  assert.equal(first.rows[0].quality.notes,"");
+  const review=async(logs,calls=[base])=>(await qualityReport(1,mock(calls,logs),now)).team[0];
+  const later=await review([manual("502",{hs_timestamp:iso(at+45*60000)})]);
+  assert.deepEqual([later.rows[0].sync,later.unresolved,later.missing],["review",1,0]);
+  const yesterday=await review([manual("503",{hs_timestamp:iso(at-86400000)})]);
+  assert.deepEqual([yesterday.crm,yesterday.missing],[0,1]);
+  const incoming=await review([manual("504",{hs_call_direction:"INBOUND"})]);
+  assert.deepEqual([incoming.crm,incoming.crmInbound,incoming.missing],[1,1,1]);
+  const multiple=await review([log,entry]);
+  assert.deepEqual([multiple.unresolved,multiple.matched,multiple.probable],[1,0,0]);
+  const repeated=await review([log],[base,{...base,callId:2,timestamp:at/1000+20}]);
+  assert.deepEqual([repeated.unresolved,repeated.probable,repeated.missing],[2,0,0]);
 });
 test("meeting attribution requires subsequent booking on a linked contact, correct creator and valid status",async()=>{
   for(const patch of [{hs_createdate:iso(at-1000)},{hs_created_by_user_id:"8"},

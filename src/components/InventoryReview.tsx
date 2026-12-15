@@ -29,6 +29,7 @@ function Report({report}:{report:ReviewReport}){
   const options=Object.entries(reviewLabels) as [Verdict,string][];
   return <>
     <div className={s.row}><strong>Last completed review</strong><small>{stamp(report.startedAt)} – {stamp(report.finishedAt)} Riyadh</small></div>
+    {report.outdated&&<p role="status">Previous classification shown while task ownership is checked again.</p>}
     {report.changed>0&&<p role="alert">The open queue changed during this review. Counts cover verified rows at scan time. Run another review before planning.</p>}
     <div className={s.stats}>
       {([["Team",team],["Marita",byOwner.marita],["Daniel",byOwner.daniel]] as const).map(([name,c])=>
@@ -98,22 +99,36 @@ export function InventoryReview(){
     if(active.current)return;
     const controller=new AbortController();
     active.current=controller;setRunning(true);setError("");
-    const load=async(action?:"start"|"continue"|"restart")=>{
-      const response=await fetch(endpoint,{
-        cache:"no-store",signal:AbortSignal.any([controller.signal,AbortSignal.timeout(65000)]),
-        ...(action?{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action})}:{}),
-      });
-      if(!response.ok)throw Error("Review unavailable");
-      const data=await response.json() as ReviewView;
-      if(controller.signal.aborted||!("progress" in data))throw Error("Interrupted");
-      setView(prev=>({progress:data.progress,latest:data.latest??prev.latest}));
-      return data;
+    const load=async(action?:"start"|"continue"|"restart"):Promise<ReviewView>=>{
+      for(let attempt=0;attempt<5;attempt++){
+        if(controller.signal.aborted)break;
+        // After a lost restart response, read the checkpoint. Never replay
+        // the manager's request to restart a scan from the beginning.
+        const command=attempt&&action==="restart"?undefined:action;
+        const response=await fetch(endpoint,{
+          cache:"no-store",signal:AbortSignal.any([controller.signal,AbortSignal.timeout(65000)]),
+          ...(command?{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:command})}:{}),
+        }).catch(()=>null);
+        if(controller.signal.aborted)break;
+        if(response?.ok){
+          const data=await response.json() as ReviewView;
+          if(controller.signal.aborted||!("progress" in data))throw Error("Interrupted");
+          setView(prev=>({progress:data.progress,latest:data.latest??prev.latest}));
+          return data;
+        }
+        if(attempt===4||response&&response.status<500&&![429,409].includes(response.status))break;
+        const wait=Math.min(60000,Math.max(2000*2**attempt,Number(response?.headers.get("Retry-After"))*1000||0));
+        setError("Temporary delay. Resuming the saved review in "+Math.ceil(wait/1000)+" seconds.");
+        await new Promise(resolve=>setTimeout(resolve,wait));
+        if(!controller.signal.aborted)setError("");
+      }
+      throw Error("Review unavailable");
     };
     try{
       let step=await load();
       if(restart)step=await load("restart");
       else if(!step.latest&&!step.progress)step=await load("start");
-      while(step.progress&&!controller.signal.aborted)step=await load("continue");
+      while(step.progress&&!step.progress.mismatch&&!controller.signal.aborted)step=await load("continue");
     }catch{
       if(!controller.signal.aborted)setError("Could not finish the current batch. Resume from the last saved checkpoint.");
     }finally{if(active.current===controller){active.current=null;setRunning(false)}}
@@ -127,12 +142,15 @@ export function InventoryReview(){
     <div className={s.body}>
       <div className={s.row}>
         <p>Marita and Daniel · HubSpot and saved Maqsam history. This check leaves tasks and follow-ups unchanged.</p>
-        {running?<button type="button" onClick={pause}>Pause review</button>:
+        {running?<button type="button" onClick={pause}>Pause review</button>:progress?.mismatch?
+          <button type="button" onClick={()=>void run(true)}>Run again</button>:
           <button type="button" onClick={()=>void run(!progress&&!error&&!!latest)}><RefreshCw size={14}/>
             {progress||error?"Resume review":latest?"Run again":"Start review"}</button>}
       </div>
       {progress&&<div role="status">
-        {progress.stage==="companies"?
+        {progress.mismatch?<p role="alert">The queue changed. Run again to check the new task and ownership links.</p>:
+          progress.refreshing?<p>Checking task labels against the worklist · {progress.scanned} tasks</p>:
+          progress.stage==="companies"?
           <><p>{progress.checked} of {progress.companies} companies checked · {progress.scanned} open tasks · {progress.unclassified} unclassified{progress.verifying?" · "+progress.verifying+" links to confirm in this batch":""}</p>
             {!!progress.verifying&&<p>Verifying {progress.verifying} missing HubSpot associations in this batch…</p>}
             <progress aria-label="Companies checked" max={progress.companies||1} value={progress.checked}/></>:
