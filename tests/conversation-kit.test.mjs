@@ -155,3 +155,36 @@ test("when the example is interesting, ask about a real use before offering time
    assert.doesNotMatch(body,t===shop?/إيه|إزاي|إمتى|اتقيّم|ما تقولش|إزّاي|مفيش|هتشرح/:/وش أول|إيش|شلون|شنو|ودّك|مين ودّكم|وش تتوقعون|شو أول|تخلّيكم/);
  }
 });
+
+test("spoken and LinkedIn openings use a concrete decision unique to that channel, product and case",async()=>{
+ const {exampleDraft}=await import("../src/lib/example-draft.ts");
+ for(const lang of ["en","ar"])for(const country of ["EG","SA","AE","KW","QA"]){
+  const voices=new Set(),details=new Set();
+  for(const {id} of caseOptions)for(const owner of ["daniel","marita"]){
+   const t={firstName:"Omar",country,owner},a=replyDraft(t,lang,exampleDraft(t,id,lang),undefined,id);
+   assert.doesNotMatch(Object.values(a).join(" "),/Imagine giving two applicants|Imagine interviewing|I’d ask a candidate about|what would you listen for in a candidate|If a candidate described|a single line can tell|لو دار الكلام|لو عرضنا على مرش|لو سألنا مرش|في مقابلة عن |ممكن نسأل المرشح عن/i);
+   assert.ok(!voices.has(a.call));voices.add(a.call);
+   const detail=a.linkedin.split(". ").slice(1,-1).join(" ");
+   assert.ok(detail&&!details.has(detail),[country,lang,id,detail].join("/"));details.add(detail);
+   assert.ok(!a.whatsapp.includes(detail),detail);
+   assert.ok(a.call.split(/\s+/).length<=32,a.call);
+   assert.ok(a.whatsapp.split(/\s+/).length<=34,a.whatsapp);
+   assert.ok(a.linkedin.length<=192,a.linkedin);
+   assert.ok(a.email.split(/\s+/).length<=82,a.email);
+  }
+ }
+ const branch=exampleDraft({...shop,owner:"daniel"},"retail","ar");
+ assert.match(branch.call,/مشرف/);
+ assert.match(branch.whatsapp,/مدرّب|صلاحية|يقدر يفتح/);
+ assert.match(exampleDraft(client,"refund","ar").linkedin,/بنك|بكرة|ميعاد/);
+ assert.match(exampleDraft(shop,"retail","ar").whatsapp,/الصندوق/);
+});
+
+test("the note already names the next reviewer so the closing asks for a choice the buyer can still make",async()=>{
+ const {workLines}=await import("../src/lib/conversation-lines.ts");
+ for(const {id} of caseOptions)for(const lang of ["en","ar"])for(const country of ["EG","SA","AE"]){
+  const {interview}=workLines(id,lang,country);
+  assert.doesNotMatch(interview,/^(?:who |مين )/i);
+  assert.ok(interview.match(lang==="ar"?/؟$/:/\?$/));
+ }
+});

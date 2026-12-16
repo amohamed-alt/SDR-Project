@@ -3,7 +3,9 @@ import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
 import type { WorkspaceTask } from "./workspace-task-types.ts";
-import { summarizeTrials } from "./trial-sequence.ts";
+import { evidenceFor, appendLabel } from "./reply-evidence.ts";
+import type { ReplyKind } from "./reply-options.ts";
+import { summarizeTrials, type Trials } from "./trial-sequence.ts";
 
 type Task = Pick<WorkspaceTask,"owner"|"id"|"contactId"|"companyId"|"phone">;
 const eventSchema=z.strictObject({at:z.number().int().positive(),
@@ -47,9 +49,24 @@ async function eventsIn(dir:string) {
   eventSchema.parse(JSON.parse(await readFile(path.join(dir,name),"utf8")))));
  return events;
 }
-export async function getTrials(task:Task,directory?:string) {
+async function currentTrials(task:Task,directory?:string) {
  const [local,shared]=await Promise.all([eventsIn(folder(task,directory)),
   task.companyId&&task.contactId?eventsIn(pauses(task,directory)):[]]);
  // Existing task-scoped pauses are still honored on their original tasks.
  return summarizeTrials([...local,...shared.filter(e=>e.kind==="reply"||e.kind==="resume")]);
+}
+
+export async function getTrials(task:Task,directory?:string):Promise<Trials> {
+ const state=await currentTrials(task,directory);
+ // Optional reporting data must never suppress the actual pause.
+ if(!state.replyAt)return state;
+ const evidence=await evidenceFor(task,state.replyAt,directory).catch(()=>undefined);
+ return evidence?{...state,evidence}:state;
+}
+
+export async function updateReplyEvidence(task:Task,input:{value:ReplyKind;revision:number;reviewedAt:number},actor:"rep"|"manager",directory?:string){
+ if(!task.companyId||!task.contactId||!input.reviewedAt)return false;
+ const current=await currentTrials(task,directory);
+ if(current.replyAt!==input.reviewedAt)return false;
+ return appendLabel(task,input.reviewedAt,input.value,input.revision,actor,directory);
 }

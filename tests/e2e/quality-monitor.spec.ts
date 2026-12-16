@@ -155,7 +155,7 @@ test("hook outcomes separate meetings from replies, show data gaps and wait for 
    paths.push(u.searchParams.get("window")||"all");
    return route.fulfill({json:{rows:u.searchParams.get("window")==="full"?[]:[
      {label:"One invitation",lang:"ar",market:"SA",owner:"marita",sector:"retail",news:false,
-     channel:"email",sent:6,positive:1,replies:2,meetings:3,held:1,noShows:1,changed:0,upcoming:0,unverified:1,fullWindow:0}]}});
+     channel:"email",evidence:{example:1,process:0,need:0,meeting:0,declined:0,unknown:1},sent:6,positive:1,replies:2,meetings:3,held:1,noShows:1,changed:0,upcoming:0,unverified:1,fullWindow:0}]}});
  });
  await button(page,"Assign").click();
  await button(page,"Hook performance").click();
@@ -164,6 +164,11 @@ test("hook outcomes separate meetings from replies, show data gaps and wait for 
  await expect(panel).toContainText("1 no-show");
  await expect(panel).toContainText("1 to check");
  await expect(panel).toContainText("Small sample");
+ const signals=panel.getByRole("group",{name:"Buyer responses"});
+ await expect(signals).toContainText("1 Example only");
+ await expect(signals).toContainText("1 Unlabelled");
+ await expect(signals).toContainText("0 Asked to meet");
+ await expect(panel.getByRole("row",{name:/One invitation/})).toContainText("1 Example only");
  await panel.getByLabel("Observation window").selectOption("full");
  await expect(panel).toContainText(/No confirmed messages/);
  expect(paths).toEqual(["all","full"]);

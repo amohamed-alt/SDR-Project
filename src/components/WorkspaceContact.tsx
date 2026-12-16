@@ -13,11 +13,13 @@ import {MaqsamCallButton} from "./MaqsamCallButton";
 import {WorkspaceAts} from "./WorkspaceAts";
 import {FindPhone} from "./FindPhone";
 import {TrialRecovery} from "./TrialRecovery";
-import {summarizeTrials,suggestedStep} from "@/lib/trial-sequence";
+import {replyKinds, replyLabels, type ReplyKind} from "@/lib/reply-options";
+import {summarizeTrials,suggestedStep,type Trials} from "@/lib/trial-sequence";
 import {WorkspaceLog} from "./WorkspaceLog";
 import {ExternalOutreach,type PendingMessage} from "./ExternalOutreach";
 import {TaskReschedule} from "./TaskReschedule";
 import {WorkspaceGmail} from "./WorkspaceGmail";
+import {sharedNumber} from "@/lib/queue-capacity";
 import {relatedTasks} from "@/lib/workspace-queue";
 import {marketTime} from "@/lib/market-time";
 import {ConversationGuide} from "./ConversationGuide";
@@ -111,7 +113,7 @@ function Contact({task,siblings,onStop,ai,onComplete,onReschedule,canWork,onPend
  const related=useMemo(()=>relatedTasks(task,siblings,now),[task,siblings,now]);
  const relatedTime=related?.scheduled?Date.parse(related.scheduled):NaN;
  const timeLabels=[...new Set([marketTime("SA",relatedTime),marketTime(task.country,relatedTime)].filter(Boolean))];
- const [progress,updateProgress]=useState(()=>task.trials??summarizeTrials([]));
+ const [progress,updateProgress]=useState<Trials>(()=>task.trials??summarizeTrials([]));
  const lastProgress=useRef(progress);
  useEffect(()=>{
    if(!simulate&&progress!==lastProgress.current)onProgress?.(progress);
@@ -193,6 +195,23 @@ function Contact({task,siblings,onStop,ai,onComplete,onReschedule,canWork,onPend
      finally{setBusy(false)}
    }
    setPaused(value);
+   if(!value)setResponse("unknown");
+ }
+ async function labelReply(value:ReplyKind){
+   const info=progress.evidence;
+   if(busy||simulate||!linked||!paused||!info||!progress.replyAt)return;
+   setBusy(true);
+   try{
+     const r=await fetch("/api/workspace/trials",{method:"POST",headers,body:JSON.stringify({
+       action:"label",taskId:task.id,contactId:task.contactId,companyId:task.companyId,
+       reviewedAt:progress.replyAt,revision:info.revision,value:info.value===value?"unknown":value})});
+     if(!r.ok)throw Error();
+     const {trials}=await r.json();
+     if(!trials?.replied||!trials?.evidence||trials.replyAt!==progress.replyAt)throw Error();
+     updateProgress(trials);
+     setMessage("Reply label saved. Outreach is still paused.");
+   }catch{setMessage("Label not confirmed. Refresh to check the latest reply before continuing.")}
+   finally{setBusy(false)}
  }
  function mark(channel:Channel,outcome?:string,reused?:boolean){
    record(prev=>prev.includes(channel)?prev:[...prev,channel]);
@@ -346,6 +365,9 @@ function Contact({task,siblings,onStop,ai,onComplete,onReschedule,canWork,onPend
   <div className={styles.inset}>
     <div className={styles.subject}><span dir="auto">{task.subject.replace(/^\[SDR · Abdullah\]\s*/,"")}</span>{task.assignedByAbdullah&&<small>Created by Abdullah</small>}</div>
     {task.context&&<details><summary>Task notes</summary><p dir="auto">{task.context}</p></details>}
+    {!task.doNotContact&&sharedNumber(task,siblings)&&<div role="note" aria-label="Shared number" className={local.notice}>
+      Another contact in this list has the same number. Verify the recipient before calling or using WhatsApp.
+    </div>}
     {linked&&!related&&!task.doNotContact&&<small>Loaded list only · Check All open for other callbacks.</small>}
     {related&&<div role="note" aria-label="Related tasks" className={local.notice}>
      {related.count} other open task{related.count===1?"":"s"} for this contact in the loaded list.
@@ -385,7 +407,17 @@ function Contact({task,siblings,onStop,ai,onComplete,onReschedule,canWork,onPend
       </div>}
     </div>}
     {task.workspaceStop?<ContactStopNotice task={task} mode={managerMode} disabled={busy} lock={setBusy}/>:blocked?<p className={styles.warning}>{task.ownershipConflict?"The contact or company has another SDR. Review ownership with Abdullah before outreach.":"Contact blocked by HubSpot preferences. Review the record."}</p>:paused?
-    <button className={styles.secondary} disabled={busy} onClick={()=>pause(false)}>Resume after reviewing reply</button>:<>
+    <>
+     {linked&&!simulate&&progress.evidence&&<div className={local.signals} role="group" aria-label="Label this reply">
+      <strong>{names[progress.evidence.channel]} reply · optional</strong>
+      <div>{replyKinds.filter(k=>k!=="unknown").map(k=><button type="button" disabled={busy} key={k}
+       aria-pressed={progress.evidence?.value===k} onClick={()=>labelReply(k)}>{replyLabels[k]}</button>)}</div>
+      <small>{progress.evidence.value==="declined"?"Keep outreach paused. If they requested no further contact, use Talk track to record the stop.":
+       "Pick what they said. Select again to clear. A label never sends an invite or resumes outreach."}</small>
+      {progress.evidence.value==="declined"&&onStop&&<div><button type="button" disabled={busy} onClick={()=>stopDialog.current?.()}>Asked for no further contact…</button></div>}
+     </div>}
+     <button className={styles.secondary} disabled={busy} onClick={()=>pause(false)}>Resume after reviewing reply</button>
+    </>:<>
     <div className={styles.row}><strong>{step==="call"?"Call opener":"Review draft"}</strong>
       {preparing?<small role="status" className={styles.writing}><Sparkles size={14}/>{step==="call"?"Preparing opener and messages…":"Writing email and follow-ups…"}</small>:
        !generated&&ai&&!manual[step]&&<small>Local draft · review before use</small>}

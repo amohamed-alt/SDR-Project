@@ -1,0 +1,82 @@
+import {test} from "node:test";
+import assert from "node:assert/strict";
+import {mkdtemp,rm,readdir,readFile} from "node:fs/promises";
+import path from "node:path";
+import {tmpdir} from "node:os";
+import {hookReport,trackTouch,trackOutcome} from "../src/lib/workspace-hooks.ts";
+import {recordTrial,getTrials,updateReplyEvidence} from "../src/lib/workspace-trials.ts";
+
+async function setup(t){
+ const root=await mkdtemp(path.join(tmpdir(),"signal-test-"));
+ t.after(()=>rm(root,{force:true,recursive:true}));
+ const task={owner:"marita",id:"1000",companyId:"6000195941",contactId:"9000366560",phone:"+966500000000"};
+ let at=Date.now()-50000;
+ t.mock.method(Date,"now",()=>at);
+ const send=async(channel="email",body="private synthetic text")=>trackTouch(task.owner,{taskId:task.id,contactId:task.contactId,body,channel},root);
+ const bind=async(channel="email",outcome="reply")=>{
+  at+=350;
+  const event={companyId:task.companyId,at};
+  await recordTrial(task,{id:"reply"+at,kind:"reply",at},root);
+  return trackOutcome(task.owner,task.contactId,outcome,channel||undefined,root,undefined,event);
+ };
+ const set=(value,revision=0,actor="rep",t=task,when=at)=>updateReplyEvidence(t,{value,revision,reviewedAt:when},actor,root);
+ return {task,root,send,bind,set,advance:(m)=>{at+=m}};
+}
+test("a matched reply starts unlabelled, keeps later edits separate from booking and makes no authorization change",async t=>{
+ const {task,root,bind,send,set}=await setup(t);
+ await send();assert.equal(await bind(),true);
+ const initial=await getTrials(task,root);
+ assert.deepEqual(initial.evidence,{channel:"email",value:"unknown",revision:0});
+ assert.equal((await hookReport(root))[0].evidence.unknown,1);
+ assert.equal(await set("example"),true);
+ assert.equal(await set("process",0),false);
+ assert.equal(await set("process",1,"manager"),true);
+ const state=await getTrials({...task,id:"earlier",phone:"+971500000000"},root);
+ assert.equal(state.evidence.value,"process");assert.equal(state.replied,true);
+ assert.equal(state.evidence.revision,2);
+ const [a]=await hookReport(root);
+ assert.equal(a.meetings,0);assert.equal(a.positive,0);assert.equal(a.qualified,0);assert.equal(a.replies,1);
+ assert.equal(a.evidence.process,1);assert.equal(a.evidence.example,0);assert.equal(a.evidence.unknown,0);
+ assert.equal(await set("meeting",2),true);
+ assert.equal((await hookReport(root))[0].meetings,0);
+ assert.equal(await set("unknown",3),true);
+ assert.equal((await getTrials(task,root)).replied,true);
+ const dir=path.join(root,"hooks-v1","reply-signals");
+ const files=await readdir(dir,{recursive:true,withFileTypes:true});
+ const values=await Promise.all(files.filter(d=>d.isFile()).map(d=>readFile(path.join(d.parentPath,d.name),"utf8")));
+ assert.match(values.join(""),/manager/);
+ assert.doesNotMatch(JSON.stringify([files.map(d=>d.name),values]),/9000366560|6000195941|966500000000|private synthetic/);
+});
+test("an unknown channel, wrong list, wrong company or stale pause cannot label a later receipt",async t=>{
+ const {task,root,bind,send,set,advance}=await setup(t);
+ await send();
+ assert.equal(await bind(""),false);assert.equal(await set("meeting"),false);
+ assert.equal(await bind("whatsapp"),false);assert.equal(await set("process"),false);
+ assert.equal(await bind(),true);
+ const replyAt=(await getTrials(task,root)).replyAt;
+ for(const override of [{owner:"daniel"},{contactId:"111"},{companyId:"44"}]){
+   assert.equal(await set("need",0,"rep",{...task,...override}),false);
+ }
+ assert.equal(await set("not a label"),false);
+ advance(1200);await send("email","another message");
+ assert.equal(await set("need",0,"rep",task,replyAt),true);
+ assert.equal(await bind("email"),true);
+ assert.equal(await set("meeting",1,"rep",task,replyAt),false);
+ assert.equal(await set("declined"),true);
+ const [a]=await hookReport(root);
+ assert.equal(a.sent,2);assert.equal(a.replies,2);
+ assert.equal(a.evidence.need,1);assert.equal(a.evidence.declined,1);assert.equal(a.evidence.meeting,0);
+});
+test("only one tab can change a label, old replies cannot be edited after resume, and reporting is optional",async t=>{
+ const {task,root,bind,send,set}=await setup(t);
+ await send("whatsapp");await bind("whatsapp");
+ const results=await Promise.all([set("process"),set("meeting")]);
+ assert.equal(results.filter(Boolean).length,1);
+ const state=await getTrials(task,root);
+ await recordTrial(task,{id:"resume",kind:"resume",at:state.replyAt+1},root);
+ assert.equal(await set("declined",1),false);
+ const resumed=await getTrials(task,root);
+ assert.equal(resumed.evidence,undefined);assert.equal(resumed.replied,false);
+ const [a]=await hookReport(root);assert.equal(a.replies,1);
+ assert.equal(Object.values(a.evidence).reduce((n,x)=>n+x,0),1);
+});

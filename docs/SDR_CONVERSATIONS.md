@@ -8,6 +8,12 @@ The side panel shows market time for supported countries from IANA time zones. C
 
 Gmail here has send-only access. Before the next attempt check the inbox and original channel for replies. **Reply received · pause** shares a pause across the same rep, person and company. Resume only after reviewing the reply. An old tab cannot clear a newer reply. Recording a reply on one channel never invents a send or transfers another task's trial count.
 
+### See how many calls are ready
+
+In **Outreach**, wait for the complete list. Expand the distinct number summary to see which open tasks are scheduled later, need a number or require review. The number for the day uses the same eligibility rule as morning coverage on the currently open tasks. It can drop after a task is completed. **Distinct calls** picks one ready call for each person and number, in queue priority order. A future callback, a shared restriction, a skipped or already handled contact can hold out another card. A due callback remains visible. A shared line warrants checking the name before using the number.
+
+**Review replies** picks one paused card per contact and company on the ready list. **Next task** only parks the current card. Return to skipped, or use the original lanes to review every record. Neither shortcut edits a date, claims an outcome or initiates a call. The number of tasks, the number of phones, the current shortcut and logged calls measure different things.
+
 ### Contact preferences
 
 Use **Talk track** to rehearse 11 common replies. Choosing a response is local. **Interesting idea** gives one low-pressure question about the buyer’s actual work if they want to continue. It does not open the scheduler. The channel menu can open the confirmation for a request to stop all outreach. A refusal is a reason to stop pitching. **Pause this contact** pauses the cadence until reviewed. **Do not contact** offers a separate, explicitly confirmed team-wide block for a buyer who requested no contact on any channel. This block follows the HubSpot contact ID on workspace task cards through phone or owner changes. It does not cover other contacts or duplicate CRM identities, external tools, already-open external apps or manually entered addresses.
@@ -23,7 +29,18 @@ Record the request and its scope in HubSpot separately. The workspace block does
 - Use **Pricing** or **Integration** to ask one scoping question. Confirm details with the responsible colleague before answering. For an interested buyer, **Open scheduler** and **Use 10-minute agenda** prepare the review. Check host, both calendars, local time and every guest. A previous successful workspace invitation for this contact on this list changes the send label. Check the existing event before sending a second one. The server rechecks the receipt at submission. Invitations outside the workspace, duplicate CRM records and calendar cancellations may be absent. Interest alone never publishes an event.
 - **Assign → Preview without sending** compares both products on four channels. Disable research and choose an example to use the free offline preview without a domain. The model preview can consume two draft requests. It labels local drafts, even when an official news detail is included. The count of AI-generated channels includes reused results. Only the usage panel counts charged requests. No preview logs a touch.
 
+### Review each part on its own
+
+The example library gives each role a spoken question and a distinct LinkedIn opening. A practical assessment shows two possible responses to one work situation, leaving the decision open. A hiring handover shows one note with an observed action and the next check. The closing should ask for a choice still open to the reader. A note that names a reviewer should not ask who that reviewer is.
+
+One generation request returns the four channels for a sender. The server assembles the two product formats separately. Weak optional questions can fall back to edited questions. An unsuitable example, missing attachment reference or premature hiring verdict can trigger a local replacement for the affected channel. Invalid or mixed-language payloads can trigger a complete local fallback. The system never retries a failed draft in the background for a fee. Always check the visible text before use.
+
 ## Reviewing quality
+
+After matching a reply to a confirmed send, choose an optional label for the latest response. Select again to clear it. No reply text is required. Use **Example only** for a request for material, **Described process** for a concrete account of today’s workflow, **Named a need** for a stated problem or desired change, **Asked to meet** for an explicit meeting request, and **Declined** for a refusal. Leave vague acknowledgments unlabelled. Stop outreach separately for a no-contact request. A label never changes permission, sends anything, books anything, or clears the pause.
+
+A label can be corrected while the linked reply is under review. Its revision and reply timestamp must match. Reports count one current label per replied message, separately from the original operator’s positive flag. Older unlabelled matched replies remain unlabelled. Unlinked replies receive no hook credit. Files contain a hashed receipt reference and revision data. They hold no buyer message text.
+
 
 The manager-only **Hook outcomes** view groups confirmed written touches from the last 30 days. Compare like audiences. Filter by operator (rep or manager acting on a list), queue owner and channel. A fingerprint of the full body plus email subject identifies exact drafts, including the two closings. Edited or unmatched messages stay separate. Selected or suggested examples are shown where the generated text matches. A local fallback using a news detail never earns an AI angle. The report does not store message bodies or recipient names. Operator identifies who acted in the workspace. It does not identify the mailbox owner. Historical rows can have an unknown operator.
 
