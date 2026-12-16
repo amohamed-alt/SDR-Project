@@ -46,7 +46,7 @@ export function ReturnedMessage({task,mode,ticket,active,busy,lock,done}:Props){
    return ()=>{open=false;controller.abort();clearTimeout(expires)};
  },[revision,active,id,owner,contactId,companyId,mode,channel,receipt,expiresAt]);
 
- return <section aria-label={"Review "+label+" message"} className={s.handoff}>
+ return <section data-message-review={task.id} tabIndex={-1} aria-label={"Review "+label+" message"} className={s.handoff}>
    <strong>{label} was opened · send unconfirmed</strong>
    {typeof value==="object"?<>
      <small>This is the draft you opened. Check {label} and correct any edits below before you log it. Nothing is sent here.</small>

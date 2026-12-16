@@ -247,3 +247,105 @@ test("a checked product request can seed a local email in the linked task withou
  expect(posts).toHaveLength(0);
  expect(unexpected).toEqual([]);
 });
+
+test("an earlier task arriving mid-scan stays discoverable under country and type filters without losing an edited draft",async({page})=>{
+ const {posts,unexpected}=await worklist(page);
+ let release!:()=>void;
+ const pending=new Promise<void>(resolve=>{release=resolve});
+ const pages:string[]=[];
+ await page.route("**/api/workspace/tasks?**",async route=>{
+  const req=route.request(),u=new URL(req.url());
+  if(req.method()!=="GET"||u.searchParams.get("scope")!=="all")return route.fallback();
+  const after=u.searchParams.get("after");
+  pages.push(after||"first");
+  if(after)await pending;
+  const tail=[
+    task("103","Grove Place","Zain","Egypt","2026-12-15T05:00:00.000Z",true),
+    task("104","Old Town","Noor","KSA","2026-12-15T06:30:00.000Z",true),
+    task("105","River Lane","Adam","Saudi Arabia","2026-12-15T06:30:00.000Z",true),
+    task("106","Green Field","May","KSA","2026-12-15T06:40:00.000Z")
+  ];
+  return route.fulfill({json:{owner:"daniel",tasks:after?tail:first,total:after?4:7,after:after?null:"102"}});
+ });
+ try{
+  await button(page,"All open").click();
+  await expect(page.getByText("3 of 3 shown",{exact:true})).toBeVisible();
+  await country(page).selectOption({label:"Saudi Arabia"});
+  await page.getByRole("group",{name:"Task types"}).getByRole("button",{name:/Follow-up/}).click();
+  await expect(row(page,"Olive Works")).toHaveAttribute("aria-pressed","true");
+  const pos=page.getByLabel("Worklist position");
+  await expect(pos).toContainText("1 of 1 loaded");
+  await expect(button(page,"Next task")).toBeDisabled();
+  await expect(button(page,"Back to first")).toHaveCount(0);
+  const compose=page.getByLabel("Draft",{exact:true});
+  await compose.fill("Edited line waiting for review");
+  release();
+  await expect(page.getByText("3 of 7 shown",{exact:true})).toBeVisible();
+  await expect(pos).toContainText("3 of 3");
+  await expect(pos).toContainText("2 unopened above");
+  await expect(row(page,"Olive Works")).toHaveAttribute("aria-pressed","true");
+  await expect(compose).toHaveValue("Edited line waiting for review");
+  page.once("dialog",async d=>{expect(d.message()).toMatch(/Unsaved edits/);await d.dismiss()});
+  await button(page,"Open earlier task").click();
+  await expect(compose).toHaveValue("Edited line waiting for review");
+  page.once("dialog",d=>d.accept());
+  await button(page,"Open earlier task").click();
+  await expect(row(page,"Old Town")).toHaveAttribute("aria-pressed","true");
+  await expect(pos).toContainText("1 of 3");
+  await expect(pos).toContainText("1 unopened");
+  await button(page,"Next task").click();
+  await expect(row(page,"River Lane")).toHaveAttribute("aria-pressed","true");
+  await button(page,"Next task").click();
+  await expect(pos).toContainText("3 of 3");
+  await expect(pos).toContainText("All opened");
+  await button(page,"Back to first").click();
+  await expect(row(page,"Old Town")).toHaveAttribute("aria-pressed","true");
+  await expect(progress(page)).toHaveAttribute("value","0");
+  expect(pages).toEqual(["first","102"]);
+  expect([...posts,...unexpected]).toEqual([]);
+ }finally{release()}
+});
+
+test("changing filters never claims a completion or counts a card outside the visible slice",async({page})=>{
+ const {reads,unexpected,posts}=await worklist(page);
+ const pos=page.getByLabel("Worklist position");
+ await expect(pos).toContainText("1 of 4");
+ await expect(pos).toContainText("3 unopened");
+ await page.setViewportSize({width:390,height:844});
+ await row(page,"Palm Studio").click();
+ await expect(pos).toContainText("2 unopened above");
+ await country(page).selectOption({label:"UAE"});
+ await expect(pos).toContainText("1 of 1");
+ await expect(button(page,"Next task")).toBeDisabled();
+ await country(page).selectOption({label:"All countries"});
+ await expect(pos).toContainText("2 unopened above");
+ await button(page,"Open earlier task").click();
+ await expect(row(page,"Olive Works")).toHaveAttribute("aria-pressed","true");
+ await expect(pos).toContainText("2 of 4");
+ await expect(progress(page)).toHaveAttribute("value","0");
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+2)).toBe(true);
+ await button(page,"Refresh").click();
+ await expect(page.getByText("4 of 4 shown",{exact:true})).toBeVisible();
+ await expect(pos).toContainText("3 unopened");
+ expect(reads.length).toBe(4);
+ expect([...posts,...unexpected]).toEqual([]);
+});
+
+test("a failed page never turns the end of the loaded rows into a finished list",async({page})=>{
+ const {posts,unexpected}=await worklist(page);
+ await page.route("**/api/workspace/tasks?**",async route=>{
+  const req=route.request(),u=new URL(req.url());
+  if(req.method()!=="GET"||u.searchParams.get("scope")!=="overdue")return route.fallback();
+  if(u.searchParams.has("after"))return route.fulfill({status:403,json:{}});
+  return route.fulfill({json:{owner:"daniel",tasks:first,total:7,after:"102"}});
+ });
+ await button(page,"Overdue").click();
+ await expect(page.getByText(/Only part of the list loaded/)).toBeVisible();
+ await button(page,"Next task").click();
+ await button(page,"Next task").click();
+ await expect(page.getByLabel("Worklist position")).toContainText("3 of 3 loaded");
+ await expect(button(page,"Next task")).toBeDisabled();
+ await expect(button(page,"Back to first")).toHaveCount(0);
+ await expect(page.getByLabel("Worklist position")).not.toContainText("All opened");
+ expect([...posts,...unexpected]).toEqual([]);
+});

@@ -128,3 +128,29 @@ Only label a reply you checked on the original channel. A price request calls fo
 A service adviser compares pickup options with the customer. A field merchandiser considers another display before two remaining visits. A bid coordinator prepares an internal review of two draft dates. An online catalogue coordinator can publish confirmed items or wait for the sizes that complete a comparison. Each exercise makes the reason for the decision visible. Leave an open question for the next interviewer.
 
 Use one exercise that fits what the buyer actually does. Explicit role wording may suggest it on a new, untouched task. A role match does not establish hiring plans. Select another example or the appropriate language if needed. The wording helper only touches fixed examples. It never changes contact names, CRM notes, source quotations or manual edits.
+
+## Finding an unconfirmed draft
+
+In Worklist or Outreach use **Check sends** when a reminder is present. It covers loaded open tasks in this tab for the selected rep and mode. Search and country filters do not hide a reminder. Review may clear filters to bring the selected task into view. Check the conversation and recipient before logging. Closing, skipping, opening a profile or clearing a reminder never confirms a send.
+
+A countdown is time left to restore a draft, independent of delivery. Once expired, check both the channel and HubSpot before proceeding. The list exposes no draft text or recovery token. No count is a team-wide delivery total. Other tabs, unloaded pages, finished or reassigned tasks and stopped channels can be absent. Scheduled tasks stay in their original lane. Unconfirmed messages do not become new follow-ups.
+
+### Gmail receipt checks
+
+Gmail and the external apps have separate evidence. The task page reads the existing local Gmail receipt only for verified links in an authorised live worklist. No inbox access, sender grant, email content or second verification is needed. A log retry submits the original task, person and company IDs. It uses the sealed original message on the server, rechecks HubSpot associations and searches for an existing activity before attempting a write. A log retry never calls the Gmail send API.
+
+Use **Check sends** before completing a task with a warning. For a confirmed email with the original encrypted record, choose **Retry HubSpot log only** once. An ambiguous delivery requires checking the sender’s Sent folder first. An unreadable log requires reviewing HubSpot. Ordinary task completion remains available. Closed tasks leave this checklist and a separate next call does not inherit the previous task’s receipt. The quality monitor still shows aggregate receipt gaps.
+
+## Independent first contacts
+
+The first message a recipient opens might be on any channel. An exercise can stand alone without access to the email. In an assessment, an applicant's words can be quoted. A rep should never sound like they personally ran the till, moved a cashier or promised the customer a refund. An ATS note describes one applicant, with an observation or a concrete follow-up for the next reader.
+
+The short-message library supplies a separate recruiter question for each of the 28 exercises, both products and both short channels. A valid generated LinkedIn question takes precedence. English, Egyptian Arabic and Arabic with regional wording are checked across the nine market settings. A meeting invitation remains a separate choice. A field the rep has edited is left alone.
+
+An example in two languages belongs to one support applicant. The applicant offers an update today in Arabic and a call when the bank confirms in English. Neither answer promises a payout date. Interview subjects should not read like customer support tickets. If a generated field accidentally changes speaker, repeats the answer or relies on an unseen comparison, review the affected field against its local version. A local repair does not require a second model call. Checks are heuristics, so read the result before using it.
+
+## Navigating open tasks
+
+Worklist reads in ascending HubSpot object-ID order and sorts by due time locally, then by ID for a tie. Finishing a row during a scan cannot shift a numeric offset. A newer page can contribute an earlier due time. The draft stays on the selected task. The position indicates the current filtered list, with a partial label while pages remain. The count of unopened cards is local to this scan and carries across filters.
+
+Next task follows the displayed order. At the end, Open earlier task takes the rep to a previously unopened item above. Back to first appears only after the entire scan and all matching cards are open. Neither action dials, sends, completes or reschedules anything. Only confirmed HubSpot actions advance task progress. A task assigned or reopened behind the running cursor can arrive after the scan. Refresh to include those changes.

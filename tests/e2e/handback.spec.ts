@@ -129,3 +129,96 @@ test("expiring a confirmation keeps only a reminder and cannot log a stale send"
  await expect(page.getByText(/Restriction not confirmed/)).toHaveCount(0);
  await expect(h.link).toHaveCount(0);expect(h.posts).toHaveLength(0);
 });
+
+test("the tab badge follows a real handoff and clearing it never logs a message",async({page})=>{
+ const h=await channel(page,"linkedin");
+ const badge=h.button("Check sends · 1");
+ await expect(badge).toBeVisible();
+ await badge.click();
+ const list=page.getByRole("dialog",{name:"Check sends"});
+ await expect(list).toContainText("LinkedIn");
+ await expect(list).toContainText(/\d+ min left/);
+ await expect(list).not.toContainText(/Message actually|201000000000|test-handoff|example-outreach/);
+ await list.getByRole("button",{name:/Review Alex/}).click();
+ await expect(list).not.toBeVisible();
+ expect(h.state().opens).toBe(1);
+ expect(h.state().recovered).toBe(0);
+ await h.button("Not sent").click();
+ await expect(badge).toHaveCount(0);
+ expect(h.posts).toHaveLength(0);
+});
+
+for(const view of ["Worklist","Outreach"] as const)test(view+" returns to another task without sending, overwriting edits or rescheduling",async({page})=>{
+ await page.setViewportSize({width:360,height:740});
+ const at=Date.now(),due=(offset:number)=>new Date(at+offset).toISOString();
+ const row={owner:"daniel",id:"320",contactId:"31",companyId:"33",company:"North Store",firstName:"Anne",
+   phone:"+201000000001",linkedin:"https://www.linkedin.com/in/example-outreach",country:"Egypt",subject:"Call Anne",
+   doNotContact:false,type:"CALL",status:"NOT_STARTED",kind:"new",whatsappOptIn:true,due:due(-90000)};
+ const other={...row,id:"321",company:"South Branch",firstName:"Omar",contactId:"32",companyId:"44",subject:"Call Omar",due:due(-70000)};
+ const later={...other,id:"322",contactId:"35",firstName:"Lee",kind:"followup",subject:"Call Lee later",due:due(2300000)};
+ const stopped={...other,id:"323",contactId:"36",firstName:"Hidden",doNotContact:true};
+ const writes:string[]=[];
+ await page.addInitScript(()=>{
+  for(const [key,raw] of [["rep.daniel.321.whatsapp","bad marker"],["rep.daniel.322.linkedin","{}"],["rep.daniel.323.whatsapp","{}"],
+   ["live.daniel.320.linkedin","{}"],["rep.marita.320.whatsapp","{}"]])sessionStorage.setItem("sdr.channel-review.v1."+key,raw);
+ });
+ await page.route("**/api/**",route=>{
+   const req=route.request(),u=new URL(req.url());
+   if(req.method()!=="GET")writes.push(u.pathname);
+   if(u.pathname.endsWith("/session"))return route.fulfill({json:{actor:"daniel",ai:false,demo:false}});
+   if(u.pathname.endsWith("/tasks"))return route.fulfill({json:{owner:"daniel",total:4,tasks:[row,other,later,stopped],after:null}});
+   return route.fulfill({json:{tasks:[],items:[],results:[],status:"unavailable",dailyActivities:[]}});
+ });
+ await page.goto("/");
+ const button=(name:string)=>page.getByRole("button",{name,exact:true});
+ await button(view).click();
+ await expect(page.getByRole("heading",{name:"Anne",exact:true})).toBeVisible();
+ if(view==="Worklist")await page.getByRole("searchbox",{name:"Search tasks"}).fill("Anne");
+ else{
+  await button("Next task").click();
+  await expect(page.getByRole("heading",{name:"Omar",exact:true})).toBeVisible();
+  await button("Next task").click();
+  await button("Return to skipped · 2").click();
+ }
+ await page.getByLabel("Draft",{exact:true}).fill("Keep this edit");
+ await button("Check sends · 2").click();
+ const list=page.getByRole("dialog",{name:"Check sends"});
+ await expect(list).toContainText("This tab");
+ await expect(list).toContainText(/expired|unavailable/i);
+ await expect(list).not.toContainText(/Hidden|Keep this edit|bad marker|2010000|example-outreach/);
+ expect(await list.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBeTruthy();
+ if(view==="Outreach")await expect(list.getByRole("button",{name:/Review Lee/})).toBeDisabled();
+ page.once("dialog",dialog=>dialog.dismiss());
+ const go=list.getByRole("button",{name:/Review Omar/});
+ await go.click();
+ await expect(list).toBeVisible();
+ await expect(page.getByLabel("Draft",{exact:true})).toHaveValue("Keep this edit");
+ page.once("dialog",dialog=>dialog.accept());
+ await go.click();
+ await expect(list).not.toBeVisible();
+ await expect(page.getByRole("heading",{name:"Omar",exact:true})).toBeVisible();
+ const pending=page.getByRole("region",{name:"Review WhatsApp message"});
+ await expect(pending).toBeFocused();
+ await expect(pending).toBeInViewport();
+ await expect(page.getByRole("link",{name:"Open WhatsApp"})).toHaveCount(0);
+ await button("I checked · clear reminder").click();
+ await expect(button("Check sends · 1")).toBeVisible();
+ expect(writes).toEqual([]);
+});
+
+test("a missing second task page is visible inside the check list, without an automatic CRM retry",async({page})=>{
+ const h=await channel(page,"whatsapp");
+ const task={id:"200",owner:"daniel",contactId:"201",companyId:"202",company:"Example Services",firstName:"Alex",
+   phone:"+201000000000",country:"Egypt",subject:"Call Alex",doNotContact:false,type:"CALL",status:"NOT_STARTED",
+   kind:"new",whatsappOptIn:true,due:new Date(Date.now()-3600000).toISOString()};
+ let pages=0;
+ await page.route("**/api/workspace/tasks?*",route=>{
+  pages++;
+  return new URL(route.request().url()).searchParams.has("after")
+    ?route.fulfill({status:403,json:{}}):route.fulfill({json:{owner:"daniel",tasks:[task],total:2,after:"1000"}});
+ });
+ await h.reload();
+ await h.button("Check sends · 1").click();
+ await expect(page.getByRole("dialog",{name:"Check sends"})).toContainText("Partial list");
+ expect(h.posts).toHaveLength(0);expect(pages).toBe(2);
+});

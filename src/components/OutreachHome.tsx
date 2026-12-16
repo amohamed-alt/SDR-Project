@@ -2,6 +2,7 @@
 import {reflectTrials,reflectStop} from "@/lib/trial-sequence";
 import Image from "next/image";
 import {AskTalentera} from "./AskTalentera";
+import {SendChecks} from "./SendChecks";
 import {DailyBrief} from "./DailyBrief";
 import {WorkspaceReports} from "./WorkspaceReports";
 import {TeamAccess,usesWorkGoogle} from "./TeamAccess";
@@ -28,6 +29,7 @@ import {WorkspaceContact} from "./WorkspaceContact";
 import {WorkspaceScheduler} from "./WorkspaceScheduler";
 import {ManagerView,RepShortcuts} from "./ManagerView";
 import type {ManagerMode} from "@/lib/rep-view";
+import {worklistPosition} from "@/lib/worklist-position";
 import {useTaskStream} from "./useTaskStream";
 import type {DemoReview,OpenOnlineTask} from "@/lib/demo-reply";
 import {OnlineLeads} from "./OnlineLeads";
@@ -138,6 +140,7 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
  const [search,setSearch]=useState(""),[fromManager,filterByManager]=useState(false);
  const [kind,filterKind]=useState<"all"|TaskKind>("all");
  const [worklistCountry,filterCountry]=useState("");
+ const [opened,markOpened]=useState(()=>({key:"",ids:new Set<string>()}));
  const [selected,select]=useState(""),[error,setError]=useState(""),[status,setStatus]=useState("");
  const [busy,setBusy]=useState(false);
  const [returnTab,requestTab]=useState<Tab>("today");
@@ -182,7 +185,7 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
  const end=new Date(Date.UTC(+today.slice(0,4),+today.slice(5,7),0)).toISOString().slice(0,10);
  const summary=useResource<DashboardData>(checked&&!viewer&&(tab==="today"||showAsk)?"/api/dashboard?profile=summary&"+range:"",revision);
  const meetings=useResource<Meetings>(checked&&!viewer&&(owner==="marita"||owner==="daniel")&&["today","tasks","outreach"].includes(tab)?"/api/dashboard/meeting-sheet?ownerId="+oid+"&from="+month+"&to="+end:"",revision);
- const tasks=useTaskStream(owner,scope,revision,logged&&!viewer&&(tab==="tasks"||showAsk&&tab!=="outreach"));
+ const tasks=useTaskStream(owner,scope,revision,logged&&!viewer&&(tab==="tasks"||showAsk&&tab!=="outreach"),mode);
  const days=summary.data?.dailyActivities,loggedToday=days?.find(x=>x.date===today)?.calls??(days?0:undefined);
  const targetLeft=loggedToday===undefined?undefined:Math.max(0,CALL_TARGET-loggedToday);
  const performance=meetings.data?.status==="unavailable"?undefined:meetings.data?.performance;
@@ -195,14 +198,22 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
  const active=wanted?rows.find(row=>row.id===wanted):rows.find(x=>x.id===selected)||rows[0];
  // A later page may contain an earlier due time. Never swap the contact under an active draft.
  if(active&&(active.id!==selected||wanted)){select(active.id);if(wanted)openWanted("")}
+ // Only the active Worklist card is opened. Keep local history while the
+ // filters change. A new scan, role or scope starts an independent pass.
+ const viewKey=tab==="tasks"&&logged?[tasks.key,simulation].join("/"):"";
+ const visibleId=viewKey&&active?.id;
+ const viewed=opened.key===viewKey?opened.ids:new Set<string>();
+ if(opened.key!==viewKey||visibleId&&!viewed.has(visibleId)){
+   markOpened({key:viewKey,ids:visibleId?new Set(viewed).add(visibleId):viewed});
+ }
+ const place=worklistPosition(rows,visibleId||"",viewed,tasks.scan);
+ const following=place.next;
  useEffect(()=>{
    const root=list.current,row=root?.querySelector<HTMLButtonElement>("button[aria-pressed=true]");
    if(!root||!row)return;
    const bounds=root.getBoundingClientRect(),rect=row.getBoundingClientRect();
    if(rect.top<bounds.top||rect.bottom>bounds.bottom)root.scrollTop+=rect.top-bounds.top;
- },[active?.id]);
- const index=active?rows.findIndex(t=>t.id===active.id):-1;
- const following=rows[index+1]??(index>0?rows[0]:undefined);
+ },[active?.id,place.position]);
  const simulated=mode==="simulate"?tasks.data?.tasks.filter(row=>simDone.includes(row.id)).length||0:0;
  const completed=tasks.completed+simulated;
  const remaining=Math.max(0,(tasks.data?.total??0)-simulated);
@@ -332,8 +343,20 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
    {logged&&tasks.data&&<section className={styles.pace} aria-label="Task progress">
     <div className={styles.row}><strong>{fmt(remaining)} open</strong>
      <small>{completed} {mode==="simulate"?"simulated":"done"}{moved?" · "+moved+" moved":""} in this view</small>
-     <button type="button" className={styles.primary} title="Skip without changing HubSpot" disabled={!following||working} onClick={nextTask}>Next task <ArrowRight size={15}/></button>
+     <SendChecks onReceipt={tasks.recordMail} owner={owner} mode={mode} tasks={tasks.data.tasks} incomplete={tasks.scan!=="ready"} busy={working}
+      openTask={id=>{
+       if(active?.id===id)return true;
+       if(!leaveTask())return false;
+       if(!rows.some(t=>t.id===id))clear();
+       select(id);openWanted("");setStatus("");return true;
+      }}/>
+     <button type="button" className={styles.primary} title="Leave this task open in HubSpot" disabled={!following||working} onClick={nextTask}>{place.label} <ArrowRight size={15}/></button>
     </div>
+    {place.position>0&&<small className={styles.position} role="status" aria-label="Worklist position" title="Opened in this view only. Next leaves the task open in HubSpot. Refresh to check new assignments.">
+      <span>{place.position} of {rows.length}{tasks.scan!=="ready"?" loaded":""}</span>
+      {place.unopened>0?<span>{place.unopened} unopened{place.above===place.unopened?" above":place.above?" · "+place.above+" above":""}</span>:
+        <span>{tasks.scan==="ready"?"All opened · "+(rows.length===1?"Only match":"Refresh for new tasks"):tasks.scan==="error"?"Partial list":"Checking more tasks…"}</span>}
+    </small>}
     <progress aria-label="Tasks resolved in this view" max={remaining+handled||1} value={handled}/>
     {tasks.scan==="loading"&&<small role="status">Loading more · {fmt(tasks.data.tasks.length)} of {fmt(tasks.data.total)} loaded</small>}
    </section>}
@@ -362,7 +385,7 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
      </button>)}
     </div>
     {tasks.error&&<p className={styles.warning} role="alert">{tasks.data?"Only part of the list loaded.":"Could not load tasks."} Refresh and check your sign-in.</p>}
-    {wanted&&tasks.scan!=="loading"&&!active&&<div className={styles.warning}>This task is no longer available. <button onClick={()=>openWanted("")}>Show current tasks</button></div>}
+    {wanted&&tasks.scan!=="loading"&&!active&&<div className={styles.warning}>{tasks.error?"Could not check the selected task.":"This task is no longer available."} <button onClick={()=>{reviewEnquiry(undefined);openWanted("")}}>Show current tasks</button></div>}
     {!tasks.data?(!tasks.error&&<p>{loading}</p>):
     <div ref={list} className={styles.list}>{rows.map(x=>{
      const overdue=!!x.due&&Date.parse(x.due)<clock;
@@ -381,7 +404,7 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
   </section>
   <div ref={contact} className={styles.side}>
    {active?<WorkspaceContact key={[owner,active.id,mode,simulation].join(":")} task={active} demoReview={enquiry} siblings={tasks.data?.tasks} lang={lang} ai={session.ai} canWork={manager||actor===active.owner}
-    managerMode={mode} onPending={setWorking} onDirty={setDraftDirty}
+    managerMode={mode} onReceipt={tasks.recordMail} onPending={setWorking} onDirty={setDraftDirty}
     onStop={(key,channels)=>tasks.update(data=>({...data,tasks:reflectStop(data.tasks,active.contactId,key,channels)}))}
         onProgress={trials=>tasks.update(data=>({...data,tasks:reflectTrials(data.tasks,active,trials)}))}
     onComplete={()=>finishTask()} onReschedule={finishTask}/>:

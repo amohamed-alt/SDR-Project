@@ -7,6 +7,7 @@ import { withSender, type DraftSet, type OutreachLanguage } from "@/lib/outreach
 import { repHeaders, type ManagerMode } from "@/lib/rep-view";
 import { canInvite, gmailCompose, schedulerEmail } from "@/lib/workspace-scheduler";
 import type { WorkspaceTask } from "@/lib/workspace-task-types";
+import { repairMailLog, type MailReceipt, type ReceiptUpdate } from "@/lib/mail-repair";
 import ui from "./OutreachHome.module.css";
 import preview from "./RepMessagePreview.module.css";
 import styles from "./WorkspaceGmail.module.css";
@@ -22,7 +23,7 @@ type Mailbox = {
   canSend: boolean;
 };
 type GmailStatus = Mailbox & {
-  delivery?: "logged" | "retry" | "review" | "uncertain" | null;
+  delivery?: MailReceipt | null;
   managerMailbox?: Mailbox;
 };
 type Props = {
@@ -32,6 +33,7 @@ type Props = {
   managerMode?: ManagerMode;
   onPending?: (value: boolean) => void;
   onSent?: () => void;
+  onReceipt?: ReceiptUpdate;
   disabled?: boolean;
 };
 const url = (organizerId: CalendarOrganizerId) => "/api/google/gmail?organizer=" + organizerId;
@@ -193,7 +195,7 @@ function senderPreference(owner:string){
   }catch{ /* The sender can still be chosen per task. */ }
 }
 
-function GmailAction({ task, draft, lang="en", managerMode, onPending, onSent, disabled }: Props) {
+function GmailAction({ task, draft, lang="en", managerMode, onPending, onSent, onReceipt, disabled }: Props) {
   const rep = useGmail(task.owner, managerMode,task);
   const own = managerMode==="live" ? rep?.managerMailbox : undefined;
   const [choice,choose] = useState<Choice|undefined>(()=>managerMode==="live"?senderPreference(task.owner):undefined);
@@ -252,19 +254,20 @@ function GmailAction({ task, draft, lang="en", managerMode, onPending, onSent, d
     if(locked.current||busy||disabled)return;
     locked.current=true;setBusy(true);onPending?.(true);setError("");
     try{
-      const r=await fetch(url(task.owner),{
-        method:"POST",headers:{"Content-Type":"application/json",...repHeaders(task.owner,managerMode)},
-        body:JSON.stringify({action:"retryLog",taskId:task.id,contactId:task.contactId,companyId:task.companyId}),
-      });
-      if(!r.ok||!(await r.json()).logged)throw Error();
-      setDelivery("logged");setResult("Email sent · Logged in HubSpot.");
+      await repairMailLog(task,managerMode);
+      setDelivery("logged");onReceipt?.(task,"logged");setResult("Email sent · Logged in HubSpot.");
     }catch{setError("Check the HubSpot timeline. This retry did not send an email.");}
     finally{locked.current=false;setBusy(false);onPending?.(false);}
   }
-  const receipt=delivery??rep?.delivery;
-  if(receipt==="uncertain")return <small className={ui.warning} role="alert">Delivery unconfirmed. Check Gmail’s Sent folder before continuing.</small>;
+  const receipt=task.mailReceipt==="logged"||delivery==="logged"||rep?.delivery==="logged"
+    ?"logged":delivery??rep?.delivery??task.mailReceipt;
+  useEffect(()=>{
+    if(!onReceipt||!receipt||receipt===task.mailReceipt)return;
+    onReceipt(task,receipt);
+  },[receipt,task,onReceipt]);
+  if(receipt==="uncertain")return <small className={ui.warning} role="alert">Delivery unconfirmed. Check Gmail’s Sent folder before continuing. Refresh after checking.</small>;
   if(result||receipt)return <div className={styles.action}>
-    <small role="status">{result||(receipt==="logged"?"Already sent · Logged in HubSpot.":"Already sent · HubSpot logging unconfirmed. Do not resend.")}</small>
+    <small role="status">{result&&delivery===receipt?result:(receipt==="logged"?"Already sent · Logged in HubSpot.":"Already sent · HubSpot logging unconfirmed. Do not resend.")}</small>
     {receipt==="retry"&&<button type="button" className={ui.secondary} disabled={disabled||busy}
       onClick={retryLog}>{busy?"Checking HubSpot…":"Retry HubSpot log only"}</button>}
     {error&&<small role="alert" className={ui.warning}>{error}</small>}
@@ -348,14 +351,16 @@ function GmailAction({ task, draft, lang="en", managerMode, onPending, onSent, d
       const data = await response.json();
       if (response.ok && data.sent === true) {
         setResult((data.reused ? "Already sent" : "Email sent") + " from " + from +
-          (data.logged ? " · Logged in HubSpot." : " · HubSpot logging unconfirmed. Do not resend."));
-        setDelivery(data.logged?"logged":"retry");
+          (data.logged===true ? " · Logged in HubSpot." : " · HubSpot logging unconfirmed. Do not resend."));
+        setDelivery(data.logged===true?"logged":"retry");
         setError("");
         onSent?.();
       } else {
+        if(response.status>=500||response.ok||response.status===409&&/Sent folder|delivery unconfirmed/i.test(data.error||""))setDelivery("uncertain");
         setError(data.error || "Delivery unconfirmed. Check Gmail’s Sent folder before trying again.");
       }
     } catch {
+      setDelivery("uncertain");
       setError("Delivery unconfirmed. Check Gmail’s Sent folder before trying again.");
     } finally {
       dialog.current?.close();

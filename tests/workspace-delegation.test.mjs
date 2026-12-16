@@ -11,7 +11,7 @@ import {SESSION,issueSession,issueVerifiedSession,rotateCode,setPinsPaused,works
 // Run the real route authorization, signed session, request store and dial
 // guards. No CRM, model, Google or telephony connection is used here.
 const fake={
-  "workspace-tasks": 'export const workspaceTasks={list:async owner=>({owner}),complete:async(owner,id)=>({owner,id}),'+
+  "workspace-tasks": 'export const workspaceTasks={list:async owner=>({owner,tasks:[],total:0,after:null}),complete:async(owner,id)=>({owner,id}),'+
     'reschedule:async(owner,taskId,expectedDue,due)=>({owner,taskId,expectedDue,due}),online:async(owner,after)=>({owner,after})};'+
     'export const getWorkspaceTask=async(owner,id)=>({owner:id==="2"?"marita":owner,id,company:"Example",'+
     'contactId:"3",companyId:"8",type:id==="9"?"EMAIL":"CALL",trials:id==="10"?{replied:true}:undefined,status:"NOT_STARTED",phone:"+12025550125",email:"",doNotContact:false});',
@@ -120,7 +120,7 @@ test("simulation allows owner-specific reads, ATS preview and draft only",async 
     const headers=scope("simulate",owner);
     assert.deepEqual(await (await post("ats",manager,headers)).json(),{owner,preview:true});
     assert.deepEqual(await (await post("draft",manager,headers)).json(),{owner});
-    assert.deepEqual(await (await routes.tasks.GET(request(manager,headers))).json(),{owner});
+    assert.deepEqual(await (await routes.tasks.GET(request(manager,headers))).json(),{owner,tasks:[],total:0,after:null});
   }
   assert.equal((await routes.tasks.GET(request(manager,sim,null,"?owner=marita"))).status,403);
   assert.equal((await post("draft",manager,sim,{...bodies.draft,taskId:"2"})).status,422);
@@ -179,7 +179,9 @@ test("online pages and stable task reads refuse cross-owner queries or impersona
   const page=await online.GET(request(manager,sim,null,"?owner=daniel&after=456"));
   assert.deepEqual(await page.json(),{owner:"daniel",after:"456"});
   assert.equal(page.headers.get("Cache-Control"),"private, no-store");
-  assert.equal((await routes.tasks.GET(request(rep,{},null,"?scope=all&paging=stable"))).status,200);
+  const own=await routes.tasks.GET(request(rep,{},null,"?scope=all&paging=stable"));
+  assert.equal(own.status,200);
+  assert.deepEqual(await own.json(),{owner:"daniel",tasks:[],total:0,after:null});
 });
 
 test("rep-specific requests keep the manager-wide inbox intact",async t=>{

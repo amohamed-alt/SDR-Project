@@ -1,0 +1,19 @@
+.badge.badge{min-height:32px;border:1px solid #edc56e;background:#fff7dc;color:#7f4209;font-size:.86em;padding:5px 10px;gap:6px;flex-shrink:0}
+.popup{width:min(456px,94vw);max-height:84dvh;background:#fff;color:var(--ink);margin:auto;padding:18px;border:1px solid var(--line);border-radius:18px;overscroll-behavior:contain;overflow-wrap:anywhere;font-size:15px}
+.popup::backdrop{background:#012b2588;backdrop-filter:blur(3px)}
+.popup header{margin-bottom:10px}
+.popup p{margin:8px 0}
+.popup ul{display:grid;gap:10px;margin:12px 0;padding:0;list-style:none}
+.popup li{display:grid;gap:8px;min-width:0;padding:12px;background:#f6fbf9;border:1px solid var(--line);border-radius:12px}
+.popup li small{display:block;font-size:.85em;line-height:1.45}
+.popup .line,.popup .top{display:flex;align-items:center;justify-content:space-between;gap:4px 8px}
+.popup .line>div{min-width:0}
+.popup .top{font-size:.95em;flex-wrap:wrap;color:var(--green)}
+.popup .top small{color:#7f4209;font-variant-numeric:tabular-nums}
+.popup button{flex-shrink:0}
+@media(max-width:440px){.popup{padding:14px}.popup button{min-height:42px}}
+
+.popup h3{font-size:.97em;margin:14px 0 4px;font-weight:750;color:var(--green)}
+.popup p[role=status]{padding:9px 11px;background:var(--mint);border-radius:9px;color:var(--ink)}
+.popup button:disabled{cursor:default}
+.popup small[role=alert]{color:#8f3311}

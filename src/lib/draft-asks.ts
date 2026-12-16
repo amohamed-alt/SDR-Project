@@ -1,4 +1,5 @@
 import type { ExampleId } from "./conversation-examples.ts";
+import { shortQuestion } from "./short-questions.ts";
 import { buyerQuestion } from "./buyer-questions.ts";
 import { workLines } from "./conversation-lines.ts";
 import { invitation, marketCode, repBrand, repLabel, type DraftSet, type OutreachLanguage } from "./outreach-copy.ts";
@@ -71,7 +72,8 @@ export function replyDraft(task:OutreachRecipient,lang:OutreachLanguage,meeting:
   const fromModel=k==="whatsapp"?undefined:questions?.[k];
   const local=example&&k==="email"?workLines(example,lang,marketCode(task.country)):undefined;
   const concrete=!fromModel&&example&&local&&buyerQuestion(task,example,lang,task.owner==="daniel"?local.assessment:local.interview);
-  const closing=fromModel||concrete||replyAsk(task,lang,k,suffix===company);
+  const short=!fromModel&&example&&k!=="email"&&shortQuestion(example,lang,marketCode(task.country),task.owner==="daniel",k);
+  const closing=fromModel||short||concrete||replyAsk(task,lang,k,suffix===company);
   result[k]=lead+(suffix===offer?"":sep+closing)+end;
  }
  return result;

@@ -10,8 +10,8 @@ const lines:Record<ExampleId,Record<OutreachLanguage,Lines>>={
   en:["A question for the branch manager","“Covered the till” leaves out who coached the new starter on opening day.","Would the branch manager see that detail before the interview?","Would you ask who coached the new starter in the first interview?"],
   ar:["مين درّب الموظف الجديد؟","«غطّى الصندوق» ما توضّح لمدير الفرع مين كمّل تدريب الموظف الجديد.","يفيد مدير الفرع يشوف هالتفصيلة قبل المقابلة؟","تسألون عن تدريب الموظف الجديد من أول مقابلة؟"]},
  refund:{
-  en:["What “fluent” leaves out","“Fluent in both” leaves the next interviewer guessing what the customer heard about the refund.","Would the support lead see both replies before the next interview?","Is the timing part of your language assessment?"],
-  ar:["موعد الرد في اللغتين","«ممتاز باللغتين» ما توضّح لمشرف الدعم وش فهم العميل عن استرداد المبلغ.","يفيد مشرف الدعم يشوف نص الردّين قبل المقابلة؟","تراجعون وقت الرد ضمن اختبار اللغة؟"]},
+  en:["The refund promise in the interview note","“Fluent in both” leaves the next interviewer guessing what the customer heard about the refund.","Would the support lead see both replies before the next interview?","Is the timing part of your language assessment?"],
+  ar:["ملاحظة المقابلة عن وعد الاسترداد","«ممتاز باللغتين» ما توضّح لمشرف الدعم وش فهم العميل عن استرداد المبلغ.","يفيد مشرف الدعم يشوف نص الردّين قبل المقابلة؟","تراجعون وقت الرد ضمن اختبار اللغة؟"]},
  healthcare:{
   en:["What the scheduler asked the patient","“Found another slot” leaves the next interviewer guessing whether the patient agreed to switch clinicians.","Would you leave the patient’s preference as the next interview question?","Do you listen for how the applicant checks which matters more?"],
   ar:["قبل تأكيد موعد العيادة","«رتّب موعد بديل» ما توضّح إذا المراجع وافق يغيّر طبيبه عشان المواصلات.","تخلّون موافقة المراجع سؤال للمقابلة التالية؟","تسألون كيف يعرف المرشح وش الأهم للمراجع؟"]},
@@ -94,7 +94,7 @@ const lines:Record<ExampleId,Record<OutreachLanguage,Lines>>={
 
 const egypt:Record<ExampleId,Lines>={
  retail:["مين كمّل تدريب الموظف الجديد؟","«غطّى الكاشير» مش بتقول لمدير الفرع مين كمّل تدريب الموظف الجديد.","التفصيلة دي تفيد مدير الفرع قبل المقابلة؟","بتسألوا من أول مقابلة مين كمّل التدريب؟"],
- refund:["ميعاد المكالمة في الردّين","«ممتاز في اللغتين» مش بتقول لمشرف الدعم العميل فهم إيه عن استرجاع فلوسه.","نص الردّين يفيد مشرف الدعم قبل المقابلة؟","بتراجعوا ميعاد الرد ضمن اختبار اللغة؟"],
+ refund:["وعد المرشح في ملاحظة المقابلة","«ممتاز في اللغتين» مش بتقول لمشرف الدعم العميل فهم إيه عن استرجاع فلوسه.","نص الردّين يفيد مشرف الدعم قبل المقابلة؟","بتراجعوا ميعاد الرد ضمن اختبار اللغة؟"],
  billing:["الإنجليزي اتقيّم، والفاتورة؟","«الإنجليزي ممتاز» ما بتقولش للمشرف إزاي المرشح عرف سبب زيادة الفاتورة.","تضيفوا البندين اللي قارنهم المرشح؟","بتفصلوا بين إنه راجع الفاتورة وإنه شرحها كويس؟"],
  transfer:["بعد ما المكالمة اتحوّلت","«أسلوبه لطيف» ممكن تخبّي إنه خلّى العميل يحكي المشكلة للمرة التالتة.","تكتبوا أول جملة بالحرف ولا تكتفوا بملخص؟","بتسمعوا أول جملة بعد التحويل في تمرين المكالمة؟"],
  sales:["سعر الموقعين في العرض","«بعت العرض في معاده» مش بتوضح أنهي أسعار يقدر العميل يعتمدها النهارده.","يفيد مدير المبيعات يعرف أنهي أسعار تقديرية قبل المقابلة؟","بتشوفوا إزاي المرشح بيفرّق بين السعر المبدئي والنهائي؟"],

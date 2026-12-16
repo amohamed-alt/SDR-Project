@@ -3,6 +3,7 @@ import {reflectTrials,reflectStop} from "@/lib/trial-sequence";
 import {useState,useEffect,useMemo,useRef} from "react";
 import {ArrowRight,Clock3,CheckCircle2,Undo2} from "lucide-react";
 import {WorkspaceContact} from "./WorkspaceContact";
+import {SendChecks} from "./SendChecks";
 import {WorkspaceAssign} from "./WorkspaceAssign";
 import {OnlineLeads} from "./OnlineLeads";
 import {useTaskStream} from "./useTaskStream";
@@ -26,7 +27,7 @@ type Props={owner:SdrKey; managerMode?:ManagerMode; today:string; ai:boolean; re
 
 export function TodayQueue({owner,managerMode,today,ai,refresh,openOnlineTask,simulationDone,simulateDone,onDirty,onPending}:Props) {
   const simulate=managerMode==="simulate";
-  const stream=useTaskStream(owner,"today",0);
+  const stream=useTaskStream(owner,"today",0,true,managerMode);
   const {data,scan}=stream;
   const [clock,setClock]=useState(()=>Date.now()), [lane,setLane]=useState<Lane>("all");
   const [focus,setFocus]=useState(""), [skipped,skip]=useState<string[]>([]);
@@ -97,6 +98,12 @@ export function TodayQueue({owner,managerMode,today,ai,refresh,openOnlineTask,si
     <section className={s.controls} aria-label="Queue controls">
       <div className={ui.row}>
         <h2>Today’s queue</h2>
+        {data&&<SendChecks onReceipt={stream.recordMail} owner={owner} mode={managerMode} tasks={data.tasks} later={later} incomplete={scan!=="ready"} busy={pending}
+          openTask={id=>{
+           if(current?.id===id)return true;
+           if(!ready.some(t=>t.id===id)||!move(id))return false;
+           setLane("all");skip(old=>old.filter(item=>item!==id));return true;
+          }}/>}
         {current&&<button type="button" className={ui.primary} disabled={pending} onClick={()=>{
           if(move(""))skip(p=>[...p,current.id]);
         }}>Next task <ArrowRight size={16}/></button>}
@@ -145,7 +152,7 @@ export function TodayQueue({owner,managerMode,today,ai,refresh,openOnlineTask,si
       </div>}
     </section>
     <div className={ui.side+" "+s.focus}>
-      {current?<WorkspaceContact key={current.id} task={current} siblings={data?.tasks} ai={ai} canWork={current.owner===owner} managerMode={managerMode}
+      {current?<WorkspaceContact onReceipt={stream.recordMail} key={current.id} task={current} siblings={data?.tasks} ai={ai} canWork={current.owner===owner} managerMode={managerMode}
         onStop={(key,channels)=>stream.update(data=>({...data,tasks:reflectStop(data.tasks,current.contactId,key,channels)}))}
         onProgress={trials=>stream.update(d=>({...d,tasks:reflectTrials(d.tasks,current,trials)}))}
         onDirty={value=>{setDirty(value);onDirty?.(value)}} onPending={value=>{setPending(value);onPending?.(value)}}

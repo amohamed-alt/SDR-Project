@@ -11,6 +11,8 @@ const task = {
 };
 
 async function workspace(page: Page, options: {
+  receipt?: "review"|"uncertain"|"retry"|"logged";
+  retryFailure?: boolean;
   actor?: "manager" | "daniel";
   connected?: boolean;
   delegated?: boolean;
@@ -27,7 +29,7 @@ async function workspace(page: Page, options: {
   let own = options.own;
   const delegated = options.delegated ?? true;
   const sends: unknown[] = [];
-  const checks: unknown[] = [];
+  const checks: unknown[] = [], repairs:unknown[]=[];
   const reads: string[] = [];
   const deletes: string[] = [];
   await page.route("**/api/**", async route => {
@@ -38,7 +40,7 @@ async function workspace(page: Page, options: {
     if (path.endsWith("/session")) return send({ actor, managerName: actor === "manager" ? "Abdullah" : undefined, demo: false, ai: false });
     if (path.endsWith("/tasks")) {
       const owner = url.searchParams.get("owner") || "daniel";
-      return send({ tasks: [{ ...task, owner }], owner, total: 1, after: null });
+      return send({ tasks: [{ ...task, owner, mailReceipt:options.receipt }], owner, total: 1, after: null });
     }
     if (path === "/api/google/status") {
       const id = url.searchParams.get("organizer")!;
@@ -73,6 +75,8 @@ async function workspace(page: Page, options: {
         }
         if(request.postDataJSON().action==="retryLog"){
           expect(request.postDataJSON()).toEqual({action:"retryLog",taskId:task.id,contactId:task.contactId,companyId:task.companyId});
+          repairs.push(request.postDataJSON());
+          if(options.retryFailure&&repairs.length===1)return route.fulfill({status:409,json:{}});
           return send({sent:true,logged:true,reused:true});
         }
         sends.push(request.postDataJSON());
@@ -84,7 +88,7 @@ async function workspace(page: Page, options: {
   });
   await page.goto(actor === "manager" ? "/?signin=daniel" : "/");
   if (actor !== "manager") await button(page, "Worklist").click();
-  return { sends, reads, deletes, checks, connectedNow:()=>{connected=true;},ownConnected:()=>{own=true;} };
+  return { sends, reads, deletes, checks, repairs, connectedNow:()=>{connected=true;},ownConnected:()=>{own=true;} };
 }
 
 test("email setup in a task preserves the draft, requires opt-in and does not send or verify",async({page})=>{
@@ -259,8 +263,9 @@ test("unknown email delivery requires verification and is never retried automati
   await button(page, "Send email").click();
   await expect(page.getByText(/Delivery unconfirmed/)).toBeVisible();
   await expect(page.locator(mailLinks)).toHaveCount(0);
-  await button(page, "Review email").click();
-  await button(page, "Back to draft").click();
+  await expect(button(page,"Check sends · 1")).toBeVisible();
+  await expect(button(page,"Review email")).toHaveCount(0);
+  await expect(button(page,"Retry HubSpot log only")).toHaveCount(0);
   expect(sends).toHaveLength(1);
 });
 
@@ -286,4 +291,58 @@ test("Daniel can switch to his own Evalufy mailbox without sharing it or opening
   const settings=page.getByRole("region",{name:"Gmail sending"});
   await expect(settings.getByRole("link",{name:"Connect Evalufy Gmail"})).toHaveAttribute("href","/api/google/gmail/connect?organizer=daniel&account=evalufy&delegate=0");
   expect(sends).toHaveLength(0);
+});
+
+test("a confirmed Gmail receipt can repair the log directly from Check sends without reopening the draft",async({page})=>{
+ await page.setViewportSize({width:360,height:770});
+ const {sends,checks,repairs}=await workspace(page,{actor:"daniel",receipt:"retry",retryFailure:true});
+ const check=button(page,"Check sends · 1");
+ await check.click();
+ const dialog=page.getByRole("dialog",{name:"Check sends"});
+ await expect(dialog).toContainText("Gmail");
+ await expect(dialog).toContainText("Saud");
+ await expect(dialog).not.toContainText(/mock@|mock-daniel|Send email/);
+ const repair=dialog.getByRole("button",{name:"Retry HubSpot log only"});
+ await repair.click();
+ await expect(dialog.getByRole("alert")).toContainText("Check the HubSpot timeline");
+ await expect(repair).toBeVisible();
+ await repair.click();
+ await expect(dialog).toContainText("Logged in HubSpot");
+ await expect(repair).toHaveCount(0);
+ await dialog.getByRole("button",{name:"Close"}).click();
+ await expect(check).toHaveCount(0);
+ await expect(button(page,"Review email")).toHaveCount(0);
+ await expect(page.getByText(/Already sent · Logged in HubSpot/)).toBeVisible();
+ expect(sends.length+checks.length).toBe(0);
+ expect(repairs).toHaveLength(2);
+});
+
+for(const receipt of ["uncertain","review","retry"] as const)test("live manager sees "+receipt+" Gmail status without a request to send, verify or log",async({page})=>{
+ const {sends,checks,repairs}=await workspace(page,{actor:"manager",receipt});
+ await button(page,"Check sends · 1").click();
+ const dialog=page.getByRole("dialog",{name:"Check sends"});
+ await expect(dialog).toContainText(receipt==="uncertain"?"Delivery unconfirmed":"Already sent");
+ await expect(dialog.getByRole("button",{name:"Retry HubSpot log only"})).toHaveCount(receipt==="retry"?1:0);
+ await expect(dialog).not.toContainText(/mock@|mock-daniel|Send email/);
+ await dialog.getByRole("button",{name:"Close"}).click();
+ await expect(button(page,"Review email")).toHaveCount(0);
+ await expect(button(page,"Send email")).toHaveCount(0);
+ await expect(page.locator(mailLinks)).toHaveCount(0);
+ await button(page,"Mark done in HubSpot").click();
+ await expect(page.getByText(/Completing removes this task/)).toBeVisible();
+ await button(page,"Back").click();
+ expect(checks.length+sends.length+repairs.length).toBe(0);
+});
+
+test("sending updates the open check list immediately and log repair clears both views",async({page})=>{
+ const {sends,checks,repairs}=await workspace(page,{actor:"daniel",logged:false});
+ await button(page,"Review email").click();
+ await button(page,"Send email").click();
+ const badge=button(page,"Check sends · 1");
+ await expect(badge).toBeVisible();
+ await button(page,"Retry HubSpot log only").click();
+ await expect(badge).toHaveCount(0);
+ expect(sends).toHaveLength(1);
+ expect(checks).toHaveLength(1);
+ expect(repairs).toHaveLength(1);
 });
