@@ -1,3 +1,4 @@
+import {exampleWording} from "./example-wording.ts";
 import { marketCode, type OutreachLanguage } from "./outreach-copy.ts";
 import type { OutreachRecipient } from "./outreach-personal.ts";
 import {forwardExamples} from "./forward-examples.ts";
@@ -48,13 +49,13 @@ export function forwardLine(task:OutreachRecipient,id:ExampleId,lang:OutreachLan
  const assessment=task.owner==="daniel",role=caseFor(id,lang,marketCode(task.country)).role;
  const brand=lang==="en"?(assessment?"Evalufy exercise":"Talentera sample note"):(assessment?"تمرين من إيفاليوفاي":"مثال من ملف مرشح في تالنتيرا");
  const locale=lang==="en"?"en":marketCode(task.country)==="EG"?"eg":"ar";
- return brand+" · "+role+"\n"+forwardExamples[id][assessment?"assessment":"hiring"][locale];
+ return brand+" · "+role+"\n"+exampleWording(forwardExamples[id][assessment?"assessment":"hiring"][locale],lang,marketCode(task.country));
 }
 
 export function liveResponse(task:OutreachRecipient,lang:OutreachLanguage,id:ExampleId,reply:BuyerReply){
  const market=marketCode(task.country),ar=lang==="ar",eg=market==="EG",evaluation=task.owner==="daniel";
  const role=caseFor(id,lang,marketCode(task.country)).role;
- const advice=(line:string,next:string,canShare=false)=>({line,next,canShare});
+ const advice=(line:string,next:string,canShare=false)=>({line:exampleWording(line,lang,market),next,canShare});
  switch(reply){
   case "pricing":return advice(ar?(evaluation?
      (eg?"هراجع السعر مع الفريق. تقريبًا كام مرشح عايزين تقيّموه في الدفعة؟":"أراجع السعر مع الفريق. تقريبًا كم مرشح تبون تقيّمون في الدفعة؟"):

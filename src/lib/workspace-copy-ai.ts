@@ -4,6 +4,7 @@ import {buyerMismatch,buyerQuiz,buyerInstruction} from "./draft-buyer.ts";
 import {writingBrief,pairFields,productFields,structureProduct,fieldGuide,type Pack,type DraftChecks} from "./draft-structure.ts";
 import {analyticsCase,officialDetail,signalExample,storyDrift,suggestedCase} from "./draft-evidence.ts";
 import {caseFor, chooseCase, firstWorkExample, type ExampleId} from "./conversation-examples.ts";
+import {exampleBridge} from "./example-bridge.ts";
 import {exampleDraft,fitsCase,reviewedOpening} from "./example-draft.ts";
 import {companyInvitation,standaloneQuestion,replyDraft,type ReplyQuestions} from "./draft-asks.ts";
 import {commandCodeConfig, outreachMemo, outreachProfile} from "./commandcode-outreach.ts";
@@ -186,8 +187,11 @@ function safeBase(task:DraftContext,lang:OutreachLanguage,source:News|null){
  const initial=!source&&firstWorkExample(task);
  return initial?exampleDraft(task,initial,lang):templates(task,lang);
 }
-function productLine(task:DraftContext,lang:OutreachLanguage){
+function productLine(task:DraftContext,lang:OutreachLanguage,source:News|null){
  const evaluation=task.owner==="daniel";
+ const selected=task.caseId??(!source?firstWorkExample(task):undefined);
+ const bridge=exampleBridge(selected,lang,marketCode(task.country),evaluation);
+ if(bridge)return bridge;
  if(lang==="en")return evaluation?"In Evalufy you can compare answers to the same exercise.":"In Talentera your team can share a note on the candidate’s profile.";
  const eg=marketCode(task.country)==="EG";
  return evaluation?(eg?"في إيفاليوفاي تقدروا تقارنوا الإجابات على نفس الموقف.":"في إيفاليوفاي تقدرون تقارنون الردود على نفس الموقف."):
@@ -282,7 +286,7 @@ export function applyCopy(task: DraftContext,lang:OutreachLanguage,raw:unknown,s
     ask=companyInvitation(task,lang);
   }
   const example=/[.?!؟…»”]$/u.test(line)?line:line+".";
-  const reference=k==="email"?(proof||(!question?productLine(task,lang):"")):"";
+  const reference=k==="email"?(proof||(!question?productLine(task,lang,source):"")):"";
   const context=k==="whatsapp"?officialDetail(source,lang,true):"";
   result[k]=k==="email"?[hi,sourceIntro(source,lang)+example,reference,ask,sender+"\n"+brand].filter(Boolean).join("\n\n"):
     [lead,who.trim(),context.trim(),example,ask].filter(Boolean).join(" ");

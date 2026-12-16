@@ -1,3 +1,4 @@
+import {exampleWording} from "./example-wording.ts";
 import type {ExampleId} from "./conversation-examples.ts";
 import type {OutreachLanguage} from "./outreach-copy.ts";
 
@@ -235,6 +236,42 @@ const openings: Record<ExampleId, Record<OutreachLanguage,Opening>> = {
     "الرد ممكن يوصل لزميل في الطاقم والمسافر لسه ينتظر.",
     "اسم الشخص اللي رجع للمسافر يوضح للمقابل كيف توزّعت المسؤولية."],
  },
+ service:{
+  en:["In a service adviser interview, do you listen for a question about the second trip?",
+    "If the adviser offered pickup at five, what would the next interviewer check about the journey?",
+    "Two applicants can keep the pickup time and disagree on the second trip.",
+    "The note says five. It doesn’t say if the customer could return for the polish."],
+  ar:["بمقابلة مستشار الخدمة، يهمكم إذا سأل عن مشوار ثاني للعميل؟",
+    "لو المرشح عرض تسليم السيارة الساعة خمس، وش يراجع مسؤول الخدمة بالمقابلة الثانية؟",
+    "اثنين اتفقوا على موعد تسليم السيارة. الفرق في سؤال واحد عن المشوار الثاني.",
+    "الملاحظة فيها موعد استلام السيارة. باقي نعرف إذا العميل يقدر يرجع للتلميع."]},
+ merchandising:{
+  en:["When screening merchandisers, do you check when they ask for cover for a store visit?",
+    "Two visits done. What would the next interviewer ask about the display left behind?",
+    "One more display would cost a store visit. An applicant asks who can cover it.",
+    "A visit count can hide the promise a merchandiser made to a shop."],
+  ar:["بمقابلة مسؤول عرض المنتجات، يفرق معكم متى طلب تغطية زيارة؟",
+    "لو المرشح كمّل الزيارتين، وش يسأله المشرف بالمقابلة عن الركن الإضافي؟",
+    "ركن عرض إضافي بيأخذ وقت زيارة. مرشح سأل عن بديل قبل ما يلتزم.",
+    "عدد الزيارات ما يبيّن وش وعد المرشح صاحب المحل."]},
+ tender:{
+  en:["In a bid exercise, do you listen for how applicants flag two unconfirmed dates?",
+    "If the applicant dropped the launch date, what would the next interviewer check?",
+    "Two drafts, a week apart. One candidate flags both dates. Another shows neither.",
+    "A blank date on a proposal slide can be a decision worth recording at interview."],
+  ar:["في فرز منسّق عروض، يهمكم كيف يوضّح المرشح اختلاف تاريخين ما تأكدوا؟",
+    "لو المرشح شال تاريخ الإطلاق، وش يسأله مسؤول العروض بالمقابلة الثانية؟",
+    "بين النسختين أسبوع. مرشح أظهر التاريخين للمراجعة والثاني شالهم لين يتأكد الموعد.",
+    "تاريخ الإطلاق الفاضي في الشريحة ممكن يكون قرار يستحق التسجيل بالمقابلة."]},
+ catalogue:{
+  en:["In a catalogue exercise, do you check when the applicant would stop waiting for two sizes?",
+    "If the applicant published part of a range, would the next interviewer know which sizes were pending?",
+    "Two sizes are pending. One applicant keeps launch time. Another keeps the comparison intact.",
+    "The interview note says the page went live. Two pieces still need a size check."],
+  ar:["في فرز منسق كتالوج، يفرق معكم متى يوقف انتظار المقاسات؟",
+    "لو المرشح نشر جزء من المجموعة، يبان للمقابل الثاني أي مقاسات باقي تتأكد؟",
+    "مقاسين تحت المراجعة. مرشح حافظ على وقت النشر والثاني فضّل المقارنة الكاملة.",
+    "الملاحظة تقول إن الصفحة نزلت. باقي نعرف كيف بيرجع القطعتين للكتالوج."]},
  unknown:{
   en:["Would an applicant’s choice between two waiting teams tell you more than asking how they prioritise?",
     "If a candidate puts one team first, who would check what the other team was told?",
@@ -279,6 +316,22 @@ const egypt:Record<ExampleId,Opening> = {
   "لو الخريج خد باله من الرقم الناقص، إيه اللي تسيبوه لمسؤول التحليل يسأله فيه؟",
   "اتنين خريجين لاحظوا إن رقم الجمعة ناقص. واحد بعت المجموع لحد الخميس والتاني استنى الرقم.",
   "الخريج لاحظ الرقم الناقص، ولسه محتاجين نعرف هيشرحه للفريق إزاي."],
+ service:["في مقابلة مستشار الخدمة، بتاخدوا بالكم لو سأل عن المشوار التاني؟",
+    "لو المرشح عرض تسليم العربية الساعة خمسة، إيه اللي يراجعه مسؤول الخدمة في المقابلة التانية؟",
+    "اتنين متفقين على معاد تسليم العربية. الفرق في سؤال واحد عن المشوار التاني.",
+    "الملاحظة فيها معاد استلام العربية. لسه ما نعرفش العميل يقدر يرجع للتلميع ولا لأ."],
+ merchandising:["في مقابلة مسؤول عرض المنتجات، بيفرق معاكم إمتى طلب حد يغطّي زيارة؟",
+    "لو المرشح خلّص الزيارتين، إيه اللي يسأله المشرف عن الركن التاني في المقابلة؟",
+    "ركن عرض زيادة هياخد وقت زيارة. مرشح سأل مين يغطّي قبل ما يوافق.",
+    "عدد الزيارات لوحده مش بيقول المرشح وعد صاحب المحل بإيه."],
+ tender:["في مقابلة منسّق عروض، بيفرق معاكم إزاي المرشح وضّح اختلاف المعادين؟",
+    "لو المرشح شال معاد الإطلاق، مسؤول العروض يسأله عن إيه في المقابلة التانية؟",
+    "الفرق بين النسختين أسبوع. مرشح عرض المعادين للمراجعة والتاني ساب التاريخ فاضي.",
+    "خانة التاريخ الفاضية في العرض ممكن تكون قرار يستاهل يتسجّل في المقابلة."],
+ catalogue:["في مقابلة منسّق كتالوج، بيفرق معاكم إمتى يبطّل يستنى المقاسات؟",
+    "لو المرشح نزّل جزء من المجموعة، اللي هيكمل المقابلة هيعرف أنهي مقاسات ناقصة؟",
+    "مقاسين لسه بيتراجعوا. مرشح حافظ على المعاد والتاني فضّل ينزّل المجموعة كاملة للمقارنة.",
+    "الملاحظة بتقول الصفحة نزلت. لسه ما نعرفش هيرجّع القطعتين للكتالوج إزاي."],
  unknown:["في المقابلات، بيبان إزاي المرشح بيرتّب أولوياته لو فريقين مستنيين منه نفس الحاجة؟",
   "لو المرشح قدّم فريق على التاني، مين هيسأله عن رده على الفريق اللي استنى؟",
   "آخر فريق طلب التحديث ممكن يكون هو اللي شغله واقف عليه.",
@@ -347,11 +400,6 @@ const egypt:Record<ExampleId,Opening> = {
 
 export function channelOpening(id:ExampleId,lang:OutreachLanguage,market:string,assessment:boolean){
  const [question,note,exercise,handOver]=lang==="ar"&&market==="EG"?egypt[id]:openings[id][lang];
- const adapt=(s:string)=>{
-   if(lang!=="ar"||market==="SA")return s;
-   const what=market==="EG"?"إيه":market==="AE"||market==="JO"||market==="LB"?"شو":
-    market==="KW"||market==="QA"||market==="BH"?"شنو":"ما";
-   return s.replace(/(^|[، ])وش /g,"$1"+what+" ");
- };
+ const adapt=(s:string)=>exampleWording(s,lang,market);
  return {call:adapt(assessment?question:note),linkedin:adapt(assessment?exercise:handOver)};
 }

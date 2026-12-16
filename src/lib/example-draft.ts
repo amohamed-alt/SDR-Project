@@ -1,3 +1,5 @@
+import {exampleBridge} from "./example-bridge.ts";
+import {exampleWording} from "./example-wording.ts";
 import {channelOpening} from "./conversation-openings.ts";
 import {workLines} from "./conversation-lines.ts";
 import { answerPair, caseFor, type ExampleId } from "./conversation-examples.ts";
@@ -75,6 +77,18 @@ const hooks:Record<ExampleId,Record<OutreachLanguage,Hook>>={
  handover:{
   en:["Who went back to the passenger?","A teammate can get the answer right while the passenger is still waiting."],
   ar:["مين رجع للمسافر","ممكن الجواب يوصل للزميل ويظل المسافر ينتظر."]},
+ service:{
+  en:["Pickup at five in an interview","In a service interview, one adviser keeps pickup at five. Another asks about one trip tomorrow."],
+  ar:["موعد الخامسة في مقابلة مستشار خدمة","بمقابلة مستشار خدمة، واحد اقترح التسليم الساعة خمس والثاني سأل عن مشوار واحد بكرة."]},
+ merchandising:{
+  en:["Two visits and another display","In a store exercise, one applicant keeps both visits. Another asks for cover to add a display."],
+  ar:["زيارتين وركن عرض إضافي","بتمرين عرض المنتجات، مرشح كمّل الزيارتين والثاني طلب تغطية زيارة عشان يرتّب ركن إضافي."]},
+ tender:{
+  en:["Two dates in a bid exercise","Two launch dates, neither confirmed. One applicant flags both for internal review. Another leaves the date blank."],
+  ar:["تاريخين مختلفين في تمرين العروض","تاريخين للإطلاق ولا واحد مؤكّد. مرشح عرض الاثنين للمراجعة الداخلية والثاني ترك التاريخ مفتوح."]},
+ catalogue:{
+  en:["Two missing sizes at launch","In a catalogue exercise, one applicant posts verified pieces. Another waits an hour for two sizes."],
+  ar:["ساعة تفرق في نشر المجموعة","في تمرين كتالوج، مرشح ينشر المؤكد والثاني ينتظر ساعة عشان تنزل المقاسات كاملة."]},
  unknown:{
   en:["One update, two waiting teams","The team that asked first may be able to keep working. The other one can’t."],
   ar:["فريقان ينتظران نفس التحديث","أول فريق طلب التحديث ممكن يقدر يكمل شغله، والثاني متوقف عليه."]},
@@ -90,6 +104,10 @@ const egypt:Record<ExampleId,Hook>={
  transfer:["تالت مرة يشرح المشكلة؟","العميل حكى المشكلة مرتين. واحد طلب يسمعها، والتاني لخص اللي فهمه وسأله لو فيه حاجة ناقصة."],
  billing:["الفاتورة زادت ليه؟","العميل ما غيّرش الباقة. واحد شرح السعر الجديد والتاني قارن الفاتورتين قبل ما يقول سبب الزيادة."],
  analytics:["التقرير ناقصه يوم","رقم الجمعة لسه ما وصلش. خريج بعت مجموع لحد الخميس والتاني استنى تأكيد الرقم."],
+ service:["معاد خمسة في مقابلة مستشار خدمة","في مقابلة مستشار خدمة، واحد عرض التسليم خمسة والتاني سأل لو مشوار واحد بكرة يناسب العميل."],
+ merchandising:["آخر زيارتين وركن زيادة","في تمرين عرض المنتجات، مرشح كمّل الزيارتين والتاني طلب حد يغطّي زيارة عشان يرتّب ركن زيادة."],
+ tender:["معادين في تمرين منسّق العروض","معادين للإطلاق لسه ما اتأكّدوش. مرشح عرض الاتنين للمراجعة الداخلية والتاني ساب التاريخ فاضي."],
+ catalogue:["ساعة قبل ما المجموعة تكمل","في تمرين كتالوج، مرشح نزّل المؤكد والتاني استنى ساعة عشان المقاسات تكمل."],
  unknown:["تحديث واحد لفريقين","فريقين مستنيين تحديث. واحد رد على اللي طلب الأول، والتاني بدأ بالفريق اللي شغله واقف."],
  airline:["الكرسي لسه ما اتأكدش","المسافر فاتته رحلة الربط. فيه فرق بين «هدوّر لك على كرسي» و«هتسافر على الرحلة الجاية»."],
  graduates:["دعوتين ولا ميعاد واحد للخريج؟","فريقين اختاروا نفس الخريج. منسّق حجز لكل واحد ميعاد، والتاني جمعهم في دعوة واحدة."],
@@ -122,7 +140,7 @@ export function exampleDraft(task:OutreachRecipient,id:ExampleId,lang:OutreachLa
    (ar?(eg?"أنا ":"معك ")+sender+" من "+brand:sender+" from "+brand+" here")+". ";
  const email=(content:string)=>[salutation("email"),content,invitation(task,lang,"email"),sender+"\n"+brand].join("\n\n");
  const message=(k:"whatsapp"|"linkedin",line:string)=>intro(k)+line+" "+invitation(task,lang,k);
- const [subject,contrast]=ar&&eg?egypt[id]:hooks[id][lang];
+ const [subject,contrast]=(ar&&eg?egypt[id]:hooks[id][lang]).map(line=>exampleWording(line,lang,marketCode(task.country)));
  const hiring=workLines(id,lang,marketCode(task.country));
  const managerNote=hiring.handOver;
  const {note}=c;
@@ -130,17 +148,18 @@ export function exampleDraft(task:OutreachRecipient,id:ExampleId,lang:OutreachLa
  const comparison=ar?(eg?"في إيفاليوفاي تقدروا تقارنوا الردود":"في إيفاليوفاي تقدرون تقارنون الردود")+
    (id==="refund"?" بالعربي والإنجليزي.":" على نفس الموقف."):
    "In Evalufy you can compare "+(id==="refund"?"Arabic and English replies.":"answers to the same scenario.");
+ const bridge=exampleBridge(id,lang,marketCode(task.country),assessment);
  const voice=channelOpening(id,lang,marketCode(task.country),assessment);
  const call=intro("call")+voice.call;
  const linkedin=message("linkedin",voice.linkedin);
  if(assessment)return {
   subject,call,linkedin,
-  email:email(sameCase+"\n\n"+answerPair(id,lang,c)+"\n\n"+comparison),
+  email:email(sameCase+"\n\n"+answerPair(id,lang,c)+"\n\n"+(bridge??comparison)),
   whatsapp:message("whatsapp",contrast),
  };
  return {
   subject:hiring.subject,call,linkedin,
-  email:email(ar?managerNote+"\n\n"+"في تالنتيرا، فريق التوظيف"+
+  email:email(bridge?managerNote+"\n\n"+bridge+"\n"+(ar?"«"+note+"»":"“"+note+"”"):ar?managerNote+"\n\n"+"في تالنتيرا، فريق التوظيف"+
     (eg?" يقدر يشوف ملاحظة على ملف المرشح زي دي.":" يقدر يشوف ملاحظة مثل هذي على ملف المرشح.")+"\n«"+note+"»":
     managerNote+"\n\nIn Talentera you can share a note on the candidate’s profile.\n\n“"+note+"”"),
   whatsapp:message("whatsapp",managerNote),
@@ -173,6 +192,10 @@ const terms:Record<ExampleId,RegExp>={
  billing:/bill|invoice|charge|amount|higher|explain|فاتور|فواتير|خصم|المبلغ|الزيادة|الفرق|السبب/i,
  analytics:/figure|graduate|cell|zero|missing|week|report|data|table|number|gap|count|blank|رقم|أرقام|تقرير|عدد|صفر|خريج|بيانات|جدول|ناقص|فاضي|خانة|فارغ/i,
  handover:/passenger|cabin|guest|teamwork|colleague|crew|handover|مسافر|ضيف|راكب|طاقم|زميل|رفيق|فريق|تنسيق/i,
+ service:/advis[eo]r|\bcollection time\b|\bpickup\b|\bcar\b|service desk|showroom|polish|second trip|service interview|تلميع|السيارة|تسليم العربية|استلام العربية|استلام السيارة|ميعاد العربية|معاد العربية|مشوار|مستشار (?:ال)?خدمة|الوكالة/iu,
+ merchandising:/merchandis|display|visit|stores?|shops?|route|واجهة|ركن|زيارت|زيارة|محل|عرض المنتجات|المسار|المشرف|الرف/iu,
+ tender:/launch|date|proposal|coordinator|bid |weeks?|slide|تاريخ|موعد|الإطلاق|النسختين|العرض|العروض|أسبوع|الموعدين|المعاد|معادين|نسختين/iu,
+ catalogue:/catalog(?:ue)?|sizes?|collection|comparison|items?|publish|pieces|أصناف|المجموعة|مقاس|مقارن|صفحة|النشر|قطع|كتالوج|نشر|تشكيلة|المتجر/iu,
  unknown:/team|priorit|handover|waiting|update|فريق|فرق|تحديث|أولو|اولوي|التسليم|ينتظر/i,
 };
 export const fitsCase=(id:ExampleId,text:string)=>terms[id].test(text);
