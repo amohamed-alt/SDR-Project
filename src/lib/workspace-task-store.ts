@@ -321,12 +321,18 @@ export function createWorkspaceTaskStore(crm: Crm, directory = "/app/data/worksp
       if (!task) throw new FollowupTaskError("Task not found or reassigned.",404);
       if (!isOpen(task)) throw new FollowupTaskError("Only open tasks can be rescheduled.");
       const kind=value(task,"hs_task_type");
-      const channel=kind==="CALL"?"call":kind==="EMAIL"?"email":kind==="LINKED_IN_MESSAGE"?"linkedin":undefined;
+      // Worklist stores WhatsApp as a TODO. Only the structured title identifies its channel.
+      const channel=kind==="CALL"?"call":kind==="EMAIL"?"email":
+        kind==="LINKED_IN"||kind==="LINKED_IN_MESSAGE"?"linkedin":
+        kind==="TODO"&&/^Follow-up\s*·\s*WhatsApp(?:\s*·|$)/i.test(value(task,"hs_task_subject"))?"whatsapp":undefined;
       if(channel){
         const current=await get(owner,taskId);
-        if(!current||current.workspaceStop||current.workspaceChannels?.[channel])
+        if(!current||current.workspaceStop||current.workspaceChannels?.[channel]||
+          (channel==="linkedin"&&current.doNotContact))
           throw new FollowupTaskError(channel==="call"?"Calls are stopped for this contact. Refresh the task and review preferences.":
             "This channel is stopped for this contact. Refresh the task and review preferences.");
+        if(channel==="whatsapp"&&(!current.whatsappOptIn||current.doNotContact))
+          throw new FollowupTaskError("A verified WhatsApp opt-in is required to reschedule this follow-up.");
       }
       const previous = value(task,"hs_timestamp");
       if (when(previous) === target) return {rescheduled:true,taskId,due,reused:true};

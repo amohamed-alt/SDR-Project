@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { AnimatePresence, motion } from "motion/react";
 import {
   Activity,
@@ -40,6 +40,10 @@ const COMMANDS: Command[] = [
 ];
 
 export function GtmCommandPalette() {
+  return usePathname() === "/worklist" ? null : <ClassicCommandPalette/>;
+}
+
+function ClassicCommandPalette() {
   const router = useRouter();
   const inputRef = useRef<HTMLInputElement>(null);
   const [open, setOpen] = useState(false);

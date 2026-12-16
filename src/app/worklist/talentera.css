@@ -1,0 +1,725 @@
+.twApp {
+  --green: #087a50;
+  --pine: #07744f;
+  --ink: #102e25;
+  --paper: #f5f9f7;
+  color: var(--ink);
+  overflow-wrap: break-word;
+}
+.twApp .shell {
+  --head: 66px;
+  --gap: 19px;
+  --panel: 21px;
+  --rail: 222px;
+}
+.twApp .topbar {
+  position: relative;
+  top: auto;
+  margin: 0;
+  z-index: 3;
+  justify-content: flex-start;
+}
+.twApp .brand {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  border: 0;
+  padding: 0 7px;
+}
+.twApp .tlogo {
+  display: flex;
+  align-items: center;
+  max-width: 100%;
+  overflow: hidden;
+  height: 42px;
+}
+.twApp .tlogo img {
+  width: 142px;
+  max-width: none;
+  height: auto;
+  flex: none;
+}
+.twApp .rail {
+  overflow-y: auto;
+  scrollbar-width: none;
+  gap: 0;
+}
+.twApp .railscroll {
+  overflow: visible;
+  flex: 1 0 auto;
+}
+.twApp .rail nav,
+.twApp .rail nav + nav {
+  padding: 17px 0;
+  gap: 3px;
+}
+.twApp .rail .nav {
+  height: clamp(31px, 4.45vh, 41px);
+  gap: 11px;
+}
+.twApp .nav.active,
+.twApp .nav.active svg {
+  color: #086e4e;
+}
+.twApp .nav.active .highlight {
+  background: #e3f5eb;
+}
+.twApp .nav.active small {
+  background: #c9efd9;
+  color: #066e4a;
+}
+.twApp .rail-title {
+  color: #7d9189;
+}
+.twApp .rail-base {
+  margin-top: auto;
+  padding-top: 4px;
+}
+.twApp .rail .footactions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.twApp .footactions .nav {
+  font-size: 12px;
+  padding-left: 9px;
+  flex: 1;
+  gap: 7px;
+}
+.twApp .account {
+  padding-block: 13px;
+  gap: 9px;
+  margin-top: 8px;
+}
+.twApp .account strong,
+.twApp .account small,
+.twApp .contact strong,
+.twApp .who strong,
+.twApp .company > span,
+.twApp .alertList strong {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.twApp .account svg {
+  flex-shrink: 0;
+}
+.twApp .panel {
+  padding: 0;
+  border-color: #dfe9e4;
+}
+.twApp .sequences .panel {
+  padding: 22px;
+}
+.twApp .activity > .noticeText,
+.twApp .activity > .problem,
+.twApp .activity > .actions {
+  margin: 8px 22px 19px;
+}
+.twApp .tools {
+  gap: 14px;
+}
+.twApp .tools .search {
+  width: 190px;
+}
+.twApp .sync,
+.twApp .ownerTag {
+  border: 1px solid #d6e8df;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--pine);
+  padding: 8px 11px;
+  background: #f5fcf8;
+}
+.twApp .ownerTag {
+  font-size: 12px;
+  background: white;
+  color: var(--sub);
+}
+.twApp .sync.preview {
+  background: #fff9e8;
+  color: #886007;
+  border-color: #f8e7b3;
+}
+.twApp .sync:disabled {
+  opacity: 1;
+}
+.twApp .sync:hover,
+.twApp .ownerTag:hover {
+  border-color: #94d7b6;
+}
+.twApp .hero {
+  background:
+    radial-gradient(ellipse at 55% 128%, #feffe7 1%, #f4ffcf8a 21%, transparent 50%),
+    radial-gradient(ellipse at 65% -40%, #a8ead6, transparent 60%),
+    linear-gradient(110deg, #eefaf2 2%, #dff8eb 43%, #cff4df 77%, #e3f5ef);
+  border-color: #d2ebdc;
+  min-height: 159px;
+}
+.twApp .greeting .date,
+.twApp .greeting p,
+.twApp .daily p {
+  color: #4d7163;
+}
+.twApp .greeting h1,
+.twApp .daily h3,
+.twApp .greeting p strong {
+  color: var(--ink);
+}
+.twApp .art {
+  filter: drop-shadow(2px 16px 12px #31765920);
+}
+.twApp .art img {
+  filter: hue-rotate(-110deg) saturate(1.21);
+}
+.twApp .daily {
+  padding-block: 14px;
+}
+.twApp .greeting h1 {
+  font-size: clamp(22px, 2.1vw, 35px);
+}
+.twApp .greeting h1 svg,
+.twApp .date svg {
+  color: #0a975e;
+}
+.twApp .btn.primary {
+  background: linear-gradient(169deg, #13a66b, #058655 58%, #00734c);
+  box-shadow:
+    0 3px 6px #005b3921,
+    inset 0 1px #fff5,
+    inset 0 -1px #06412c29;
+  border-color: #04794e;
+  color: white;
+}
+.twApp .btn.primary:hover:not(:disabled) {
+  color: white;
+  background: linear-gradient(175deg, #19b574, #067149);
+  border-color: #086d47;
+  box-shadow: 0 5px 13px #096b4230;
+}
+.twApp .btn.ink {
+  background: linear-gradient(165deg, #1a513f, #0b392d);
+  border-color: #093326;
+}
+.twApp .btn.ink:hover:not(:disabled) {
+  color: white;
+  background: #103f31;
+}
+.twApp .tasktabs {
+  gap: clamp(16px, 3cqw, 30px);
+}
+.twApp .tasktabs button {
+  font-size: 12.5px;
+  gap: 6px;
+}
+.twApp .tabs .here,
+.twApp .tabs button:hover {
+  color: var(--pine);
+}
+.twApp .tabs .here small,
+.twApp .count {
+  background: #e1f5e9;
+  color: var(--pine);
+}
+.twApp .row.active {
+  background: #effbf4;
+  box-shadow: inset 3px 0 #0e9b60;
+}
+.twApp .row:hover {
+  background: #f2faf5;
+}
+.twApp .badge.Email {
+  background: #f0ebff;
+  color: #6749dd;
+}
+.twApp .badge.Call {
+  background: #e3f6ed;
+  color: #0a835e;
+}
+.twApp .badge.WhatsApp {
+  background: #e5f9de;
+  color: #21773c;
+}
+.twApp .badge.LinkedIn {
+  background: #e8f2ff;
+  color: #246fcf;
+}
+.twApp .company {
+  min-width: 0;
+}
+.twApp .company svg {
+  color: #81968e;
+}
+.twApp .when,
+.twApp .fact,
+.twApp .profmain p {
+  font-size: 12.5px;
+}
+.twApp .labels,
+.twApp .when {
+  white-space: nowrap;
+}
+.twApp .tasktabs {
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.twApp .tasktabs button {
+  flex: none;
+}
+.twApp .row {
+  height: 67px;
+}
+.twApp .cardview .row {
+  height: auto;
+}
+.twApp .compact .tableview .row {
+  height: 55px;
+}
+.twApp .details {
+  position: sticky;
+  overflow: auto;
+  max-height: calc(100dvh - 30px);
+  scrollbar-width: thin;
+}
+.twApp .profile {
+  padding: 15px var(--panel) var(--panel);
+}
+.twApp .channels {
+  display: flex;
+  gap: 4px;
+  background: #f1f5f3;
+  padding: 4px;
+  border-radius: 10px;
+  margin-bottom: 11px;
+}
+.twApp .channels button {
+  flex: 1;
+  flex-direction: column;
+  gap: 3px;
+  position: relative;
+  isolation: isolate;
+  padding: 6px 0;
+  font-size: 12px;
+  line-height: 1.25;
+  color: #61766c;
+  border-radius: 7px;
+}
+.twApp .channels button[aria-pressed='true'] {
+  color: var(--pine);
+  font-weight: 650;
+}
+.twApp .channels button:hover {
+  color: var(--pine);
+  background: #fff9;
+}
+.twApp .channels button span {
+  inset: 0;
+  position: absolute;
+  background: white;
+  border-radius: 8px;
+  box-shadow: 0 1px 4px #23382f20;
+  z-index: -1;
+}
+.twApp .channels small {
+  font-size: 10.5px;
+}
+.twApp .profmain {
+  margin: 12px 0 15px;
+}
+.twApp .profmain h2 {
+  font-size: 18px;
+  overflow-wrap: anywhere;
+}
+.twApp .hub,
+.twApp .linkOut {
+  color: #ce5c32;
+}
+.twApp .linkOut {
+  display: inline-flex;
+  align-items: center;
+  font-weight: 600;
+  gap: 7px;
+  margin: 14px 2px 0;
+  font-size: 13px;
+}
+.twApp .noticeText,
+.twApp .problem,
+.twApp .loadline {
+  font-size: 13px;
+  line-height: 1.5;
+  color: #62776e;
+}
+.twApp .problem,
+.twApp .loadline {
+  padding: 10px 14px;
+  border-radius: 10px;
+  margin: 0 0 14px;
+  color: #864617;
+  background: #fff5e5;
+}
+.twApp .problem button {
+  font-weight: 700;
+  text-decoration: underline;
+}
+.twApp .loadline {
+  background: #ecf5f0;
+  color: #2a674e;
+}
+.twApp .moreRows {
+  display: flex;
+  margin: 16px auto 20px;
+  color: var(--pine);
+  font-size: 13px;
+  font-weight: 620;
+}
+.twApp .alertList {
+  max-height: 45vh;
+  overflow: auto;
+}
+.twApp .alertList small {
+  display: block;
+  color: #6a8177;
+  margin-top: 3px;
+}
+.twApp .pop a {
+  display: flex;
+  align-items: center;
+  padding: 8px 10px;
+  font-size: 13px;
+  gap: 10px;
+  border-radius: 8px;
+}
+.twApp .pop a:hover {
+  background: var(--mint);
+}
+.twApp .modal .actions {
+  flex-wrap: wrap;
+}
+.twApp .pop button {
+  justify-content: flex-start;
+}
+.twApp .te-types {
+  flex-wrap: wrap;
+}
+.twApp .te-types button {
+  padding: 0 7px;
+  font-size: 12.5px;
+}
+.twApp .te-priority:disabled {
+  display: none;
+}
+.twApp .turning {
+  animation: twTurn 1.2s linear infinite;
+}
+@keyframes twTurn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.twApp .insight {
+  background: linear-gradient(120deg, #effbf4, #f7fcf9);
+  border-color: #ddefe3;
+  color: #465f55;
+}
+.twApp .insight h4,
+.twApp .insight svg {
+  color: #057647;
+}
+.twApp .insight p + p {
+  margin-top: 7px;
+}
+.twApp .content {
+  padding-top: 21px;
+}
+@container (max-width:730px) {
+  .twApp .tasktabs {
+    gap: 16px;
+  }
+  .twApp .tasktabs button {
+    gap: 4px;
+  }
+  .twApp .tasktabs button small {
+    padding: 2px 4px;
+  }
+  .twApp .tableview .badge {
+    font-size: 11.5px;
+    padding: 4px 6px;
+  }
+  .twApp .tableview .row,
+  .twApp .labels {
+    grid-template-columns: 19px minmax(0, 1.4fr) minmax(0, 0.94fr) 94px 81px 22px;
+    column-gap: 7px;
+  }
+}
+@container (max-width:640px) {
+  .twApp .tableview .row,
+  .twApp .labels {
+    grid-template-columns: 18px minmax(0, 1fr) 99px 85px 22px;
+  }
+  .twApp .tasktabs {
+    gap: 12px;
+  }
+  .twApp .tasktabs button small {
+    display: none;
+  }
+}
+@container (max-width:515px) {
+  .twApp .tasktabs button svg {
+    display: none;
+  }
+  .twApp .tableview .row {
+    grid-template-columns: 17px minmax(0, 1fr) 86px 19px;
+    height: 74px;
+  }
+  .twApp .tasktabs {
+    gap: 10px;
+  }
+  .twApp .tasktabs button {
+    font-size: 12px;
+  }
+}
+@media (max-width: 1390px) {
+  .twApp .shell {
+    --rail: 204px;
+    --gap: 16px;
+    --panel: 18px;
+  }
+  .twApp .tools .search {
+    width: 165px;
+  }
+  .twApp .hero {
+    min-height: 151px;
+  }
+  .twApp .rail .nav {
+    font-size: 13px;
+  }
+}
+@media (max-width: 1240px) {
+  .twApp .shell {
+    --rail: 185px;
+    --panel: 15px;
+  }
+  .twApp .tools {
+    gap: 10px;
+  }
+  .twApp .profmain h2 {
+    font-size: 16px;
+  }
+  .twApp .channels small {
+    font-size: 10px;
+  }
+  .twApp .account {
+    gap: 6px;
+    padding-inline: 1px;
+  }
+  .twApp .account strong {
+    font-size: 12px;
+  }
+  .twApp .footactions .nav {
+    font-size: 11px;
+  }
+}
+@media (min-width: 901px) {
+  .twApp .collapsed {
+    --rail: 74px;
+  }
+  .twApp .collapsed .tlogo {
+    width: 37px;
+    flex: none;
+  }
+  .twApp .collapsed .tlogo img {
+    width: 133px;
+  }
+  .twApp .collapsed .footactions {
+    flex-direction: column;
+  }
+  .twApp .collapsed .footactions .nav {
+    padding: 8px;
+  }
+  .twApp .collapsed .account {
+    padding-inline: 0;
+  }
+}
+@media (max-width: 1119px) {
+  .twApp .details {
+    position: fixed;
+    max-height: 100dvh;
+  }
+  .twApp .sync span {
+    display: none;
+  }
+  .twApp .tools .search {
+    width: 130px;
+  }
+  .twApp .ownerTag {
+    max-width: 140px;
+    line-height: 1.1;
+  }
+  .twApp .shell {
+    --panel: 19px;
+  }
+}
+@media (max-height: 785px) {
+  .twApp .rail nav,
+  .twApp .rail nav + nav {
+    padding: 12px 0;
+    gap: 2px;
+  }
+  .twApp .rail-title {
+    margin-bottom: 5px;
+  }
+  .twApp .shell {
+    --head: 60px;
+    --gap: 15px;
+  }
+  .twApp .content {
+    padding-top: 16px;
+  }
+  .twApp .hero {
+    padding-block: 12px;
+    min-height: 136px;
+  }
+  .twApp .daily {
+    padding-block: 10px;
+  }
+  .twApp .tableview .row {
+    height: 62px;
+  }
+}
+@media (max-height: 689px) {
+  .twApp .rail nav,
+  .twApp .rail nav + nav {
+    padding: 7px 0;
+    gap: 1px;
+  }
+  .twApp .rail .nav {
+    height: 30px;
+  }
+  .twApp .account {
+    margin-top: 4px;
+    padding-block: 9px;
+  }
+  .twApp .rail .rail-title {
+    font-size: 10px;
+  }
+  .twApp .profile {
+    padding-top: 11px;
+  }
+  .twApp .subtabs {
+    margin-top: 6px;
+  }
+  .twApp .channels {
+    margin-bottom: 9px;
+  }
+}
+@media (max-width: 900px) {
+  .twApp .shell,
+  .twApp .shell.collapsed {
+    --rail: 0px;
+  }
+  .twApp .tools .search {
+    width: auto;
+  }
+  .twApp .search span,
+  .twApp .search kbd {
+    display: none;
+  }
+  .twApp .brand {
+    padding-inline: 8px;
+  }
+}
+@media (max-width: 750px) {
+  .twApp .hero {
+    min-height: 190px;
+  }
+  .twApp .daily {
+    padding-block: 0;
+  }
+  .twApp .content {
+    padding-top: 14px;
+  }
+  .twApp .tools .search {
+    width: 28px;
+  }
+  .twApp .tools .sync {
+    padding: 6px;
+    border: none;
+  }
+  .twApp .ownerTag {
+    font-size: 11px;
+    padding: 5px;
+  }
+  .twApp .tools {
+    gap: 5px;
+  }
+  .twApp .tools .vline {
+    display: none;
+  }
+}
+@media (max-width: 570px) {
+  .twApp .shell {
+    --panel: 13px;
+    --gap: 12px;
+  }
+  .twApp .hero {
+    min-height: 174px;
+  }
+  .twApp .greeting h1 {
+    font-size: clamp(18px, 4.9vw, 22px);
+  }
+  .twApp .topbar {
+    gap: 7px;
+  }
+  .twApp .ownerTag {
+    max-width: 86px;
+    overflow: hidden;
+    line-height: 1.15;
+  }
+  .twApp .newtask span,
+  .twApp .tools .sync span {
+    display: none;
+  }
+  .twApp .topbar h2 {
+    font-size: 15px;
+    text-overflow: ellipsis;
+    overflow: hidden;
+  }
+  .twApp .newtask {
+    width: 32px;
+    height: 32px;
+    padding: 0;
+  }
+  .twApp .tools {
+    gap: 3px;
+  }
+  .twApp .te-types button {
+    min-width: 40%;
+  }
+  .twApp .tasktabs button {
+    font-size: 11.6px;
+  }
+  .twApp .content {
+    padding-top: 12px;
+  }
+  .twApp .sync {
+    width: 24px;
+  }
+  .twApp .details {
+    --panel: 20px;
+  }
+  .twApp .tableview .row {
+    height: 74px;
+  }
+  .twApp .toast {
+    min-width: auto;
+    width: max-content;
+    max-width: 88vw;
+  }
+}

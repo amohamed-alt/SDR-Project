@@ -1,0 +1,761 @@
+'use client'
+
+import { useEffect, useRef, useState } from 'react'
+import {
+  ArrowRight,
+  CheckCircle2,
+  Copy,
+  Linkedin,
+  LoaderCircle,
+  Mail,
+  MessageCircle,
+  PhoneCall,
+  Sparkles,
+  X,
+} from 'lucide-react'
+import { motion, useReducedMotion } from 'motion/react'
+import { channelBlocked } from '@/lib/channel-preferences'
+import { clearReview, tabReviews, type ReturnTicket } from '@/lib/channel-review'
+import { replyDraft, type ReplyQuestions } from '@/lib/draft-asks'
+import { exampleDraft } from '@/lib/example-draft'
+import { chooseCase } from '@/lib/conversation-kit'
+import { productReview } from '@/lib/inbound-evidence'
+import { safeLinkedInProfileUrl } from '@/lib/linkedin-profile'
+import { maqsamPhone } from '@/lib/maqsam-phone'
+import {
+  channelUrl,
+  repLabel,
+  templates,
+  type Channel,
+  type DraftSet,
+  type OutreachLanguage,
+} from '@/lib/outreach-copy'
+import { privateBriefText } from '@/lib/private-brief'
+import type { ManagerMode } from '@/lib/rep-view'
+import type { WorkspaceTask } from '@/lib/workspace-task-types'
+import { ExternalOutreach, type PendingMessage } from '@/components/ExternalOutreach'
+import { MaqsamCallButton } from '@/components/MaqsamCallButton'
+import { ReturnedMessage } from '@/components/ReturnedMessage'
+import { WorkspaceGmail } from '@/components/WorkspaceGmail'
+import { WorkspaceLog } from '@/components/WorkspaceLog'
+import original from '@/components/OutreachHome.module.css'
+import type { WorkSession } from './Gate'
+import s from './Outreach.module.css'
+
+const channels = { Call: 'call', Email: 'email', LinkedIn: 'linkedin', WhatsApp: 'whatsapp' } as const
+const icons = { call: PhoneCall, email: Mail, linkedin: Linkedin, whatsapp: MessageCircle }
+type Props = {
+  session: WorkSession
+  task: WorkspaceTask
+  channel: keyof typeof channels
+  close: () => void
+  onLogged: (complete: boolean) => void
+  next?: () => void
+}
+type Generation = {
+  draft: DraftSet
+  questions?: ReplyQuestions
+  local?: boolean
+  cached?: boolean
+  localChannels?: Channel[]
+  newsChannels?: Channel[]
+  angle?: number
+  angleCount?: number
+  fallbackReason?: 'limit' | 'validation' | 'unavailable'
+}
+type OpenMessage = ReturnTicket & { active?: PendingMessage }
+type Draft = { text: DraftSet; source?: Generation; edited?: boolean }
+
+function restricted(task: WorkspaceTask, session: WorkSession) {
+  if (session.actor === 'demo') return 'This sample has no access to live outreach.'
+  if (
+    task.owner !== session.owner ||
+    !['NOT_STARTED', 'IN_PROGRESS', 'WAITING', 'DEFERRED'].includes(task.status)
+  )
+    return 'Refresh the worklist and check the task owner and status.'
+  if (!task.companyId || !task.contactId || !task.id)
+    return 'Link a contact and company to this task in HubSpot first.'
+  if (task.ownershipConflict)
+    return 'Another SDR owns this contact or company. Resolve ownership before reaching out.'
+  if (task.doNotContact !== false || task.workspaceStop)
+    return 'Outreach is stopped for this contact. Review their preferences in HubSpot.'
+  if (task.trials?.replied || task.trials?.evidenceUnavailable)
+    return 'Outreach is paused. Review the reply in the original workspace before continuing.'
+  if (
+    task.trials?.wrong ||
+    task.trials?.exhausted ||
+    (task.type === 'TODO' && /^Follow-up · (Wrong number|All trials) ·/i.test(task.subject))
+  )
+    return 'The sequence has stopped. Review the number and previous attempts in the original workspace.'
+  if (productReview(task.form, task.owner))
+    return 'Check which product this contact requested in the original workspace first.'
+  if (/@(?:[a-z0-9-]+\.)*(?:talentera\.com|evalufy\.com|bayt\.net|bayt\.com)$/i.test(task.email))
+    return 'Outreach to an internal work address is unavailable.'
+  return ''
+}
+
+function unavailable(task: WorkspaceTask, channel: Channel) {
+  if (channelBlocked(task, channel)) return 'This channel is restricted by the contact’s preferences.'
+  if (channel === 'call' && task.type !== 'CALL')
+    return 'Maqsam requires a call task. Select a call from the queue.'
+  if (channel === 'call' && task.trials?.connected)
+    return 'A connected call has already been recorded for this task.'
+  if ((channel === 'whatsapp' || channel === 'call') && !maqsamPhone(task.phone, task.country))
+    return 'Add a valid international phone number in HubSpot first.'
+  if (
+    channel === 'linkedin' &&
+    !safeLinkedInProfileUrl(task.linkedin).startsWith('https://www.linkedin.com/in/')
+  )
+    return 'Add a LinkedIn member profile in HubSpot first.'
+  if (channel === 'email' && !task.email) return 'Add a verified email address in HubSpot first.'
+  return ''
+}
+
+export function readyForFocus(task: WorkspaceTask, session: WorkSession, kind: keyof typeof channels) {
+  if (session.actor === 'demo') return true
+  return (
+    task.insights === true &&
+    !restricted(task, session) &&
+    !unavailable(task, channels[kind]) &&
+    (kind !== 'WhatsApp' || task.whatsappOptIn) &&
+    (kind !== 'Email' || task.mailReceipt !== 'logged')
+  )
+}
+
+function fallback(task: WorkspaceTask, lang: OutreachLanguage): Draft {
+  return { text: replyDraft(task, lang, templates(task, lang)) }
+}
+
+export default function Outreach(props: Props) {
+  const { task, session } = props
+  // A new recipient, changed permissions, or a switch out of preview must
+  // never inherit another contact’s draft, consent or outstanding handoff.
+  const key = JSON.stringify([
+    session.actor,
+    session.owner,
+    session.preview,
+    task.id,
+    task.companyId,
+    task.contactId,
+    task.phone,
+    task.linkedin,
+    task.email,
+    task.whatsappOptIn,
+    task.whatsappDeclined,
+    task.workspaceChannels,
+  ])
+  return (
+    <OutreachDialog
+      key={key}
+      {...props}
+      session={session.actor === 'demo' ? { ...session, preview: true, ai: false } : session}
+    />
+  )
+}
+
+function PracticeCall({ complete }: { complete: () => void }) {
+  const [phase, stage] = useState<'ready' | 'ring' | 'end'>('ready')
+  const [elapsed, setElapsed] = useState(0)
+  const [outcome, choose] = useState('')
+  useEffect(() => {
+    if (phase !== 'ring') return
+    const start = Date.now()
+    const interval = window.setInterval(() => setElapsed(Math.floor((Date.now() - start) / 1000)), 500)
+    return () => window.clearInterval(interval)
+  }, [phase])
+  const timer = [Math.floor(elapsed / 60), elapsed % 60].map((n) => String(n).padStart(2, '0')).join(':')
+  return (
+    <section className={s.practice} aria-label="Practice call">
+      {phase === 'ready' && (
+        <button type="button" className={s.practiceAction} onClick={() => stage('ring')}>
+          <PhoneCall size={16} />
+          Start practice call
+        </button>
+      )}
+      {phase === 'ring' && (
+        <>
+          <div className={s.wave} aria-hidden>
+            {Array.from({ length: 16 }, (_, i) => (
+              <i
+                key={i}
+                style={{
+                  animationDuration: 0.35 + 0.4 * Math.abs(Math.cos(i * 5)) + 's',
+                  animationDelay: -i * 0.12 + 's',
+                }}
+              />
+            ))}
+          </div>
+          <span role="timer">Simulated call · {timer}</span>
+          <button type="button" className={s.end} onClick={() => stage('end')}>
+            End call
+          </button>
+        </>
+      )}
+      {phase === 'end' && (
+        <>
+          <strong>Practice outcome · {timer}</strong>
+          <div role="group" aria-label="Practice call outcome">
+            {['Connected', 'No answer', 'Busy', 'Voicemail', 'Wrong number'].map((item) => (
+              <button
+                type="button"
+                key={item}
+                onClick={() => choose(item)}
+                aria-pressed={item === outcome}
+              >
+                {item}
+              </button>
+            ))}
+          </div>
+          <button type="button" className={s.practiceAction} disabled={!outcome} onClick={complete}>
+            <CheckCircle2 size={16} />
+            Complete sample task
+          </button>
+        </>
+      )}
+    </section>
+  )
+}
+
+function OutreachDialog({ session, task, channel, close, onLogged, next }: Props) {
+  const demo = session.actor === 'demo'
+  const mode: ManagerMode | undefined = session.preview
+    ? 'simulate'
+    : session.actor === 'manager'
+      ? 'live'
+      : undefined
+  const [reviews, setReviews] = useState<OpenMessage[]>(() => tabReviews(task, mode))
+  const pending = reviews.at(0)
+  const [current, setCurrent] = useState<Channel>(channels[channel])
+  const step = pending?.channel ?? current
+  const [lang, setLang] = useState<OutreachLanguage>('en')
+  const [versions, setVersions] = useState(() => ({
+    en: fallback(task, 'en'),
+    ar: fallback(task, 'ar'),
+  }))
+  const [example, setExample] = useState({ en: false, ar: false })
+  const [writing, setWriting] = useState(false)
+  const [busy, lock] = useState(false)
+  const [consent, setConsent] = useState(false)
+  const [status, inform] = useState('')
+  const [replace, setReplace] = useState(false)
+  const [logged, setLogged] = useState<Channel[]>([])
+  const [dialedAt, setDialed] = useState(0)
+  const [receipt, setReceipt] = useState(task.mailReceipt)
+  const notifiedEmail = useRef(task.mailReceipt === 'logged')
+  const controller = useRef<AbortController | null>(null)
+  const dialog = useRef<HTMLDialogElement>(null)
+  const reduced = useReducedMotion()
+  const version = versions[lang]
+  const draft = version.text
+  const previous = version.source
+  const local =
+    previous?.local || previous?.localChannels?.includes(step) || previous?.newsChannels?.includes(step)
+  const source = version.edited
+    ? 'Edited draft'
+    : !previous
+      ? 'Template'
+      : local
+        ? 'Local draft'
+        : previous.cached
+          ? 'Saved AI draft'
+          : 'AI draft'
+  const failure = previous?.fallbackReason
+  const fullName = [task.firstName, task.lastName].filter(Boolean).join(' ') || task.company || 'Contact'
+  const initial = fullName
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((word) => word[0])
+    .join('')
+  const paused = demo ? '' : restricted(task, session)
+  const blocked = demo ? '' : unavailable(task, step)
+  const email = step === 'email'
+  const call = step === 'call'
+  const phone = maqsamPhone(task.phone, task.country)
+  const details = {
+    ...task,
+    phone,
+    whatsappOptIn: !task.whatsappDeclined && (task.whatsappOptIn || consent),
+  }
+  const destination =
+    (email ? task.email : step === 'linkedin' ? safeLinkedInProfileUrl(task.linkedin) : phone) ||
+    fullName
+  const href = paused || blocked ? '' : channelUrl(step, details, draft)
+  const internal = privateBriefText(draft[step]) || (email && privateBriefText(draft.subject))
+  const locked = busy || writing
+  const hasReceipt = email && !!(receipt || task.mailReceipt)
+  const loggedHere = logged.includes(step)
+  const alreadyTouched = loggedHere || (step !== 'call' && task.trials?.[step] && !hasReceipt)
+  const waiting = Boolean(dialedAt && !logged.includes('call'))
+  const canGenerate = session.ai && !!task.company && !waiting && !hasReceipt
+  const closeDialog = () => {
+    if (!busy) close()
+  }
+
+  // Native dialog keeps the tab order inside the active review, including
+  // the nested Gmail verification and send dialog.
+  useEffect(() => {
+    const node = dialog.current!
+    const old = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    node.showModal()
+    return () => {
+      controller.current?.abort()
+      node.close()
+      document.body.style.overflow = old
+    }
+  }, [])
+
+  function record(c: Channel) {
+    setLogged((items) => (items.includes(c) ? items : [...items, c]))
+    if (!session.preview) onLogged(false)
+  }
+  function edit(key: keyof DraftSet, value: string) {
+    setVersions((prev) => ({
+      ...prev,
+      [lang]: { ...prev[lang], edited: true, text: { ...prev[lang].text, [key]: value } },
+    }))
+    setReplace(false)
+    inform('')
+  }
+  async function generate() {
+    if (
+      controller.current ||
+      locked ||
+      (!canGenerate && !demo) ||
+      pending ||
+      paused ||
+      blocked ||
+      alreadyTouched
+    )
+      return
+    if (version.edited && !replace) {
+      setReplace(true)
+      return
+    }
+    setReplace(false)
+    if (demo) {
+      const selected = chooseCase(task)
+      const alt = exampleDraft(task, selected, lang)
+      setVersions((prev) => ({
+        ...prev,
+        [lang]: example[lang]
+          ? fallback(task, lang)
+          : { text: replyDraft(task, lang, alt, undefined, selected) },
+      }))
+      setExample((prev) => ({ ...prev, [lang]: !prev[lang] }))
+      inform('Local template · AI is available only in a connected workspace.')
+      return
+    }
+    const request = new AbortController()
+    controller.current = request
+    setWriting(true)
+    inform('')
+    try {
+      const angle = previous?.angleCount
+        ? { angle: ((previous.angle ?? 0) + 1) % previous.angleCount }
+        : previous
+          ? { alternate: true }
+          : {}
+      const res = await fetch('/api/workspace/draft', {
+        method: 'POST',
+        cache: 'no-store',
+        redirect: 'error',
+        headers: { 'Content-Type': 'application/json', ...session.headers },
+        signal: AbortSignal.any([request.signal, AbortSignal.timeout(45000)]),
+        body: JSON.stringify({ taskId: task.id, lang, research: false, ...angle }),
+      })
+      if (!res.ok) throw Error(res.status === 429 ? 'limit' : 'unavailable')
+      const result = (await res.json()) as Generation
+      if (
+        !result.draft ||
+        !([...Object.values(channels), 'subject'] as const).every(
+          (k) => typeof result.draft[k] === 'string' && result.draft[k].trim(),
+        )
+      )
+        throw Error()
+      if (request.signal.aborted) return
+      const text = replyDraft(task, lang, result.draft, result.questions)
+      setVersions((prev) => ({ ...prev, [lang]: { text, source: result } }))
+    } catch (e) {
+      if (!request.signal.aborted)
+        inform(
+          e instanceof Error && e.message === 'limit'
+            ? 'The team AI limit has been reached. Your draft is unchanged.'
+            : 'AI unavailable. Your draft is unchanged. Check your session and task permissions.',
+        )
+    } finally {
+      controller.current = null
+      setWriting(false)
+    }
+  }
+
+  function completeReview(result: 'logged' | 'cancelled' | 'cleared') {
+    if (!pending) return
+    clearReview(task, mode, pending.channel)
+    setCurrent(pending.channel)
+    setReviews((list) => list.slice(1))
+    if (result === 'logged') record(pending.channel)
+    else inform('Review closed without logging an activity.')
+  }
+  function change(step: Channel) {
+    if (locked || pending) return
+    setCurrent(step)
+    inform('')
+    setReplace(false)
+  }
+  return (
+    <dialog
+      ref={dialog}
+      aria-label={'Outreach for ' + fullName}
+      className={s.dialog}
+      onCancel={(e) => {
+        e.preventDefault()
+        closeDialog()
+      }}
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !pending && !waiting) closeDialog()
+      }}
+    >
+      <motion.div
+        className={s.surface}
+        initial={reduced ? false : { opacity: 0, y: 12, scale: 0.98 }}
+        animate={{ opacity: 1, y: 0, scale: 1 }}
+        transition={{ type: 'spring', stiffness: 400, damping: 30 }}
+      >
+        <header className={s.header}>
+          <span aria-hidden className={s.monogram}>
+            {initial}
+          </span>
+          <div>
+            <h2 dir="auto">{fullName}</h2>
+            <p dir="auto">{[task.title, task.company].filter(Boolean).join(' · ')}</p>
+          </div>
+          <button
+            className={s.close}
+            type="button"
+            onClick={closeDialog}
+            disabled={busy}
+            aria-label="Close outreach"
+          >
+            <X size={18} />
+          </button>
+        </header>
+        <div className={s.content}>
+          <div className={s.meta}>
+            <span>
+              {session.preview ? 'Preview only' : 'Live'} · {repLabel(task.owner, 'en')}
+            </span>
+            <span>{task.subject}</span>
+          </div>
+          <div className={s.channels} role="group" aria-label="Outreach channel">
+            {(Object.keys(channels) as (keyof typeof channels)[]).map((label) => {
+              const c = channels[label],
+                Icon = icons[c]
+              return (
+                <button
+                  type="button"
+                  key={c}
+                  aria-pressed={step === c}
+                  disabled={locked || !!pending}
+                  onClick={() => change(c)}
+                >
+                  {step === c && (
+                    <motion.i
+                      layoutId="outreach-channel"
+                      transition={{ type: 'spring', stiffness: 450, damping: 34 }}
+                    />
+                  )}
+                  <Icon size={16} />
+                  {label}
+                </button>
+              )
+            })}
+          </div>
+          {paused ? (
+            <p className={s.warning} role="alert">
+              {paused}
+            </p>
+          ) : pending ? (
+            <div className={original.app + ' ' + s.operations}>
+              <ReturnedMessage
+                key={pending.channel}
+                task={task}
+                mode={mode}
+                ticket={pending}
+                active={pending.active}
+                busy={busy}
+                lock={lock}
+                done={completeReview}
+              />
+            </div>
+          ) : alreadyTouched ? (
+            <p className={s.success} role="status">
+              <CheckCircle2 size={18} />
+              {loggedHere
+                ? 'Activity recorded in HubSpot. The task stays open.'
+                : 'This touch is already recorded. Check the timeline before contacting again.'}
+            </p>
+          ) : blocked ? (
+            <p className={s.warning} role="alert">
+              {blocked}
+            </p>
+          ) : (
+            <>
+              <div className={s.toolbar}>
+                <strong>{call ? 'Call opener' : email ? 'Email draft' : 'Message draft'}</strong>
+                <div role="group" aria-label="Draft language">
+                  {(['en', 'ar'] as const).map((l) => (
+                    <button
+                      key={l}
+                      lang={l}
+                      type="button"
+                      aria-pressed={l === lang}
+                      disabled={locked}
+                      onClick={() => {
+                        setLang(l)
+                        inform('')
+                        setReplace(false)
+                      }}
+                    >
+                      {l === 'ar' ? 'العربية' : 'English'}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className={s.draft}>
+                <div className={s.to}>
+                  <span>To</span> <bdi dir="ltr">{destination}</bdi>
+                </div>
+                {email && (
+                  <label className={s.to}>
+                    <span>Subject</span>
+                    <input
+                      aria-label="Subject"
+                      dir="auto"
+                      disabled={locked || hasReceipt}
+                      value={draft.subject}
+                      onChange={(e) => edit('subject', e.target.value)}
+                    />
+                  </label>
+                )}
+                <textarea
+                  value={draft[step]}
+                  disabled={locked || hasReceipt}
+                  onChange={(e) => edit(step, e.target.value)}
+                  aria-label="Draft"
+                  lang={lang}
+                  dir={lang === 'ar' ? 'rtl' : 'ltr'}
+                  rows={email ? 7 : 5}
+                  maxLength={5000}
+                />
+                <div className={s.draftActions}>
+                  <span>{!session.ai && !demo ? source + ' · AI offline' : source}</span>
+                  {(demo || canGenerate) && (
+                    <button className={s.generate} type="button" disabled={locked} onClick={generate}>
+                      {writing ? <LoaderCircle className={s.spin} size={15} /> : <Sparkles size={15} />}
+                      {demo
+                        ? 'New template'
+                        : writing
+                          ? 'Writing…'
+                          : previous
+                            ? 'New angle'
+                            : 'AI draft'}
+                    </button>
+                  )}
+                  {!session.preview && !hasReceipt && (
+                    <button
+                      type="button"
+                      aria-label="Copy draft"
+                      title="Copy draft"
+                      disabled={internal || !draft[step].trim() || locked}
+                      onClick={async () => {
+                        try {
+                          await navigator.clipboard.writeText(draft[step])
+                          inform('Draft copied.')
+                        } catch {
+                          inform('Select the text and copy it manually.')
+                        }
+                      }}
+                    >
+                      <Copy size={15} />
+                    </button>
+                  )}
+                </div>
+              </div>
+              {replace && (
+                <div className={s.replace}>
+                  Replace your edits for all four {lang === 'ar' ? 'Arabic' : 'English'} drafts?
+                  <button type="button" onClick={() => setReplace(false)}>
+                    Keep edits
+                  </button>
+                  <button type="button" onClick={generate}>
+                    Replace drafts
+                  </button>
+                </div>
+              )}
+              {failure && (
+                <p className={s.note}>
+                  {failure === 'limit'
+                    ? 'AI limit reached.'
+                    : failure === 'validation'
+                      ? 'AI text did not pass review.'
+                      : 'AI unavailable.'}{' '}
+                  Check the template before using it.
+                </p>
+              )}
+              {status && (
+                <p role="status" className={s.note}>
+                  {status}
+                </p>
+              )}
+              {internal && (
+                <p className={s.warning} role="alert">
+                  Remove the private sales brief before sharing this draft.
+                </p>
+              )}
+              {demo ? (
+                <>
+                  <p className={s.note}>
+                    Practice only · Local templates replace AI. No calls, messages or HubSpot updates.
+                  </p>
+                  {call ? (
+                    <PracticeCall complete={() => onLogged(true)} />
+                  ) : (
+                    <div className={s.practice}>
+                      <button
+                        type="button"
+                        className={s.practiceAction}
+                        disabled={!draft[step].trim() || internal || (email && !draft.subject.trim())}
+                        onClick={() => onLogged(true)}
+                      >
+                        <CheckCircle2 size={16} />
+                        Complete sample task
+                      </button>
+                    </div>
+                  )}
+                </>
+              ) : session.preview ? (
+                <p className={s.note}>
+                  Preview only. Calls, messages and HubSpot updates are disabled.
+                  {canGenerate ? ' AI drafts use team credit.' : ''}
+                </p>
+              ) : (
+                <>
+                  {step === 'whatsapp' && !task.whatsappOptIn && (
+                    <label className={s.consent}>
+                      <input
+                        type="checkbox"
+                        checked={consent}
+                        disabled={locked}
+                        onChange={(e) => setConsent(e.target.checked)}
+                      />
+                      This contact has already consented to WhatsApp messages.
+                    </label>
+                  )}
+                  <div className={original.app + ' ' + s.operations}>
+                    {call ? (
+                      <>
+                        <MaqsamCallButton
+                          taskId={task.id}
+                          owner={task.owner}
+                          phone={task.phone}
+                          country={task.country}
+                          managerMode={mode}
+                          className={original.primary}
+                          disabled={locked || waiting || internal}
+                          onPending={lock}
+                          onAccepted={() => setDialed(Date.now())}
+                        />
+                        <small>
+                          One click starts a live call on {repLabel(task.owner, 'en')}’s open Maqsam
+                          dialer. Confirm the outcome after the call.
+                        </small>
+                      </>
+                    ) : email && (href || hasReceipt) ? (
+                      <WorkspaceGmail
+                        task={task}
+                        draft={draft}
+                        lang={lang}
+                        managerMode={mode}
+                        onPending={lock}
+                        disabled={locked || internal || !href}
+                        onReceipt={(_, value) => {
+                          setReceipt(value)
+                          if (value === 'logged' && !notifiedEmail.current) {
+                            notifiedEmail.current = true
+                            onLogged(false)
+                          }
+                        }}
+                      />
+                    ) : (step === 'whatsapp' || step === 'linkedin') && href ? (
+                      <ExternalOutreach
+                        key={step}
+                        task={details}
+                        channel={step}
+                        href={href}
+                        body={draft[step]}
+                        managerMode={mode}
+                        disabled={locked}
+                        lock={lock}
+                        logged={false}
+                        remember={(value) =>
+                          setReviews([
+                            { channel: step, expiresAt: value.expiresAt, receipt: '', active: value },
+                          ])
+                        }
+                        mark={() => record(step)}
+                      />
+                    ) : (
+                      <small>
+                        {step === 'whatsapp' && !details.whatsappOptIn
+                          ? 'Confirm consent before opening WhatsApp.'
+                          : 'Check the destination and enter a valid draft.'}
+                      </small>
+                    )}
+                  </div>
+                </>
+              )}
+            </>
+          )}
+          {!session.preview &&
+            !paused &&
+            !pending &&
+            !logged.includes('call') &&
+            (call || waiting) &&
+            !unavailable(task, 'call') && (
+              <div hidden={!call} className={original.app + ' ' + s.operations}>
+                <WorkspaceLog
+                  key={dialedAt}
+                  task={task}
+                  channel="call"
+                  body={draft.call}
+                  consent={false}
+                  managerMode={mode}
+                  disabled={locked}
+                  lock={lock}
+                  logged={false}
+                  dialedAt={dialedAt}
+                  mark={() => record('call')}
+                />
+              </div>
+            )}
+          <footer className={s.footer}>
+            <button type="button" disabled={busy} onClick={closeDialog}>
+              Back to queue
+            </button>
+            {next && (
+              <button
+                className={s.next}
+                type="button"
+                disabled={locked || !!pending || waiting}
+                onClick={next}
+              >
+                Next task <ArrowRight size={15} />
+              </button>
+            )}
+          </footer>
+        </div>
+      </motion.div>
+    </dialog>
+  )
+}

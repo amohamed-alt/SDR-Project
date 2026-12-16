@@ -867,6 +867,44 @@ test("no future call is proposed against a current no-call choice",async t=>{
  assert.equal(row.hs_timestamp,due);assert.equal(updates.length,0);
 });
 
+test("rescheduling rechecks LinkedIn stops and WhatsApp consent only for their own tasks",async t=>{
+ const {addStop,releaseStop}=await import("../src/lib/workspace-contact-stop.ts");
+ const prior=process.env,dir=await mkdtemp(path.join(tmpdir(),"stop-"));
+ process.env={...prior,SDR_WORKSPACE_DIR:dir};
+ t.after(async()=>{process.env=prior;await rm(dir,{recursive:true,force:true})});
+ const {store,crm,records}=await fixture(t);
+ const service=store(),row=records.tasks["30"].properties,contact=records.contacts["10"].properties;
+ const moves=[];
+ crm.getPropertyDefinitions=async()=>[{name:"hs_timestamp",type:"datetime"}];
+ crm.updateTaskDueDatesOnce=async changes=>{
+   moves.push(...changes);
+   row.hs_timestamp=changes[0].target;
+ };
+ const move=(hour="07")=>service.reschedule("marita","30",row.hs_timestamp,`2099-10-12T${hour}:30:00.000Z`);
+ row.hs_task_subject="Follow-up · LinkedIn · Sam";
+ await addStop("10","marita","linkedin");
+ for(const type of ["LINKED_IN","LINKED_IN_MESSAGE"]){
+   row.hs_task_type=type;
+   await assert.rejects(move(),{status:409});
+ }
+ row.hs_task_type="TODO";
+ row.hs_task_subject="Follow-up · WhatsApp · Sam · Test Company";
+ await assert.rejects(move(),{status:409});
+ contact.whatsapp_opt_in="true";
+ contact.whatsapp_opt_out="true";
+ await assert.rejects(move(),{status:409});
+ contact.whatsapp_opt_out="false";
+ const key=await addStop("10","marita","whatsapp");
+ await assert.rejects(move(),{status:409});
+ assert.deepEqual(moves,[]);
+ row.hs_task_subject="Review WhatsApp opt-in records";
+ assert.equal((await move()).rescheduled,true);
+ row.hs_task_subject="Follow-up · WhatsApp · Sam · Test Company";
+ assert.equal(await releaseStop("10",key,"whatsapp"),true);
+ assert.equal((await move("08")).rescheduled,true);
+ assert.equal(moves.length,2);
+});
+
 test("online form review checks existing activity, lifecycle IDs and the product before suggesting any action",async t=>{
  const {records,links,queries,store,crm,creates,updates}=await fixture(t);
  const old=crm.availablePropertyNames;

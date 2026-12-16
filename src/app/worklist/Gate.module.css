@@ -1,0 +1,285 @@
+.frame {
+  min-height: 100dvh;
+  width: 100%;
+  margin: 0;
+  padding: clamp(16px, 5vw, 56px) 14px;
+  display: grid;
+  place-items: center;
+  color: #133e32;
+  font:
+    500 15px/1.5 var(--font-dm-sans),
+    sans-serif;
+  background:
+    radial-gradient(ellipse 75% 95% at 0 0, #c9f6db, transparent),
+    radial-gradient(ellipse 80% 95% at 100% 100%, #d0f4e5, transparent), #f6fcfa;
+}
+.card {
+  position: relative;
+  width: min(100%, 464px);
+  padding: clamp(22px, 4vw, 38px);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  background: #fff;
+  border: 1px solid #d5eae1;
+  border-radius: 26px;
+  box-shadow:
+    0 14px 60px #08543510,
+    0 4px 12px #07352604;
+  animation: rise 0.37s ease-out;
+}
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.card h1 {
+  font:
+    800 clamp(23px, 3vw, 28px)/1.3 var(--font-manrope),
+    sans-serif;
+  color: #0b3526;
+  letter-spacing: -0.04em;
+  margin: 12px 0 -6px;
+}
+.card p {
+  margin: 0;
+  font-size: 14px;
+  color: #546e63;
+  display: flex;
+  gap: 9px;
+  align-items: center;
+}
+.card .hint,
+.card small {
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.card .hint {
+  margin: -3px 0 0;
+}
+.card button,
+.card a,
+.card summary,
+.banner button {
+  cursor: pointer;
+}
+.card button,
+.card .primary,
+.card .light,
+.banner button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border: 1px solid #d9e6de;
+  background: #fff;
+  padding: 12px;
+  color: #174d3c;
+  line-height: 1.25;
+  font-size: 14px;
+  font-weight: 650;
+  border-radius: 12px;
+  transition:
+    background-color 0.18s,
+    transform 0.18s,
+    border-color 0.18s;
+}
+.card button:hover:not(:disabled),
+.card .light:hover {
+  border-color: #a1cdba;
+  background-color: #effaf4;
+}
+.card button:active:not(:disabled),
+.card a:active {
+  transform: scale(0.983);
+}
+.card button:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+.card .primary,
+.card button.primary:hover:not(:disabled) {
+  background: linear-gradient(165deg, #0b9765, #04704b);
+  border-color: #007448;
+  box-shadow:
+    inset 0 1px 0 #ffffff35,
+    0 4px 10px #06774721;
+  color: white;
+  min-height: 45px;
+}
+.card .primary:hover:not(:disabled) {
+  filter: brightness(1.05);
+  transform: translateY(-1px);
+}
+.card label {
+  font-weight: 650;
+  font-size: 13px;
+  margin: 0;
+}
+.card input {
+  font: inherit;
+  width: 100%;
+  min-height: 45px;
+  margin: 6px 0 12px;
+  border: 1px solid #c9dbd4;
+  border-radius: 10px;
+  padding: 10px;
+  background: #fbfdfc;
+  color: #0b3526;
+}
+.card form button {
+  width: 100%;
+}
+.card summary {
+  font-size: 13px;
+  color: #476e60;
+  font-weight: 600;
+}
+.card details[open] summary {
+  margin-bottom: 12px;
+}
+.card .text {
+  align-self: center;
+  padding: 7px;
+  border-color: transparent;
+  font-size: 13px;
+}
+.card footer {
+  margin: 8px 0 0;
+  padding-top: 19px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  border-top: 1px solid #e2ebe6;
+  font-size: 12px;
+  color: #647b71;
+  flex-wrap: wrap;
+}
+.card footer a {
+  color: #076a47;
+  font-weight: 650;
+}
+.card footer a:hover {
+  text-decoration: underline;
+}
+.card :focus-visible,
+.banner button:focus-visible {
+  outline: 3px solid #54bc97;
+  outline-offset: 3px;
+}
+.card .error,
+.banner {
+  background: #fff2ee;
+  color: #9d381e;
+  border-radius: 10px;
+  font-size: 13px;
+  padding: 11px 13px;
+}
+.banner {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  position: fixed;
+  inset: 12px 10px auto;
+  z-index: 200;
+}
+.banner button {
+  padding: 5px 10px;
+}
+.google {
+  padding: 4px;
+  border-radius: 50%;
+  background: white;
+}
+.people {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin: 8px 0;
+}
+.people button {
+  justify-content: flex-start;
+  gap: 9px;
+  text-align: left;
+  padding: 12px;
+}
+.people b {
+  display: grid;
+  place-items: center;
+  background: #e5f3ed;
+  color: #087a50;
+  border-radius: 100%;
+  font-size: 12px;
+  width: 34px;
+  aspect-ratio: 1;
+}
+.people svg {
+  margin-left: auto;
+  flex-shrink: 0;
+}
+.people small {
+  display: block;
+  font-weight: 500;
+  color: #577669;
+}
+.accounts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 6px 0;
+}
+.accounts button {
+  border-radius: 32px;
+  font-size: 13px;
+  padding: 10px 12px;
+  flex-grow: 1;
+}
+.card button[aria-pressed='true'],
+.card button[aria-pressed='true']:hover {
+  background: #e8f8ee;
+  border-color: #3baa7a;
+  color: #066341;
+}
+.spin {
+  animation: spin 1.5s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (max-width: 440px) {
+  .people button {
+    gap: 5px;
+    padding: 9px;
+    font-size: 13px;
+  }
+  .people b {
+    width: 26px;
+    font-size: 11px;
+  }
+  .people small {
+    font-size: 11px;
+  }
+}
+@media (max-width: 345px) {
+  .people b {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .card,
+  .spin {
+    animation: none;
+  }
+  .card * {
+    transition: none !important;
+  }
+}

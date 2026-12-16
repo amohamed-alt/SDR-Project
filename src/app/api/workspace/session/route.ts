@@ -4,6 +4,7 @@ import { openAIConfig } from "@/lib/openai-provider";
 import { googleActor, outreachActor, pinsPaused, setPinsPaused, workspaceManagerName } from "@/lib/workspace-auth";
 import { pinnedGoogleEmail } from "@/lib/workspace-identities";
 import { googleSignInConfigured, evalufySignInConfigured, talenteraSignInConfigured } from "@/lib/workspace-google";
+import { avatarCookie, avatarOptions, sessionPicture } from "@/lib/workspace-avatar";
 
 const reply=(body:unknown,status=200)=>NextResponse.json(body,{status,headers:{"Cache-Control":"private, no-store"}});
 const fails=new Map<string, number[]>();
@@ -19,19 +20,23 @@ function sessionInfo(actor:WorkspaceActor|null,managerName:"Abdullah"|"Bassam"|n
 }
 function signedIn(req:NextRequest,session:string,body:unknown) {
   const out=reply(body);
+  out.cookies.set(avatarCookie, "", {...avatarOptions,maxAge:0});
   out.cookies.set(SESSION,session,{httpOnly:true,sameSite:"strict",secure:process.env.NODE_ENV==="production"||req.nextUrl.protocol==="https:",path:"/",maxAge:28800});
   return out;
 }
 export function GET(req:NextRequest) {
   const name=workspaceManagerName(req);
   if(name==="Bassam")return reply({actor:"manager",managerName:name,performanceOnly:true,ai:false,demo:false,pinsPaused:true});
-  return reply(sessionInfo(outreachActor(req),name));
+  const actor=outreachActor(req);
+  const picture = actor ? sessionPicture(req.cookies.get(SESSION)?.value, req.cookies.get(avatarCookie)?.value) : undefined;
+  return reply({...sessionInfo(actor,name), ...(picture ? {picture} : {})});
 }
 export async function POST(req:NextRequest) {
   const body=await req.json().catch(()=>null);
   if(body?.action==="logout"){
     const out=reply(sessionInfo(null));
     out.cookies.delete(SESSION);
+    out.cookies.set(avatarCookie, "", {...avatarOptions,maxAge:0});
     return out;
   }
   const actor=body?.actor;

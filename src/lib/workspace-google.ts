@@ -9,6 +9,7 @@ import { evalufyLoginClient, workGoogleClient } from "./work-google-client.ts";
 const roles = ["manager", "marita", "daniel", "zein", "ursula"] as const;
 type Role = typeof roles[number];
 const prefix = "workspace-login-v1";
+const worklistPrefix = "worklist-login-v1";
 const lifetime = 600;
 export const signInCookie = "sdr_google_workspace_login";
 export const signInCookieOptions = {
@@ -57,31 +58,33 @@ const roleOf = (actor: string | null) => roles.find(role => role === actor);
 const nonce = (state: string) => digest("nonce|" + state);
 const alternateOf = (id: string): Alternate | undefined =>
   id === "daniel-evalufy" ? "evalufy" : id === "daniel-talentera" ? "talentera" : undefined;
-function stateFor(settings: NonNullable<ReturnType<typeof config>>, actor: Role, expires: string, verifier: string) {
-  const data = [prefix, settings.account ? actor + "-" + settings.account : actor, expires].join(".");
+function stateFor(settings: NonNullable<ReturnType<typeof config>>, actor: Role, expires: string, verifier: string, worklist: boolean) {
+  // The return surface and profile scope are bound to the same signed PKCE state.
+  const data = [worklist ? worklistPrefix : prefix, settings.account ? actor + "-" + settings.account : actor, expires].join(".");
   const mac = createHmac("sha256", settings.key).update([data, verifier, settings.email,actor==="manager"?pinnedGoogleEmail("bassam"):""].join("|")).digest("base64url");
   return data + "." + mac;
 }
 
-export function startGoogleSignIn(input: string | null, account?: Alternate) {
+export function startGoogleSignIn(input: string | null, account?: Alternate, worklist = false) {
   const actor = roleOf(input);
   if (!actor) return null;
   const settings = config(actor, account);
   if (!settings) return null;
   const verifier = randomBytes(32).toString("base64url");
   const expires = String(Date.now() + lifetime * 1000);
-  const state = stateFor(settings, actor, expires, verifier);
+  const state = stateFor(settings, actor, expires, verifier, worklist);
   const url = new URL("https://accounts.google.com/o/oauth2/v2/auth");
   url.search = new URLSearchParams({
     client_id: settings.client, redirect_uri: settings.redirect, response_type: "code",
-    scope: "openid email", access_type: "online", prompt: "select_account",
+    scope: worklist ? "openid email profile" : "openid email", access_type: "online", prompt: "select_account",
     ...(actor === "daniel" ? { hd: settings.email.split("@")[1] } : {}),
     state, nonce: nonce(state), code_challenge: digest(verifier), code_challenge_method: "S256",
   }).toString();
   return { url, verifier };
 }
 
-export const isSignInState = (state: string) => state.startsWith(prefix + ".");
+export const worklistSignIn = (state: string) => state.startsWith(worklistPrefix + ".");
+export const isSignInState = (state: string) => state.startsWith(prefix + ".") || worklistSignIn(state);
 
 export function signInRole(state: string, verifier: string) {
   if (!isSignInState(state) || state.length > 160 || !/^[\w-]{43}$/.test(verifier)) return null;
@@ -91,7 +94,7 @@ export function signInRole(state: string, verifier: string) {
   if (!actor || !/^\d{13}$/.test(expires) || Number(expires) <= Date.now()) return null;
   const settings = config(actor, account);
   if (!settings) return null;
-  const expected = Buffer.from(stateFor(settings, actor, expires, verifier));
+  const expected = Buffer.from(stateFor(settings, actor, expires, verifier, worklistSignIn(state)));
   const received = Buffer.from(state);
   return received.length === expected.length && timingSafeEqual(received, expected) ? actor : null;
 }
@@ -115,7 +118,7 @@ async function claimsOf(token: string) {
   return JSON.parse(Buffer.from(payload, "base64url").toString());
 }
 
-export async function verifyGoogleSignIn(state: string, verifier: string, code: string) {
+export async function verifyGoogleSignIn(state: string, verifier: string, code: string, onPicture?: (url: unknown) => void) {
   const actor = signInRole(state, verifier);
   if (!actor || !code || code.length > 4096) return null;
   const settings = config(actor, alternateOf(state.split(".")[1]));
@@ -139,7 +142,10 @@ export async function verifyGoogleSignIn(state: string, verifier: string, code: 
         typeof claims.email !== "string" || !claims.email ||
         typeof claims.hd !== "string" || !schedulerEmail("user@" + claims.hd)) return null;
     if(signInRole(state,verifier)!==actor)return null;
-    if(claims.email.toLowerCase()===settings.email)return actor;
+    if(claims.email.toLowerCase()===settings.email){
+      if(worklistSignIn(state))onPicture?.(claims.picture);
+      return actor;
+    }
     return actor==="manager" && claims.email.toLowerCase()===pinnedGoogleEmail("bassam") ? "bassam" : null;
   } catch {
     // OAuth failures, malformed replies and invalid signatures must not log any tokens.

@@ -614,7 +614,7 @@ export async function archiveMeeting(meetingId: string): Promise<void> {
 
 export type FollowupTaskInput = {
   contactId: string; dealId: string; ownerId: string; companyId?: string;
-  title: string; dueAt: string; type: 'CALL' | 'EMAIL' | 'TODO'; reminderAt?:string;
+  title: string; dueAt: string; type: 'CALL' | 'EMAIL' | 'TODO' | 'LINKED_IN'; reminderAt?:string; priority?: 'HIGH'; body?:string;
 };
 
 export async function createFollowupTaskOnce(input: FollowupTaskInput): Promise<HubSpotRecord> {
@@ -633,6 +633,8 @@ export async function createFollowupTaskOnce(input: FollowupTaskInput): Promise<
       hs_task_subject: input.title, hs_timestamp: input.dueAt,
       hubspot_owner_id: input.ownerId, hs_task_type: input.type,
       hs_task_status: 'NOT_STARTED',
+      ...(input.priority ? {hs_task_priority: input.priority} : {}),
+      ...(input.body ? {hs_task_body: input.body} : {}),
       ...(input.reminderAt?{hs_task_reminders:String(Date.parse(input.reminderAt))}:{}),
     }, associations }),
   }, 0);

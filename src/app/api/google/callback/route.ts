@@ -3,8 +3,9 @@ import { verifyCalendarGrant } from "@/lib/calendar-access";
 import { connectGoogleCalendar } from "@/lib/google-calendar";
 import { issueVerifiedSession, pinsPaused, SESSION } from "@/lib/workspace-auth";
 import {
-  isSignInState, signInCookie, signInCookieOptions, signInRole, verifyGoogleSignIn,
+  isSignInState, signInCookie, signInCookieOptions, signInRole, verifyGoogleSignIn, worklistSignIn,
 } from "@/lib/workspace-google";
+import { avatarCookie, avatarOptions, signPicture } from "@/lib/workspace-avatar";
 
 export const runtime = "nodejs";
 
@@ -14,11 +15,14 @@ async function signIn(request: NextRequest, state: string) {
   const actor = signInRole(state, verifier);
   const redirect = new URL("/", process.env.GOOGLE_REDIRECT_URI || "https://sdr.dashboardtalentera.tech");
   let session: string | null = null;
+  let picture: unknown;
   if (actor) {
+    if (worklistSignIn(state)) redirect.pathname = "/worklist";
     redirect.searchParams.set("signin", actor);
     if (pinsPaused() && !params.has("error") && params.getAll("state").length === 1 &&
         params.getAll("code").length === 1) {
-      const identity = await verifyGoogleSignIn(state, verifier, params.get("code") ?? "");
+      const identity = await verifyGoogleSignIn(state, verifier, params.get("code") ?? "", value => {picture = value});
+      if (identity === "bassam") redirect.pathname = "/";
       if(identity && (identity===actor || actor==="manager" && identity==="bassam") && pinsPaused())session = issueVerifiedSession(identity);
     }
   }
@@ -28,6 +32,8 @@ async function signIn(request: NextRequest, state: string) {
   response.headers.set("Referrer-Policy", "no-referrer");
   response.cookies.set(signInCookie, "", { ...signInCookieOptions, maxAge: 0 });
   if (session) {
+    const avatar = signPicture(session, picture);
+    response.cookies.set(avatarCookie, avatar, { ...avatarOptions, maxAge: avatar ? 28_800 : 0 });
     response.cookies.set(SESSION, session, {
       httpOnly: true, sameSite: "strict", secure: true, path: "/", maxAge: 28_800,
     });

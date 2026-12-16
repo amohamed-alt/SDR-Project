@@ -10,6 +10,7 @@ import { SESSION, setPinsPaused, rotateCode, workspaceActor, outreachActor, work
 import { repScope } from "../src/lib/workspace-delegation.ts";
 import { taskApi } from "../src/lib/workspace-task-api.ts";
 import { googleSignInConfigured, signInCookie } from "../src/lib/workspace-google.ts";
+import { avatarCookie } from "../src/lib/workspace-avatar.ts";
 import { issueCalendarGrant } from "../src/lib/calendar-access.ts";
 
 const aliases = registerHooks({ resolve(id, context, next) {
@@ -22,6 +23,7 @@ const aliases = registerHooks({ resolve(id, context, next) {
 } });
 const { GET: start } = await import("../src/app/api/workspace/google/route.ts");
 const { GET: finish } = await import("../src/app/api/google/callback/route.ts");
+const { GET: details, POST: changeSession } = await import("../src/app/api/workspace/session/route.ts");
 const { links } = await import("@/lib/google-calendar");
 aliases.deregister();
 
@@ -315,4 +317,45 @@ test("calendar callback remains separate even with an active sign-in cookie", as
   assert.equal(res.cookies.get(SESSION), undefined);
   assert.equal(res.headers.get("location"), origin + "/?signin=marita&calendar=connected");
   assert.equal(exchange.calls.length, 0);
+});
+
+test("worklist picture is optional, signed, bound to one valid session and removed on logout", async t => {
+  const exchange = setup(t);
+  const url = "https://lh3.googleusercontent.com/a/AAtest_-9=s96-c";
+  exchange.claims.picture = url;
+  const startWorklist = () => flow("daniel&worklist=1",exchange);
+  const login = await startWorklist();
+  assert.equal(login.params.get("scope"), "openid email profile");
+  assert.equal((await start(request("daniel&worklist=1&worklist=1"))).status, 403);
+  const wrong = login.state.replace("worklist-login-v1", "workspace-login-v1");
+  assert.equal((await respond({...login,state:wrong})).cookies.get(SESSION),undefined);
+  assert.equal(exchange.calls.length,0);
+  const result = await respond(login);
+  assert.equal(result.headers.get("location"),origin+"/worklist?signin=daniel&login=success");
+  const session = result.cookies.get(SESSION).value;
+  const avatar = result.cookies.get(avatarCookie);
+  assert.ok(avatar.httpOnly && avatar.secure && avatar.sameSite==="strict");
+  assert.equal(avatar.path,"/api/workspace/session");
+  const requestInfo = (who,pic)=>new NextRequest(origin+"/api/workspace/session",{
+    headers:{cookie:SESSION+"="+who+"; "+avatarCookie+"="+pic}
+  });
+  const info = async (who,pic)=>(await details(requestInfo(who,pic)).json()).picture;
+  assert.equal(await info(session,avatar.value),url);
+  assert.equal(await info(session,avatar.value+"z"),undefined);
+  assert.equal(await info("invalid",avatar.value),undefined);
+  exchange.claims.email=expected.manager;
+  const mgr = await respond(await flow("manager",exchange));
+  assert.equal(mgr.cookies.get(avatarCookie).maxAge,0);
+  assert.equal(await info(mgr.cookies.get(SESSION).value,avatar.value),undefined);
+  const logout=await changeSession(new NextRequest(origin+"/api/workspace/session",{
+    method:"POST",body:JSON.stringify({action:"logout"})
+  }));
+  assert.equal(logout.cookies.get(avatarCookie).maxAge,0);
+  assert.equal(logout.cookies.get(avatarCookie).path,avatar.path);
+  for(const picture of [null,"https://lh3.googleusercontent.com.evil.example/a/b","http://lh3.googleusercontent.com/a/b","data:text/html,x"]){
+    exchange.claims={picture};
+    const res=await respond(await startWorklist());
+    assert.equal(workspaceActor({cookies:res.cookies}),"daniel");
+    assert.equal(res.cookies.get(avatarCookie).maxAge,0);
+  }
 });

@@ -1,0 +1,435 @@
+'use client'
+
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import Image from 'next/image'
+import Link from 'next/link'
+import { ArrowRight, Check, LoaderCircle, LogOut, ShieldCheck } from 'lucide-react'
+import { SDR_OWNERS, type SdrKey } from '@/lib/sdr-owners'
+import { repHeaders, type ManagerMode } from '@/lib/rep-view'
+import { usesWorkGoogle } from '@/components/TeamAccess'
+import styles from './Gate.module.css'
+
+type Actor = SdrKey | 'manager'
+type Login = {
+  actor: Actor | null
+  picture?: string
+  performanceOnly?: boolean
+  managerName?: string
+  googleExtra?: boolean
+  googleTalentera?: boolean
+  googleEvalufy?: boolean
+  pinsPaused?: boolean
+  ai: boolean
+  demo: boolean
+}
+export type WorkSession = {
+  actor: string
+  owner: string
+  name: string
+  picture?: string
+  ai: boolean
+  preview: boolean
+  headers: Record<string, string>
+  logout: () => void
+  chooseOwner?: () => void
+}
+
+const url = '/api/workspace/session'
+const reps = Object.values(SDR_OWNERS)
+const names = [{ key: 'manager' as const, shortName: 'Manager', initials: 'M' }, ...reps]
+const previewName = 'Abdullah Muhammed'
+const previewSession: Login = { actor: null, ai: false, demo: true }
+const authHeaders = { 'Content-Type': 'application/json' }
+const isPreview = () =>
+  process.env.NEXT_PUBLIC_WORKLIST_PREVIEW === '1' &&
+  ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname)
+
+export default function Gate({ children }: { children: (session: WorkSession) => ReactNode }) {
+  const [login, setLogin] = useState<Login>()
+  const [local, setLocal] = useState(false)
+  const [entered, setEntered] = useState(true)
+  const [as, setAs] = useState<Actor>('manager')
+  const [owner, setOwner] = useState<SdrKey>()
+  const [mode, setMode] = useState<ManagerMode>()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [retry, setRetry] = useState(0)
+  const epoch = useRef(0)
+  const changing = useRef(false)
+  const lastActor = useRef<Login['actor']>(null)
+
+  const apply = useCallback((state: Login) => {
+    if (lastActor.current !== state.actor || state.performanceOnly) {
+      setMode(undefined)
+      setOwner(undefined)
+    }
+    lastActor.current = state.actor
+    setLogin((prev) => (prev && JSON.stringify(prev) === JSON.stringify(state) ? prev : state))
+  }, [])
+
+  useEffect(() => {
+    let active = true
+    const controller = new AbortController()
+    const localPreview = isPreview()
+    const params = new URLSearchParams(window.location.search)
+    async function load(first: boolean) {
+      if (localPreview) {
+        await Promise.resolve()
+        if (active) {
+          setLocal(true)
+          apply(previewSession)
+        }
+        return
+      }
+      const current = ++epoch.current
+      try {
+        const response = await fetch(url, { cache: 'no-store', signal: controller.signal })
+        if (!response.ok) throw new Error()
+        const state: Login = await response.json()
+        if (!active || current !== epoch.current) return
+        apply(state)
+        if (first) {
+          const who = params.get('signin')
+          if (who && (who === 'manager' || Object.hasOwn(SDR_OWNERS, who))) setAs(who as Actor)
+          if (params.get('login') === 'error')
+            setError('Sign-in was cancelled or the Google account did not match. Please try again.')
+          if (params.has('login')) window.history.replaceState(window.history.state, '', '/worklist')
+        }
+      } catch {
+        if (active && current === epoch.current) {
+          setLogin(undefined)
+          setMode(undefined)
+          setError('Could not verify this workspace session. Check the connection and retry.')
+        }
+      }
+    }
+    void load(true)
+    const inspect = () => {
+      if (!document.hidden && !localPreview && !changing.current) void load(false)
+    }
+    document.addEventListener('visibilitychange', inspect)
+    const interval = window.setInterval(inspect, 120000)
+    return () => {
+      active = false
+      controller.abort()
+      clearInterval(interval)
+      document.removeEventListener('visibilitychange', inspect)
+    }
+  }, [apply, retry])
+
+  const change = useCallback(
+    async (code: string) => {
+      if (local || changing.current) return
+      changing.current = true
+      const current = ++epoch.current
+      setError('')
+      setBusy(true)
+      try {
+        const result = await fetch(url, {
+          method: 'POST',
+          headers: authHeaders,
+          body: JSON.stringify({ action: 'login', actor: as, code }),
+        })
+        if (!result.ok) {
+          if (result.status === 429) throw new Error('Too many attempts. Please wait five minutes.')
+          throw new Error('Could not sign in. Check the selected account and code.')
+        }
+        const state: Login = await result.json()
+        if (current === epoch.current) apply(state)
+      } catch (e) {
+        if (current === epoch.current)
+          setError(e instanceof Error ? e.message : 'Please check your connection.')
+      } finally {
+        changing.current = false
+        setBusy(false)
+      }
+    },
+    [local, as, apply],
+  )
+  const logout = useCallback(async () => {
+    if (local) {
+      setEntered(false)
+      return
+    }
+    try {
+      const result = await fetch(url, {
+        method: 'POST',
+        headers: authHeaders,
+        body: JSON.stringify({ action: 'logout' }),
+      })
+      if (!result.ok) throw new Error()
+      // Discard all in-memory worklist data, selections and unsaved drafts.
+      window.location.replace('/worklist')
+    } catch {
+      setError('Could not sign out. Check your connection and try again.')
+    }
+  }, [local])
+  const chooseOwner = useCallback(() => setMode(undefined), [])
+  const restricted = login?.performanceOnly || login?.managerName === 'Bassam'
+  const session = useMemo<WorkSession | undefined>(() => {
+    if (local && entered)
+      return {
+        actor: 'demo',
+        owner: 'marita',
+        name: previewName,
+        preview: true,
+        headers: {},
+        ai: false,
+        logout,
+      }
+    if (!login?.actor || restricted || login.demo) return
+    const actor = login.actor
+    if (actor === 'manager') {
+      if (login.managerName !== 'Abdullah' || !owner || !mode) return
+      return {
+        actor,
+        owner,
+        name: previewName,
+        picture: login.picture,
+        ai: login.ai,
+        preview: mode === 'simulate',
+        headers: repHeaders(owner, mode),
+        logout,
+        chooseOwner,
+      }
+    }
+    if (!Object.hasOwn(SDR_OWNERS, actor)) return
+    return {
+      actor,
+      owner: actor,
+      name: SDR_OWNERS[actor].name,
+      picture: login.picture,
+      ai: login.ai,
+      preview: false,
+      headers: repHeaders(actor),
+      logout,
+    }
+  }, [entered, local, login, mode, owner, restricted, logout, chooseOwner])
+
+  if (session)
+    return (
+      <>
+        {error && (
+          <div className={styles.banner} role="alert">
+            {error}
+            <button onClick={() => setError('')}>Dismiss</button>
+          </div>
+        )}
+        <Fragment key={session.actor + ':' + session.owner + ':' + session.preview}>
+          {children(session)}
+        </Fragment>
+      </>
+    )
+
+  const manager = login?.actor === 'manager' && login.managerName === 'Abdullah'
+  const google = usesWorkGoogle(as, login?.pinsPaused)
+  const additionalGoogle = login?.pinsPaused && login.googleExtra && (as === 'zein' || as === 'ursula')
+  const googleUrl = '/api/workspace/google?worklist=1&actor=' + as
+  const heading = local
+    ? 'Local preview'
+    : !login
+      ? 'Checking your session'
+      : restricted
+        ? 'Performance access'
+        : manager
+          ? 'Choose a worklist'
+          : 'Sign in to your worklist'
+  return (
+    <main className={styles.frame}>
+      <section className={styles.card}>
+        <Image
+          src="/talentera-logo-light.svg"
+          width={146}
+          height={40}
+          alt="Talentera"
+          priority
+          unoptimized
+        />
+        <h1>{heading}</h1>
+        {error && (
+          <p className={styles.error} role="alert">
+            {error}
+          </p>
+        )}
+        {!login ? (
+          error ? (
+            <button
+              className={styles.primary}
+              onClick={() => {
+                setError('')
+                setRetry((n) => n + 1)
+              }}
+            >
+              Retry
+            </button>
+          ) : (
+            <p role="status">
+              <LoaderCircle className={styles.spin} size={19} />
+              Connecting to your workspace…
+            </p>
+          )
+        ) : local ? (
+          <>
+            <p>Sample tasks only. HubSpot writes are disabled.</p>
+            <button className={styles.primary} onClick={() => setEntered(true)}>
+              Open preview <ArrowRight size={16} />
+            </button>
+          </>
+        ) : restricted ? (
+          <>
+            <p>This account can view performance reports only.</p>
+            <Link className={styles.primary} href="/?signin=manager">
+              Open reporting <ArrowRight size={16} />
+            </Link>
+          </>
+        ) : login.demo ? (
+          <p>Worklist sign-in is unavailable on this demo server.</p>
+        ) : manager ? (
+          <>
+            <p>Signed in as Abdullah. Select the rep whose tasks you want to review.</p>
+            <div className={styles.people} role="group" aria-label="Select worklist">
+              {reps.map((rep) => (
+                <button key={rep.key} aria-pressed={owner === rep.key} onClick={() => setOwner(rep.key)}>
+                  <b>{rep.initials}</b>
+                  <span>
+                    {rep.shortName}
+                    <small>{rep.brand}</small>
+                  </span>
+                  {owner === rep.key && <Check size={16} />}
+                </button>
+              ))}
+            </div>
+            <button
+              className={styles.light}
+              disabled={!owner || busy}
+              onClick={() => setMode('simulate')}
+            >
+              Preview without writes
+            </button>
+            <button className={styles.primary} disabled={!owner || busy} onClick={() => setMode('live')}>
+              Open live worklist <ArrowRight size={17} />
+            </button>
+            <p className={styles.hint}>Live mode can update HubSpot on behalf of the selected rep.</p>
+          </>
+        ) : !login.actor ? (
+          <>
+            <p>Choose your workspace account to continue.</p>
+            <div className={styles.accounts} role="group" aria-label="Workspace account">
+              {names.map((rep) => (
+                <button
+                  aria-pressed={as === rep.key}
+                  disabled={busy}
+                  key={rep.key}
+                  onClick={() => {
+                    setAs(rep.key)
+                    setError('')
+                  }}
+                >
+                  {rep.shortName}
+                </button>
+              ))}
+            </div>
+            {(google || additionalGoogle) && (
+              <>
+                <a className={styles.primary} href={googleUrl}>
+                  <GoogleIcon />
+                  {as === 'daniel' ? 'Continue with Bayt' : 'Continue with Google'}
+                </a>
+                {as === 'daniel' && login.googleTalentera && (
+                  <a className={styles.light} href={googleUrl + '&account=talentera'}>
+                    Continue with Talentera
+                  </a>
+                )}
+                {as === 'daniel' && login.googleEvalufy && (
+                  <a className={styles.light} href={googleUrl + '&account=evalufy'}>
+                    Continue with Evalufy
+                  </a>
+                )}
+                <p className={styles.hint}>
+                  Use the linked Google account. Your profile photo appears when available.
+                </p>
+              </>
+            )}
+            {(!google || as === 'manager') && (
+              <form
+                key={as}
+                onSubmit={(event) => {
+                  event.preventDefault()
+                  const form = event.currentTarget
+                  const code = String(new FormData(form).get('code') ?? '').trim()
+                  if (code && !busy) {
+                    form.reset()
+                    void change(code)
+                  }
+                }}
+              >
+                {google ? (
+                  <details>
+                    <summary>Manager recovery</summary>
+                    <CodeField recovery busy={busy} manager />
+                  </details>
+                ) : (
+                  <CodeField recovery={false} busy={busy} manager={as === 'manager'} />
+                )}
+              </form>
+            )}
+          </>
+        ) : (
+          <p>Unable to open this worklist. Sign out to use a different account.</p>
+        )}
+        {login?.actor && (
+          <button className={styles.text} onClick={logout} disabled={busy}>
+            <LogOut size={15} />
+            Sign out
+          </button>
+        )}
+        <footer>
+          <ShieldCheck size={16} />
+          Talentera SDR <span>·</span>
+          <Link href="/">Command Center</Link>
+        </footer>
+      </section>
+    </main>
+  )
+}
+
+function CodeField({ recovery, busy, manager }: { recovery: boolean; busy: boolean; manager: boolean }) {
+  return (
+    <>
+      <label>
+        {recovery ? 'Admin password' : manager ? 'Manager code' : 'Personal code'}
+        <input
+          required
+          name="code"
+          type="password"
+          inputMode={manager ? 'text' : 'numeric'}
+          autoComplete="current-password"
+          disabled={busy}
+          maxLength={500}
+        />
+      </label>
+      <button className={styles.primary} disabled={busy}>
+        {busy ? 'Signing in…' : 'Sign in'} <ArrowRight size={17} />
+      </button>
+    </>
+  )
+}
+
+function GoogleIcon() {
+  return (
+    <svg
+      className={styles.google}
+      width="23"
+      height="23"
+      viewBox="0 0 24 24"
+      fill="none"
+      strokeWidth="4.4"
+      aria-hidden="true"
+    >
+      <path d="M20 6A10 10 0 0 0 3 8" stroke="#ea4335" />
+      <path d="M3 8a10 10 0 0 0 0 8" stroke="#fbbc05" />
+      <path d="M3 16a10 10 0 0 0 16 3" stroke="#34a853" />
+      <path d="M19 19q3-3 3-7H12" stroke="#4285f4" />
+    </svg>
+  )
+}
