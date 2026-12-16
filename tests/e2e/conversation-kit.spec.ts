@@ -266,6 +266,7 @@ test("email only removes other channels across the contact and never sends or ma
  expect(posts.map(p=>p.data)).toEqual([{action:"restrict",confirm:true,taskId:"30",contactId:"44",companyId:"45",channels:["call","whatsapp","linkedin"]}]);
 });
 test("a requested sample is available while paused but a channel stop never resumes or schedules it",async({page})=>{
+ await page.setViewportSize({width:1440,height:960});
  const posts=await example(page);
  await page.getByRole("button",{name:"English",exact:true}).click();
  await page.getByRole("button",{name:"Talk track",exact:true}).click();
@@ -278,6 +279,9 @@ test("a requested sample is available while paused but a channel stop never resu
  await expect(sample).toContainText("tomorrow");
  await expect(sample).not.toContainText(/PRIVATE DETAIL|10 min|meeting/);
  await expect(sample.getByRole("button",{name:"Copy example"})).toBeEnabled();
+ const history=page.getByLabel("Contact history",{exact:true});
+ await expect(history).toBeVisible();
+ expect(await history.evaluate(el=>el.clientHeight)).toBeGreaterThanOrEqual(26);
  await page.getByRole("button",{name:"Channel preferences",exact:true}).click();
  const dialog=page.getByRole("dialog",{name:"Channel preferences"});
  await dialog.getByLabel("Buyer request").selectOption({label:"No email"});

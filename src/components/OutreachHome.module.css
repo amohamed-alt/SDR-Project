@@ -161,7 +161,7 @@
   [data-focus=work] .list button>span:not(:first-child){overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
   [data-focus=work] .side{min-height:0;overflow:auto}
   [data-focus=work] .contact{height:100%;display:flex;flex-direction:column}
-  [data-focus=work] .inset{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;gap:7px;padding:10px var(--g);grid-template-columns:100%;scrollbar-width:thin}
+  [data-focus=work] .inset{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;gap:7px;padding:10px var(--g);grid-template-columns:100%;grid-auto-rows:max-content;scrollbar-width:thin}
   [data-focus=work] .subject{font-size:.92em;display:flex;justify-content:space-between}
   [data-focus=work] .inset input[aria-label=Subject]{padding-block:7px;font-weight:650}
   [data-focus=work] .done{flex:none;padding-block:9px;box-shadow:0 -3px 14px #103d2c05}

@@ -836,3 +836,81 @@ test("one first-person promise inside a third-person handover is rejected withou
  assert.equal(requests,1);assert.deepEqual(r.localChannels,["email"]);
  assert.doesNotMatch(r.draft.email,/Tomorrow I/);assert.match(r.draft.call,/Two graduate panels/);
 });
+
+test("a verified event never turns the buyer into an applicant or puts a job title in the greeting",async t=>{
+ await fixture(t);
+ let requests=0;
+ globalThis.fetch=async()=>{
+  requests++;
+  return completion({
+   subject:"خطة المقابلة وقت الافتتاح",email:"لو ناقش مرشح لإشراف الفرع غياب الكاشير قبل الافتتاح",
+   observed:"اقترح نقل موظف من الصالة للصندوق",nextCheck:"مدير الفرع يسأله مين راح يغطي الصالة",
+   call:"لو اعتذر الكاشير قبل الافتتاح بدقايق، وش أول مهمة تحتاج بديل مدرّب؟",
+   whatsapp:"اعتذار الكاشير قبل الافتتاح بدقايق يخلّي أول مهمة تحتاج بديل مدرّب تفصيل يستاهل الوقفة.",
+   linkedin:"قرار تغطية الصندوق قبل الافتتاح يوضح كيف يرتّب الفريق مسؤوليات الفرع.",
+   emailQuestion:"تفضّلون خطة الصندوق في الملاحظة أو مهمة لحالها؟",
+   linkedinQuestion:"يا مدير الفرع، وش أول مهمة تحتاج بديل مدرّب؟"
+  });
+ };
+ const p={...task,company:"example.org",country:"Saudi Arabia",owner:"marita",caseId:"retail"};
+ for(const cached of [false,true]){
+   const a=await draftTask(p,"ar",false);
+   assert.equal(a.cached,cached);
+   assert.doesNotMatch(JSON.stringify(a),/يا مدير الفرع|مهمة تحتاج بديل|يستاهل الوقفة|كيف يرتّب الفريق/);
+   assert.match(a.draft.email,/اقترح نقل موظف/);
+   assert.match(a.questions.email,/الصندوق/);
+   assert.equal(a.questions.linkedin,undefined);
+ }
+ assert.equal(requests,1);
+});
+
+test("a one-line graduate opener and optional questions never ask the buyer to solve the exercise",async t=>{
+ await fixture(t);
+ globalThis.fetch=async()=>completion({
+   subject:"Friday’s blank cell", email:"In a graduate screening exercise the Friday count is missing",
+   firstAnswer:"I’d record zero",secondAnswer:"I’d check the original report first",
+   call:"Would you label the blank or check the source first?",
+   whatsapp:"Two graduate applicants see a missing figure and disagree on the weekly total.",
+   linkedin:"A careful distinction between a missing figure and zero is useful in recruitment decisions.",
+   emailQuestion:"Would you record zero or verify the Friday count first?",
+   linkedinQuestion:"Would you flag the blank cell or check its source first?"
+ });
+ const a=await draftTask({...task,caseId:"analytics"},"en",false);
+ assert.doesNotMatch(JSON.stringify(a),/label the blank|record zero or verify|flag the blank cell|is useful in recruitment decisions/i);
+ assert.match(a.draft.email,/original report/);
+ assert.match(a.draft.whatsapp,/disagree on the weekly total/);
+ assert.deepEqual(a.questions,{});
+ assert.match(a.draft.call,/graduate|interview|hiring|applicant/i);
+});
+
+test("the handover concerns what the next interviewer needs and cannot ask for a verdict on the candidate",async t=>{
+ await fixture(t);
+ globalThis.fetch=async()=>completion({
+    subject:"The promise behind the apology",email:"One line in a support interview note can make a refund promise visible",
+    observed:"The applicant promised payment tomorrow before checking the bank date",nextCheck:"The support lead can ask which update was actually confirmed",
+    call:"Would you record the bank’s unconfirmed refund date as a language check?",
+    whatsapp:"An interview note can quote the exact refund promise for the next interviewer.",
+    linkedin:"Two identical language scores can hide a refund promise.",
+    emailQuestion:"Would that refund promise rule the candidate out?",
+    linkedinQuestion:"Should the candidate pass the refund screen?"
+ });
+ const a=await draftTask({...task,company:"example.org",owner:"marita",caseId:"refund"},"en",false);
+ assert.doesNotMatch(JSON.stringify(a),/as a language check|rule the candidate out|pass the refund/i);
+ assert.match(a.draft.email,/payment tomorrow/);assert.deepEqual(a.questions,{});
+});
+
+test("an unambiguous fresh role survives a provider failure without misattributing news or reusing it for a callback",async t=>{
+ await fixture(t);
+ globalThis.fetch=async()=>new Response("",{status:503});
+ const first={...task,kind:"new",sector:"retail",company:"Example Retail"};
+ const fresh=await draftTask(first,"ar",false);
+ assert.equal(fresh.local,true);
+ assert.equal(fresh.suggestedExample,"retail");
+ assert.equal(fresh.source,null);
+ assert.match(fresh.draft.call,/مقابلة مشرف فرع/);
+ for(const x of [{kind:"followup"},{kind:"unknown"},{recentInbound:true},{trials:{attempts:1}},{trials:{replied:true}},{trials:{connected:true}},{trials:{email:true}}]){
+  const callback={...first,...x},r=await draftTask(callback,"ar",false);
+  assert.equal(r.suggestedExample,undefined);
+  assert.deepEqual(r.draft,templates(callback,"ar"));
+ }
+});

@@ -188,3 +188,32 @@ test("the note already names the next reviewer so the closing asks for a choice 
   assert.ok(interview.match(lang==="ar"?/؟$/:/\?$/));
  }
 });
+
+test("a phone opener tells a hiring buyer what to listen for without asking them to do an applicant's job",async()=>{
+ const {channelOpening}=await import("../src/lib/conversation-openings.ts");
+ for(const {id} of caseOptions){
+   const call=channelOpening(id,"en","EG",true).call;
+   assert.match(call,/screen|interview|applicant|test|exercise|candidate|demo|hiring|recruit|assess|score|hear|listen|evaluat/i,[id,call].join(" "));
+ }
+ const {exampleDraft}=await import("../src/lib/example-draft.ts");
+ assert.match(exampleDraft(client,"refund","ar").call,/تقييم|مقابلة/);
+ assert.match(exampleDraft(shop,"retail","ar").email,/نقل|ينقل/);
+ const seen=exampleDraft({...client,owner:"marita"},"refund","en").email;
+ assert.match(seen,/tomorrow/i);assert.match(seen,/support lead/i);
+ const grad=replyDraft(client,"ar",exampleDraft(client,"analytics","ar"),undefined,"analytics");
+ assert.match(grad.email,/بيفرق معاكم|بيبان/);
+});
+
+test("copy guard leaves buyer evidence questions alone and rejects buyer-as-applicant and hiring verdicts",async()=>{
+ const {buyerMismatch,buyerQuiz}=await import("../src/lib/draft-buyer.ts");
+ for(const text of ["Would you label the blank or check the source first?","يا مدير الفرع، وش أول مهمة تحتاج بديل مدرّب؟",
+ "لو تأخر التوريد وش بتسوون؟","Should you reschedule the appointment?","Would you refund the payment?",
+ "بصفتكم مدير الفرع، يهمكم الرد؟","Which applicant deserves an interview?","هل نستبعد المرشح بسبب الوعد؟"]){
+  assert.ok(buyerQuiz(text)||buyerMismatch(text),text);
+ }
+ for(const text of ["Would that difference show up in an interview?","غاب الكاشير قبل الافتتاح، وش أول قرار تتوقعونه من المشرف؟",
+ "Would a support lead want the exact promise in an interview note?","Would you note a promise to refund the payment?",
+ "هل وعد زي ده بيتراجع مع اللغة ولا في تمرين مستقل؟","One applicant would check the original report before entering zero."]){
+  assert.equal(buyerQuiz(text)||buyerMismatch(text),false,text);
+ }
+});

@@ -8,6 +8,10 @@ The side panel shows market time for supported countries from IANA time zones. C
 
 Gmail here has send-only access. Before the next attempt check the inbox and original channel for replies. **Reply received · pause** shares a pause across the same rep, person and company. Resume only after reviewing the reply. An old tab cannot clear a newer reply. Recording a reply on one channel never invents a send or transfers another task's trial count.
 
+A **Suggested example** comes from the industry or role on a new task with no previous trial recorded in the workspace. Check that it fits the person. A future callback, an unclear task or previous activity never triggers this shortcut. The first local example does not consume API credit. You can still use **Talk track** to change the example or **Find news & draft** to use evidence.
+
+If you dial before automatic drafting completes, keep reading the visible opener. The same response can prepare the other three channels. Selecting a different contact starts a separate draft. Confirm or cancel an open external handoff before replacing the set. Copy and send controls wait for preparation to finish. An explicit new draft remains a separate request.
+
 ### See how many calls are ready
 
 In **Outreach**, wait for the complete list. Expand the distinct number summary to see which open tasks are scheduled later, need a number or require review. The number for the day uses the same eligibility rule as morning coverage on the currently open tasks. It can drop after a task is completed. **Distinct calls** picks one ready call for each person and number, in queue priority order. A future callback, a shared restriction, a skipped or already handled contact can hold out another card. A due callback remains visible. A shared line warrants checking the name before using the number.
