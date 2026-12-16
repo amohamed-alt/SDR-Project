@@ -169,3 +169,11 @@ Choose **One recorded send · full history** to narrow the view. For each eligib
 The filter can be empty initially. With uninterrupted coverage, a complete window first becomes possible 44 days after the earliest recorded company key. Rates are descriptive and only appear when every message qualifies and there are at least 20 distinct people and companies. The original booking and contact-level attribution rules do not change.
 
 Choose **Review** on a row. Check unverified bookings and missing feedback first. For a request to meet, review the individual conversation and the next step. Price-only inquiries and refusals remain separate. A local exercise, when available, uses a fictional recipient, the selected product, language and channel. It is a fresh practice example. It never retrieves the original outgoing text, reads anyone’s inbox, uses AI credits, schedules a meeting or sends a message.
+
+## What a first-time reader can tell
+
+Use the subject to identify a hiring task. “Friday’s missing count” could be an urgent request for an internal report. The corresponding work sample asks how a graduate analyst explains a partial total. The subject names the assessment, and the first sentence of the call gives the reader enough information to answer without seeing an email.
+
+A dated public announcement can explain the timing. The next paragraph identifies the exercise as an illustration. It cannot establish how the employer handles invitations or how an applicant performed. In the service adviser exercise the customer still has to say whether a second trip would work.
+
+Reopening a saved example runs the local checks again. An unsuitable subject can change while the reviewed email stays in place. This takes no extra model request. Original quoted candidate replies stay in their own language even when the salesperson’s question changes for the destination market.

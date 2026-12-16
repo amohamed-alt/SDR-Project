@@ -1,4 +1,4 @@
-import {echoesAnswer,firstTouchIssue,scenarioAdvice} from "./draft-context.ts";
+import {echoesAnswer,firstTouchIssue,localQuestion,practiceAfterNews,scenarioAdvice} from "./draft-context.ts";
 import {coordinationBrief,perspectiveFor,perspectiveIssue,repeatsOperation,type Perspective} from "./draft-perspective.ts";
 import {buyerMismatch,buyerQuiz,buyerInstruction} from "./draft-buyer.ts";
 import {writingBrief,pairFields,productFields,structureProduct,fieldGuide,type Pack,type DraftChecks} from "./draft-structure.ts";
@@ -134,7 +134,7 @@ function questionsFor(task:DraftContext,lang:OutreachLanguage,source:News|null,r
  for(const k of ["email","linkedin"] as const){
    const text=raw[k==="email"?"emailQuestion":"linkedinQuestion"];
    if(typeof text!=="string"||reviewed.includes(k)||/[؟?]$/u.test(writtenText(raw[k])))continue;
-   const q=text.trim();
+   const q=lang==="ar"?localQuestion(text.trim(),marketCode(task.country)):text.trim();
    if(q.length>114||q.split(/\s+/).length>16||q.split(/\s+/).length<4)continue;
    if(lang==="ar"?!/^[\u0621-\u065F، «»'’"-]+؟$/u.test(q):!/^[\p{Script=Latin}\p{M} ,"'’“”-]+\?$/u.test(q))continue;
    if(placeholder.test(q)||/talentera|evalufy|تالنتيرا|[اإ]يفاليوفاي|اجتماع|تواصل|دقايق|دقائق|نحجز|نتقابل|أرسل|أبعت|نعرض|نتكلم|اتفقنا|وعدنا|موافقت|عرض أسعار|تجربة|وقتكم|\b(?:demo|discuss|free|try our|schedule|book|send you|sign up|meet|meeting|minutes?|next week|chat|presentation|connect|introduce|promise you|quick call|can i|could i|will you|could we|would you like)\b/i.test(q))continue;
@@ -178,7 +178,7 @@ function graduateAlternative(task:DraftContext,source:News|null,hi:string,who:st
  }
  const whoDecides=role==="manager"?"كيف تنسّق مع مسؤول التوظيف عشان الخريج توصله دعوة واحدة؟":
    market==="AE"?"كيف تحددون منو بيتواصل معاه عشان ما توصله دعوتين؟":"كيف تحددون مين يتواصل معه عشان ما توصله دعوتين؟";
- return {subject:"خريج واحد وفريقين مهتمين فيه",whatsapp:hi+" "+who+intro+"لو فريقين اختاروا نفس الخريج، "+whoDecides,
+ return {subject:"خريج واحد في قائمتين للترشيح",whatsapp:hi+" "+who+intro+"لو فريقين اختاروا نفس الخريج، "+whoDecides,
    email:hi+"\n\n"+intro+"تخيّل إن خريج وصل للقائمة القصيرة عند فريقين، وكل فريق جاهز يحدد له مقابلة.\n\nاقتراحي إن اسم الخريج يظهر مرة وحدة، وجنبه الفريقين المهتمين فيه واسم الشخص اللي بيرسل الدعوة. كذا تقدر تعرف من ملفه إذا أحد تواصل معاه.\n\nأرسل لك مثال يوضح شكل القائمة؟"+signature};
 }
 function safeBase(task:DraftContext,lang:OutreachLanguage,source:News|null){
@@ -277,7 +277,7 @@ export function applyCopy(task: DraftContext,lang:OutreachLanguage,raw:unknown,s
   const line=localCompany(body.replace(/[؛;]\s*/g,". ").replace(/\. ([a-z])/g,(_,letter:string)=>". "+letter.toUpperCase()),company,ar);
   if(k==="subject"){ result.subject=line.replace(/\s+/g," "); continue; }
   const lead=greeting(task,lang,k);
-  if(k==="call"){result.call=lead+" "+who+line; continue;}
+  if(k==="call"){result.call=lead+" "+who+(ar?localQuestion(line,marketCode(task.country)):line); continue;}
   // One decision and one ask. The model writes the lead-in and sector
   // example. Local code supplies the CTA, signature and vetted reference.
   const question=/[؟?]$/u.test(line);
@@ -288,7 +288,9 @@ export function applyCopy(task: DraftContext,lang:OutreachLanguage,raw:unknown,s
   const example=/[.?!؟…»”]$/u.test(line)?line:line+".";
   const reference=k==="email"?(proof||(!question?productLine(task,lang,source):"")):"";
   const context=k==="whatsapp"?officialDetail(source,lang,true):"";
-  result[k]=k==="email"?[hi,sourceIntro(source,lang)+example,reference,ask,sender+"\n"+brand].filter(Boolean).join("\n\n"):
+  const news=k==="email"?sourceIntro(source,lang).trim():"";
+  const exercise=news?practiceAfterNews(example,lang,marketCode(task.country)):example;
+  result[k]=k==="email"?[hi,news,exercise,reference,ask,sender+"\n"+brand].filter(Boolean).join("\n\n"):
     [lead,who.trim(),context.trim(),example,ask].filter(Boolean).join(" ");
  }
  if(replaceSubject)result.subject=alternative?.subject??base.subject;
@@ -521,8 +523,21 @@ async function compose(task:DraftContext,lang:OutreachLanguage,evidence?:NewsRes
      const raw=JSON.parse(content) as Pack;
      return preparePack(task,lang,source,raw,mode,angle===0?selected:undefined,selected);
    });
-   const {value,invalid}=stored;
+   const {value}=stored;
+   const invalid=[...stored.invalid];
    const checks:DraftChecks={...stored.checks};
+   // Recheck saved fragments against current copy rules locally. Do not
+   // change the cache key, mutate a shared entry or regenerate a sound body.
+   if(selected){
+     for(const k of ["subject","email","whatsapp","linkedin","call"] as const){
+       // Only these rules changed for existing cache records. Other fields
+       // keep the checks made against their original, unassembled fragments.
+       if(k!=="subject"&&selected!=="service"&&!(k==="call"&&selected==="retail"))continue;
+       if(invalid.includes(k)||typeof value[k]!=="string")continue;
+       const issue=firstTouchIssue(k,value[k],selected);
+       if(issue){invalid.push(k);checks[k]=issue}
+     }
+   }
    const draft=applyCopy(task,lang,value,source,invalid);
    const reviewed=(["email","whatsapp","linkedin","call"] as const).filter(k=>invalid.includes(k)||needsReview(k,value[k],source,task.owner,task.caseId));
    for(const k of reviewed)checks[k]??="quality";

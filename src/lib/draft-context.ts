@@ -32,8 +32,42 @@ function genericConclusion(s:string){
 // Judge each original fragment on its own. A cold phone call cannot point
 // to an unseen example in an email. Quoted candidates may speak in the first
 // person. The salesperson introducing a case is a different speaker.
+// Edit only generated questions. A direct quotation is evidence and must
+// retain its original dialect even in a message for a different market.
+export function localQuestion(text:string,market:string){
+  if(!["QA","KW","BH","AE","SA","OM"].includes(market)||!/[ء-ي]/u.test(text))return text;
+  const what=market==="SA"?"وش":market==="AE"?"شو":market==="OM"?"إيش":"شنو";
+  return text.split(/(«[^»]*»|“[^”]*”|"[^"]*")/gu).map((s,i)=>i%2?s:s
+    .replace(/(^|[\s،.(])[إا]متى(?=\s|[،.؟]|$)/gu,"$1متى")
+    .replace(/(^|[\s،.(])(?:وش|شو|شنو|إيه|ايه)(?=\s|[،.؟]|$)/gu,"$1"+what)
+  ).join("");
+}
+
+// A verified announcement does not verify a company's internal process.
+// Keep the source distinct and leave quotes out of rewriting.
+export function practiceAfterNews(s:string,lang:"en"|"ar",market:string){
+  if(!s)return s;
+  const first=s.split("\n")[0];
+  if(lang==="ar"){
+    if(/^(?:لو |إذا |تخيّ?ل|افترض|لنفترض|مثلًا|مثال )|(?:موقف افتراضي|تمرين |مثال |سيناريو )/u.test(first))return s;
+    if(/^(?:فريقين |خريج |مرشّ?ح |متقدّ?م )/u.test(first))return "تخيّل إن "+s;
+    return (market==="EG"?"في مثال للمقابلة، ":"في مثال توظيف، ")+s;
+  }
+  if(/^(?:suppose\b|say\b|if\b|imagine\b|what if\b|consider\b)|\b(?:practice|fictional|sample|hypothetical|exercise|scenario|role.play)\b/iu.test(first))return s;
+  if(/^(?:A|An|The|Two|One|Both|Three|Each) /u.test(first))return "Imagine "+s[0].toLowerCase()+s.slice(1);
+  return "Here’s a hiring example. "+s;
+}
+
+function assumesReturn(s:string){
+ const accepted=s.match(/(?:the )?customer (?:has )?(?:agreed|confirmed|accepted) (?:to |a |the )?(?:return|come back|second trip)|(?:العميل (?:وافق|اكد) (?:انه |ان |علي |على )?(?:يرجع|الرجوع|العودة|رجعته|مشوار)|تم تاكيد رجع[ةه] العميل|اتفقوا على موعد تسليم السيارة)/u);
+ if(!accepted)return false;
+ const lead=s.slice(0,accepted.index).split(/[.!?؟،]/u).at(-1)??"";
+ return !/\b(?:if|whether|unless|until)\b|(?:^| )(?:لو|اذا|ان كان|هل|لين|حتى) /u.test(lead);
+}
+
 export function firstTouchIssue(key:keyof DraftSet,text:string,scenario?:ExampleId){
  const s=norm(text);
+ if(scenario==="service"&&(assumesReturn(s)||/من كيف عرف|من كيف تاكد|قبل تثبيت الترتيب/.test(s)))return "quality" as const;
  if(scenario==="service"&&/\b(?:roadworthy|safe to drive|guarantee[sd]? (?:a |the )?(?:free |same.day )?(?:pickup|polish)|(?:free|complimentary) polish)\b|تلميع مجان|صالح[ةه] للقياد|امن[ةه] للقياد/u.test(s))return "quality" as const;
  if(scenario==="catalogue"&&/\b(?:guessed|invented|estimated|made.up) sizes|مقاسات (?:تقديري|افتراضي|تخميني)/u.test(s))return "quality" as const;
  if(scenario==="merchandising"&&/\b(?:skip(?:s|ped)?|miss(?:es|ed)?) both (?:visits|stores)|الغي الزيارتين/u.test(s))return "quality" as const;
@@ -41,8 +75,9 @@ export function firstTouchIssue(key:keyof DraftSet,text:string,scenario?:Example
  if(key==="subject"){
    // A first contact must not masquerade as a service update or reply.
    if(/^(?:re|fw|fwd|رد|اعادة توجيه)\s*[:：]/u.test(s))return "quality" as const;
-   if(scenario==="refund"&&/\brefund\b|استرداد|استرجاع/u.test(s)&&
-     !/\b(?:applicant|candidate|interview|hiring|recruiter|assessment|test|exercise|screening|role.play)\b|متقدم|مرشح|مقابل|توظيف|تقييم|اختبار|تمرين|فرز/u.test(s))return "quality" as const;
+   // Operational details alone can easily be mistaken for a billing alert,
+   // a support request or an internal deadline. Keep the hiring cue visible.
+   if(scenario&&!/\b(?:applicants?|candidate(?:s)?|interview(?:ers?|s)?|assess(?:ment|ing)|screening|shortlists?|hiring|recruit(?:er|ers|ment)|work sample)\b|متقدم|مرشح|مقابل|توظيف|تقييم|ترشيح|فرز/u.test(s))return "quality" as const;
    return;
  }
  if(scenario==="refund"){
@@ -54,6 +89,14 @@ export function firstTouchIssue(key:keyof DraftSet,text:string,scenario?:Example
  if(key==="email")return;
  if(scenario==="refund"&&/\b(?:translated from english\b|english \(translated\))|(?:ترجم[ةه]|مترجم[ةه]?) (?:من|عن) (?:اللغة )?العربي/u.test(s))return "quality" as const;
  if(genericConclusion(s))return "quality" as const;
+ // The short call may be the first thing a buyer hears. Two unidentified
+ // people splitting work can sound like a real shift, not two applicants.
+ if(key==="call"&&scenario==="retail"&&/(?:واحد |الاول ).{0,80}(?:الثاني |التاني )/u.test(s)&&
+    !/متقدم|مرشح|اجابتين|اجابات|الردين/u.test(s))return "context" as const;
+ if(key==="call"&&scenario==="retail"&&/صندوق|كاشير/u.test(s)&&/وش التفصيل|ايه التفصيل|شنو التفصيل|شو التفصيل/u.test(s)&&
+    !/تدريب|المتدرب|الموظف الجديد|الافتتاح/u.test(s))return "context" as const;
+ if(key==="call"&&scenario==="service"&&/(?:يختار|يقرر|يحدد).{0,60}(?:الخامس[ةه]|الساع[ةه] خمس|مشوار|استلام)/u.test(s)&&
+    !/العميل|الزبون|يناسب|يسال|يتاكد|يفضل/u.test(s))return "context" as const;
  if(/^(?:for|with|about|in the case of) (?:this|that) (?:graduate|candidate|applicant)\b|^(?:بالنسبة ل|عن )(?:هذا ال|هال|هذه ال)(?:مرشح|متقدم|خريج)/u.test(s)||missingComparison(s))return "context" as const;
  if(scenario==="refund"&&/\bboth (?:refund )?promises\b|الوعدين/u.test(s)&&!/\b(?:today|arabic|english|when|until|if)\b|اليوم|النهارده|بالانجليزي|بالعربي/u.test(s))return "context" as const;
  if(/^(?:في |به)(?:هال|هذا ال|هذه ال|هذي ال|ذلك ال)(?:موقف|مثال|سيناريو|تمرين|حالة|سياق|قرار)(?: |[،.])|^(?:مثال (?:محتمل|افتراضي)|نموذج مقترح)\s*[:،]|^(?:in |given |for |with )(?:that|this) (?:situation|scenario|example|case|exercise)\b/u.test(s))return "context" as const;
@@ -70,12 +113,18 @@ export function echoesAnswer(body:string,ask:string){
  const skip=/^(?:the|our|would|your|there|here|could|should|with|they|have|both|this|that|which|their|from|before|when|what|where|who|does|will|about|كيف|اللي|يكون|مين|اذا|تفضلون|ينفع|يفيدكم|تفضلوا|عندكم|تحتاجون)$/u;
  const keys=(s:string)=>words(s).filter(w=>w.length>=3&&!skip.test(w)).map(w=>w
    .replace(/^(?:[وفب]?ال)(?=[\u0621-\u064a]{3})/u,"").replace(/^(?:[وفب])(?=يسجل|يرسل|يحدد)/u,"")
-   .replace(/^(record|own|send|log|confirm|check|name|note|team|decid)(?:s|ed|ing|d)?$/u,"$1")
+   .replace(/^(record|own|send|log|confirm|check|name|note|team|decid|wait|count)(?:s|ed|ing|d)?$/u,"$1")
    .replace(/^(?:decisions?|decide[sd]?)$/u,"decid"));
  const a=norm(ask),b=norm(body);
  if(/\b(?:or|instead|except|unless)\b|(?:^| )(?:او|ولا|بدل|لو|الا) /u.test(a))return false;
  const seen=new Set(keys(b)),question=[...new Set(keys(a))];
  if(question.length>=4&&question.every(w=>seen.has(w)))return true;
+ // A repeated phrase can still point to an unanswered person or stage.
+ // Catch vague prompts to clarify the same action, not useful references.
+ const shared=question.filter(word=>seen.has(word));
+ const roleOrStage=/\b(?:who|whose|recruiter|reviewer|manager|interviewer|interview|screening|shortlist|panel)\b|(?:^| )(?:مين|من اللي|لمن|المدير|المشرف|المراجع|المقابلة|الفرز)(?: |[؟])/u;
+ if(shared.length>=3&&!roleOrStage.test(a)&&
+   /^(?:what (?:further |extra |additional )?(?:detail|information|context) (?:would|could) (?:help|explain|clarify)|when would you (?:look for|review|assess) (?:the )?(?:reasoning|thinking|reason) behind|(?:وش|شنو|شو|ايه|ايش) (?:يهمكم|اللي يهمكم|يفرق) في )/u.test(a))return true;
  const emptyAsk=a.match(/^what (?:other |extra |additional )?(?:detail|information|context) would (?:clarify|explain|confirm|make clear) (.+?)\?$/u);
  if(emptyAsk){
    const terms=keys(emptyAsk[1]);
