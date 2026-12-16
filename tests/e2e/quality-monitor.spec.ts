@@ -424,3 +424,97 @@ test("only a sealed confirmation offers a read-only per-email check, with clear 
  expect(await receipts.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
  expect(posts).toEqual([]);
 });
+
+test("one click sorts read-only sync questions without changing a quality review or counting an answered call as connected",async({page})=>{
+  const {posts}=await setup(page);
+  let checks=0;
+  const make=(contact:string,n:number,sync:string,more:Record<string,unknown>={})=>({...row,id:String(n).padStart(43,"x"),contact,
+    sync,at:now-(10+n)*60000,quality:{...row.quality,negative:false,hasTranscript:false,summary:""},...more});
+  const rows=[
+    make("Confirmed entry",0,"logged",{disposition:"Connected"}),
+    make("Waiting for sync",1,"pending"),
+    make("Nearby contact",2,"probable",{match:{via:"contact",destination:false,outbound:false,source:"HubSpot UI",elapsed:40}}),
+    make("Other activity",3,"review"),
+    make("Check the contact",4,"missing"),
+    make("Outcome only",5,"logged",{disposition:"No answer"}),
+    make("Two calls",6,"ambiguous",{conflict:"record-reused"}),
+    make("Second number",7,"ambiguous",{conflict:"different-number"}),
+    make("Possible owner",8,"ambiguous",{conflict:"other-owner"}),
+  ];
+  await page.route("**/api/workspace/quality?days=*",route=>{
+    checks++;
+    expect(route.request().method()).toBe("GET");
+    return route.fulfill({json:{from:"2026-12-15",days:1,generatedAt:now,warnings:[],messages:[],team:[
+      {rep:"daniel",provider:9,crm:6,matched:2,missing:1,pending:1,probable:1,unresolved:4,answered:9,negative:0,rows},
+      {rep:"marita",provider:0,crm:0,matched:0,missing:0,pending:0,probable:0,unresolved:0,answered:0,negative:0,rows:[]}
+    ]}});
+  });
+  await button(page,"Assign").click();
+  await page.getByRole("button",{name:/Quality & sync/i}).click();
+  await button(page,"Check sync & quality").click();
+  const panel=page.getByRole("region",{name:"HubSpot sync monitor"});
+  const focus=button(page,"Review sync gaps");
+  await focus.click({timeout:5000});
+  const groups=panel.getByRole("region",{name:"Sync review order"});
+  for(const s of ["3 conflicts","1 without a CRM match","1 same-day log","1 outcome to check","1 probable"])
+    await expect(groups).toContainText(s);
+  const calls=panel.locator("summary").filter({hasText:"Daniel ·"});
+  await expect(calls).toHaveCount(7);
+  await expect(calls).toHaveText([/Two calls/,/Second number/,/Possible owner/,/Check the contact/,/Other activity/,/Outcome only/,/Nearby contact/]);
+  await expect(calls.last()).toContainText("No destination");
+  await calls.nth(2).click();
+  await expect(panel).toContainText("other rep");
+  await expect(panel).toContainText("No verified disposition");
+  await calls.nth(2).click();
+  await calls.nth(5).click();
+  await expect(panel).toContainText("voicemail");
+  await calls.nth(5).click();
+  if(process.env.SDR_WALKTHROUGH_DIR)await groups.screenshot({path:process.env.SDR_WALKTHROUGH_DIR+"/sync-order-25.png",animations:"disabled"});
+  await page.setViewportSize({width:390,height:844});
+  await expect(groups).toBeVisible();
+  expect(await panel.evaluate(e=>e.scrollWidth<=e.clientWidth+1)).toBeTruthy();
+  await panel.getByLabel("Review calls for").selectOption("marita");
+  await expect(calls).toHaveCount(0);
+  await expect(groups).not.toContainText("3 conflicts");
+  await expect(groups).not.toContainText("0 conflicts");
+  await panel.getByLabel("Review calls for").selectOption("daniel");
+  await button(page,"Show all calls").click();
+  await expect(calls.first()).toContainText("Confirmed entry");
+  expect(checks).toBe(1);
+  expect(posts).toEqual([]);
+});
+
+test("retry usage and phone settings after an interrupted read without testing a provider or discarding the preview",async({page})=>{
+  const {posts}=await setup(page);
+  const urls:string[]=[];
+  let usageAttempts=0,phoneAttempts=0;
+  await page.route("**/api/workspace/ai-check*",route=>{
+    const url=new URL(route.request().url());
+    urls.push(route.request().method()+" "+url.pathname+url.search);
+    return ++usageAttempts===1?route.fulfill({status:503,json:{error:"Interrupted"}}):
+      route.fulfill({json:{configured:true,verifierConfigured:true,model:"test-model",dailyLimit:100,draft:4,workspace:7,research:true,news:0,newsLimit:15}});
+  });
+  const usage={used:20,reserved:0,limit:100,remaining:80};
+  await page.route("**/api/workspace/phones/settings*",route=>{
+    const url=new URL(route.request().url());
+    urls.push(route.request().method()+" "+url.pathname+url.search);
+    return ++phoneAttempts===1?route.fulfill({status:503,json:{error:"Interrupted"}}):
+      route.fulfill({json:{connected:true,paused:false,usage:{marita:usage,daniel:usage}}});
+  });
+  await button(page,"Assign").click();
+  await expect(button(page,"Retry usage")).toBeVisible({timeout:4000});
+  await expect(button(page,"Retry phone settings")).toBeVisible();
+  const preview=page.locator("details").filter({hasText:"Preview without sending"});
+  await preview.locator("summary").first().click();
+  const domain=preview.getByRole("textbox",{name:/Company domain/});
+  await domain.fill("example.org");
+  await button(page,"Retry usage").click();
+  await expect(page.getByText(/Workspace drafts · 7/)).toBeVisible();
+  expect(phoneAttempts).toBe(1);
+  await button(page,"Retry phone settings").click();
+  await expect(page.getByText("80 of 100 left")).toHaveCount(2);
+  await expect(domain).toHaveValue("example.org");
+  expect(urls.sort()).toEqual(["GET /api/workspace/ai-check","GET /api/workspace/ai-check",
+    "GET /api/workspace/phones/settings","GET /api/workspace/phones/settings"]);
+  expect(posts).toEqual([]);
+});
