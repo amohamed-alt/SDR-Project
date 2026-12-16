@@ -372,3 +372,55 @@ test("one booking request and two price-only labels stay distinct inside a manag
  await expect(d).not.toBeVisible();
  expect(posts).toEqual([]);
 });
+
+test("only a sealed confirmation offers a read-only per-email check, with clear outcome and one click",async({page})=>{
+ const {posts}=await setup(page);
+ const states=["verified","pending","missing","changed","review","expired"];
+ const gap=(n:number)=>({owner:"daniel",at:now-120000-n*60000,state:"unconfirmed",check:"reference-"+n});
+ const read:string[]=[];
+ await page.route("**/api/workspace/quality**",async route=>{
+  const req=route.request(),url=new URL(req.url());
+  expect(req.headers()["x-workspace-owner"]).toBeUndefined();
+  if(url.pathname.endsWith("/receipt")){
+   expect(req.method()).toBe("POST");
+   const data=req.postDataJSON();
+   expect(Object.keys(data)).toEqual(["check"]);
+   read.push(data.check);
+   const result=states[Number(data.check.split("-").pop())];
+   if(result==="expired")return route.fulfill({status:409,json:{error:"Expired"}});
+   return route.fulfill({json:{result}});
+  }
+  expect(req.method()).toBe("GET");
+  return route.fulfill({json:{from:"2026-12-15",days:1,generatedAt:now,warnings:[],team:[],messages:[
+   {channel:"gmail",confirmed:7,logged:0,unconfirmed:7,uncertain:1,skipped:0,
+    gaps:[...states.map((_,i)=>gap(i)),{...gap(9),owner:"marita",state:"uncertain"},{owner:"unknown",at:now-18000,state:"unconfirmed"}]},
+   {channel:"whatsapp",confirmed:1,logged:0,unconfirmed:1,skipped:0,gaps:[gap(7)]}
+  ]}});
+ });
+ await page.setViewportSize({width:390,height:844});
+ await button(page,"Assign").click();
+ await page.getByRole("button",{name:/Quality & sync/i}).click();
+ await button(page,"Check sync & quality").click();
+ const panel=page.getByRole("region",{name:"HubSpot sync monitor"});
+ const receipts=panel.getByRole("region",{name:"Message receipts"});
+ await expect(receipts).toContainText("7 sent");
+ for(const summary of await receipts.locator("summary").all())await summary.click();
+ const check=receipts.getByRole("button",{name:/Check HubSpot for/});
+ await expect(check).toHaveCount(6);
+ await expect(receipts).toContainText("Check the sender’s Sent folder");
+ expect(read).toEqual([]);
+ const results=["One exact activity","write may have started","No exact match","links or address","could not verify","Refresh the monitor"];
+ for(let i=0;i<states.length;i++){
+  const target=check.first();
+  await target.click();
+  await expect(receipts).toContainText(results[i]);
+  expect(read).toEqual(states.slice(0,i+1).map((_,i)=>"reference-"+i));
+  if(i===1&&process.env.SDR_WALKTHROUGH_DIR)await receipts.screenshot({path:process.env.SDR_WALKTHROUGH_DIR+"/receipt-22.png",animations:"disabled"});
+ }
+ await expect(check).toHaveCount(0);
+ await expect(receipts).toContainText("1 logged");
+ await expect(receipts).toContainText("6 sync unconfirmed");
+ await expect(receipts).not.toContainText("reference-");
+ expect(await receipts.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+ expect(posts).toEqual([]);
+});

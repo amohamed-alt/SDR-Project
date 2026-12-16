@@ -21,12 +21,14 @@ async function setup(t){
   const state={history:[],activity:null,taskOwner:owner,contactId:"22",timeout:false};
   const crm={
     async activityIds(from,id,to){
-      if(to==="companies")return ["33"];
+      if(to==="companies")return from==="contacts"?state.affiliations||["33"]:["33"];
       if(to==="contacts")return [state.contactId];
       return state.history.map(x=>x.id);
     },
     async batchRead(type){
-      if(type==="tasks")return [{id:"11",properties:{hubspot_owner_id:state.taskOwner}}];
+      if(type==="tasks")return [{id:"11",archived:state.archived,properties:{hubspot_owner_id:state.taskOwner,hs_task_status:"COMPLETED"}}];
+      if(type==="contacts")return [{id:"22",properties:{email:state.to??sent.to}}];
+      if(type==="companies")return [{id:"33",properties:{}}];
       return state.history;
     },
     async getPropertyDefinitions(type,fields){return fields.map(name=>({name,type:"string"}));},
@@ -103,4 +105,77 @@ test("A timeout after the CRM write can never cause a blind retry",async t=>{
   assert.equal(await x.log(),true);
   assert.equal(await x.log(),true);
   assert.equal(x.created.length,1);
+});
+
+test("two receipts may never adopt the same HubSpot activity, including after a process restart",async t=>{
+  const x=await setup(t);
+  const native={id:"456",properties:props,associations};
+  x.state.history=[native];x.state.activity=native;
+  assert.equal(await x.log(),true);
+  assert.equal(await x.log({messageId:"new-gmail-id"}),false);
+  assert.equal(await x.log({taskId:"77",messageId:"third-gmail-id"}),false);
+  assert.equal(await x.log(),true);
+  assert.equal(x.created.length,0);
+});
+test("similar content around the send time or additional associations never establish identity",async t=>{
+  for(const patch of [
+    {properties:{...props,hs_timestamp:new Date(Date.parse(sent.sentAt)+90_000).toISOString()}},
+    {associations:{...associations,companies:{results:[{id:"33"},{id:"34"}]}}},
+    {associations:{...associations,contacts:{results:[{id:"22"},{id:"99"}]}}},
+    {associations:{...associations,companies:{...associations.companies,paging:{next:{after:"2"}}}}},
+    {properties:{...props,hs_email_headers:JSON.stringify({from:{email:sent.from},to:[{email:sent.to},{email:"another@example.test"}]})}}
+  ]){
+    const x=await setup(t);
+    const native={id:"456",properties:props,associations,...patch};
+    x.state.history=[native];x.state.activity=native;
+    assert.equal(await x.log(),false);
+    assert.equal(x.created.length,0);
+  }
+});
+
+test("a manager can confirm one exact original after closure using only CRM reads",async t=>{
+  const x=await setup(t);
+  const {inspectSentEmail}=await import("../src/lib/workspace-email-log.ts");
+  const native={id:"456",properties:props,associations};
+  const inspect=()=>inspectSentEmail(sent,x.crm,x.directory);
+  x.state.history=[native];x.state.activity=native;
+  assert.equal(await inspect(),"verified");
+  assert.equal(await inspect(),"verified");
+  assert.equal(await inspectSentEmail({...sent,messageId:"new-id"},x.crm,x.directory),"review");
+  assert.equal(x.created.length,0);
+  for(const field of ["sender","email","owner","contact","company","extra","history","stale","archived"]){
+    x.state.contactId=field==="contact"?"123":"22";
+    x.state.taskOwner=field==="owner"?"1":owner;
+    x.state.to=field==="email"?"new@employer.test":sent.to;
+    x.state.affiliations=field==="company"?["34"]:field==="extra"?["33","34"]:["33"];
+    x.state.history=field==="history"?[native,{...native,id:"444"}]:[native];
+    x.state.archived=field==="archived";
+    x.state.activity=field==="stale"?{...native,associations:{}}:native;
+    const patch=field==="sender"?{from:"another@example.test"}:{};
+    assert.equal(await inspectSentEmail({...sent,...patch},x.crm,x.directory),
+      ["sender","history","stale"].includes(field)?"review":"changed",field);
+    assert.equal(x.created.length,0);
+  }
+});
+
+test("the manager check never triggers a write or reserves a new send, even before the first attempt",async t=>{
+  const {inspectSentEmail}=await import("../src/lib/workspace-email-log.ts");
+  const x=await setup(t);
+  let writes=0;
+  const readOnly={activityIds:x.crm.activityIds,batchRead:x.crm.batchRead,readActivity:x.crm.readActivity,
+    async createActivityOnce(){writes++;throw Error("forbidden");},
+    async getPropertyDefinitions(){writes++;throw Error("no creation preflight either");}};
+  assert.equal(await inspectSentEmail(sent,readOnly,x.directory),"missing");
+  assert.equal(writes,0);
+  assert.equal((await readdir(x.directory)).filter(n=>n.endsWith(".json")).length,0);
+  x.state.timeout=true;
+  assert.equal(await x.log(),false);
+  assert.equal(await inspectSentEmail(sent,readOnly,x.directory),"pending");
+  assert.equal(x.created.length,1);
+  x.state.history=[x.state.activity];
+  assert.equal(await inspectSentEmail(sent,readOnly,x.directory),"verified");
+  assert.equal(x.created.length,1);
+  assert.equal(writes,0);
+  x.state.history=[];
+  assert.notEqual(await inspectSentEmail(sent,readOnly,x.directory),"verified");
 });

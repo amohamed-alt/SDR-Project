@@ -3,6 +3,7 @@
 import {useState} from "react";
 import {ArrowUpRight,Clipboard,RefreshCw,ScanSearch} from "lucide-react";
 import {SDR_OWNERS} from "@/lib/sdr-owners";
+import type {EmailCheck} from "@/lib/workspace-email-log";
 import type {QualityReport,QualityRow} from "@/lib/quality-monitor";
 import {CallReview,reviewBadge} from "./CallReview";
 import {reviewSummary,type ReviewEntry} from "@/lib/quality-rubric";
@@ -152,6 +153,71 @@ function Calls({data}:{data:QualityReport}){
   </>;
 }
 
+const checkLabels={
+  verified:"One exact activity found. The dashboard now shows it as logged.",
+  pending:"A log write may have started. Check the timeline before taking action.",
+  missing:"No exact match or local write record. Check the contact’s timeline. On an open task, use Check sends.",
+  changed:"The task, owner, links or address could not be confirmed. Check the original contact.",
+  review:"We could not verify a unique match. Check the timeline for an existing email.",
+  expired:"Refresh the monitor to check this receipt again."
+} satisfies Record<EmailCheck|"expired",string>;
+type Finding=keyof typeof checkLabels;
+
+function Receipts({messages}:{messages:QualityReport["messages"]}){
+  const [results,setResults]=useState<Record<string,Finding>>({});
+  const [pending,checking]=useState("");
+  async function check(check:string){
+    if(pending||results[check])return;
+    checking(check);
+    let finding:Finding="expired";
+    try{
+      const response=await fetch("/api/workspace/quality/receipt",{
+        method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({check}),
+        redirect:"error",cache:"no-store",signal:AbortSignal.timeout(35000)
+      });
+      const data=response.ok?await response.json():null;
+      if(typeof data?.result==="string"&&Object.hasOwn(checkLabels,data.result))finding=data.result as Finding;
+    }catch{/* A missing response never confirms a record. */}
+    setResults(prev=>({...prev,[check]:finding}));
+    checking("");
+  }
+
+  return <section className={s.messages} aria-label="Message receipts">
+    <h3>Message receipts · all worklists</h3>
+    {messages?.map(m=>{
+      const mail=m.channel==="gmail";
+      const added=mail?m.gaps.filter(g=>g.state==="unconfirmed"&&g.check&&results[g.check]==="verified").length:0;
+      return <div key={m.channel}>
+        <strong>{channels[m.channel]}</strong>
+        {m.unavailable?<span>Unavailable</span>:m.noDirectory?<span>No receipt history yet</span>:
+         <span>{m.confirmed} {mail?"sent":"confirmed"} · {m.logged+added} logged · {Math.max(0,m.unconfirmed-added)} sync unconfirmed
+           {m.uncertain?" · "+m.uncertain+" delivery unknown":""}</span>}
+        {m.skipped>0&&<small>Some receipts were unreadable or undated.</small>}
+        {!!m.gaps.length&&<details>
+          <summary>{mail?"Review Gmail receipts":"Review unresolved receipts"}</summary>
+          <p>{mail?"Check one confirmed send against HubSpot, even after the task closes. This only updates the dashboard. It never sends email or creates an activity.":"Check the original thread and timeline before taking action."}</p>
+          {m.gaps.map((g,i)=>{
+            const ref=mail&&g.owner!=="unknown"&&g.state==="unconfirmed"?g.check:undefined;
+            const label=(g.owner==="unknown"?"Older receipt":SDR_OWNERS[g.owner].shortName)+" · "+stamp(g.at);
+            const result=ref&&results[ref];
+            return <div className={s.receipt} key={i}>
+              <strong>{label}</strong>
+              {ref&&!result?<button type="button" disabled={!!pending} className={ui.secondary}
+                 aria-label={"Check HubSpot for "+label} onClick={()=>void check(ref)}>
+                 {pending===ref?"Checking…":"Check HubSpot"}
+               </button>:result?<small role="status" className={result==="verified"?s.ok:s.review}>{checkLabels[result]}</small>:
+                 <small>{g.state==="uncertain"?"Delivery unknown. Check the sender’s Sent folder before another attempt.":
+                   mail?"Check HubSpot manually. This receipt has no automatic check.":"Check HubSpot"}</small>}
+            </div>;
+          })}
+          <small>Up to 30 recent unresolved receipts. Refresh for the current list.</small>
+        </details>}
+      </div>;
+    })}
+    <small>Gmail uses dashboard delivery receipts. WhatsApp and LinkedIn count explicit confirmations tracked since this monitor was added. Opening a link is excluded. Log status reflects the saved CRM acknowledgment.</small>
+  </section>;
+}
+
 export function QualityMonitor(){
   const [data,set]=useState<QualityReport>();
   const [days,choose]=useState<1|7>(1),[loading,busy]=useState(false),[error,fail]=useState(false);
@@ -202,20 +268,7 @@ export function QualityMonitor(){
         <p>Answered requires positive duration and a completed Maqsam state. We count each linked person once if that SDR created a scheduled, rescheduled or completed meeting after an answered call in this period. A booking marker takes precedence over the CRM creator. This shows timing only. Unlinked contacts are excluded.</p>
         <p>Negative labels come from Maqsam. Coaching prompts use text matches or a review checklist. Only the manager can assign points. Missing evidence and no opportunity are excluded. The numerator is behaviours met and the denominator is behaviours observed. Compare similar calls before drawing conclusions.</p>
       </details>
-      <section className={s.messages}>
-        <h3>Message receipts · all worklists</h3>
-        {data.messages?.map(m=><div key={m.channel}>
-          <strong>{channels[m.channel]}</strong>
-          {m.unavailable?<span>Unavailable</span>:m.noDirectory?<span>No receipt history yet</span>:<span>{m.confirmed} {m.channel==="gmail"?"sent":"confirmed"} · {m.logged} logged · {m.unconfirmed} sync unconfirmed
-            {m.uncertain?" · "+m.uncertain+" delivery unknown":""}</span>}
-          {m.skipped>0&&<small>Some receipts were unreadable or undated.</small>}
-          {!!m.gaps.length&&<details><summary>Review unresolved receipts</summary>
-            <p>Check the original thread and timeline before taking action. The list shows up to 30 recent receipts.</p>
-            {m.gaps.map((g,i)=><p key={i}>{stamp(g.at)} · {g.owner==="unknown"?"Older receipt":SDR_OWNERS[g.owner].shortName}
-              {g.state==="uncertain"?" · Check Gmail Sent":" · Check HubSpot"}</p>)}</details>}
-        </div>)}
-        <small>Gmail uses dashboard delivery receipts. WhatsApp and LinkedIn count explicit confirmations tracked since this monitor was added. Opening a link is excluded. Log status reflects the saved CRM acknowledgment.</small>
-      </section>
+      <Receipts key={data.generatedAt} messages={data.messages}/>
       <Calls data={data}/>
     </>}
   </section>;
