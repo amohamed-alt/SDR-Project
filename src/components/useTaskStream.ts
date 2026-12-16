@@ -1,5 +1,6 @@
 "use client";
 import {useEffect,useState} from "react";
+import {byTaskDue} from "@/lib/worklist-position";
 import type {SdrKey} from "@/lib/sdr-owners";
 import type {WorkspaceScope,WorkspaceTask,WorkspaceTasksResponse} from "@/lib/workspace-task-types";
 import {repHeaders,type ManagerMode} from "@/lib/rep-view";
@@ -12,8 +13,6 @@ type Snapshot = {
   moved:number;
 };
 const initial=(key:string):Snapshot=>({key,scan:"loading",completed:0,moved:0});
-const byDue=(a:WorkspaceTask,b:WorkspaceTask)=>
-  (Date.parse(a.due)||Number.MAX_SAFE_INTEGER)-(Date.parse(b.due)||Number.MAX_SAFE_INTEGER);
 
 // GET pages are safe to retry. Keep the same cursor while an inventory check
 // shares HubSpot's request budget, and abandon retries on an owner change.
@@ -65,7 +64,7 @@ export function useTaskStream(owner:SdrKey,scope:WorkspaceScope,revision:number,
         const first=!after;
         set(previous=>{
           const state=first||previous.key!==key?initial(key):previous;
-          const tasks=[...(state.data?.tasks||[]),...incoming].sort(byDue);
+          const tasks=[...(state.data?.tasks||[]),...incoming].sort(byTaskDue);
           const total=next?Math.max(tasks.length,state.data?.total??page.total??0):tasks.length;
           return {...state,scan:next?"loading":"ready",data:{tasks,owner,total,after:next||null}};
         });
@@ -83,7 +82,7 @@ export function useTaskStream(owner:SdrKey,scope:WorkspaceScope,revision:number,
     const retain=!!due&&(scope==="all"||(scope==="today"&&
       new Date(due).toLocaleDateString("sv-SE",{timeZone:"Asia/Riyadh"})===
       new Date().toLocaleDateString("sv-SE",{timeZone:"Asia/Riyadh"})));
-    const tasks=retain?prev.data.tasks.map(t=>t.id===id?{...t,due}:t).sort(byDue):
+    const tasks=retain?prev.data.tasks.map(t=>t.id===id?{...t,due}:t).sort(byTaskDue):
       prev.data.tasks.filter(t=>t.id!==id);
     return {...prev,completed:prev.completed+(due?0:1),moved:prev.moved+(due&&!retain?1:0),
       data:{...prev.data,tasks,total:Math.max(tasks.length,prev.data.total-(retain?0:1))}};

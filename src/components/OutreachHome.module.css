@@ -183,3 +183,6 @@
   .done{gap:6px}.done>button{flex:auto;font-size:.85em;padding-inline:7px}
   .leadList article{gap:4px}
 }
+
+.position{display:flex;justify-content:space-between;gap:3px 10px;flex-wrap:wrap;line-height:1.35;color:var(--muted);font-variant-numeric:tabular-nums}
+.position>span:first-child{font-weight:650;color:var(--green)}
