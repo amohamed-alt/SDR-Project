@@ -5,9 +5,10 @@ import { ChevronDown, Mail, MessageCircle, MessageSquare, NotebookPen, Phone, Re
 import type { WorkspaceTask } from '@/lib/workspace-task-types'
 import type { HistoryEntry, WorklistHistory } from '@/lib/worklist-history'
 import type { WorkSession } from './Gate'
+import { NextSteps, type StepContext } from './NextSteps'
 import styles from './LastTouch.module.css'
 
-type Props = { task: WorkspaceTask; session: WorkSession }
+type Props = { task: WorkspaceTask; session: WorkSession } & StepContext
 
 const clock = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'Asia/Riyadh',
@@ -76,7 +77,7 @@ function Entry({ entry, compact = false }: { entry: HistoryEntry; compact?: bool
   )
 }
 
-function History({ task, session, reload }: { task: WorkspaceTask; session: WorkSession; reload: () => void }) {
+function History({ task, session, reload, ...steps }: Props & { reload: () => void }) {
   const demo = session.actor === 'demo'
   const { id, contactId, companyId } = task
   const [result, save] = useState<WorklistHistory | 'failed' | 'changed' | null>(() =>
@@ -167,13 +168,14 @@ function History({ task, session, reload }: { task: WorkspaceTask; session: Work
               <ChevronDown size={14} />
             </button>
           )}
+          <NextSteps task={task} history={history} clock={clock} {...steps} />
         </>
       )}
     </section>
   )
 }
 
-export default function LastTouch({ task, session }: Props) {
+export default function LastTouch({ task, session, ...steps }: Props) {
   const [revision, bump] = useState(0)
   if (
     session.actor !== 'demo' &&
@@ -199,5 +201,5 @@ export default function LastTouch({ task, session }: Props) {
     task.lastContacted,
     revision,
   ].join('/')
-  return <History key={key} session={session} task={task} reload={() => bump((v) => v + 1)} />
+  return <History key={key} session={session} task={task} reload={() => bump((v) => v + 1)} {...steps} />
 }

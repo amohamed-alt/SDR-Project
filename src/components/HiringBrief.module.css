@@ -1,0 +1,215 @@
+.panel,
+.editor {
+  color: #193c31;
+  border: 1px solid #d7e6df;
+  background: white;
+  border-radius: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  font-size: 12.5px;
+  text-align: left;
+  min-width: 0;
+}
+.panel {
+  padding: 13px;
+  margin: 0 0 12px;
+}
+.header,
+.bar,
+.editor summary,
+.sources summary,
+.buttons,
+.links a,
+.content a {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.header,
+.editor summary {
+  font-weight: 700;
+  color: #07593d;
+}
+.tag {
+  margin-left: auto;
+  color: #0c6944;
+  background: #def6e9;
+  font-size: 11px;
+  border-radius: 5px;
+  padding: 2px 6px;
+}
+.trigger {
+  margin: 6px 0 1px;
+  font-size: 14px;
+  font-weight: 650;
+  line-height: 1.4;
+}
+.person,
+.links span,
+.facts small,
+.content small {
+  color: #50695f;
+  font-size: 11.7px;
+  font-weight: 450;
+}
+.facts {
+  display: grid;
+  gap: 5px;
+  margin: 9px 0 4px;
+}
+.facts > div {
+  display: grid;
+  grid-template-columns: minmax(87px, 28%) 1fr;
+  gap: 7px;
+}
+.facts dt {
+  color: #597469;
+  font-size: 11.7px;
+}
+.facts dd {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 620;
+}
+.sources summary,
+.editor summary {
+  cursor: pointer;
+  list-style: none;
+}
+.sources summary::-webkit-details-marker,
+.editor summary::-webkit-details-marker {
+  display: none;
+}
+.sources summary,
+.editor .sources summary {
+  padding: 5px 0;
+  color: #08714e;
+  font-size: 12px;
+  font-weight: 600;
+}
+.editor > summary {
+  padding: 10px 12px;
+  font-size: 13px;
+}
+.editor > summary span {
+  font-size: 11.8px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+  color: #516f60;
+  text-align: right;
+  font-weight: 500;
+}
+.editor summary svg,
+.header svg,
+.links a svg {
+  flex: none;
+}
+.editor[open] > summary > svg:last-child,
+.sources[open] summary svg {
+  transform: rotate(180deg);
+}
+.links {
+  display: grid;
+  gap: 5px;
+  margin-bottom: 6px;
+}
+.links strong {
+  margin-top: 3px;
+}
+.content a,
+.links a {
+  font-size: 12px;
+  color: #066948;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.content {
+  padding: 0 13px 12px;
+}
+.bar {
+  justify-content: space-between;
+  margin-top: 6px;
+}
+.buttons {
+  flex-wrap: wrap;
+  margin-top: 9px;
+}
+.panel button.small,
+.editor .buttons button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 9px;
+  border: 1px solid #c9dfd4;
+  border-radius: 7px;
+  line-height: 1.4;
+  font-size: 12px;
+  font-weight: 600;
+  color: #136346;
+  background: white;
+  cursor: pointer;
+}
+.editor .buttons button[aria-pressed='true'],
+.editor .buttons button:hover,
+.panel button.small:hover {
+  background: #e1f5eb;
+}
+.editor .buttons button.active {
+  background: #097551;
+  color: white;
+  border-color: #097551;
+}
+.editor .buttons button:disabled {
+  opacity: 0.65;
+  cursor: default;
+}
+.panel .copy,
+.editor .copy {
+  font-size: 13.5px;
+  line-height: 1.65;
+  background: #eef8f2;
+  border-radius: 9px;
+  padding: 10px 12px;
+  color: #124434;
+  white-space: pre-line;
+  font-weight: 500;
+  margin: 7px 0 0;
+  text-align: start;
+}
+.panel .copy:lang(ar),
+.editor .copy:lang(ar) {
+  font-family: 'Segoe UI', Tahoma, Arial, sans-serif;
+  font-size: 15px;
+}
+.editor {
+  margin-block: 8px;
+}
+.pending {
+  display: block;
+  font-size: 11px;
+  color: #855210;
+}
+.editor .buttons button,
+.panel button.small {
+  min-height: 30px;
+  padding: 6px 11px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+.editor > summary {
+  flex-wrap: wrap;
+}
+@media (max-width: 500px) {
+  .editor > summary span {
+    flex-basis: 100%;
+    order: 3;
+    text-align: left;
+  }
+  .editor > summary > svg:last-child {
+    margin-left: auto;
+  }
+}

@@ -238,6 +238,24 @@ test("ATS fields use the existing company batch, search needs an unambiguous com
   assert.equal((await store().get("marita","30")).ats.linked,true);
 });
 
+test("task reads include safe, typed hiring channels only for the linked account", async t=>{
+  const {store,records,crm,links}=await fixture(t);
+  const c=records.companies["20"].properties;
+  Object.assign(c,{gtm_job_posting_channels:"linkedin",gtm_job_application_channels:"direct_cv_form;recruitment_email",
+    gtm_hiring_channel_evidence:"2026-12-01 | LinkedIn — https://www.linkedin.com/company/example/jobs/ | confidential notes",
+    ats_confidence:"medium",ats_status:"detected",detected_ats:"Lever"});
+  const orig=crm.availablePropertyNames;
+  crm.availablePropertyNames=async k=>k==="companies"?new Set(Object.keys(c)):orig(k);
+  const result=await store().get("marita","30");
+  assert.deepEqual(result.recruiting.posting,["linkedin"]);
+  assert.deepEqual(result.recruiting.methods,["direct_cv_form","recruitment_email"]);
+  assert.equal(result.recruiting.confidence,"medium");
+  assert.equal(result.ats.vendor,"Lever");
+  assert(!JSON.stringify(result).includes("confidential notes"));
+  links["tasks/companies"]["30"]=["20","21"];
+  assert.equal((await store().get("marita","30")).recruiting,undefined);
+});
+
 test("worklist loads verified contact and company details on existing page batches",async t=>{
   const {crm,records,store}=await fixture(t);
   const person=records.contacts["10"].properties,company=records.companies["20"].properties;

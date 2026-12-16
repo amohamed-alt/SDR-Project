@@ -10,11 +10,12 @@ import {caseIds,type ExampleId} from "./conversation-examples.ts";
 import {bindReplyEvidence,readLabel} from "./reply-evidence.ts";
 import {emptyEvidence,type ReplyEvidence} from "./reply-options.ts";
 import {copyAngle} from "./workspace-copy-angles.ts";
+import {confirmedCta, type CtaArm} from "./cta-test.ts";
 import type {WorkspaceTask} from "./workspace-task-types.ts";
 
 const channels=["email","whatsapp","linkedin"] as const;
 type Channel=typeof channels[number];
-type Variant={example?:ExampleId;label:string;lang:string;market:string;sector:string;news:boolean};
+type Variant={ctaV1?:CtaArm;example?:ExampleId;label:string;lang:string;market:string;sector:string;news:boolean};
 type Touch=Variant&SendStamp&{account?:string;operator?:"rep"|"manager";channel:Channel;person:string;owner:string};
 type MeetingLink={companyId?:string;id:string;ownerId:string;scheduledEnd?:number;operator?:MeetingRef["operator"]};
 type Crm=Pick<typeof import("./hubspot.ts"),"batchRead"|"readAssociations">;
@@ -63,10 +64,13 @@ export async function rememberDraft(t:Pick<WorkspaceTask,"owner"|"id"|"contactId
   }
  }
 }
-type Message={companyId?:string;taskId:string;contactId:string;channel:Channel;body:string;subject?:string};
+type Message={companyId?:string;taskId:string;contactId:string;channel:Channel;body:string;subject?:string;ctaTest?:string|null};
 export async function trackTouch(owner:string,m:Message,root?:string,delegated=false){
  const k=key(owner,m.taskId,m.contactId,m.channel,m.body,m.subject,m.companyId),base=folder(root);
- const variant=await read<Variant>(path.join(base,"variants",k))||
+ const test=confirmedCta(owner,m);
+ const variant:Variant=test?
+  {ctaV1:test.arm,label:"Email CTA v1 · "+test.arm,lang:test.lang,market:"",sector:"",news:false}:
+  await read<Variant>(path.join(base,"variants",k))||
   {label:"Edited or local",lang:/[\u0600-\u06ff]/.test(m.body)?"ar":"en",market:"",sector:"",news:false};
  const person=sha(owner,m.contactId),account=accountKey(owner,m.contactId,m.companyId);
  // A separate, server-only key can recognize repeated outreach across
@@ -181,9 +185,9 @@ export async function hookReport(root?:string,crm?:Crm,fullWindow=false,singleOn
     const coverage=status(row);
     if(singleOnly&&coverage!=="single")return;
     const mature=row.at<=now-14*day;
-    const {label,lang,news,channel,owner,market,sector,example,operator}=row;
+    const {label,lang,news,channel,owner,market,sector,example,operator,ctaV1}=row;
     const id=sha(label,lang,String(news),channel,owner,market,sector,example||"",operator||"");
-    const stats:HookRow=group.get(id)??{evidence:emptyEvidence(),label,lang,news,channel,owner,market,sector,example,operator,people:0,sent:0,replies:0,positive:0,meetings:0,
+    const stats:HookRow=group.get(id)??{evidence:emptyEvidence(),...(ctaV1?{ctaV1}:{}),label,lang,news,channel,owner,market,sector,example,operator,people:0,sent:0,replies:0,positive:0,meetings:0,
       held:0,qualified:0,notQualified:0,upcoming:0,changed:0,noShows:0,unverified:0,fullWindow:0};
     const accounts=firms.get(id)??new Set<string>();
     if(row.firm&&/^[a-f0-9]{64}$/.test(row.firm))accounts.add(row.firm);

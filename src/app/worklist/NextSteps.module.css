@@ -1,0 +1,94 @@
+.panel {
+  margin-top: 9px;
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.section {
+  border-top: 1px solid #deebe3;
+  padding: 3px 0;
+}
+.section summary {
+  padding: 7px 0;
+  color: #096449;
+  font-weight: 660;
+  cursor: pointer;
+}
+.section summary.warning {
+  color: #855013;
+}
+.section[open] {
+  padding-bottom: 10px;
+}
+.panel small {
+  display: block;
+  color: #516a60;
+  font-size: 11.5px;
+}
+.row {
+  display: flex;
+  gap: 6px 10px;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  margin: 4px 0;
+}
+.alert {
+  padding: 8px 10px;
+  margin-bottom: 7px;
+  background: #fff4df;
+  color: #764612;
+  border-radius: 8px;
+}
+.panel .action {
+  border: 1px solid #cbe3d6;
+  padding: 7px 9px;
+  border-radius: 9px;
+  min-height: 32px;
+  font-weight: 650;
+  font-size: 11.5px;
+  color: #096449;
+  background: #f5fbf8;
+}
+.panel .action:hover {
+  background: #e5f6ed;
+}
+.panel textarea,
+.row select,
+.quote {
+  border: 1px solid #d6e5dc;
+  color: #183e31;
+  border-radius: 9px;
+  font: inherit;
+  padding: 8px;
+  background: white;
+  max-width: 100%;
+}
+.row select {
+  flex: 1;
+  min-width: 110px;
+}
+.panel textarea {
+  display: block;
+  resize: vertical;
+  width: 100%;
+  margin: 8px 0;
+}
+.panel textarea::placeholder {
+  color: #596f65;
+}
+.quote {
+  margin: 6px 0;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  unicode-bidi: plaintext;
+  max-height: 225px;
+  overflow: auto;
+}
+.quote[lang='ar'] {
+  font-size: 14px;
+}
+.panel :is(summary, select, textarea, button):focus-visible {
+  outline: 2px solid #077653;
+  outline-offset: 2px;
+}

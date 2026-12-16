@@ -1,3 +1,4 @@
+import { RECRUITING_FIELDS, recruitingEvidence } from "./recruiting-evidence.ts";
 import {formEvidence} from "./inbound-evidence.ts";
 import { createHash } from "node:crypto";
 import { mkdir, readdir, writeFile } from "node:fs/promises";
@@ -39,7 +40,7 @@ const TASK_FIELDS = ["hs_task_subject", "hs_task_status", "hs_task_type", "hs_ti
 const COMPANY_FIELDS = ["name", "domain", "country", "gtm_country", "notes_next_activity_date"];
 const INDUSTRY_FIELDS = ["gtm_industry", "industry"];
 const ACCOUNT_DETAILS = [...INDUSTRY_FIELDS, "industry__tl_", "hs_employee_range", "numberofemployees", "gtm_employee_count"];
-const PERSON_DETAILS = ["in_progress_sub_status", "numemployees", "notes_last_contacted"];
+const PERSON_DETAILS = ["hs_time_to_first_engagement", "in_progress_sub_status", "numemployees", "notes_last_contacted"];
 const BASE_CONTACT = ["firstname", "lastname", "country", "jobtitle", "mobilephone", "phone", "email", "company",
   "company_id", "notes_next_activity_date", "hs_email_optout", "hs_lead_status"];
 const OPTIONAL_CONTACT = [...CONTACT_LINKEDIN_PROPERTIES, ...CONTACT_REVIEW_FIELDS, "hs_email_bounce", "hs_analytics_source","createdate","recent_conversion_date","recent_conversion_event_name",
@@ -203,7 +204,7 @@ export function createWorkspaceTaskStore(crm: Crm, directory = "/app/data/worksp
     const [links, companies, fields, companyFields] = await Promise.all([
       crm.readAssociations("tasks", "contacts", ids, ACCOUNTED),
       crm.readAssociations("tasks", "companies", ids, ACCOUNTED), contactFields(personLabels),
-      crm.availablePropertyNames("companies", companyLabels).then(known=>[...ACCOUNT_DETAILS,...ATS_FIELDS].filter(key=>known.has(key))).catch((): string[]=>[]),
+      crm.availablePropertyNames("companies", companyLabels).then(known=>[...ACCOUNT_DETAILS,...ATS_FIELDS,...RECRUITING_FIELDS].filter(key=>known.has(key))).catch((): string[]=>[]),
     ]);
     // Never choose an arbitrary person when a task is associated with multiple contacts.
     const people = byId(await crm.batchRead("contacts", unique(ids.map(id => single(links.get(id)))), unique([...fields,"sdr_owner"])));
@@ -228,6 +229,7 @@ export function createWorkspaceTaskStore(crm: Crm, directory = "/app/data/worksp
       const body = value(task, "hs_task_body");
       const due = when(value(task, "hs_timestamp"));
       const created=when(value(contact,"createdate"));
+      const engagement=value(contact,"hs_time_to_first_engagement");
       const now=Date.now();
       const form=ownershipConflict||details.doNotContact?undefined:
         formEvidence(value(contact,"recent_conversion_event_name"),value(contact,"recent_conversion_date"),now);
@@ -240,6 +242,9 @@ export function createWorkspaceTaskStore(crm: Crm, directory = "/app/data/worksp
         ? await getTrials({...details,id:task.id,owner}) : undefined;
       return {
         ...worklist, countrySource,
+        ...(linked&&!ownershipConflict&&company?{recruiting:recruitingEvidence(company.properties)}:{}),
+        ...(Number.isFinite(created)&&created>0&&created<=now?{inboundCreatedAt:new Date(created).toISOString()}:{}),
+        ...(/^\d+$/.test(engagement)&&Number.isSafeInteger(Number(engagement))?{firstEngagementMs:Number(engagement)}:{}),
         ...(form&&!stop?{form}:{}),
         ...(trials && (trials.attempts||trials.wrong||trials.connected||trials.replied||trials.email||trials.linkedin||trials.whatsapp) ? {trials}:{}),
         ...withChannelStops(details,stops),...(workspaceStop?{workspaceStop}:{}),...(linked&&!ownershipConflict?{insights:true}:{}),...(recentInbound?{recentInbound:true}:{}), ownershipConflict, owner, id: task.id, subject, due: Number.isFinite(due) ? new Date(due).toISOString() : "",

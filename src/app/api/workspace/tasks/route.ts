@@ -4,6 +4,7 @@ import { crmId, cursor, ownerKey, taskApi, taskJson } from "@/lib/workspace-task
 import { workspaceTasks } from "@/lib/workspace-tasks";
 import { auditDelegation, repScope } from "@/lib/workspace-delegation";
 import { taskReadOwner } from "@/lib/workspace-task-scope";
+import { taskHiring } from "@/lib/task-hiring";
 import { withMailReceipts } from "@/lib/workspace-gmail";
 
 export const runtime = "nodejs";
@@ -25,6 +26,17 @@ export function GET(req:NextRequest) {
     const query = list.parse(Object.fromEntries(req.nextUrl.searchParams));
     const owner = taskReadOwner(req,actor,query.owner);
     const page=await workspaceTasks.list(owner,query.scope,query.after,new Date(),query.paging==="stable");
+    const eligible=page.tasks.filter(t=>t.ats?.linked&&t.insights&&!t.doNotContact&&!t.ownershipConflict&&
+      ![t.leadStatus,t.companyLeadStatus].includes("UNQUALIFIED"));
+    if(eligible.length) {
+      try {
+        const hiring=await taskHiring(eligible);
+        for(const task of eligible)task.hiring=hiring.get(task.companyId);
+      } catch {
+        // Public evidence must never block CRM tasks or hide an upstream failure.
+        for(const task of eligible)task.hiring={status:"unavailable",checkedAt:"",sourceUrl:"",jobs:[],activeJobs:0,newJobs7d:0};
+      }
+    }
     const mail=repScope(req,actor,"mail");
     return taskJson(mail?.owner===owner&&!mail.preview?await withMailReceipts(page):page);
   });

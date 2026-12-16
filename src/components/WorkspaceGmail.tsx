@@ -7,6 +7,7 @@ import { withSender, type DraftSet, type OutreachLanguage } from "@/lib/outreach
 import { repHeaders, type ManagerMode } from "@/lib/rep-view";
 import { canInvite, gmailCompose, schedulerEmail } from "@/lib/workspace-scheduler";
 import type { WorkspaceTask } from "@/lib/workspace-task-types";
+import { ctaHeaders, type CtaReceipt } from "@/lib/cta-test";
 import { repairMailLog, type MailReceipt, type ReceiptUpdate } from "@/lib/mail-repair";
 import ui from "./OutreachHome.module.css";
 import preview from "./RepMessagePreview.module.css";
@@ -27,6 +28,7 @@ type GmailStatus = Mailbox & {
   managerMailbox?: Mailbox;
 };
 type Props = {
+  ctaTest?: CtaReceipt;
   task: WorkspaceTask;
   draft: DraftSet;
   lang?: OutreachLanguage;
@@ -195,7 +197,7 @@ function senderPreference(owner:string){
   }catch{ /* The sender can still be chosen per task. */ }
 }
 
-function GmailAction({ task, draft, lang="en", managerMode, onPending, onSent, onReceipt, disabled }: Props) {
+function GmailAction({ task, draft, lang="en", managerMode, onPending, onSent, onReceipt, disabled, ctaTest }: Props) {
   const rep = useGmail(task.owner, managerMode,task);
   const own = managerMode==="live" ? rep?.managerMailbox : undefined;
   const [choice,choose] = useState<Choice|undefined>(()=>managerMode==="live"?senderPreference(task.owner):undefined);
@@ -345,7 +347,7 @@ function GmailAction({ task, draft, lang="en", managerMode, onPending, onSent, o
     onPending?.(true);
     try {
       const response = await fetch(url(task.owner), {
-        method: "POST", headers: { "Content-Type": "application/json", ...repHeaders(task.owner, managerMode) },
+        method: "POST", headers: { "Content-Type": "application/json", ...repHeaders(task.owner, managerMode), ...ctaHeaders(task,lang,message,ctaTest) },
         body: JSON.stringify(message),
       });
       const data = await response.json();

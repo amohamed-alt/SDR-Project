@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, useMemo } from 'react'
 import { motion, AnimatePresence, MotionConfig } from 'motion/react'
 import {
   Activity,
+  BriefcaseBusiness,
   ArrowDownUp,
   ArrowUpRight,
   Bell,
@@ -56,6 +57,8 @@ import { SDR_OWNERS, type SdrKey } from '@/lib/sdr-owners'
 import { TaskEditor, type Plan } from './TaskEditor'
 import Outreach, { readyForFocus } from './Outreach'
 import Report from './Report'
+import { hiringBrief } from '@/lib/recruiting-brief'
+import { dailyOrder, matchesSignal, triggers, type Trigger } from './daily-order'
 import Profile from './Profile'
 import { mapQueue, type SessionActivity } from './queue'
 import { ActiveFilters, QueueFilters, type Facet } from './QueueFilters'
@@ -93,7 +96,7 @@ const filters = [
   'New accounts',
   'Online leads',
 ] as const
-const sorts = ['Due date', 'Priority first', 'Contact A–Z', 'Latest first']
+const sorts = ['Due date', 'Priority first', 'Contact A–Z', 'Latest first', 'Daily triggers']
 const buckets = ['New accounts', 'Follow-ups', 'Other tasks'] as const
 const groupOf = (t: Task) => (t.followup ? 'Follow-ups' : t.newAccount ? 'New accounts' : 'Other tasks')
 function loadStars(key: string): string[] {
@@ -119,7 +122,7 @@ export default function Desk({ session }: { session: WorkSession }) {
     setLocalDone,
   } = useWorkspace(session)
   const today = dateFrom()
-  const [, tick] = useState(0)
+  const [clock, tick] = useState(0)
   useEffect(() => {
     const timer = setInterval(() => {
       if (!document.hidden) tick((n) => n + 1)
@@ -129,8 +132,7 @@ export default function Desk({ session }: { session: WorkSession }) {
   const demo = session.actor === 'demo',
     readOnly = session.preview && !demo
   const owner = SDR_OWNERS[session.owner as SdrKey]?.name || session.name
-  const ns =
-    'talentera/worklist/' + session.actor + '/' + session.owner + (session.preview ? '/preview' : '')
+  const ns = 'talentera/worklist/' + session.actor + '/' + session.owner + (session.preview ? '/preview' : '')
   const [stars, setStars] = useState(() => loadStars(ns))
   const [page, setPage] = useState<Page>('Worklist'),
     [selected, setSelected] = useState('')
@@ -143,7 +145,8 @@ export default function Desk({ session }: { session: WorkSession }) {
   const [advanced, setAdvanced] = useState<Filters>(blankFilters)
   const [allDates, setAllDates] = useState(false)
   const [grid, setGrid] = useState(false),
-    [sort, sortBy] = useState(0),
+    [sort, sortBy] = useState(4),
+    [trigger, setTrigger] = useState<Trigger>('All signals'),
     [max, limit] = useState(50),
     [query, search] = useState('')
   const [modal, dialog] = useState<Dialog | null>(null),
@@ -161,23 +164,32 @@ export default function Desk({ session }: { session: WorkSession }) {
   useEffect(() => {
     if (demo || loading || pending || busy || modal || run || drawer || error) return
     const startTime = Date.now()
+    const interval = all.some((t) => t.raw.hiring?.status === 'pending') ? 60000 : 300000
     function check() {
-      if (!document.hidden && Date.now() - startTime >= 300000) refresh()
+      if (!document.hidden && Date.now() - startTime >= interval) refresh()
     }
-    const timer = setInterval(check, 300000)
+    const timer = setInterval(check, interval)
     document.addEventListener('visibilitychange', check)
     return () => {
       clearInterval(timer)
       document.removeEventListener('visibilitychange', check)
     }
-  }, [demo, loading, pending, busy, modal, run, drawer, refresh, error])
+  }, [demo, loading, pending, busy, modal, run, drawer, refresh, error, all])
   const byId = useMemo(() => new Map(people.map((p) => [p.id, p])), [people])
+  const briefs = useMemo(() => {
+    // Recheck freshness as a tab left open crosses the evidence window.
+    void clock
+    return new Map(all.map((t) => [t.id, hiringBrief(t.raw)]))
+  }, [all, clock])
+  const ranked = dailyOrder(briefs)
   const isList = page === 'Worklist' || segments.some((n) => page === n && n !== 'Completed')
   const applied = filterCount(advanced)
   const allOpen = page === 'Worklist' && allDates
-  const forPage = all.filter(
+  const basePage = all.filter(
     (t) => (allOpen || inView(page, t, stars)) && (filter === 'All tasks' || inView(filter, t, stars)),
   )
+  const forPage =
+    trigger === 'All signals' ? basePage : basePage.filter((t) => matchesSignal(trigger, t, briefs.get(t.id)))
   const pool = applied ? forPage.filter((t) => matchesFilters(t, advanced)) : forPage
   const refine = (field: Facet) => dialog({ kind: 'filters', field })
   function applyFilters(v: Filters) {
@@ -197,7 +209,9 @@ export default function Desk({ session }: { session: WorkSession }) {
           ? (byId.get(a.pid)?.name || '').localeCompare(byId.get(b.pid)?.name || '')
           : sort === 3
             ? order(b, a)
-            : order(a, b),
+            : sort === 4
+              ? ranked(a, b)
+              : order(a, b),
     )
   const queue = all.filter((t) => !t.day || t.day <= today),
     late = queue.filter(due)
@@ -241,7 +255,8 @@ export default function Desk({ session }: { session: WorkSession }) {
     filterBy('All tasks')
     setAdvanced(blankFilters)
     setAllDates(false)
-    sortBy(0)
+    sortBy(n === 'Worklist' ? 4 : 0)
+    setTrigger('All signals')
     search('')
     limit(50)
     dialog(null)
@@ -289,7 +304,7 @@ export default function Desk({ session }: { session: WorkSession }) {
   function focus() {
     const list = (isList ? tasks : page === 'Contacts' ? showing : queue)
       .filter((t) => (!t.day || due(t)) && readyForFocus(t.raw, session, t.type))
-      .sort((a, b) => Number(b.urgent) - Number(a.urgent) || order(a, b))
+      .sort(sort === 4 ? ranked : (a, b) => Number(b.urgent) - Number(a.urgent) || order(a, b))
     if (!list.length) {
       msg('No eligible tasks are due yet. Check upcoming times and contact preferences.')
       return
@@ -362,9 +377,7 @@ export default function Desk({ session }: { session: WorkSession }) {
                   }
                 : {}),
             },
-            ...(create
-              ? { followup: true, reason: 'Follow-up', started: false, newAccount: false }
-              : {}),
+            ...(create ? { followup: true, reason: 'Follow-up', started: false, newAccount: false } : {}),
           }
           setData((old) => ({ ...old, tasks: [...old.tasks.filter((o) => o.id !== change.id), change] }))
         }
@@ -471,8 +484,7 @@ export default function Desk({ session }: { session: WorkSession }) {
         else detail(false)
         return
       }
-      if (modal || e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement)
-        return
+      if (modal || e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return
       if (((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') || e.key === '/') {
         e.preventDefault()
         e.stopImmediatePropagation()
@@ -505,7 +517,9 @@ export default function Desk({ session }: { session: WorkSession }) {
         session={session}
         p={p}
         t={t}
-        receipts={logged.filter(({ t: item }) => item.pid === t.pid && item.raw.companyId === t.raw.companyId)}
+        receipts={logged.filter(
+          ({ t: item }) => item.pid === t.pid && item.raw.companyId === t.raw.companyId,
+        )}
         others={all.filter(
           (o) =>
             o.id !== t.id &&
@@ -531,6 +545,7 @@ export default function Desk({ session }: { session: WorkSession }) {
     )
   }
   function row(t: Task) {
+    const brief = briefs.get(t.id)
     const p = byId.get(t.pid)!
     const link = hubLink(t.raw.contactUrl || t.raw.taskUrl)
     return (
@@ -568,6 +583,7 @@ export default function Desk({ session }: { session: WorkSession }) {
             </small>
             <small className="row-mobile">
               {p.company || p.title} · {t.reason}
+              {brief?.badge && ' · ' + brief.badge}
             </small>
           </span>
         </button>
@@ -582,6 +598,15 @@ export default function Desk({ session }: { session: WorkSession }) {
             .join(' · ')}
         >
           <span>{p.company || 'No linked account'}</span>
+          {brief?.badge && (
+            <small
+              style={{ color: '#067152', fontWeight: 650 }}
+              title={brief.reason + ' · Current ATS · ' + brief.atsLabel}
+            >
+              {brief.badge}
+              {brief.job && ' · ' + brief.job.title}
+            </small>
+          )}
           <small>
             {[
               t.raw.industry,
@@ -698,11 +723,7 @@ export default function Desk({ session }: { session: WorkSession }) {
       <div className="twApp" id="tw-portal">
         <div className={cls}>
           {menu && (
-            <button
-              className="mobile-shade"
-              aria-label="Close navigation"
-              onClick={() => mobile(false)}
-            />
+            <button className="mobile-shade" aria-label="Close navigation" onClick={() => mobile(false)} />
           )}
           <aside className="rail">
             <div className="brand">
@@ -722,9 +743,7 @@ export default function Desk({ session }: { session: WorkSession }) {
                     className={'nav ' + (page === n ? 'active' : '')}
                     onClick={() => go(n)}
                   >
-                    {page === n && (
-                      <motion.span className="highlight" layoutId="nav" transition={spring} />
-                    )}
+                    {page === n && <motion.span className="highlight" layoutId="nav" transition={spring} />}
                     <I size={18} />
                     <span>{n}</span>
                     {n === 'Worklist' && <small>{loading && !all.length ? '…' : queue.length}</small>}
@@ -743,9 +762,7 @@ export default function Desk({ session }: { session: WorkSession }) {
                       className={'nav ' + (page === n ? 'active' : '')}
                       onClick={() => go(n)}
                     >
-                      {page === n && (
-                        <motion.span className="highlight" layoutId="nav" transition={spring} />
-                      )}
+                      {page === n && <motion.span className="highlight" layoutId="nav" transition={spring} />}
                       <I size={17} color={colors[i]} />
                       <span>{n}</span>
                       <small>{loading && !all.length ? '…' : count(n)}</small>
@@ -819,11 +836,7 @@ export default function Desk({ session }: { session: WorkSession }) {
                             : 'HubSpot'}
                   </span>
                 </button>
-                <button
-                  className="search"
-                  aria-label="Search workspace"
-                  onClick={() => dialog('search')}
-                >
+                <button className="search" aria-label="Search workspace" onClick={() => dialog('search')}>
                   <Search size={16} />
                   <span>Search</span>
                   <kbd>Ctrl K</kbd>
@@ -936,6 +949,9 @@ export default function Desk({ session }: { session: WorkSession }) {
               )}
               {page === 'Dashboard' && (
                 <Report
+                  tasks={all}
+                  openTask={jump}
+                  manager={session.actor === 'manager'}
                   report={report}
                   owner={demo ? 'Sample workspace' : owner}
                   open={queue.length}
@@ -972,7 +988,7 @@ export default function Desk({ session }: { session: WorkSession }) {
                             trigger={
                               <>
                                 <ArrowDownUp size={15} />
-                                <span>Sort</span>
+                                <span>{sort === 4 ? 'Daily triggers' : 'Sort'}</span>
                               </>
                             }
                           >
@@ -1026,9 +1042,7 @@ export default function Desk({ session }: { session: WorkSession }) {
                               {I && <I size={14} />}
                               {n === 'Call' ? 'Calls' : n === 'Email' ? 'Emails' : n}
                               <small>
-                                {n === 'All tasks'
-                                  ? pool.length
-                                  : pool.filter((t) => t.type === n).length}
+                                {n === 'All tasks' ? pool.length : pool.filter((t) => t.type === n).length}
                               </small>
                               {tab === n && <motion.i layoutId="tasktab" transition={spring} />}
                             </button>
@@ -1055,8 +1069,7 @@ export default function Desk({ session }: { session: WorkSession }) {
                                     key={String(v)}
                                     onClick={() => {
                                       setAllDates(v)
-                                      if (!v)
-                                        setAdvanced({ ...advanced, from: '', to: '', undated: false })
+                                      if (!v) setAdvanced({ ...advanced, from: '', to: '', undated: false })
                                       limit(50)
                                       setSelected('')
                                       d()
@@ -1096,6 +1109,38 @@ export default function Desk({ session }: { session: WorkSession }) {
                                 >
                                   {n}
                                   {n === filter && <Check />}
+                                </button>
+                              ))}
+                            </>
+                          )}
+                        </Pop>
+                        <Pop
+                          label="Hiring signals"
+                          className={'facet-quick ' + (trigger === 'All signals' ? '' : 'chosen')}
+                          trigger={
+                            <>
+                              <BriefcaseBusiness size={14} />
+                              {trigger === 'All signals' ? 'Hiring signals' : trigger}
+                              <ChevronDown size={12} />
+                            </>
+                          }
+                        >
+                          {(closeMenu) => (
+                            <>
+                              <div className="pop-title">Job &amp; application signals</div>
+                              {triggers.map((k) => (
+                                <button
+                                  key={k}
+                                  className={trigger === k ? 'picked' : ''}
+                                  onClick={() => {
+                                    setTrigger(k)
+                                    setSelected('')
+                                    limit(50)
+                                    closeMenu()
+                                  }}
+                                >
+                                  {k} · {basePage.filter((t) => matchesSignal(k, t, briefs.get(t.id))).length}
+                                  {trigger === k && <Check />}
                                 </button>
                               ))}
                             </>
@@ -1142,13 +1187,14 @@ export default function Desk({ session }: { session: WorkSession }) {
                           ))}
                         </div>
                       )}
-                      {!!(applied || filter !== 'All tasks') && (
+                      {!!(applied || filter !== 'All tasks' || trigger !== 'All signals') && (
                         <div className="facet-tags">
                           <ActiveFilters value={advanced} set={applyFilters} edit={refine} />
                           <button
                             className="clear-all"
                             onClick={() => {
                               filterBy('All tasks')
+                              setTrigger('All signals')
                               applyFilters(blankFilters)
                             }}
                           >
@@ -1376,10 +1422,7 @@ export default function Desk({ session }: { session: WorkSession }) {
               />
             )}
             {typeof modal === 'object' && modal?.kind === 'complete' && (
-              <Modal
-                title={demo ? 'Complete sample task?' : 'Complete this task in HubSpot?'}
-                close={close}
-              >
+              <Modal title={demo ? 'Complete sample task?' : 'Complete this task in HubSpot?'} close={close}>
                 <p className="explain">
                   <strong>
                     {byId.get(modal.task.pid)?.name} · {modal.task.type}
@@ -1412,9 +1455,7 @@ export default function Desk({ session }: { session: WorkSession }) {
                   <Face id={session.name} size={48} picture={session.picture} />
                   <div>
                     <h3>{session.name}</h3>
-                    <p>
-                      {demo ? 'Local preview' : owner + (readOnly ? ' · Preview' : ' · Live HubSpot')}
-                    </p>
+                    <p>{demo ? 'Local preview' : owner + (readOnly ? ' · Preview' : ' · Live HubSpot')}</p>
                   </div>
                 </div>
                 <div className="settings">
@@ -1455,9 +1496,9 @@ export default function Desk({ session }: { session: WorkSession }) {
             {modal === 'help' && (
               <Modal title="Help & shortcuts" close={close}>
                 <p className="explain">
-                  Worklist includes today’s open tasks and past deadlines. Smart views cover the full
-                  loaded queue. Use the contact panel to review a message, open its channel and record
-                  the actual outcome. Stars stay on this browser and private notes stay in this tab.
+                  Worklist includes today’s open tasks and past deadlines. Smart views cover the full loaded
+                  queue. Use the contact panel to review a message, open its channel and record the actual
+                  outcome. Stars stay on this browser and private notes stay in this tab.
                 </p>
                 {[
                   ['Search', 'Ctrl K'],

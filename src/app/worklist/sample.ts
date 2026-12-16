@@ -75,6 +75,66 @@ export function sample() {
         ? 'Ask Maya about the hiring timeline for the new Dubai team.'
         : 'Discuss the hiring plan for ' + company + '.',
   }))
+  // Training fixtures only. Real feeds come from the authenticated task route.
+  const checkedAt = new Date().toISOString()
+  for (const [i, t] of tasks.entries()) {
+    if (i > 5) continue
+    const email = i === 0 || i === 2
+    const vendor = i === 0 || i === 4
+    t.ats = {
+      linked: true,
+      vendor: vendor ? 'Greenhouse' : '',
+      status: vendor ? 'detected' : i === 2 ? 'not_detected' : 'unclear',
+      careerUrl: 'https://example.org/careers',
+      evidenceUrl: vendor ? 'https://example.org/application' : '',
+      careerNotFound: false,
+    }
+    t.recruiting = {
+      posting: i < 3 ? ['linkedin'] : ['company_careers'],
+      methods: email
+        ? ['recruitment_email']
+        : vendor
+          ? ['ats_portal']
+          : i === 1
+            ? ['linkedin_apply']
+            : ['direct_cv_form'],
+      observed: dateFrom(-2),
+      confidence: vendor ? 'high' : undefined,
+      assessed: dateFrom(-2),
+      links: [
+        {
+          channel: i < 3 ? 'linkedin' : 'company_careers',
+          url: i < 3 ? 'https://www.linkedin.com/company/example/jobs/' : 'https://example.org/careers',
+        },
+        {
+          channel: email
+            ? 'recruitment_email'
+            : i === 1
+              ? 'linkedin_apply'
+              : vendor
+                ? 'ats_portal'
+                : 'direct_cv_form',
+          url: 'https://example.org/careers',
+        },
+      ],
+    }
+    if (i === 0 || i === 4)
+      t.hiring = {
+        status: 'verified',
+        activeJobs: 1,
+        newJobs7d: 1,
+        checkedAt,
+        sourceUrl: 'https://example.org/careers',
+        jobs: [
+          {
+            title: i === 0 ? 'Customer Success Manager' : 'Math Teacher',
+            postedAt: dateFrom(-2),
+            location: 'Dubai',
+            url: 'https://example.org/jobs/opening',
+          },
+        ],
+      }
+  }
   tasks.push({
     ...tasks[0],
     id: '4555',

@@ -1,7 +1,7 @@
 import type {OutreachLanguage} from "./outreach-copy.ts";
 
 const names: Record<string,string>={
-  daniel:"دانيال",marita:"ماريتا",ursula:"أورسولا",zein:"زين",abdullah:"عبدالله",abdallah:"عبدالله",saud:"سعود",saoud:"سعود",soud:"سعود",
+  sophie:"صوفي",daniel:"دانيال",marita:"ماريتا",ursula:"أورسولا",zein:"زين",abdullah:"عبدالله",abdallah:"عبدالله",saud:"سعود",saoud:"سعود",soud:"سعود",
   nora:"نورة",noura:"نورة",salma:"سلمى",omar:"عمر",ahmed:"أحمد",mohamed:"محمد",mohammad:"محمد",sara:"سارة",sarah:"سارة",
   ali:"علي",reem:"ريم",rana:"رنا",reemah:"ريمة",noor:"نور",hamad:"حمد",fahad:"فهد",khalid:"خالد",manar:"منار",
   maryam:"مريم",maha:"مها",huda:"هدى",faisal:"فيصل",abdulaziz:"عبدالعزيز",fatima:"فاطمة",dana:"دانا",hind:"هند",hani:"هاني",layla:"ليلى",

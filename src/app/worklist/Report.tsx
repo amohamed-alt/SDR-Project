@@ -15,11 +15,15 @@ import {
 import { SDR_OWNERS, type SdrKey } from '../../lib/sdr-owners'
 import type { DailyActivityDatum } from '../../lib/types'
 import type { SdrSummary } from '../../lib/sdr-comparison'
-import { dateFrom, kinds, type Kind } from './queue'
+import { dateFrom, kinds, type Kind, type Task } from './queue'
+import { ReviewPanel } from './ReviewPanel'
 import { typeIcon } from './ui'
 import s from './Report.module.css'
 
 type Props = {
+  tasks: Task[]
+  openTask: (task: Task) => void
+  manager: boolean
   report: SdrSummary | null
   open: number
   overdue: number
@@ -81,6 +85,9 @@ function channelValue(days: Datum[], kind: Kind) {
 }
 
 export default function Report({
+  tasks,
+  openTask,
+  manager,
   report,
   open,
   overdue,
@@ -160,6 +167,7 @@ export default function Report({
           </button>
         ))}
       </div>
+      <ReviewPanel tasks={tasks} openTask={openTask} manager={manager} owner={owner} />
       {report ? (
         <>
           <div className={s.row}>

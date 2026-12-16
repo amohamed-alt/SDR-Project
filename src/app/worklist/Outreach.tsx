@@ -39,6 +39,8 @@ import { MaqsamCallButton } from '@/components/MaqsamCallButton'
 import { ReturnedMessage } from '@/components/ReturnedMessage'
 import { WorkspaceGmail } from '@/components/WorkspaceGmail'
 import { WorkspaceLog } from '@/components/WorkspaceLog'
+import { HiringEditor } from '@/components/HiringBrief'
+import { hiringBrief, firstTouch, hiringDraft } from '@/lib/recruiting-brief'
 import { MessageCoach } from '@/components/MessageCoach'
 import { defaultOpening, messageOption } from '@/lib/message-options'
 import original from '@/components/OutreachHome.module.css'
@@ -155,6 +157,14 @@ function fallback(task: WorkspaceTask, lang: OutreachLanguage): Draft {
       if (channel === 'email') text.subject = choice.subject
     }
   }
+  const brief = hiringBrief(task)
+  if (brief && firstTouch(task) && (brief.job || brief.noted)) {
+    for (const c of ['call', 'email', 'whatsapp', 'linkedin'] as const) {
+      const d = hiringDraft(task, brief, lang, c)
+      text[c] = d.body
+      if (c === 'email') text.subject = d.subject
+    }
+  }
   return { text }
 }
 
@@ -195,9 +205,7 @@ function PracticeCall({ complete }: { complete: () => void }) {
     const interval = window.setInterval(() => setElapsed(Math.floor((Date.now() - start) / 1000)), 500)
     return () => window.clearInterval(interval)
   }, [phase])
-  const timer = [Math.floor(elapsed / 60), elapsed % 60]
-    .map((n) => String(n).padStart(2, '0'))
-    .join(':')
+  const timer = [Math.floor(elapsed / 60), elapsed % 60].map((n) => String(n).padStart(2, '0')).join(':')
   return (
     <section className={s.practice} aria-label="Practice call">
       {phase === 'ready' && (
@@ -230,12 +238,7 @@ function PracticeCall({ complete }: { complete: () => void }) {
           <strong>Practice outcome · {timer}</strong>
           <div role="group" aria-label="Practice call outcome">
             {['Connected', 'No answer', 'Busy', 'Voicemail', 'Wrong number'].map((item) => (
-              <button
-                type="button"
-                key={item}
-                onClick={() => choose(item)}
-                aria-pressed={item === outcome}
-              >
+              <button type="button" key={item} onClick={() => choose(item)} aria-pressed={item === outcome}>
                 {item}
               </button>
             ))}
@@ -272,6 +275,7 @@ function OutreachDialog({ session, task, channel, close, onLogged, next }: Props
   const [busy, lock] = useState(false)
   const [consent, setConsent] = useState(false)
   const [status, inform] = useState('')
+  const [ctaTest, setCtaTest] = useState<import('@/lib/cta-test').CtaReceipt>()
   const [replace, setReplace] = useState(false)
   const [logged, setLogged] = useState<Channel[]>([])
   const [dialedAt, setDialed] = useState(0)
@@ -295,8 +299,7 @@ function OutreachDialog({ session, task, channel, close, onLogged, next }: Props
           ? 'Saved AI draft'
           : 'AI draft'
   const failure = previous?.fallbackReason
-  const fullName =
-    [task.firstName, task.lastName].filter(Boolean).join(' ') || task.company || 'Contact'
+  const fullName = [task.firstName, task.lastName].filter(Boolean).join(' ') || task.company || 'Contact'
   const initial = fullName
     .split(/\s+/)
     .slice(0, 2)
@@ -313,8 +316,7 @@ function OutreachDialog({ session, task, channel, close, onLogged, next }: Props
     whatsappOptIn: !task.whatsappDeclined && (task.whatsappOptIn || consent),
   }
   const destination =
-    (email ? task.email : step === 'linkedin' ? safeLinkedInProfileUrl(task.linkedin) : phone) ||
-    fullName
+    (email ? task.email : step === 'linkedin' ? safeLinkedInProfileUrl(task.linkedin) : phone) || fullName
   const href = paused || blocked ? '' : channelUrl(step, details, draft)
   const internal = privateBriefText(draft[step]) || (email && privateBriefText(draft.subject))
   const locked = busy || writing
@@ -508,9 +510,7 @@ function OutreachDialog({ session, task, channel, close, onLogged, next }: Props
               )
             })}
           </div>
-          {external && !pending && (paused || blocked || alreadyTouched) && (
-            <ExternalAction channel={step} />
-          )}
+          {external && !pending && (paused || blocked || alreadyTouched) && <ExternalAction channel={step} />}
           {paused ? (
             <p className={s.warning} role="alert">
               {paused}
@@ -562,6 +562,22 @@ function OutreachDialog({ session, task, channel, close, onLogged, next }: Props
                   ))}
                 </div>
               </div>
+              {!hasReceipt && !internal && (
+                <HiringEditor
+                  key={'hiring-' + lang + step}
+                  task={task}
+                  lang={lang}
+                  channel={step}
+                  body={draft[step]}
+                  subject={draft.subject}
+                  disabled={locked}
+                  change={({ body, subject }) => {
+                    if (locked || hasReceipt) return
+                    edit(step, body)
+                    if (email && subject !== draft.subject) edit('subject', subject)
+                  }}
+                />
+              )}
               <div className={s.draft}>
                 <div className={s.to}>
                   <span>To</span> <bdi dir="ltr">{destination}</bdi>
@@ -593,13 +609,7 @@ function OutreachDialog({ session, task, channel, close, onLogged, next }: Props
                   {(demo || canGenerate) && (
                     <button className={s.generate} type="button" disabled={locked} onClick={generate}>
                       {writing ? <LoaderCircle className={s.spin} size={15} /> : <Sparkles size={15} />}
-                      {demo
-                        ? 'New template'
-                        : writing
-                          ? 'Writing…'
-                          : previous
-                            ? 'New angle'
-                            : 'AI draft'}
+                      {demo ? 'New template' : writing ? 'Writing…' : previous ? 'New angle' : 'AI draft'}
                     </button>
                   )}
                   {!session.preview && !hasReceipt && (
@@ -664,6 +674,7 @@ function OutreachDialog({ session, task, channel, close, onLogged, next }: Props
               )}
               {step !== 'call' && !hasReceipt && !internal && (
                 <MessageCoach
+                  onCtaTest={setCtaTest}
                   key={lang + step}
                   task={task}
                   channel={step}
@@ -735,7 +746,8 @@ function OutreachDialog({ session, task, channel, close, onLogged, next }: Props
                   Preview only. Calls, messages and HubSpot updates are disabled.
                   {canGenerate ? ' AI drafts use team credit.' : ''}
                 </p>
-              ) : !external && (
+              ) : (
+                !external && (
                   <div className={original.app + ' ' + s.operations}>
                     {call ? (
                       <>
@@ -751,12 +763,13 @@ function OutreachDialog({ session, task, channel, close, onLogged, next }: Props
                           onAccepted={() => setDialed(Date.now())}
                         />
                         <small>
-                          One click starts a live call on {repLabel(task.owner, 'en')}’s open Maqsam
-                          dialer. Confirm the outcome after the call.
+                          One click starts a live call on {repLabel(task.owner, 'en')}’s open Maqsam dialer.
+                          Confirm the outcome after the call.
                         </small>
                       </>
                     ) : email && (href || hasReceipt) ? (
                       <WorkspaceGmail
+                        ctaTest={ctaTest}
                         task={task}
                         draft={draft}
                         lang={lang}
@@ -775,6 +788,7 @@ function OutreachDialog({ session, task, channel, close, onLogged, next }: Props
                       <small>Check the destination and enter a valid draft.</small>
                     )}
                   </div>
+                )
               )}
             </>
           )}

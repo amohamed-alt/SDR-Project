@@ -9,6 +9,9 @@ export interface DiscoveredJob {
   department: string;
   url: string;
   postedAt: string;
+  validThrough?: string;
+  employerName?: string;
+  employerUrl?: string;
 }
 
 export interface HiringSource {
@@ -339,6 +342,7 @@ export function parseJobPostingJsonLd(html: string, baseUrl: string): Discovered
     const url = absoluteUrl(clean(object.url), baseUrl);
     const title = stripTags(clean(object.title) || clean(object.name));
     const externalId = identifierFromJobPosting(object.identifier) || url;
+    const organization = object.hiringOrganization as Record<string, unknown> | undefined;
     return {
       externalId,
       title,
@@ -346,6 +350,9 @@ export function parseJobPostingJsonLd(html: string, baseUrl: string): Discovered
       department: clean(object.occupationalCategory),
       url,
       postedAt: clean(object.datePosted),
+      validThrough: clean(object.validThrough),
+      employerName: clean(organization?.name) || clean(organization),
+      employerUrl: clean(organization?.url) || clean(organization?.sameAs),
     };
   }));
 }

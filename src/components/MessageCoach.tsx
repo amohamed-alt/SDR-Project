@@ -14,6 +14,7 @@ import {
   type MessageText,
 } from '@/lib/message-options'
 import { reviewMessage } from '@/lib/message-review'
+import { ctaOffer, type CtaReceipt } from '@/lib/cta-test'
 import s from './MessageCoach.module.css'
 
 type Props = {
@@ -24,6 +25,7 @@ type Props = {
   subject: string
   disabled: boolean
   onApply?: (change: MessageText) => void
+  onCtaTest?: (receipt?: CtaReceipt) => void
 }
 
 function same(a: MessageText, b: MessageText) {
@@ -32,7 +34,7 @@ function same(a: MessageText, b: MessageText) {
 
 // Mount per task, language and channel. No contact text leaves this component
 // except through the same controlled editor used for a manual edit.
-export function MessageCoach({ task, lang, channel, body, subject, disabled, onApply }: Props) {
+export function MessageCoach({ task, lang, channel, body, subject, disabled, onApply, onCtaTest }: Props) {
   const email = channel === 'email',
     wa = channel === 'whatsapp'
   const [opening, setOpening] = useState<Opening>(() => defaultOpening(task, channel))
@@ -45,10 +47,12 @@ export function MessageCoach({ task, lang, channel, body, subject, disabled, onA
   const preview = body.replace(/\s+/g, ' ').trim()
   const next = messageOption(task, channel, lang, opening, goal, second)
   const askEdit = replaceAsk(body, review.ask, next.ask)
+  const test = email && onCtaTest ? ctaOffer(task, lang, text) : undefined
   const dir = lang === 'ar' ? 'rtl' : 'ltr'
   const notice = review.warnings[0]
-  function apply(after: MessageText) {
+  function apply(after: MessageText, receipt?: CtaReceipt) {
     if (disabled || !onApply) return
+    if (email) onCtaTest?.(receipt)
     remember({ before: text, after })
     onApply(after)
   }
@@ -198,6 +202,7 @@ export function MessageCoach({ task, lang, channel, body, subject, disabled, onA
                     disabled={disabled}
                     onClick={() => {
                       if (!disabled) {
+                        if (email) onCtaTest?.()
                         onApply(history.before)
                         remember(undefined)
                       }
@@ -211,6 +216,24 @@ export function MessageCoach({ task, lang, channel, body, subject, disabled, onA
               <span className={s.change} role="status">
                 {undo ? 'Draft updated. Nothing sent.' : ''}
               </span>
+              {test && !same(test.receipt, text) && (
+                <div className={s.suggestion}>
+                  <div className={s.heading}>
+                    <strong>Optional email test · {test.receipt.arm === 'A' ? 'A · Offer an example' : 'B · Ask about process'}</strong>
+                  </div>
+                  <p dir={dir} lang={lang}>{test.ask}</p>
+                  <p className={s.hint}>
+                    Assigned by company. Only the closing question changes. Review before sending.
+                    Results count confirmed in-app Gmail sends with matching copy.
+                  </p>
+                  <div className={s.actions}>
+                    <button type="button" disabled={disabled}
+                      onClick={() => apply({ subject, body: test.receipt.body }, test.receipt)}>
+                      Use test CTA {test.receipt.arm}
+                    </button>
+                  </div>
+                </div>
+              )}
             </>
           )}
         </div>

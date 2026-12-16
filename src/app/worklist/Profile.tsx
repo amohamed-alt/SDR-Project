@@ -24,8 +24,19 @@ import {
 import type { ContactHistory } from '@/lib/workspace-history'
 import type { WorkSession } from './Gate'
 import { Face, Shine, spring, typeIcon } from './ui'
-import { due, actionLabel, kinds, niceTime, niceDate, type Kind, type Person, type Task, type SessionActivity } from './queue'
+import {
+  due,
+  actionLabel,
+  kinds,
+  niceTime,
+  niceDate,
+  type Kind,
+  type Person,
+  type Task,
+  type SessionActivity,
+} from './queue'
 import LastTouch from './LastTouch'
+import { TaskHiringBrief } from '@/components/HiringBrief'
 import { sizeLabel } from './filters'
 import { hubLink } from './model'
 
@@ -91,14 +102,7 @@ export default function Profile({
   const linked = !!(contactId && companyId && t.raw.insights && !ownershipConflict)
   const [more, showMore] = useState(false)
   useEffect(() => {
-    if (
-      tab === 'Overview' ||
-      tab === 'Messages' ||
-      demo ||
-      !contactId ||
-      !companyId ||
-      ownershipConflict
-    )
+    if (tab === 'Overview' || tab === 'Messages' || demo || !contactId || !companyId || ownershipConflict)
       return
     const ctl = new AbortController()
     const params = new URLSearchParams({ contactId, companyId, taskId: t.id })
@@ -263,15 +267,16 @@ export default function Profile({
           ))}
         </div>
       </LayoutGroup>
-      <motion.div
-        key={tab}
-        className="subbody"
-        initial={{ opacity: 0, y: 5 }}
-        animate={{ opacity: 1, y: 0 }}
-      >
+      <motion.div key={tab} className="subbody" initial={{ opacity: 0, y: 5 }} animate={{ opacity: 1, y: 0 }}>
         {tab === 'Messages' ? (
           linked || demo ? (
-            <LastTouch task={t.raw} session={session} />
+            <LastTouch
+              task={t.raw}
+              session={session}
+              related={next.map((o) => o.raw)}
+              incomplete={partial}
+              onFollowUp={!readOnly && !disabled && linked ? create : undefined}
+            />
           ) : (
             <p className="noticeText">
               Verify the linked person and company in HubSpot to open their messages.
@@ -279,6 +284,7 @@ export default function Profile({
           )
         ) : tab === 'Overview' ? (
           <>
+            <TaskHiringBrief task={t.raw} />
             <div className="follow-slot">
               <div className="follow-top">
                 <CalendarClock size={15} />
@@ -325,7 +331,13 @@ export default function Profile({
                 </button>
               )}
             </div>
-            <LastTouch task={t.raw} session={session} />
+            <LastTouch
+              task={t.raw}
+              session={session}
+              related={next.map((o) => o.raw)}
+              incomplete={partial}
+              onFollowUp={!readOnly && !disabled && linked ? create : undefined}
+            />
             {(
               [
                 [Mail, p.email || 'Email unavailable'],
@@ -384,7 +396,9 @@ export default function Profile({
                     <div key={i}>
                       <Icon />
                       <span>
-                        <strong>{channel} · {time}</strong>
+                        <strong>
+                          {channel} · {time}
+                        </strong>
                         <small>{demo ? 'Practice session' : 'Logged in HubSpot this session'}</small>
                       </span>
                     </div>

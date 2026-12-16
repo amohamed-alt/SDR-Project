@@ -5,6 +5,7 @@ import type {WorkspaceTask} from "@/lib/workspace-task-types";
 import {repHeaders,type ManagerMode} from "@/lib/rep-view";
 import {channelUrl,marketCode,templates,repLabel,repBrand,contactName,type Channel,type DraftSet,type OutreachLanguage} from "@/lib/outreach-copy";
 import {privateBriefText} from "@/lib/private-brief";
+import {HiringEditor, TaskHiringBrief} from "./HiringBrief";
 import {MessageCoach} from "./MessageCoach";
 import {OutreachContext} from "./OutreachContext";
 import {maqsamPhone} from "@/lib/maqsam-phone";
@@ -165,6 +166,7 @@ function Contact({task,siblings,demoReview,onStop,ai,onComplete,onReschedule,can
  const taskChannel=task.type==="CALL"?"call":task.type==="EMAIL"?"email":task.type==="LINKED_IN_MESSAGE"?"linkedin":undefined;
  const defaultWritten:OutreachLanguage=!simulate&&marketCode(task.country)!=="OTHER"?"ar":"en";
  const [language,setLanguage]=useState<OutreachLanguage>(step==="call"&&!task.insights?"en":defaultWritten);
+ const [ctaTest,setCtaTest]=useState<import('@/lib/cta-test').CtaReceipt>();
  const [explicitLanguage,chooseLanguage]=useState(step!=="call");
  const [tried,setTried]=useState<Partial<Record<OutreachLanguage,boolean>>>({});
  const [writing,write]=useState(false);
@@ -456,6 +458,7 @@ function Contact({task,siblings,demoReview,onStop,ai,onComplete,onReschedule,can
   </div>
   <div className={styles.inset}>
     <OutreachContext task={task}/>
+    <TaskHiringBrief task={task}/>
     <div className={styles.subject}><span dir="auto">{task.subject.replace(/^\[SDR · Abdullah\]\s*/,"")}</span>{task.assignedByAbdullah&&<small>Created by Abdullah</small>}</div>
     {task.context&&<details><summary>Task notes</summary><p dir="auto">{task.context}</p></details>}
     {task.form&&!task.doNotContact&&<div role="note" aria-label="Online request" className={local.notice}>
@@ -568,6 +571,15 @@ function Contact({task,siblings,demoReview,onStop,ai,onComplete,onReschedule,can
         Replace my {label(step)} edits with the personalized draft
       </button>
     </div>}
+    {allowed&&!blocked&&!externalPending&&!privateText&&!(step==="email"&&task.mailReceipt)&&
+      <HiringEditor key={["hiring",task.id,task.contactId,step,language].join("/")} task={task} channel={step} lang={language}
+        body={draft[step]} subject={draft.subject} disabled={!!(busy||preparing||detail.name||detail.opening||conflict)}
+        change={({body,subject})=>{
+          edit(step,body);
+          if(step==="email"&&subject!==draft.subject)edit("subject",subject);
+          setRequestReplace(undefined);
+          setMessage("");
+        }}/>}
     {step==="email"&&<input lang={language} dir={language==="ar"?"rtl":"ltr"} value={draft.subject} disabled={busy} aria-label="Subject" onChange={ev=>edit("subject",ev.target.value)}/>}
     {privateText&&<p role="alert">Remove the private sales brief from this draft before sharing it.</p>}
     <textarea lang={language} dir={language==="ar"?"rtl":"ltr"} ref={field} rows={step==="email"?7:4} aria-label="Draft" value={draft[step]} disabled={busy} onChange={ev=>edit(step,ev.target.value)}/>
@@ -576,7 +588,7 @@ function Contact({task,siblings,demoReview,onStop,ai,onComplete,onReschedule,can
       {ai?<><button className={styles.light} disabled={busy||writing||externalPending} onClick={()=>generate(false)}><Sparkles size={15}/>{generated&&(!generated.local||generated.angleCount)?"New angle":"AI draft"}</button><button className={styles.light} disabled={busy||writing||externalPending} onClick={()=>generate(true)}><Search size={15}/>Find news & draft</button></>:<small>Free local template</small>}
     </div>
     {step!=="call"&&allowed&&!blocked&&!externalPending&&!privateText&&!(step==="email"&&task.mailReceipt)&&
-      <MessageCoach key={[task.id,task.contactId,step,language].join("/")} task={task}
+      <MessageCoach onCtaTest={setCtaTest} key={[task.id,task.contactId,step,language].join("/")} task={task}
         lang={language} channel={step} body={draft[step]} subject={draft.subject}
         disabled={busy||preparing} onApply={detail.name||detail.opening||conflict?undefined:({body,subject})=>{
           if(busy||preparing)return;
@@ -604,7 +616,7 @@ function Contact({task,siblings,demoReview,onStop,ai,onComplete,onReschedule,can
       {step==="whatsapp"&&!task.whatsappOptIn&&!logged.includes(step)&&<label className={styles.inline}><input type="checkbox" disabled={busy} checked={consent} onChange={e=>setConsent(e.target.checked)}/>Contact consented to WhatsApp messages</label>}
       <div className={styles.row}><bdi dir="ltr">{recipient}</bdi>
        {simulate&&step!=="email"&&<ExternalAction channel={step}/>}
-       {step==="email"&&href&&!simulate?<WorkspaceGmail onReceipt={onReceipt} lang={language} task={task} onSent={()=>mark("email")} draft={draft} managerMode={managerMode} onPending={setBusy} disabled={busy||preparing}/>:
+       {step==="email"&&href&&!simulate?<WorkspaceGmail ctaTest={ctaTest} onReceipt={onReceipt} lang={language} task={task} onSent={()=>mark("email")} draft={draft} managerMode={managerMode} onPending={setBusy} disabled={busy||preparing}/>:
         href&&simulate&&!busy?<PreviewMessage task={task} step={step} recipient={recipient} draft={draft} language={language}/>:
         !simulate&&step!=="email"?<ExternalOutreach key={step} task={details} channel={step} href={href}
           body={draft[step]} managerMode={managerMode} disabled={busy||preparing} lock={setBusy}

@@ -27,6 +27,10 @@ export type WorkspaceSector = "sports" | "airline" | "hospitality" | "retail" | 
   "banking" | "logistics" | "technology" | "unknown";
 export interface WorkspaceTask extends WorkspaceCandidate {
   ats?: WorkspaceAtsInfo;
+  recruiting?: import("./recruiting-evidence").RecruitingEvidence;
+  hiring?: import("./task-hiring").TaskHiring;
+  inboundCreatedAt?: string;
+  firstEngagementMs?: number;
   leadStatus?: string;
   companyLeadStatus?: string;
   inProgressReason?: string;
