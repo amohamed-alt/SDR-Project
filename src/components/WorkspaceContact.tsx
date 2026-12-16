@@ -6,6 +6,8 @@ import {repHeaders,type ManagerMode} from "@/lib/rep-view";
 import {channelUrl,marketCode,templates,repLabel,repBrand,contactName,type Channel,type DraftSet,type OutreachLanguage} from "@/lib/outreach-copy";
 import {maqsamPhone} from "@/lib/maqsam-phone";
 import {localOpening} from "@/lib/local-opening";
+import {ChannelPreferences} from "./ChannelPreferences";
+import {availableSteps,channelBlocked, type StopKeys} from "@/lib/channel-preferences";
 import {ContactStopNotice} from "./ContactStopNotice";
 import {JobExcerpt} from "./JobExcerpt";
 import {ContactHistory,useHistory} from "./ContactHistory";
@@ -97,7 +99,7 @@ function MarketClock({country,now}:{country:string;now:number}){
 }
 type ContactProps={
  task:WorkspaceTask;siblings?:WorkspaceTask[];lang?:OutreachLanguage;ai:boolean;canWork:boolean;managerMode?:ManagerMode;
- onStop?:(key:string)=>void;
+ onStop?:(key:string,channels?:StopKeys)=>void;
  onProgress?:(value:NonNullable<WorkspaceTask["trials"]>)=>void;
  onComplete:()=>void;onReschedule?:(due:string)=>void;onPending?:(value:boolean)=>void;onDirty?:(value:boolean)=>void;
 };
@@ -132,8 +134,10 @@ function Contact({task,siblings,onStop,ai,onComplete,onReschedule,canWork,onPend
    (returning||(!priorAttempts&&history?.count===1&&history.contact==="attempted"&&history.lastCall?.outcome==="Unanswered"));
  // Don't switch away from a channel already open while CRM history is arriving.
  const short=!!narrow&&selectedStep!=="email"&&selectedStep!=="linkedin";
- const step=selectedStep;
- const lane:Channel[]=short?progress.whatsapp&&step!=="whatsapp"?["call"]:["call","whatsapp"]:steps;
+ const sequence:Channel[]=short?progress.whatsapp&&selectedStep!=="whatsapp"?["call"]:["call","whatsapp"]:steps;
+ const lane=task.workspaceChannels?availableSteps(task,sequence):sequence;
+ const step=task.workspaceChannels&&!lane.includes(selectedStep)?lane[0]??selectedStep:selectedStep;
+ const taskChannel=task.type==="CALL"?"call":task.type==="EMAIL"?"email":task.type==="LINKED_IN_MESSAGE"?"linkedin":undefined;
  const defaultWritten:OutreachLanguage=!simulate&&marketCode(task.country)!=="OTHER"?"ar":"en";
  const [language,setLanguage]=useState<OutreachLanguage>(step==="call"&&!task.insights?"en":defaultWritten);
  const [explicitLanguage,chooseLanguage]=useState(step!=="call");
@@ -159,6 +163,7 @@ function Contact({task,siblings,onStop,ai,onComplete,onReschedule,canWork,onPend
  const hookText=hook&&(step==="call"||meetingAsks[language][step]?hook.draft:replyDraft(task,language,hook.draft));
  const setBusy=(value:boolean)=>{updateBusy(value);onPending?.(value)};
  const [paused,setPaused]=useState(progress.replied);
+ const [uncertain,setUncertain]=useState(false);
  async function stopOutreach(){
    if(!onStop||!linked||simulate||busy)return;
    version.current++;
@@ -171,7 +176,7 @@ function Contact({task,siblings,onStop,ai,onComplete,onReschedule,canWork,onPend
      if(typeof key!=="string"||!/^[a-f0-9]{32}$/.test(key))throw Error();
      onStop(key);
      setMessage("Workspace stop recorded. Update the contact’s permissions in HubSpot.");
-   }catch{setMessage("Stop not confirmed. Do not contact. Refresh and record the opt-out in HubSpot.")}
+   }catch{setUncertain(true);setMessage("Stop not confirmed. Do not contact. Refresh and record the opt-out in HubSpot.")}
    finally{setBusy(false)}
  }
  async function pause(value:boolean,attribute=true){
@@ -259,7 +264,13 @@ function Contact({task,siblings,onStop,ai,onComplete,onReschedule,canWork,onPend
      chooseLanguage(true);
    }
    setStep(c);setMessage("");setConfirmDone(false);setRequestReplace(undefined)};
- const blocked=task.doNotContact||task.ownershipConflict||step==="email"&&task.emailOptOut||step==="whatsapp"&&declined;
+ const blocked=channelBlocked(task,step);
+ function channelsSaved(keys:StopKeys){
+   version.current++;
+   setOpened({});setConsent(false);setConfirmDone(false);setRequestReplace(undefined);
+   onStop?.("",keys);
+   setMessage("Team restrictions saved. Close external drafts and record the request in HubSpot.");
+ }
  async function copy(){
   try{await navigator.clipboard.writeText(draft[step]);setMessage("Copied")}
   catch{field.current?.select();setMessage("Select and copy the text.")}
@@ -289,7 +300,7 @@ function Contact({task,siblings,onStop,ai,onComplete,onReschedule,canWork,onPend
   finally{write(false);if(!background)setBusy(false)}
  }
  // One request covers all channels. Let fast navigation settle and never replace manual edits.
- const auto=Boolean(ai&&allowed&&!related?.scheduled&&!related?.emailed&&!simulate&&!progress.connected&&history?.contact!=="connected"&&!blocked&&!writing&&task.company&&
+ const auto=Boolean(ai&&allowed&&step===selectedStep&&!related?.scheduled&&!related?.emailed&&!simulate&&!progress.connected&&history?.contact!=="connected"&&!blocked&&!writing&&task.company&&
    (step==="call"?task.insights&&guided&&normalized:recipient)&&
    !busy&&!tried[language]&&!generated&&!input.name&&!input.opening&&!Object.values(manual).some(Boolean)&&
    !logged.includes(step)&&!Object.values(opened).some(Boolean)&&!confirmDone);
@@ -312,9 +323,10 @@ function Contact({task,siblings,onStop,ai,onComplete,onReschedule,canWork,onPend
   finally{setBusy(false);setConfirmDone(false)}
  }
  const trial=guided&&progress.attempts>0&&!progress.connected&&!recovery;
- const next=progress.connected||recovery||researchTask?undefined:short?
+ const proposed=progress.connected||recovery||researchTask?undefined:short?
    step==="call"&&!progress.whatsapp&&!declined?"whatsapp":undefined:!trial?steps[pos+1]:
    step==="call"?suggestedStep(progress):step==="email"?"whatsapp":step==="whatsapp"&&progress.attempts===1?"call":step==="linkedin"?"call":"linkedin";
+ const next=proposed&&!channelBlocked(task,proposed)?proposed:undefined;
  const arrow=<ArrowRight size={16}/>;
  const edit=(key:keyof DraftSet,text:string)=>{
   version.current++;modified.current=true;onDirty?.(true);
@@ -350,6 +362,10 @@ function Contact({task,siblings,onStop,ai,onComplete,onReschedule,canWork,onPend
    chooseLanguage(true);setStep("email");setRequestReplace(undefined);
    setMessage("Example only · check the recipient, language and permission. Nothing sent.");
  }
+ const preferences=linked&&!simulate&&onStop&&!task.doNotContact&&!task.ownershipConflict?<>
+      <ChannelPreferences task={task} mode={managerMode} busy={busy} lock={setBusy} onSaved={channelsSaved}
+        onUncertain={()=>{version.current++;setUncertain(true);setPaused(true);setMessage("Preferences unconfirmed. Refresh before continuing.")}}/>
+    </>:null;
  const cp=contactName(task.firstName,"en")||task.firstName||task.company||task.subject;
  return <section className={`${styles.contact} ${action.card}`}>
   <div className={action.header}>
@@ -378,17 +394,20 @@ function Contact({task,siblings,onStop,ai,onComplete,onReschedule,canWork,onPend
     {!canWork?<p>Read only. The assigned rep handles contact and completion.</p>:<>
     {guided&&!recovery&&<div className={styles.row}>
       <small>{progress.connected?"Connected · Review the next step":short?"Second attempt · keep it brief":progress.attempts+" of 3 unsuccessful calls"}</small>
-      {!progress.connected&&<small>{short?progress.whatsapp?"WhatsApp already logged · call only":"Call → WhatsApp once":"Call → Email → WhatsApp → Call → LinkedIn → Call"}</small>}
+      {!progress.connected&&<small>{task.workspaceChannels?(lane.length?"Review channel preferences":"No eligible channel in this step"):short?progress.whatsapp?"WhatsApp already logged · call only":"Call → WhatsApp once":"Call → Email → WhatsApp → Call → LinkedIn → Call"}</small>}
     </div>}
-    {recovery&&!task.doNotContact?<TrialRecovery task={task} mode={managerMode} wrong={progress.wrong} disabled={busy} lock={setBusy}/>:
+    {!uncertain&&(recovery||researchTask)&&preferences&&<div className={styles.inline}>{preferences}</div>}
+    {uncertain?<p role="alert" className={styles.warning}>Restriction not confirmed. Refresh the list and check permissions before contacting this person.</p>:
+    recovery&&!task.doNotContact&&task.workspaceChannels?.call?<p>Calls stopped. Review the contact’s preferences before looking for a number.</p>:
+    recovery&&!task.doNotContact?<TrialRecovery task={task} mode={managerMode} wrong={progress.wrong} disabled={busy} lock={setBusy}/>:
     researchTask?<p>Verify the contact details in HubSpot before making another call. See the task instructions above.</p>:<>
-    <ol className={action.steps} aria-label="Outreach sequence">
+    {lane.length>0&&<ol className={action.steps} aria-label="Outreach sequence">
       {lane.map((k,i)=><li key={k} aria-current={step===k?"step":undefined}>
         <button type="button" aria-pressed={step===k} disabled={busy} onClick={()=>change(k)}>
           <span aria-hidden>{i+1}</span>{label(k)}
         </button>
       </li>)}
-    </ol>
+    </ol>}
     {canWork&&!task.doNotContact&&!task.ownershipConflict&&!recovery&&!researchTask&&<div className={styles.row}>
       <ConversationGuide stopRef={stopDialog} task={task} language={language} example={example} onSelect={selectExample}
        paused={paused} connected={!!progress.connected} pending={busy}
@@ -397,7 +416,8 @@ function Contact({task,siblings,onStop,ai,onComplete,onReschedule,canWork,onPend
        onPause={linked&&!paused?()=>void pause(true,false):undefined}
        onLocal={allowed&&!blocked&&!writing&&!progress.connected&&!Object.values(opened).some(Boolean)?localDrafts:undefined}
        onDraft={!paused&&!blocked&&!writing&&ai&&!progress.connected?()=>void generate(false,false,false,example):undefined}
-       onEmail={!paused&&!short&&task.email&&!task.emailOptOut&&!opened.whatsapp&&!opened.linkedin?useSample:undefined}/>
+       onEmail={!paused&&!short&&task.email&&!channelBlocked(task,"email")&&!opened.whatsapp&&!opened.linkedin?useSample:undefined}/>
+      {preferences}
       {progress.connected&&!paused&&<small>Connected · check what they asked for before reaching out again.</small>}
       {!blocked&&!paused&&step!=="call"&&cold[step]!==meeting[step]&&<div className={action.languages} role="group" aria-label="Closing question">
        {([false,true] as const).map(v=><button key={String(v)} type="button" disabled={busy||!!manual[step]||!!opened[step]}
@@ -406,7 +426,7 @@ function Contact({task,siblings,onStop,ai,onComplete,onReschedule,canWork,onPend
           {v?"Meet · 10 min":"Reply"}</button>)}
       </div>}
     </div>}
-    {task.workspaceStop?<ContactStopNotice task={task} mode={managerMode} disabled={busy} lock={setBusy}/>:blocked?<p className={styles.warning}>{task.ownershipConflict?"The contact or company has another SDR. Review ownership with Abdullah before outreach.":"Contact blocked by HubSpot preferences. Review the record."}</p>:paused?
+    {task.workspaceStop?<ContactStopNotice task={task} mode={managerMode} disabled={busy} lock={setBusy}/>:blocked&&(!paused||task.doNotContact||task.ownershipConflict)?<p className={styles.warning}>{task.workspaceChannels?.[step]?"This channel is stopped for the team. Review the buyer’s preferences.":task.ownershipConflict?"The contact or company has another SDR. Review ownership with Abdullah before outreach.":"Contact blocked by HubSpot preferences. Review the record."}</p>:paused?
     <>
      {linked&&!simulate&&progress.evidence&&<div className={local.signals} role="group" aria-label="Label this reply">
       <strong>{names[progress.evidence.channel]} reply · optional</strong>
@@ -415,6 +435,15 @@ function Contact({task,siblings,onStop,ai,onComplete,onReschedule,canWork,onPend
       <small>{progress.evidence.value==="declined"?"Keep outreach paused. If they requested no further contact, use Talk track to record the stop.":
        "Pick what they said. Select again to clear. A label never sends an invite or resumes outreach."}</small>
       {progress.evidence.value==="declined"&&onStop&&<div><button type="button" disabled={busy} onClick={()=>stopDialog.current?.()}>Asked for no further contact…</button></div>}
+     </div>}
+     {progress.evidence?.value==="example"&&!channelBlocked(task,progress.evidence.channel)&&<div role="group" aria-label="Requested example" className={local.signals}>
+       <strong>Example only · {names[progress.evidence.channel]}</strong>
+       <p dir={language==="ar"?"rtl":"ltr"} lang={language} style={{whiteSpace:"pre-line"}}>{sampleText(task.owner,example,language)}</p>
+       <small>Check the request, language and work example. Outreach stays paused.</small>
+       <div><button type="button" disabled={busy} onClick={async()=>{
+         try{await navigator.clipboard.writeText(sampleText(task.owner,example,language));setMessage("Example copied. Nothing sent. Outreach remains paused.");}
+         catch{setMessage("Select the example to copy it manually.");}
+       }}>Copy example</button></div>
      </div>}
      <button className={styles.secondary} disabled={busy} onClick={()=>pause(false)}>Resume after reviewing reply</button>
     </>:<>
@@ -519,7 +548,7 @@ function Contact({task,siblings,onStop,ai,onComplete,onReschedule,canWork,onPend
     </>}
     </>}
     <div className={styles.row}>
-     {!task.doNotContact&&!recovery&&!researchTask&&<WorkspaceScheduler actor={task.owner} task={task} managerMode={managerMode} triggerRef={scheduler}
+     {!uncertain&&!channelBlocked(task,"email")&&!recovery&&!researchTask&&<WorkspaceScheduler actor={task.owner} task={task} managerMode={managerMode} triggerRef={scheduler}
        suggestedAgenda={meetingAgenda(task.owner,example,language)}/>}
      {!paused&&!recovery&&!researchTask&&!task.doNotContact&&<div className={styles.inline}>
       {linked&&!simulate&&(task.insights||onStop)&&<select aria-label="Reply channel and outcome" value={response} disabled={busy} onChange={e=>{
@@ -540,13 +569,13 @@ function Contact({task,siblings,onStop,ai,onComplete,onReschedule,canWork,onPend
     </>}
     <div className={styles.research}>
     <WorkspaceAts key={task.id} task={task} canWork={canWork} ai={ai} onPending={setBusy} disabled={busy} managerMode={managerMode}/>
-    {canWork&&!simulate&&!task.doNotContact&&!task.ownershipConflict&&!paused&&<FindPhone task={task} mode={managerMode} disabled={busy} lock={setBusy}/>}
+    {canWork&&!simulate&&!channelBlocked(task,"call")&&!paused&&<FindPhone task={task} mode={managerMode} disabled={busy} lock={setBusy}/>}
     </div>
   </div>
   {canWork&&<div className={styles.done}>
     {message&&<p role="status" className={styles.feedback}>{message}</p>}
-     {!confirmDone&&next&&next!==step&&!paused&&!task.doNotContact&&<button className={styles.secondary} disabled={busy} onClick={()=>change(next)}>{step==="call"?"No answer · ":"Next · "}{label(next)}{next==="call"?" "+(progress.attempts+1):""} {arrow}</button>}
-    {!confirmDone&&onReschedule&&!task.workspaceStop&&<TaskReschedule task={{...task,trials:progress}} disabled={busy} mode={managerMode} lock={setBusy} onSaved={onReschedule} onComplete={onComplete}/>}
+     {!uncertain&&!confirmDone&&next&&next!==step&&!paused&&!task.doNotContact&&<button className={styles.secondary} disabled={busy} onClick={()=>change(next)}>{step==="call"?"No answer · ":"Next · "}{label(next)}{next==="call"?" "+(progress.attempts+1):""} {arrow}</button>}
+    {!uncertain&&!confirmDone&&onReschedule&&!task.workspaceStop&&(!taskChannel||!task.workspaceChannels?.[taskChannel])&&<TaskReschedule task={{...task,trials:progress}} disabled={busy} mode={managerMode} lock={setBusy} onSaved={onReschedule} onComplete={onComplete}/>}
     {confirmDone?<><p>{simulate?"Advance in this simulation? The HubSpot task will stay open.":managerMode==="live"?
       "Complete "+repLabel(task.owner,"en")+"’s task in HubSpot?":"Complete this task in HubSpot?"}</p>
       <button className={styles.secondary} disabled={busy} onClick={()=>setConfirmDone(false)}>Back</button>

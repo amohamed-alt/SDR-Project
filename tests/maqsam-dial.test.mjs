@@ -258,3 +258,11 @@ test("a reply recorded on another task is rechecked before a call, Gmail check o
  assert.equal((await dialWorkspaceTaskDetailed(input,{...deps,lookup})).code,"task");
  assert.equal(requests.length,0);
 });
+
+test("a fresh call restriction blocks Maqsam even if an old card allowed the number",async t=>{
+ const {deps,requests}=mock(t);
+ const blocked=await dialWorkspaceTask(input,{...deps,lookup:async()=>({...task,workspaceChannels:{call:{key:"a"}}})});
+ assert.equal(blocked,"task");assert.equal(requests.length,0);
+ assert.equal(await dialWorkspaceTask(input,{...deps,lookup:async()=>({...task,workspaceChannels:{email:{key:"a"}}})}),"accepted");
+ assert.equal(requests.length,1);
+});

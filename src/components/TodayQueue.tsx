@@ -140,7 +140,7 @@ export function TodayQueue({owner,managerMode,today,ai,refresh,openOnlineTask,si
     </section>
     <div className={ui.side+" "+s.focus}>
       {current?<WorkspaceContact key={current.id} task={current} siblings={data?.tasks} ai={ai} canWork={current.owner===owner} managerMode={managerMode}
-        onStop={key=>stream.update(data=>({...data,tasks:reflectStop(data.tasks,current.contactId,key)}))}
+        onStop={(key,channels)=>stream.update(data=>({...data,tasks:reflectStop(data.tasks,current.contactId,key,channels)}))}
         onProgress={trials=>stream.update(d=>({...d,tasks:reflectTrials(d.tasks,current,trials)}))}
         onDirty={value=>{setDirty(value);onDirty?.(value)}} onPending={value=>{setPending(value);onPending?.(value)}}
         onComplete={()=>finish()} onReschedule={finish}/>:scan==="ready"&&<section className={ui.card}>

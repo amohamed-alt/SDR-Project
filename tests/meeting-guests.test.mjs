@@ -70,3 +70,19 @@ test("unverified CRM results and upstream errors cannot be treated as unknown gu
   }
   await assert.rejects(checkMeetingGuests([first], async () => { throw Error("Search failed"); }), /Search failed/);
 });
+
+test("manual calendar guests respect a stop saved against the CRM contact ID",async t=>{
+ const {mkdtemp,rm}=await import("node:fs/promises");
+ const {tmpdir}=await import("node:os");
+ const {join}=await import("node:path");
+ const {addStop}=await import("../src/lib/workspace-contact-stop.ts");
+ const prior=process.env,dir=await mkdtemp(join(tmpdir(),"guest-"));
+ process.env={...prior,SDR_WORKSPACE_DIR:dir};
+ t.after(async()=>{process.env=prior;await rm(dir,{recursive:true,force:true})});
+ const email="guest@example.org";
+ const search=async()=>[{id:"301",properties:{email}}];
+ await addStop("301","marita","call");
+ assert.equal((await checkMeetingGuests([email],search)).allowed,true);
+ await addStop("301","daniel","email");
+ assert.equal((await checkMeetingGuests([email],search)).allowed,false);
+});

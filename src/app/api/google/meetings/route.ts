@@ -37,6 +37,7 @@ import {
 import { meetingDurations, meetingInterval } from "@/lib/meeting-time";
 import { calendarAccess } from "@/lib/calendar-access";
 import { assignedInvitee, canInvite, schedulerEmail } from "@/lib/workspace-scheduler";
+import { workspaceDisallows } from "@/lib/workspace-contact-stop";
 import { checkMeetingGuests, validateGuestList } from "@/lib/meeting-guests";
 import { workspaceManagerName } from "@/lib/workspace-auth";
 import { getWorkspaceTask } from "@/lib/workspace-tasks";
@@ -405,6 +406,10 @@ export async function POST(request: NextRequest) {
     const hubspotContactIds = input.taskId || !manual
       ? contactDetails.flatMap((contact) => contact.id ? [contact.id] : [])
       : manual.contactIds;
+    const recipients = new Set([...hubspotContactIds, ...(manual?.contactIds??[])]);
+    if ((await Promise.all([...recipients].map(id=>workspaceDisallows(id,"email")))).some(Boolean)) {
+      return NextResponse.json({error:"Check the current team contact preferences before inviting."},{status:409});
+    }
     const primaryHubSpotContact = contactDetails.find((contact) => Boolean(contact.id));
     // Calendar event descriptions are visible to guests. Keep CRM IDs and
     // association metadata in internal notes and private event properties.

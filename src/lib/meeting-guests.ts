@@ -1,3 +1,4 @@
+import { workspaceDisallows } from "./workspace-contact-stop.ts";
 import { contactDisposition } from "./rm-review-core.ts";
 import type { HubSpotRecord } from "./types.ts";
 
@@ -67,5 +68,6 @@ export async function checkMeetingGuests(
     }
   }
   const ids = guests.map(email => matched.get(email)).filter(id => id !== undefined);
+  if((await Promise.all(ids.map(id=>workspaceDisallows(id,"email")))).some(Boolean))return blocked;
   return { allowed: true, contactIds: [...new Set(ids)] };
 }

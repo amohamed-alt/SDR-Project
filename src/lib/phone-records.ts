@@ -2,6 +2,7 @@ import {join} from "node:path";
 import {z} from "zod";
 import {hubspotRecordUrl} from "./config.ts";
 import {CONTACT_LINKEDIN_PROPERTIES} from "./linkedin-profile.ts";
+import {workspaceDisallows} from "./workspace-contact-stop.ts";
 import {maqsamPhone} from "./maqsam-phone.ts";
 import {createJournaledTask,FollowupTaskError} from "./rm-task-journal.ts";
 import {SDR_OWNERS} from "./sdr-owners.ts";
@@ -59,7 +60,7 @@ export async function checkPhoneSchema(crm:Pick<Crm,"getPropertyDefinitions"|"li
 }
 function eligible(t:WorkspaceTask|null,scope:PhoneScope,r:Request):asserts t is WorkspaceTask{
   if(!t||t.owner!==scope.owner||t.id!==r.taskId||t.contactId!==r.contactId||t.companyId!==r.companyId||
-    t.doNotContact!==false||t.ownershipConflict||!t.ats?.linked||!t.company.trim()||t.trials?.replied||
+    t.doNotContact!==false||t.workspaceChannels?.call||t.ownershipConflict||!t.ats?.linked||!t.company.trim()||t.trials?.replied||
     !["NOT_STARTED","IN_PROGRESS","WAITING","DEFERRED"].includes(t.status))throw denied();
 }
 const profiles=(record:HubSpotRecord)=>unique(links.map(k=>personProfile(field(record,k))).filter(Boolean));
@@ -108,7 +109,7 @@ async function inspect(crm:Crm,task:WorkspaceTask,scope:PhoneScope,phone?:string
   if(!ids.includes(existing.id)||profiles(existing).length!==1||accounts.length!==1||accounts[0]!==companyId||
     ["company_id","associatedcompanyid"].some(k=>field(existing,k)&&field(existing,k)!==companyId))throw duplicate();
   const flags=workspaceContactFlags(field(existing,"country")||task.country,existing);
-  if(flags.doNotContact)throw denied();
+  if(flags.doNotContact||await workspaceDisallows(existing.id,"call"))throw denied();
   const incorrect=task.contactId===existing.id&&task.trials?.wrong;
   const canFill=!field(existing,"phone")&&!field(existing,"mobilephone")&&!incorrect&&
     !/wrong|invalid|exhausted/i.test(field(existing,"phone_number_status"));

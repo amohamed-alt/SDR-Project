@@ -172,8 +172,8 @@ export function templates(x:OutreachRecipient,lang:OutreachLanguage):DraftSet {
     linkedin:message("linkedin",(eg?"عندي فكرة لفريق التوظيف":"حبيت أشارك فريق التوظيف")+at+(eg?" تخلي":" فكرة تخلي")+" ملاحظات مقابلات "+(job||"المرشحين")+" توصل للي بيقابل المرشح بعدكم."),
   };
 }
-export function channelUrl(channel:Channel,x:{phone:string;email:string;linkedin:string;emailOptOut:boolean;whatsappOptIn:boolean;doNotContact:boolean},draft:DraftSet){
-  if(x.doNotContact||!draft[channel].trim()||channel==="call")return "";
+export function channelUrl(channel:Channel,x:{phone:string;email:string;linkedin:string;emailOptOut:boolean;whatsappOptIn:boolean;doNotContact:boolean;workspaceChannels?:import("./channel-preferences").ChannelStops;whatsappDeclined?:boolean},draft:DraftSet){
+  if(x.doNotContact||x.workspaceChannels?.[channel]||channel==="whatsapp"&&x.whatsappDeclined||!draft[channel].trim()||channel==="call")return "";
   if(channel==="email"){
     if(x.emailOptOut||!draft.subject.trim()||!/^[a-z0-9._+'-]+@[a-z0-9.-]+\.[a-z]{2,}$/i.test(x.email))return "";
     return "mailto:"+x.email+"?subject="+encodeURIComponent(draft.subject.replace(/[\r\n]/g," "))+"&body="+encodeURIComponent(draft.email);

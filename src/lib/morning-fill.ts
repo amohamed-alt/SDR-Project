@@ -61,7 +61,7 @@ export async function runMorning(store:Store,day:string,{now=Date.now,sleep=wait
         });
         if([...expected].every(([id,{owner,lead}])=>{
           const row=rows.get(id);
-          return row?.owner===owner && !row.doNotContact && !row.ownershipConflict &&
+          return row?.owner===owner && !row.doNotContact && !row.workspaceChannels?.call && !row.ownershipConflict &&
             row.contactId===lead.contactId && row.companyId===lead.companyId && phoneKey(row.phone)===phoneKey(lead.phone);
         }))return counts;
       }catch{ /* Retry queue reads only. */ }

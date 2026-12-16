@@ -1,3 +1,4 @@
+import {restrictedPeople} from "./workspace-contact-stop.ts";
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { mkdir, rmdir, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -90,6 +91,7 @@ export function createAccountTransfer(crm:Crm,secret:string,clock:()=>number=Dat
         fail("Account already has another SDR.");
       if(hasTouchSignal(row))fail("A contact or company already has an outreach or sales signal.");
     }
+    if((await restrictedPeople(peopleIds)).size)fail("A team contact preference needs review.");
     for(const p of members) {
       const bound=reverse.get(p.id)!;
       if(bound.length!==1||bound[0]!==id||["associatedcompanyid","company_id"].some(key=>val(p,key)&&val(p,key)!==id)) {

@@ -88,7 +88,7 @@ test("Google and HubSpot booking flow verifies the contact, both calendars and t
   }
   const readerCalls = [];
   let domainStatus = "unavailable";
-  let recent,bookingReceipt,held=false;
+  let recent,bookingReceipt,held=false,stopAfterAvailability=false;
   const modules = {
     "@/lib/work-google-client": { workGoogleClient: email => workGoogleClient(email, env) },
     "@/lib/domain-freebusy": { readHostFreeBusy: async (...args) => {
@@ -97,6 +97,7 @@ test("Google and HubSpot booking flow verifies the contact, both calendars and t
     } },
     "server-only": {}, "next/cache": { revalidateTag() {} }, "@/lib/calendar-organizers": organizers,
     "@/lib/calendar-token-store": store, "@/lib/calendar-availability": availability, "@/lib/workspace-scheduler": scheduler,
+    "@/lib/workspace-contact-stop": {workspaceDisallows:async (id,channel)=>stopAfterAvailability&&id==="21"&&channel==="email"},
     "@/lib/workspace-auth": { workspaceManagerName }, "@/lib/meeting-guests": guests,
     "@/lib/meeting-time": time, "@/lib/sales-reps": reps, "@/lib/calendar-access": { calendarAccess: () => actor },
     "@/lib/config": { HUBSPOT_TIMEZONE: "Asia/Riyadh", hubspotRecordUrl: () => "https://example.invalid/contact", hubspotListUrl: () => "https://example.invalid/meetings" },
@@ -302,6 +303,10 @@ test("Google and HubSpot booking flow verifies the contact, both calendars and t
   assert.equal((await bookingApi.POST(request("live", review))).status, 409);
   assert.deepEqual(operations.splice(0), ["freebusy"]);
   blocked = "";
+  stopAfterAvailability=true;
+  assert.equal((await bookingApi.POST(request("live", review))).status, 409);
+  assert.deepEqual(operations.splice(0), ["freebusy"]);
+  stopAfterAvailability=false;
   assert.equal((await bookingApi.POST(request("live", review))).status, 200);
   assert.deepEqual(operations.splice(0), ["freebusy","draft","create","verify","invite"]);
   // A CRM alias never receives a duplicate invitation. Google uses the pinned

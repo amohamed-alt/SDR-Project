@@ -4,6 +4,7 @@ import { SDR_OWNERS } from "./sdr-owners.ts";
 import { createJournaledTask, FollowupTaskError } from "./rm-task-journal.ts";
 import { OPEN, riyadhDay } from "./workspace-task-store.ts";
 import { protectedContact, STOCK_CONTACT_FIELDS } from "./workspace-country.ts";
+import { workspaceDisallows } from "./workspace-contact-stop.ts";
 import { maqsamPhone } from "./maqsam-phone.ts";
 import type { WorkspaceTask } from "./workspace-task-types.ts";
 import type { HubSpotRecord } from "./types.ts";
@@ -41,7 +42,7 @@ export function createTrialRecovery(crm:Crm,directory="/app/data/workspace-tasks
   }
   return async function recoverTrial(task:WorkspaceTask,wrong:boolean,choice?:string):Promise<Result>{
     if(!Object.hasOwn(SDR_OWNERS,task.owner)||!task.companyId||!task.contactId||!task.id||!task.phone||
-      task.doNotContact!==false||task.ownershipConflict||task.type!=="CALL"||!OPEN.includes(task.status))fail();
+      task.doNotContact!==false||task.workspaceChannels?.call||task.ownershipConflict||task.type!=="CALL"||!OPEN.includes(task.status))fail();
     const {companyId,contactId}=task;
     const ownerId=SDR_OWNERS[task.owner].ownerId;
     const conflict=(row:HubSpotRecord)=>!!get(row,"sdr_owner")&&get(row,"sdr_owner")!==ownerId;
@@ -64,7 +65,7 @@ export function createTrialRecovery(crm:Crm,directory="/app/data/workspace-tasks
         links("contacts","companies",ids),links("contacts","tasks",ids),
       ]);
       const origin=members.find(p=>p.id===contactId)??fail();
-      if(protectedContact(origin)||members.some(p=>conflict(p)||!exactly(reverse.get(p.id),companyId)||
+      if(protectedContact(origin)||await workspaceDisallows(contactId,"call")||members.some(p=>conflict(p)||!exactly(reverse.get(p.id),companyId)||
         ["associatedcompanyid","company_id"].some(k=>get(p,k)&&get(p,k)!==companyId))||
         !personTasks.get(contactId)!.includes(task.id)||(!direct.length&&get(origin,"associatedcompanyid")!==companyId))fail();
       const phones=(p:HubSpotRecord)=>unique(["mobilephone","phone"].map(k=>
@@ -108,7 +109,7 @@ export function createTrialRecovery(crm:Crm,directory="/app/data/workspace-tasks
         for(const person of candidates){
           const number=phones(person)[0];
           const name=clean(get(person,"firstname")+" "+get(person,"lastname")).slice(0,90);
-          if(!name||used.has(number)||calls.get(person.id)?.length)continue;
+          if(!name||used.has(number)||calls.get(person.id)?.length||await workspaceDisallows(person.id,"call"))continue;
           used.add(number);
           add(person,"CALL","Call "+name,name,clean(get(person,"jobtitle")).slice(0,90)+" · "+number,number);
           if(options.length===5)break;

@@ -24,7 +24,7 @@ function destination(t:WorkspaceTask,c:Input["channel"]){
 export function beginHandoff(owner:SdrKey,delegated:boolean,t:WorkspaceTask|null,i:Input,now=Date.now()){
   const secret=sdrAdminSecret();
   if(!secret||!t||t.owner!==owner||t.id!==i.taskId||t.companyId!==i.companyId||t.contactId!==i.contactId||
-    t.ownershipConflict||t.doNotContact!==false||!["NOT_STARTED","IN_PROGRESS","WAITING","DEFERRED"].includes(t.status)||
+    t.ownershipConflict||t.doNotContact!==false||t.workspaceChannels?.[i.channel]||!["NOT_STARTED","IN_PROGRESS","WAITING","DEFERRED"].includes(t.status)||
     t.trials?.replied||t.trials?.wrong||t.trials?.exhausted||t.trials?.[i.channel]||
     (i.channel==="whatsapp"&&(t.whatsappDeclined||(!t.whatsappOptIn&&!i.consent))))throw denied();
   const target=destination(t,i.channel);

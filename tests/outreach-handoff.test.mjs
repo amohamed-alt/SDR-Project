@@ -28,5 +28,11 @@ test("an external message needs an unexpired, actor, channel, task and recipient
   const linkedin={...input,channel:"linkedin",consent:false,destination:task.linkedin.slice(0,-1)};
   const li=beginHandoff("marita",true,task,linkedin,epoch);
   verify(task,linkedin,li.handoff,true);
+  for(const i of [input,linkedin]){
+    const restricted={...task,workspaceChannels:{[i.channel]:{key:"x"}}};
+    assert.throws(()=>beginHandoff("marita",false,restricted,i,epoch));
+    if(i.channel==="linkedin")assert.throws(()=>verify(restricted,i,li.handoff,true));
+    else assert.throws(()=>verify(restricted));
+  }
   assert.throws(()=>verify({...task,linkedin:"https://www.linkedin.com/in/another/"},linkedin,li.handoff,true));
 });

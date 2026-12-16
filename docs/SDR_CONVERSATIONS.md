@@ -20,6 +20,12 @@ Use **Talk track** to rehearse 11 common replies. Choosing a response is local. 
 
 Record the request and its scope in HubSpot separately. The workspace block does not change CRM consent fields, complete tasks or cancel existing invitations. Only the workspace lead in live rep view can release the exact current block after confirming new permission. Reload after release. Other CRM restrictions and channel-specific preferences remain in force. No ordinary reply resume can remove the block.
 
+Use **Channel preferences** for requests like “No calls” or “Email only”. An “only” choice stops the other three channels in one action. It never opts the person into email or WhatsApp. A reply pause stays in place. The team’s restrictions are keyed by the same HubSpot contact ID across owners and companies. When a matching invitation guest resolves to a CRM ID, the email and full-contact stops are checked too. Unmatched manual addresses and separate CRM identities cannot be linked automatically.
+
+A call restriction removes the person from callable coverage and prevents a new dial or a follow-up call from this card. A shared phone prompts review. A saved preference on a linked contact blocks the automatic transfer of the company as untouched. A new restriction does not erase completed activity. Close any external drafts. If the save is uncertain, refresh and verify before continuing. A team lead reviews and releases each saved restriction separately.
+
+When a confirmed reply is labelled **Example only**, check the example, language and original channel. **Copy example** copies just the illustration and leaves the sequence paused. It does not send, schedule, log a touch, request a new draft or grant any consent.
+
 ## Build a useful message
 
 - Choose the client's language and one of 24 **Talk track** examples. **Use local drafts** prepares a free pack for that language. **Draft this case** requests one pack for call, email including subject, WhatsApp and LinkedIn. It passes a closed example ID, skips news and excludes personal notes. An example is an illustration. It never establishes a vacancy.
