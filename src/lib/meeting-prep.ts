@@ -80,6 +80,7 @@ export function salesBrief(topic:BuyerTopic,host:string,check=""){
  const next={
    unknown:"Check the original conversation.",
    example:"Check what was requested before offering more.",
+   price:"Use approved pricing on the requested channel. Do not propose a call.",
    process:"Avoid assuming a problem. Ask which step works well.",
    need:"Ask the buyer to confirm the problem in their own words.",
    meeting:"Confirm the agenda, participants and time with the buyer.",
@@ -94,7 +95,7 @@ export function salesBrief(topic:BuyerTopic,host:string,check=""){
     "Illustration only · "+item.role,
     item.problem,
     example,
-    ...(lead?.value==="declined"?[]:prompt?["Check with buyer · "+prompt]:["Ask · "+(evaluation?prompts.assessment:prompts.interview)]),
+    ...(lead?.value==="declined"||lead?.value==="price"?[]:prompt?["Check with buyer · "+prompt]:["Ask · "+(evaluation?prompts.assessment:prompts.interview)]),
     ...(lead?[next[lead.value]]:[]),
     "Interest, fit and attendance are unconfirmed."
   ].join("\n");

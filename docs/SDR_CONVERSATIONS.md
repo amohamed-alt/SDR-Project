@@ -113,3 +113,12 @@ Treat the four channels as independent openings. A reader who hasn't seen the ot
 In the bilingual support exercise there is one applicant and one delayed refund. The language labels identify the translated example. Compare the expected next update. A promised update doesn't establish a repayment date. In graduate analytics, two people notice the missing Friday figure. Compare the case for a clearly labelled subtotal with the case for waiting for a complete weekly report. The work situation is fictional even when a public programme announcement prompted it.
 
 The manager preview reports channel-level checks. A weak optional ask can be replaced while the rest of the email stays. An unsupported fragment can fall back to a local line without requesting another paid generation. Automatic checks are selective and cannot establish that a draft is accurate or appropriate. Read each message in isolation before using it. No check rewrites the rep's manual edits.
+
+## Review the reply before picking a next step
+
+Only label a reply you checked on the original channel. A price request calls for approved pricing in that channel. An example request calls for the example. A decline keeps outreach paused. Record explicit requests to stop with the separate contact or channel control. These labels do not change CRM permissions. An old tab must refresh if the reply, label or pause has changed.
+
+- **Price only** and **Declined** block both resume and invitations. Correct a label only after checking the original reply. The **Example only** restriction keeps invitations out of reach while the request is being handled.
+- **Described process** has a short acknowledgment. **Named a need** offers an optional ten-minute exercise. Pick the point they actually raised, check the language and edit before sending. Rehearsals are local and never read an inbox. A copied line does not log an activity.
+- **Asked to meet** can open **Check host calendars**. No slot or invite is created at this step. A label does not increment a booking or a positive reply.
+- Unmatched replies still pause the relevant tasks. Unreadable reply metadata requires a refresh before proceeding. A pause applies to the same owner, person and company. Different task phone numbers keep their own call history.

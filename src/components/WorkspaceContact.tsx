@@ -16,7 +16,7 @@ import {MaqsamCallButton} from "./MaqsamCallButton";
 import {WorkspaceAts} from "./WorkspaceAts";
 import {FindPhone} from "./FindPhone";
 import {TrialRecovery} from "./TrialRecovery";
-import {invitationHeld,replyKinds, replyLabels, type ReplyKind} from "@/lib/reply-options";
+import {invitationHeld,reviewHold,replyKinds, replyLabels, type ReplyKind} from "@/lib/reply-options";
 import {summarizeTrials,suggestedStep,type Trials} from "@/lib/trial-sequence";
 import {WorkspaceLog} from "./WorkspaceLog";
 import {safeLinkedInProfileUrl} from "@/lib/linkedin-profile";
@@ -28,6 +28,7 @@ import {WorkspaceGmail} from "./WorkspaceGmail";
 import {sharedNumber} from "@/lib/queue-capacity";
 import {relatedTasks} from "@/lib/workspace-queue";
 import {marketTime} from "@/lib/market-time";
+import {ReplyCoach} from "./ReplyCoach";
 import {ReplyExample} from "./ReplyExample";
 import {ConversationGuide} from "./ConversationGuide";
 import {firstWorkExample,caseOptions} from "@/lib/conversation-examples";
@@ -193,7 +194,8 @@ function Contact({task,siblings,demoReview,onStop,ai,onComplete,onReschedule,can
  const returned=returns.find(t=>!channelBlocked(task,t.channel)&&!progress[t.channel]);
  const [paused,setPaused]=useState(progress.replied);
  const [uncertain,setUncertain]=useState<boolean|"review">(false);
- const holdInvite=paused&&invitationHeld(progress.evidence?.value);
+ const reviewLocked=paused&&(!!progress.evidenceUnavailable||reviewHold(progress.evidence?.value));
+ const holdInvite=reviewLocked||paused&&invitationHeld(progress.evidence?.value);
  const externalPending=!!returned&&!paused&&!uncertain&&!recovery;
  function discardReturns(keys?:StopKeys){
    for(const c of ["whatsapp","linkedin"] as const)if(!keys||keys[c])clearReview(task,managerMode,c);
@@ -220,15 +222,19 @@ function Contact({task,siblings,demoReview,onStop,ai,onComplete,onReschedule,can
    finally{setBusy(false)}
  }
  async function pause(value:boolean,attribute=true){
-   if(busy)return;
+   if(busy||!value&&reviewLocked)return;
    version.current++;
    if(linked&&!simulate){
      setBusy(true);
      try{
        const r=await fetch("/api/workspace/trials",{method:"POST",headers,body:JSON.stringify({
          action:value?"reply":"resume",taskId:task.id,contactId:task.contactId,companyId:task.companyId,
-         ...(!value?{reviewedAt:progress.replyAt}:attribute?{}:{pauseOnly:true}),
+         ...(!value?{reviewedAt:progress.replyAt,revision:progress.evidence?.revision}:attribute?{}:{pauseOnly:true}),
          ...(attribute&&value&&response!=="unknown"?{channel:response.split("-")[0],outcome:response.split("-")[1]}:{})})});
+       if(r.status===409){
+         setPaused(true);setUncertain("review");
+         setMessage("The reply changed or is restricted. Refresh and review it first.");return;
+       }
        if(!r.ok)throw Error();
        const result=await r.json();
        updateProgress(result.trials);
@@ -252,10 +258,11 @@ function Contact({task,siblings,demoReview,onStop,ai,onComplete,onReschedule,can
        reviewedAt:progress.replyAt,revision:info.revision,value:info.value===value?"unknown":value})});
      if(!r.ok)throw Error();
      const {trials}=await r.json();
-     if(!trials?.replied||!trials?.evidence||trials.replyAt!==progress.replyAt)throw Error();
+     if(!trials?.replied||!trials?.evidence||trials.replyAt!==progress.replyAt||
+        trials.evidence.revision!==info.revision+1||trials.evidence.value!==(info.value===value?"unknown":value))throw Error();
      updateProgress(trials);
      setMessage("Reply label saved. Outreach is still paused.");
-   }catch{setMessage("Label not confirmed. Refresh to check the latest reply before continuing.")}
+   }catch{setUncertain("review");setMessage("Label not confirmed. Refresh to check the latest reply before continuing.")}
    finally{setBusy(false)}
  }
  function mark(channel:Channel,outcome?:string,reused?:boolean){
@@ -485,7 +492,7 @@ function Contact({task,siblings,demoReview,onStop,ai,onComplete,onReschedule,can
       </li>)}
     </ol>}
     {canWork&&!task.doNotContact&&!task.ownershipConflict&&!recovery&&!researchTask&&<div className={styles.row}>
-      <ConversationGuide stopRef={stopDialog} task={task} language={language} example={example} onSelect={selectExample}
+      <ConversationGuide restricted={reviewLocked} stopRef={stopDialog} task={task} language={language} example={example} onSelect={selectExample}
        paused={paused} connected={!!progress.connected} pending={busy}
        onCalendar={!holdInvite&&!externalPending&&!channelBlocked(task,"email")&&task.email?()=>scheduler.current?.click():undefined}
        onStop={linked&&!simulate&&onStop?stopOutreach:undefined}
@@ -520,19 +527,28 @@ function Contact({task,siblings,demoReview,onStop,ai,onComplete,onReschedule,can
       }}/>:
      task.workspaceStop?<ContactStopNotice task={task} mode={managerMode} disabled={busy} lock={setBusy}/>:blocked&&(!paused||task.doNotContact||task.ownershipConflict)?<p className={styles.warning}>{task.workspaceChannels?.[step]?"This channel is stopped for the team. Review the buyer’s preferences.":task.ownershipConflict?"The contact or company has another SDR. Review ownership with Abdullah before outreach.":"Contact blocked by HubSpot preferences. Review the record."}</p>:paused?
     <>
-     {linked&&!simulate&&progress.evidence&&<div className={local.signals} role="group" aria-label="Label this reply">
+     {progress.evidenceUnavailable&&<small role="alert">Reply history unavailable. Keep outreach paused and refresh to check their request.</small>}
+     {linked&&!simulate&&!progress.evidenceUnavailable&&progress.evidence&&<div className={local.signals} role="group" aria-label="Label this reply">
       <strong>{names[progress.evidence.channel]} reply · optional</strong>
       <div>{replyKinds.filter(k=>k!=="unknown").map(k=><button type="button" disabled={busy} key={k}
        aria-pressed={progress.evidence?.value===k} onClick={()=>labelReply(k)}>{replyLabels[k]}</button>)}</div>
-      <small>{progress.evidence.value==="declined"?"Keep outreach paused. If they requested no further contact, use Talk track to record the stop.":
+      <small>{progress.evidence.value==="declined"?"Keep outreach paused. Record a stop if they asked for no further contact. Select again only to correct this label.":
+       progress.evidence.value==="price"?"Use the approved price on the requested channel only. No call or meeting. Change the label if their request changes.":
        holdInvite?"Share only what they asked for. Review their reply before offering a time.":
        "Pick what they said. Select again to clear. A label never sends an invite or resumes outreach."}</small>
+      {progress.evidence.value==="meeting"&&!holdInvite&&!returned&&task.email&&!channelBlocked(task,"email")&&
+        <div><button type="button" disabled={busy} onClick={()=>scheduler.current?.click()}>Check host calendars</button></div>}
       {progress.evidence.value==="declined"&&onStop&&<div><button type="button" disabled={busy} onClick={()=>stopDialog.current?.()}>Asked for no further contact…</button></div>}
      </div>}
-     {progress.evidence?.value==="example"&&!channelBlocked(task,progress.evidence.channel)&&
+     {!reviewLocked&&progress.evidence?.value==="example"&&!channelBlocked(task,progress.evidence.channel)&&
        <ReplyExample key={progress.replyAt} owner={task.owner} country={task.country} channel={names[progress.evidence.channel]}
          matched={progress.evidence.pack} suggested={example} language={language} busy={busy}/>}
-     <button className={styles.secondary} disabled={busy} onClick={()=>pause(false)}>Resume after reviewing reply</button>
+     {!reviewLocked&&!returned&&linked&&!simulate&&progress.evidence&&!channelBlocked(task,progress.evidence.channel)&&
+       (progress.evidence.value==="process"||progress.evidence.value==="need")&&
+       <ReplyCoach key={progress.replyAt+"-"+progress.evidence.revision} owner={task.owner} country={task.country}
+        signal={progress.evidence.value} language={progress.evidence.pack?.language??language}
+        example={progress.evidence.pack?.example??example} busy={busy} allowCopy/>}
+     {!reviewLocked&&<button className={styles.secondary} disabled={busy} onClick={()=>pause(false)}>Resume after reviewing reply</button>}
     </>:<>
     <div className={styles.row}><strong>{step==="call"?"Call opener":"Review draft"}</strong>
       {preparing?<small role="status" className={styles.writing}><Sparkles size={14}/>{step==="call"?"Preparing opener and messages…":"Writing email and follow-ups…"}</small>:
