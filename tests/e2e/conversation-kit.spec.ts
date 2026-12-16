@@ -208,7 +208,8 @@ test("the reply picker routes a removal request to the existing team block witho
 
 test("a verified work example preselects the matching talk track without forcing a manual selection on later requests",async({page})=>{
  const posts=await example(page,{ai:true,suggested:true});
- await expect(page.getByLabel("Draft",{exact:true})).toHaveValue(/صفر/);
+ await expect(page.getByLabel("Draft",{exact:true})).toHaveValue(/المجموع لحد الخميس[\s\S]*هستنى تأكيد رقم الجمعة/);
+ await expect(page.getByLabel("Draft",{exact:true})).not.toHaveValue(/صفر/);
  await page.getByRole("button",{name:"Talk track",exact:true}).click();
  const guide=page.getByRole("dialog",{name:"Conversation guide"});
  await expect(guide.getByLabel("Work example")).toHaveValue("analytics");

@@ -21,8 +21,8 @@ const lines:Record<ExampleId,Record<OutreachLanguage,Lines>>={
   en:["One detail for the next interviewer","A handover saying “found a flight” leaves seat confirmation open.","Would you keep the passenger’s options or the exact offer?","Is that distinction worth testing in a passenger role play?"],
   ar:["ملاحظة مقابلة عن المقعد البديل","«لقى رحلة بديلة» تترك للمقابلة التالية نقطة تأكيد المقعد.","تسجّلون البدائل أو نص العرض اللي سمعه المسافر؟","هل تفضّلون رصد وعد المقعد في محاكاة مع مسافر؟"]},
  graduates:{
-  en:["Who sends the graduate invitation?","One line naming the invitation owner helps two interviewers coordinate.","Would you record both teams’ decisions in one note?","Would a sample invitation tell you enough about the coordinator?"],
-  ar:["اسم واحد جنب دعوة الخريج","سطر باسم مسؤول الدعوة يوضح للفريقين مين يتواصل مع الخريج.","تفضّلون قرار كل فريق في نفس الملاحظة؟","يهمّكم نص الدعوة، أو كيف نسّقها مع الفريقين؟"]},
+  en:["Who sends the graduate invitation?","One line naming the invitation owner helps two interviewers coordinate.","Would the second panel need to see the first team’s questions too?","Would a sample invitation tell you enough about the coordinator?"],
+  ar:["اسم واحد جنب دعوة الخريج","سطر باسم مسؤول الدعوة يوضح للفريقين مين يتواصل مع الخريج.","يفيد الفريق الثاني يشوف أسئلة الفريق الأول عشان ما تتكرر؟","يهمّكم نص الدعوة، أو كيف نسّقها مع الفريقين؟"]},
  hospitality:{
   en:["A question for the reception lead","“Found a room” omits the one thing reception should check about the first booking.","Would you keep the original booking check on this note?","Would you check the booking steps alongside the greeting?"],
   ar:["سؤال مشرف الاستقبال عن الحجز","«وفّر غرفة» تترك للمشرف نقطة مهمة عن الحجز الأول.","تضيفون مراجعة الحجز الأول لنفس الملاحظة؟","تراجعون خطوات البحث عن الحجز مع أسلوب الترحيب؟"]},
@@ -69,8 +69,8 @@ const lines:Record<ExampleId,Record<OutreachLanguage,Lines>>={
   en:["A question after the language check","“Clear English” gives the support lead no clue how the applicant checked the bill.","Would you record the actual items they compared?","Would you score the explanation separately from the bill check?"],
   ar:["سؤال عن الفاتورة بعد اختبار اللغة","«الإنجليزي ممتاز» ما توضّح للمشرف كيف تأكد المرشح من سبب الزيادة.","تضيفون البنود اللي قارنها المرشح؟","تقيّمون شرح الفاتورة بشكل منفصل عن التحقق من السبب؟"]},
  analytics:{
-  en:["The missing figure in a graduate interview","“Good with data” says little about how a graduate handled Friday’s missing figure.","Would you keep the graduate’s explanation alongside the missing figure?","Would that distinction matter at the graduate shortlisting stage?"],
-  ar:["النقطة اللي لاحظها الخريج","«ممتاز في التحليل» ما توضّح كيف الخريج تعامل مع خانة الجمعة الفاضية.","تسجّلون شرح الخريج جنب الرقم الناقص؟","يهمّكم الفرق بين الناقص والصفر وقت فرز الخريجين؟"]},
+  en:["The missing figure in a graduate interview","“Good with data” says little about how a graduate handled Friday’s missing figure.","Would you keep the graduate’s explanation alongside the missing figure?","Would you ask for their reasoning in the exercise or save it for the interview?"],
+  ar:["النقطة اللي لاحظها الخريج","«ممتاز في التحليل» ما توضّح كيف الخريج تعامل مع خانة الجمعة الفاضية.","تسجّلون شرح الخريج جنب الرقم الناقص؟","تطلبون من الخريج سبب قراره في التمرين أو تخلّونه للمقابلة؟"]},
  handover:{
   en:["What the next interviewer can ask","“Team player” leaves out who made sure the passenger got an answer.","Would you name who went back to the passenger?","Would you include that handover in a crew exercise?"],
   ar:["الدليل على تعاون المرشح","«متعاون» ما توضّح للمقابل كيف المرشح تأكد إن الرد وصل للمسافر.","تضيفون مين رجع للمسافر في الملاحظة؟","هل تسليم الرد للزميل يستحق تمرين لطاقم الضيافة؟"]},
@@ -87,12 +87,12 @@ const egypt:Record<ExampleId,Lines>={
  sales:["سعر الموقعين في العرض","«بعت العرض في معاده» مش بتوضح أنهي أسعار يقدر العميل يعتمدها النهارده.","يفيد مدير المبيعات يعرف أنهي أسعار تقديرية قبل المقابلة؟","بتشوفوا إزاي المرشح بيفرّق بين السعر المبدئي والنهائي؟"],
  teaching:["الطالب عمل إيه بعد الشرح؟","«شرح النصف بوضوح» تصف المدرّس. اللي هيقابله بعدها محتاج يعرف الطالب عمل إيه.","إجابة التلميذ تتحط مع الملاحظة ولا الشرح كفاية؟","بتشوفوا محاولة التلميذ مع شرح المدرّس؟"],
  site:["الساعة اللي الفريق استناها","«حل مشكلة التوريد» مش بتوضح لمدير المشروع ليه المرشح خلّى الفريق يستنى ساعة.","تسيبوا لمدير المشروع سؤال عن الساعة دي؟","بتسألوا المرشح إمتى يغيّر قراره وينقل الفريق؟"],
- analytics:["معنى الخانة الفاضية","«راجع الأرقام» ما بتقولش إذا الخريج حسب الخانة الفاضية بصفر.","تسجّلوا إزاي الخريج اتعامل مع الرقم الناقص؟","في فرز الخريجين بيفرق معاكم التمييز بين الصفر والرقم الناقص؟"],
+ analytics:["معنى الخانة الفاضية","«راجع الأرقام» ما بتقولش الخريج وضّح إزاي إن مجموع الأسبوع لسه مبدئي.","تسجّلوا إزاي الخريج اتعامل مع الرقم الناقص؟","بيفرق معاكم الخريج يشرح قراره في التمرين ولا تسيبوها للمقابلة؟"],
  unknown:["مين مستني التحديث؟","«رتب الأولويات» ما بتقولش أنهي فريق شغله واقف.","يهمكم تكتبوا سبب اختيار الفريق الأول؟","بيهمكم تسمعوا سبب اختياره ولا ترتيب الفريقين كفاية؟"],
  healthcare:["قبل تأكيد ميعاد العيادة","«لقاله ميعاد» مش بتقول إذا كان المريض وافق يغيّر الدكتور عشان المواصلات.","تسيبوا اختيار المريض سؤال للمقابلة اللي بعدها؟","بتسألوا المرشح إزاي هيعرف إيه الأهم للمريض؟"],
  logistics:["اتصال السواق قبل ما الفريق يمشي","«بلّغ العميل» مش بتقول إذا كان لحق يكلّمه قبل ما فريق التفريغ يمشي.","تسيبوا سؤال عن وقت خروج الفريق لمسؤول الشحن؟","بتشوفوا المرشح سأل عن ميعاد خروج الفريق من الأول؟"],
  airline:["المسافر فهم إن فيه كرسي؟","«اتصرف في رحلة الربط» مش بتقول للمشرف إذا المسافر افتكر إن الكرسي اتأكد.","تكتبوا كلام المرشح عن الكرسي زي ما اتقال؟","بتراجعوا وعد الكرسي في تجربة خدمة المسافرين؟"],
- graduates:["دعوتين لنفس الخريج","«اتحددت مقابلة» مش بتوضح لمين من الفريقين دور إنه يكلّم الخريج.","تكتبوا قرار كل فريق في نفس الملاحظة؟","نموذج الدعوة يبيّن لكم المنسّق نسّق بين الفريقين إزاي؟"],
+ graduates:["دعوتين لنفس الخريج","«اتحددت مقابلة» مش بتوضح لمين من الفريقين دور إنه يكلّم الخريج.","مهم الفريق التاني يشوف الأسئلة اللي اتسألت في المقابلة الأولى؟","نموذج الدعوة يبيّن لكم المنسّق نسّق بين الفريقين إزاي؟"],
  hospitality:["التأكيد موجود والاسم مش ظاهر","«حل مشكلة الحجز» مش بتوضح لمشرف الاستقبال المرشح راجع الحجز الأصلي إزاي.","تفيدهم خطوة مراجعة الحجز في الملاحظة؟","بتشوفوا مراجعة الحجز جنب طريقة الترحيب بالنزيل؟"],
  sports:["التذكرة والطابور قبل الماتش","«حل مشكلة التذكرة» مش بتوضح لمشرف البوابة مين كمّل دخول باقي المشجّعين.","تسجّلوا مين كمّل دخول الطابور في الملاحظة؟","بتسمعوا المنظّم قال إيه للمشجّع اللي تذكرته مش بتتقري؟"],
  education:["الطالب عارف الورقة الناقصة؟","«فكّر الطالب» مش بتقول لمسؤول القبول إذا الطالب عرف أنهي ورقة ناقصة.","تحطّوا نص التنبيه نفسه في الملاحظة؟","بتشوفوا من صياغة التنبيه إذا الطالب هيعرف يكمّل طلبه؟"],
