@@ -2,12 +2,14 @@
 
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { CalendarDays, ExternalLink, Pin, Plus, Settings2, X } from "lucide-react";
+import {TimeProposal,PrivateBrief} from "./MeetingPreparation";
+import type {BuyerTopic} from "@/lib/meeting-prep";
 import {slotTime} from "@/lib/market-time";
 import { meetingDurations } from "@/lib/meeting-time";
 import { regexes } from "zod/v4/core";
 import { actorOrganizer, calendarOrganizer, type CalendarOrganizerId } from "@/lib/calendar-organizers";
 import { BASSAM_OWNER_ID } from "@/lib/sales-reps";
-import { canInvite, organizerSalesIds, validCalendarPair, type SchedulerStatus } from "@/lib/workspace-scheduler";
+import { canInvite, organizerSalesIds, privateBriefText, validCalendarPair, type SchedulerStatus } from "@/lib/workspace-scheduler";
 import { repHeaders, type ManagerMode } from "@/lib/rep-view";
 import type { CalendarAvailabilityStatus } from "@/lib/calendar-availability";
 import type { WorkspaceActor } from "@/lib/workspace-auth";
@@ -20,6 +22,7 @@ import styles from "./WorkspaceScheduler.module.css";
 
 type Slot = { date: string; time: string; durationMinutes: number; salesOwnerId: string; secondaryEmail?: string };
 type Check = {
+  checkedAt?:number;
   previousInvitation?:import("@/lib/meeting-feedback").InviteNotice;
   hostOnly?: boolean;
   status: CalendarAvailabilityStatus;
@@ -48,6 +51,14 @@ async function read<T>(url: string, init?: RequestInit): Promise<T> {
 function post<T>(url: string, body: { organizerId: CalendarOrganizerId } & Record<string, unknown>, mode?: ManagerMode) {
   return read<T>(url, { method: "POST",
     headers: { "Content-Type": "application/json", ...repHeaders(body.organizerId, mode) }, body: JSON.stringify(body) });
+}
+
+async function checkAvailableSlot(body:{ organizerId:CalendarOrganizerId } & Record<string,unknown>,mode?:ManagerMode) {
+  // The proposal clock starts with the request, so a slow response cannot
+  // extend the time that a calendar lookup remains usable.
+  const checkedAt=Date.now();
+  const result=await post<Check>("/api/google/availability",body,mode);
+  return {...result,checkedAt};
 }
 
 function useConnection(organizerId: CalendarOrganizerId, managerMode?: ManagerMode) {
@@ -80,8 +91,8 @@ function useConnection(organizerId: CalendarOrganizerId, managerMode?: ManagerMo
   return { status: status?.organizerId === organizerId ? status : undefined, error };
 }
 
-export function WorkspaceScheduler({ actor, task, managerMode, managerName, triggerRef, suggestedAgenda }: {
-  triggerRef?: Ref<HTMLButtonElement>; suggestedAgenda?: string;
+export function WorkspaceScheduler({ actor, task, managerMode, managerName, triggerRef, suggestedAgenda, topic }: {
+  triggerRef?: Ref<HTMLButtonElement>; suggestedAgenda?: string; topic?:BuyerTopic;
   actor: WorkspaceActor; task?: WorkspaceTask; managerMode?: ManagerMode; managerName?: "Abdullah" | "Bassam";
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -125,13 +136,13 @@ export function WorkspaceScheduler({ actor, task, managerMode, managerName, trig
         <button type="button" aria-label="Close scheduler" onClick={() => dialog.current?.close()}><X size={18}/></button>
       </div>
       {open && <SchedulerPanel key={[organizerId, task?.id, task?.contactId, task?.email, managerMode].join("/")} organizerId={organizerId}
-        task={task} callback={callback} managerMode={managerMode} suggestedAgenda={suggestedAgenda}/>}
+        task={task} callback={callback} managerMode={managerMode} suggestedAgenda={suggestedAgenda} topic={topic}/>}
     </dialog>
   </>;
 }
 
-function SchedulerPanel({ organizerId, task, callback, managerMode, suggestedAgenda }: {
-  suggestedAgenda?:string;
+function SchedulerPanel({ organizerId, task, callback, managerMode, suggestedAgenda, topic }: {
+  suggestedAgenda?:string; topic?:BuyerTopic;
   organizerId: CalendarOrganizerId; task?: WorkspaceTask; callback: string; managerMode?: ManagerMode;
 }) {
   const { status, error } = useConnection(organizerId, managerMode);
@@ -185,7 +196,7 @@ function SchedulerPanel({ organizerId, task, callback, managerMode, suggestedAge
     {!status.configured && <p role="alert">Google OAuth is unavailable. Ask your administrator to check the server configuration.</p>}
     {!managerMode && status.configured && !status.connected && <a className={ui.primary} href={"/api/google/connect?organizer=" + organizerId}>Connect Google account <ExternalLink size={15}/></a>}
     {!managerMode && status.configured && !status.connected && <p>You can check sales availability now. Connect your calendar to book.</p>}
-    <ScheduleForm connection={status} task={task} managerMode={managerMode} refresh={refresh} suggestedAgenda={suggestedAgenda}>
+    <ScheduleForm connection={status} task={task} managerMode={managerMode} refresh={refresh} suggestedAgenda={suggestedAgenda} topic={topic}>
     {!managerMode && !task && status.connected && Object.hasOwn(organizerSalesIds, organizerId) &&
       <div className={styles.identity}>
         <div><strong>Share my free/busy status with the team</strong>
@@ -205,8 +216,8 @@ function localDay(zone: string) {
   return new Intl.DateTimeFormat("sv-SE", { timeZone: zone }).format(new Date());
 }
 
-function ScheduleForm({ connection, task, managerMode, refresh, children, suggestedAgenda }: {
-  suggestedAgenda?:string;
+function ScheduleForm({ connection, task, managerMode, refresh, children, suggestedAgenda, topic }: {
+  suggestedAgenda?:string; topic?:BuyerTopic;
   connection: SchedulerStatus; task?: WorkspaceTask; managerMode?: ManagerMode; refresh: () => void; children: ReactNode;
 }) {
   const sales = connection.salesOwners ?? [];
@@ -269,7 +280,8 @@ function ScheduleForm({ connection, task, managerMode, refresh, children, sugges
   const recipients = [...new Set([task?.email, !bassamHosting && bassamEmail,
     includeOrganizerAsAttendee && organizerId !== "bassam" && account, ...guestEmails]
     .filter((email): email is string => !!email).map(email => email.trim().toLowerCase()))];
-  const incomplete = invitation && (title.trim().length < 3 || !!guestDraft.trim()
+  const privateText = privateBriefText(title) || privateBriefText(agenda);
+  const incomplete = invitation && (privateText || title.trim().length < 3 || !!guestDraft.trim()
     || !!duplicate || (!task && !guestEmails.length) || (!simulate && !bassamEmail));
   function invalidate(change?: Partial<Slot>) {
     setCheck(undefined); setIssue("");
@@ -316,7 +328,7 @@ function ScheduleForm({ connection, task, managerMode, refresh, children, sugges
     setCheck(undefined);
     setIssue("");
     try {
-      const result = await post<Check>("/api/google/availability", { ...slot, secondaryEmail, organizerId,
+      const result = await checkAvailableSlot({ ...slot, secondaryEmail, organizerId,
         ...(hostOnly ? {hostOnly: true} : invitation && !simulate && { salesHostBooking: true, includeOrganizerAsAttendee, ...(task?{taskId:task.id}:{}) }),
       }, managerMode);
       if ((result.hostOnly === true) !== hostOnly || (result.status === "available" && (result.salesOwner?.email !== owner.email
@@ -353,8 +365,16 @@ function ScheduleForm({ connection, task, managerMode, refresh, children, sugges
       setIssue((e instanceof Error ? e.message : "Confirmation unavailable.") + " Check Calendar and HubSpot before retrying.");
     } finally { setBusy(false); }
   }
+  const prep=topic&&task&&owner&&topic.owner===task.owner&&allowed?
+    <PrivateBrief host={owner.name} topic={topic}/>:null;
+  const proposal=check&&topic&&task&&topic.owner===task.owner&&owner&&secondaryEmail&&!invalidPair&&
+    check.salesOwner?.email===owner.email&&check.salesOwner.secondaryEmail===secondaryEmail&&
+    check.salesOwner.calendarEmail===owner.calendarEmail?
+      <TimeProposal key={check.checkedAt} topic={topic} slot={slot} bookZone={timeZone}
+        state={{check,allowed,paired:true,invitation,simulate,checkedAt:check.checkedAt??0,busy,reply:topic.evidence?.value}}/>:null;
   if (booking) return <div className={styles.review} role="status">
     <strong>Invitations sent · Logged in HubSpot</strong>
+    {prep}
     <div className={ui.inline}>
       <a target="_blank" rel="noreferrer" href={booking.calendarUrl}>Open Calendar <ExternalLink size={14}/></a>
       <a target="_blank" rel="noreferrer" href={booking.hubspotContactUrl}>Open HubSpot <ExternalLink size={14}/></a>
@@ -419,6 +439,7 @@ function ScheduleForm({ connection, task, managerMode, refresh, children, sugges
             <p>{secondaryEmail} · <strong>{check.secondaryStatus}</strong></p>
           </div>
           <small>Sales host only. {calendarOrganizer(organizerId).shortName}’s calendar was not checked. Nothing was booked.</small>
+          {proposal}
         </div> : <small>Checks the sales host’s two calendars. No guest email needed.</small>}
       </>}
       {invitation ? <>
@@ -463,6 +484,8 @@ function ScheduleForm({ connection, task, managerMode, refresh, children, sugges
           {guestIssue && <p role="alert">{guestIssue}</p>}
           {duplicate && <p role="alert">Remove {duplicate} from added guests. That address is already in use.</p>}
         </section>
+        {prep}
+        {privateText && <p role="alert">Remove the private sales brief from the title or agenda. Guests can see both.</p>}
         <label>Meeting title<input value={title} maxLength={180} onChange={e => { invalidate(); setTitle(e.target.value); }}/></label>
         {task&&suggestedAgenda&&!agenda&&<button type="button" className={ui.light} disabled={busy} onClick={()=>{
           invalidate({durationMinutes:10});
@@ -495,6 +518,7 @@ function ScheduleForm({ connection, task, managerMode, refresh, children, sugges
         <p><b>Host</b> · {owner?.name || "Not selected"}{hostEmail && " · " + hostEmail}</p>
         <p><b>Invitations to</b> · {recipients.join(", ")}</p>
         {agenda && <p>{agenda}</p>}
+        {proposal}
         {task&&check.previousInvitation&&<p role="alert" className={styles.notice}>
           An invitation was already sent for this contact on {new Intl.DateTimeFormat("en-GB",{day:"numeric",month:"short",year:"numeric",hour:"2-digit",minute:"2-digit",timeZone}).format(check.previousInvitation.at)}
           {check.previousInvitation.operator==="manager"?" by a manager":check.previousInvitation.operator==="rep"?" by the SDR":""}.
@@ -503,9 +527,10 @@ function ScheduleForm({ connection, task, managerMode, refresh, children, sugges
         </p>}
         {simulate ? <small>Nothing was sent, booked or logged.</small> : check.canHost !== true ?
           <p role="alert">Booking access could not be verified. Ask {owner?.name} to share their Google Calendar with {account} using “Make changes to events”, then check again.</p> :
+          <><small>Send only after the buyer has agreed to this date, time and time zone. Check all guests.</small>
           <button type="button" className={ui.primary} disabled={busy} onClick={send}>
           {busy ? "Rechecking and booking…" : check.previousInvitation ? "Send another invitation & log in HubSpot" : "Send invitations & log in HubSpot"}
-        </button>}
+        </button></>}
       </>}
     </div>}
   </>;

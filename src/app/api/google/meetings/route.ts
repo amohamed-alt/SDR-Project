@@ -36,7 +36,7 @@ import {
 } from "@/lib/hubspot";
 import { meetingDurations, meetingInterval } from "@/lib/meeting-time";
 import { calendarAccess } from "@/lib/calendar-access";
-import { assignedInvitee, canInvite, schedulerEmail } from "@/lib/workspace-scheduler";
+import { assignedInvitee, canInvite, privateBriefText, schedulerEmail } from "@/lib/workspace-scheduler";
 import { workspaceDisallows } from "@/lib/workspace-contact-stop";
 import { checkMeetingGuests, validateGuestList } from "@/lib/meeting-guests";
 import { workspaceManagerName } from "@/lib/workspace-auth";
@@ -103,6 +103,11 @@ const bookingSchema = z.object({
   meetingType: z.enum(["google-meet", "no-video"]),
   agenda: z.string().trim().max(2_000),
 }).superRefine((input, context) => {
+  for (const key of ["title","agenda"] as const) {
+    if (privateBriefText(input[key])) context.addIssue({
+      code: "custom", path: [key], message: "Remove the private sales brief from the invitation."
+    });
+  }
   const attendeeCount = input.contactEmails.length + input.contactIds.length + input.guestEmails.length;
   if (attendeeCount === 0) {
     context.addIssue({

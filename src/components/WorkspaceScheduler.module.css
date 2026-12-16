@@ -10,6 +10,7 @@
   max-height: 91dvh;
   overflow: auto;
   overscroll-behavior: contain;
+  scroll-padding-block: 76px 16px;
   box-shadow: 0 14px 58px #003b2c33;
 }
 .dialog::backdrop { background: #012b2588; backdrop-filter: blur(4px); }

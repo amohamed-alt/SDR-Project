@@ -25,6 +25,13 @@ test("Draft channels and manual send respect recipient restrictions",()=>{
  assert.match(channelUrl("whatsapp",{...task,whatsappOptIn:true},d),/^https:\/\/wa.me\/966500000000\?text=/);
  assert.match(channelUrl("email",task,d),/^mailto:test@example.invalid\?subject=/);
  assert.equal(channelUrl("email",{...task,emailOptOut:true},d),"");
+ for(const channel of ["whatsapp","email","linkedin"]){
+  const open={...task,whatsappOptIn:true,linkedin:"https://www.linkedin.com/in/example"};
+  assert.ok(channelUrl(channel,open,d));
+  assert.equal(channelUrl(channel,open,{...d,[channel]:"Hello\nPrivate sales brief · Talentera"}),"");
+ }
+ assert.equal(channelUrl("email",task,{...d,subject:"Rep label · Requested a meeting"}),"");
+ assert.ok(channelUrl("email",task,{...d,subject:"A brief look at your sales process"}));
  assert.equal(channelUrl("linkedin",{...task,linkedin:"https://linkedin.com.example.org/in/a"},d),"");
  for(const step of ["call","email","whatsapp","linkedin"])assert.equal(channelUrl(step,{...task,doNotContact:true,whatsappOptIn:true},d),"");
 });

@@ -1,3 +1,4 @@
+import {privateBriefText} from "./private-brief.ts";
 import { contactName } from "./outreach-names.ts";
 export { contactName } from "./outreach-names.ts";
 import { industryExample } from "./outreach-stories.ts";
@@ -174,6 +175,7 @@ export function templates(x:OutreachRecipient,lang:OutreachLanguage):DraftSet {
 }
 export function channelUrl(channel:Channel,x:{phone:string;email:string;linkedin:string;emailOptOut:boolean;whatsappOptIn:boolean;doNotContact:boolean;workspaceChannels?:import("./channel-preferences").ChannelStops;whatsappDeclined?:boolean},draft:DraftSet){
   if(x.doNotContact||x.workspaceChannels?.[channel]||channel==="whatsapp"&&x.whatsappDeclined||!draft[channel].trim()||channel==="call")return "";
+  if(privateBriefText(draft[channel])||channel==="email"&&privateBriefText(draft.subject))return "";
   if(channel==="email"){
     if(x.emailOptOut||!draft.subject.trim()||!/^[a-z0-9._+'-]+@[a-z0-9.-]+\.[a-z]{2,}$/i.test(x.email))return "";
     return "mailto:"+x.email+"?subject="+encodeURIComponent(draft.subject.replace(/[\r\n]/g," "))+"&body="+encodeURIComponent(draft.email);

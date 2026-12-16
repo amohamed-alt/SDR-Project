@@ -5,6 +5,8 @@ import type { DraftSet } from "./outreach-copy.ts";
 import { BASSAM_OWNER_ID, SALES_REP_OWNER_ID_SET } from "./sales-reps.ts";
 import { SDR_OWNERS, type SdrKey } from "./sdr-owners.ts";
 
+export {privateBriefText} from "./private-brief.ts";
+
 export const schedulerDomains = ["talentera.com", "bayt.net", "bayt.com", "evalufy.com"] as const;
 const validEmail = /^[a-z0-9._+'-]+@[a-z0-9.-]+\.[a-z]{2,}$/i;
 export function schedulerEmail(value: string) {

@@ -6,8 +6,9 @@ const places:Record<string,string>={
  AE:"Asia/Dubai",SA:"Asia/Riyadh",QA:"Asia/Qatar",KW:"Asia/Kuwait",EG:"Africa/Cairo",
  OM:"Asia/Muscat",BH:"Asia/Bahrain",JO:"Asia/Amman",LB:"Asia/Beirut"
 };
+export const marketZone=(country:string)=>places[marketCode(country)];
 export function marketTime(country:string,utc:number){
- const zone=places[marketCode(country)];
+ const zone=marketZone(country);
  if(!zone||!Number.isFinite(utc))return null;
  try{
    const label=new Intl.DateTimeFormat("en-GB",{timeZone:zone,weekday:"short",day:"numeric",month:"short",

@@ -190,3 +190,94 @@ test("New invitation needs a manual guest and keeps Bassam as host without a dup
   await expect(dialog.getByText(/Invitations sent/)).toBeVisible();
   expect(bookings).toBe(1);
 });
+
+test("two free host calendars give a proposal and a private brief, with no invitation or CRM write", async ({page})=>{
+ await page.setViewportSize({width:375,height:812});
+ await page.context().grantPermissions(["clipboard-read","clipboard-write"]);
+ const contact={id:"77",owner:"daniel",contactId:"21",companyId:"42",email:"sample@example.invalid",status:"NOT_STARTED",
+   firstName:"Amir",company:"Practice Retail",subject:"Call",country:"UAE",type:"EMAIL",due:"2026-12-14T08:00:00Z",
+   phone:"",linkedin:"",kind:"new",context:"PRIVATE CRM NOTE"};
+ const sales={id:"76369995",name:"Sales One",email:"sales@talentera.com",secondaryEmail:"sales@bayt.net"};
+ const posts:{path:string;body:Record<string,unknown>}[]=[];
+ let paired=true,slow=false;
+ await page.route("**/api/**",async route=>{
+   const request=route.request(),path=new URL(request.url()).pathname;
+   const json=(body:object)=>route.fulfill({json:body});
+   if(request.method()==="POST"){
+     const body=request.postDataJSON();
+     posts.push({path,body});
+     if(slow)await page.clock.setFixedTime(new Date("2028-01-01T09:06:00Z"));
+     if(path.endsWith("/availability"))return json({status:"available",message:"Sales calendars available.",
+       salesStatus:"available",secondaryStatus:paired?"available":"busy",hostOnly:true,hostStatus:"skipped",salesOwner:sales});
+     return route.fulfill({status:409});
+   }
+   if(path.endsWith("/session"))return json({actor:"daniel",ai:false,demo:false});
+   if(path.endsWith("/tasks"))return json({tasks:[contact],total:1,after:null,owner:"daniel"});
+   if(path.endsWith("/status"))return json({organizerId:"daniel",expectedEmail:"d@example.invalid",configured:true,
+     connected:true,timeZone:"Asia/Riyadh",bassamEmail,salesOwners:[sales]});
+   return json({items:[],dailyActivities:[],status:"unavailable"});
+ });
+ await page.goto("/?signin=daniel&rep=daniel&screen=worklist");
+ await page.getByRole("button",{name:"Worklist",exact:true}).click();
+ await page.getByRole("button",{name:"Schedule meeting",exact:true}).click();
+ const d=page.getByRole("dialog",{name:"Schedule meeting"});
+ await d.getByLabel(/Sales host/).selectOption(sales.id);
+ await d.getByLabel("Date",{exact:true}).fill("2030-01-01");
+ await d.getByLabel("Start time").fill("23:45");
+ await d.getByRole("button",{name:"Use 10-minute agenda"}).click();
+ const agenda=d.getByLabel(/Agenda · visible/),value=await agenda.inputValue();
+ const propose=d.getByText("Propose this time",{exact:true});
+ await expect(propose).toHaveCount(0);
+ const read=d.getByRole("button",{name:"Check availability",exact:true});
+ await read.click();
+ await propose.click();
+ const line=d.getByLabel("Time proposal",{exact:true});
+ await expect(line).toContainText("بتوقيت دبي");
+ await expect(d.getByText(/Dubai · 00:45.*check with the buyer/i)).toBeVisible();
+ await d.getByRole("group",{name:"Proposal language"}).getByText("English").click();
+ await expect(line).toContainText(/2 January 2030 at 00:45 Dubai time/);
+ await expect(line).not.toContainText(/PRIVATE|@|Sales One|Amir|booking|confirmed/);
+ await d.getByRole("button",{name:"Copy time proposal"}).click();
+ await expect.poll(()=>page.evaluate(()=>navigator.clipboard.readText())).toEqual(await line.innerText());
+ await d.getByRole("button",{name:"Riyadh",exact:true}).click();
+ await expect(line).toContainText(/1 January 2030 at 23:45 Riyadh time/);
+ await d.getByText("Private sales brief",{exact:true}).click();
+ await d.getByRole("button",{name:"Copy private brief",exact:true}).click();
+ await expect.poll(()=>page.evaluate(()=>navigator.clipboard.readText())).toContain("Host · Sales One");
+ const copy=await page.evaluate(()=>navigator.clipboard.readText());
+ expect(copy).toContain("Evalufy");
+ expect(copy).not.toMatch(/PRIVATE CRM NOTE|sample@|Amir|@bayt/);
+ await expect(agenda).toHaveValue(value);
+ await agenda.fill(copy);
+ await expect(d.getByRole("alert")).toContainText("private sales brief");
+ await expect(d.getByRole("button",{name:"Check availability & preview"})).toBeDisabled();
+ await expect(propose).toHaveCount(0);
+ await agenda.fill(value);
+ await expect(d.getByRole("alert")).toHaveCount(0);
+ expect(await d.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+ expect(posts.map(p=>p.path)).toEqual(["/api/google/availability"]);
+ expect(JSON.stringify(posts)).not.toMatch(/Private|Practice|Amir|guestEmails|contactId|agenda|CRM NOTE/);
+ await expect(d.getByRole("button",{name:/Send invitations/})).toHaveCount(0);
+ await d.getByLabel("Start time").fill("15:10");
+ await expect(propose).toHaveCount(0);
+ paired=false;
+ await read.click();
+ await expect(d.getByRole("alert")).toContainText("Calendar data changed.");
+ await expect(propose).toHaveCount(0);
+ expect(posts.map(p=>p.path)).toEqual(["/api/google/availability","/api/google/availability"]);
+ paired=true;
+ await page.clock.setFixedTime(new Date("2028-01-01T09:00:00Z"));
+ slow=true;
+ await read.click();
+ await expect(d.getByText("Check a future time again to make a new proposal.")).toBeVisible();
+ await expect(propose).toHaveCount(0);
+ slow=false;
+ await read.click();
+ await propose.click();
+ const copyButton=d.getByRole("button",{name:"Copy time proposal"});
+ await page.clock.setFixedTime(new Date("2028-01-01T09:11:00Z"));
+ await copyButton.click();
+ await expect(d.getByText("Please check availability again.")).toBeVisible();
+ expect(await page.evaluate(()=>navigator.clipboard.readText())).toEqual(copy);
+ expect(posts.every(p=>p.path==="/api/google/availability")).toBe(true);
+});
