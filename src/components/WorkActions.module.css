@@ -29,6 +29,8 @@
   color: white;
 }
 
+.header > strong { flex: none; }
+
 .header .person small {
   color: #b2f1d9;
   font-weight: 650;

@@ -104,6 +104,31 @@ test("read back and deduplicate WhatsApp and LinkedIn with both associations",as
  }
  assert.equal(x.count(),2);
 });
+test("a rep can attach a plain text comment to the same verified call without leaking a script or duplicating it",async t=>{
+ const x=await setup(t);
+ const input={...call,outcome:"connected",comment:"  كلّمني بعد الميتينج\r\n3 < 4 & 5 > 1  "};
+ assert.equal((await x.post(input)).logged,true);
+ assert.equal(x.record().properties.hs_call_body,"كلّمني بعد الميتينج<br>3 &lt; 4 &amp; 5 &gt; 1");
+ assert.equal((await x.post(input)).reused,true);
+ await assert.rejects(x.post({...input,comment:"Changed after logging"}));
+ assert.equal(x.count(),1);
+ assert.equal(x.record().properties.hs_call_status,"COMPLETED");
+ assert.throws(()=>logInput.parse({...message,comment:"not a call"}));
+ for(const comment of ["   ","a".repeat(2001),"hello\0world",32])assert.throws(()=>logInput.parse({...call,comment}));
+});
+test("a missing or unreadable call comment field never causes silent loss",async t=>{
+ const x=await setup(t);
+ x.crm.getPropertyDefinitions=async(_,fields)=>fields.filter(f=>f!=="hs_call_body").map(name=>({name,type:"string"}));
+ await assert.rejects(x.post({...call,comment:"Tomorrow morning"}),/cannot accept/);
+ assert.equal(x.count(),0);
+ await x.post(call);
+ assert.equal(x.record().properties.hs_call_body,undefined);
+ const y=await setup(t);
+ const read=y.crm.readActivity;
+ y.crm.readActivity=async()=>{const r=await read();return {...r,properties:{...r.properties,hs_call_body:""}}};
+ await assert.rejects(y.post({...call,comment:"Preserve this"}),/verify/);
+ assert.equal(y.count(),1);
+});
 test("reject unknown outcome or schema, create verified outbound call without assumed duration",async t=>{
  const x=await setup(t);
  assert.throws(()=>logInput.parse({...call,outcome:"invented"}));

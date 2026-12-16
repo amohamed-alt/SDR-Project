@@ -197,7 +197,7 @@ export async function worklistHistory(
             direction: direction === 'INBOUND' ? 'Incoming' : direction === 'OUTBOUND' ? 'Outgoing' : 'Unknown',
             at,
             title: callOutcome(p),
-            text: plain(p.hs_call_body, 650),
+            text: plain(p.hs_call_body, 4000),
           })
         } else entries.push({ channel: 'Note', at, text: plain(p.hs_note_body, 650) })
       }

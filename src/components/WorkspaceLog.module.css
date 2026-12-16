@@ -7,3 +7,15 @@
 .handoff details summary{font-size:.87em;color:var(--green);cursor:pointer;font-weight:600}
 .handoff textarea{margin-top:8px}
 .handoff .box[role=status]{flex-wrap:wrap}
+.box .comment,.comment{
+  width:100%;min-width:0;display:grid;gap:6px;grid-template-columns:minmax(0,1fr);
+  font-size:14px;line-height:1.45;text-align:left;font-weight:500
+}
+.comment span{display:flex;align-items:baseline;gap:8px}
+.comment small{font-size:12px;font-weight:400;color:#506b61}
+.comment.comment textarea{
+  width:100%;min-width:0;min-height:76px;resize:vertical;box-sizing:border-box;
+  background:#fff;border:1px solid #cbded6;border-radius:10px;color:#17362c;
+  padding:9px 11px;line-height:1.55;font:inherit;text-align:start
+}
+.comment.comment textarea:focus-visible{outline:2px solid #178561;outline-offset:2px}

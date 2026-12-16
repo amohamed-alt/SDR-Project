@@ -39,6 +39,7 @@ import { MaqsamCallButton } from '@/components/MaqsamCallButton'
 import { ReturnedMessage } from '@/components/ReturnedMessage'
 import { WorkspaceGmail } from '@/components/WorkspaceGmail'
 import { WorkspaceLog } from '@/components/WorkspaceLog'
+import { CommentField, SyncedComment, useCallComment } from '@/components/CallComment'
 import { HiringEditor } from '@/components/HiringBrief'
 import { hiringBrief, firstTouch, hiringDraft } from '@/lib/recruiting-brief'
 import { MessageCoach } from '@/components/MessageCoach'
@@ -57,6 +58,7 @@ type Props = {
   close: () => void
   onLogged: (complete: boolean, channel: keyof typeof channels, reused?: boolean) => void
   next?: () => void
+  followUp?: () => void
 }
 type Generation = {
   draft: DraftSet
@@ -196,6 +198,7 @@ export default function Outreach(props: Props) {
 }
 
 function PracticeCall({ complete }: { complete: () => void }) {
+  const [comment, edit] = useState('')
   const [phase, stage] = useState<'ready' | 'ring' | 'end'>('ready')
   const [elapsed, setElapsed] = useState(0)
   const [outcome, choose] = useState('')
@@ -243,6 +246,7 @@ function PracticeCall({ complete }: { complete: () => void }) {
               </button>
             ))}
           </div>
+          <CommentField value={comment} onChange={edit} disabled={false} practice />
           <button type="button" className={s.practiceAction} disabled={!outcome} onClick={complete}>
             <CheckCircle2 size={16} />
             Complete sample task
@@ -253,7 +257,7 @@ function PracticeCall({ complete }: { complete: () => void }) {
   )
 }
 
-function OutreachDialog({ session, task, channel, close, onLogged, next }: Props) {
+function OutreachDialog({ session, task, channel, close, onLogged, next, followUp }: Props) {
   const demo = session.actor === 'demo'
   const mode: ManagerMode | undefined = session.preview
     ? 'simulate'
@@ -279,6 +283,7 @@ function OutreachDialog({ session, task, channel, close, onLogged, next }: Props
   const [replace, setReplace] = useState(false)
   const [logged, setLogged] = useState<Channel[]>([])
   const [dialedAt, setDialed] = useState(0)
+  const comment = useCallComment()
   const [receipt, setReceipt] = useState(task.mailReceipt)
   const notifiedEmail = useRef(task.mailReceipt === 'logged')
   const controller = useRef<AbortController | null>(null)
@@ -325,8 +330,9 @@ function OutreachDialog({ session, task, channel, close, onLogged, next }: Props
   const alreadyTouched = loggedHere || (step !== 'call' && task.trials?.[step] && !hasReceipt)
   const waiting = Boolean(dialedAt && !logged.includes('call'))
   const canGenerate = session.ai && !!task.company && !waiting && !hasReceipt
+  const canLeave = () => !busy && (!comment.dirty || window.confirm('Discard your unsaved call comment? Cancel to keep editing.'))
   const closeDialog = () => {
-    if (!busy) close()
+    if (canLeave()) close()
   }
 
   // Native dialog keeps the tab order inside the active review, including
@@ -742,10 +748,13 @@ function OutreachDialog({ session, task, channel, close, onLogged, next }: Props
                   )}
                 </>
               ) : session.preview ? (
-                <p className={s.note}>
-                  Preview only. Calls, messages and HubSpot updates are disabled.
-                  {canGenerate ? ' AI drafts use team credit.' : ''}
-                </p>
+                <>
+                  <p className={s.note}>
+                    Preview only. Calls, messages and HubSpot updates are disabled.
+                    {canGenerate ? ' AI drafts use team credit.' : ''}
+                  </p>
+                  {call && <CommentField value="" onChange={() => {}} disabled practice />}
+                </>
               ) : (
                 !external && (
                   <div className={original.app + ' ' + s.operations}>
@@ -801,6 +810,7 @@ function OutreachDialog({ session, task, channel, close, onLogged, next }: Props
               <div hidden={!call} className={original.app + ' ' + s.operations}>
                 <WorkspaceLog
                   key={dialedAt}
+                  comment={comment}
                   task={task}
                   channel="call"
                   body={draft.call}
@@ -814,6 +824,20 @@ function OutreachDialog({ session, task, channel, close, onLogged, next }: Props
                 />
               </div>
             )}
+          {call && !session.preview && loggedHere && (
+            <div className={original.app + ' ' + s.operations}>
+              <SyncedComment task={task} comment={comment} mode={mode} disabled={locked} lock={lock} />
+              {followUp && (
+                <>
+                  <button type="button" className={original.secondary} disabled={locked || comment.dirty} onClick={followUp}>
+                    Schedule follow-up
+                  </button>
+                  <small>Creates a separate task. The current task stays open until you complete it.</small>
+                </>
+              )}
+            </div>
+          )}
+          {!call && comment.dirty && <p className={s.note} role="status">Unsaved comment. Return to Call to finish logging.</p>}
           <footer className={s.footer}>
             <button type="button" disabled={busy} onClick={closeDialog}>
               Back to queue
@@ -823,7 +847,7 @@ function OutreachDialog({ session, task, channel, close, onLogged, next }: Props
                 className={s.next}
                 type="button"
                 disabled={locked || !!pending || waiting}
-                onClick={next}
+                onClick={() => { if (canLeave()) next() }}
               >
                 Next task <ArrowRight size={15} />
               </button>

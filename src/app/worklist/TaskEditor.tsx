@@ -348,7 +348,10 @@ export function TaskEditor({
         </label>
         <div className="noticeText">
           HubSpot · {owner} · Riyadh time.{' '}
-          {existing ? 'Only the due date will change.' : 'The current task will stay open.'}
+          {existing
+            ? 'Only the due date and time change. This task stays open with its notes. No new task is created.'
+            : 'This creates a separate task with the note above. The current task stays open.'}
+          {existing?.raw.trials?.connected && ' A connected call is already logged. Choose New follow-up for another call.'}
         </div>
         {failure && (
           <div role="alert" className="problem">

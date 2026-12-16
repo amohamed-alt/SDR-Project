@@ -1432,7 +1432,18 @@ export default function Desk({ session }: { session: WorkSession }) {
                   {modal.task.raw.subject}
                   <br />
                   <br />
-                  This closes the task. It does not send or log a message.
+                  This closes only this task. It won’t schedule a follow-up, send a message or log one.
+                  <br />
+                  Saved HubSpot notes stay on the timeline. Session notes stay in this tab only.
+                  {modal.task.raw.contactId && modal.task.raw.companyId && all.some(
+                    (t) => t.id !== modal.task.id && t.pid === modal.task.pid &&
+                      t.raw.companyId === modal.task.raw.companyId && t.followup,
+                  ) && (
+                    <>
+                      <br />
+                      <strong>Another follow-up is open. Check Overview before scheduling another.</strong>
+                    </>
+                  )}
                 </p>
                 {failure && (
                   <p role="alert" className="problem">
@@ -1442,6 +1453,10 @@ export default function Desk({ session }: { session: WorkSession }) {
                 <div className="actions">
                   <button className="btn" onClick={close} disabled={busy}>
                     Cancel
+                  </button>
+                  <button className="btn" onClick={() => editor(modal.task)} disabled={busy}>
+                    <AlarmClock size={15} aria-hidden />
+                    Reschedule instead
                   </button>
                   <button className="btn primary" disabled={busy} onClick={() => submit(modal.task)}>
                     <Check size={15} />
@@ -1541,6 +1556,10 @@ export default function Desk({ session }: { session: WorkSession }) {
             session={session}
             channel={run.k}
             close={() => engage(null)}
+            followUp={readOnly || demo ? undefined : () => {
+              engage(null)
+              editor(undefined, run.t)
+            }}
             next={run.rest.length ? next : undefined}
             onLogged={(complete, channel, reused) => {
               // A rep can open a call task and switch to a different channel.

@@ -22,6 +22,7 @@ import {TrialRecovery} from "./TrialRecovery";
 import {invitationHeld,reviewHold,replyKinds, replyLabels, type ReplyKind} from "@/lib/reply-options";
 import {summarizeTrials,suggestedStep,type Trials} from "@/lib/trial-sequence";
 import {WorkspaceLog} from "./WorkspaceLog";
+import {SyncedComment,useCallComment} from "./CallComment";
 import {safeLinkedInProfileUrl} from "@/lib/linkedin-profile";
 import {clearReview,tabReviews,type ReturnTicket} from "@/lib/channel-review";
 import {ReturnedMessage} from "./ReturnedMessage";
@@ -189,6 +190,7 @@ function Contact({task,siblings,demoReview,onStop,ai,onComplete,onReschedule,can
  const [message,setMessage]=useState(""),[busy,updateBusy]=useState(false),[confirmDone,setConfirmDone]=useState(false);
  const [logged,record]=useState<Channel[]>(()=>steps.filter(c=>c!=="call"&&progress[c]));
  const [dialedAt,setDialedAt]=useState(0);
+ const comment=useCallComment();
  const modified=useRef(false),version=useRef(0);
  function markDirty(){
    version.current++;
@@ -202,10 +204,12 @@ function Contact({task,siblings,demoReview,onStop,ai,onComplete,onReschedule,can
  const reviewLocked=paused&&(!!progress.evidenceUnavailable||reviewHold(progress.evidence?.value));
  const holdInvite=reviewLocked||paused&&invitationHeld(progress.evidence?.value);
  const externalPending=!!returned&&!paused&&!uncertain&&!recovery;
+ const notifyEdits=useEffectEvent(()=>onDirty?.(comment.dirty||modified.current||externalPending));
+ useEffect(()=>{notifyEdits()},[comment.dirty]);
  function discardReturns(keys?:StopKeys){
    for(const c of ["whatsapp","linkedin"] as const)if(!keys||keys[c])clearReview(task,managerMode,c);
    updateReturns(prev=>keys?prev.filter(t=>!keys[t.channel]):[]);
-   if(!keys||returned&&keys[returned.channel])onDirty?.(modified.current);
+   if(!keys||returned&&keys[returned.channel])onDirty?.(modified.current||comment.dirty);
  }
  const [sector,chooseSector]=useState(inferSector(task));
  const hook=sectorHook(task,language,sector);
@@ -313,7 +317,7 @@ function Contact({task,siblings,demoReview,onStop,ai,onComplete,onReschedule,can
  const recipient=step==="whatsapp"?normalized:step==="email"?task.email:task.linkedin;
  const change=(c:Channel)=>{
    if(externalPending)return;
-   if(c==="call"&&step!=="call"&&progress.attempts&&!recovery){
+   if(c==="call"&&step!=="call"&&progress.attempts&&!recovery&&comment.activityId===undefined){
      record(prev=>prev.filter(k=>k!=="call"));setDialedAt(0);
    }
    if(!explicitLanguage&&c!=="call"){
@@ -375,7 +379,7 @@ function Contact({task,siblings,demoReview,onStop,ai,onComplete,onReschedule,can
  },[auto,language,step]);
  const preparing=writing||auto;
  async function complete() {
-  if(busy||!canWork||externalPending)return;
+  if(busy||!canWork||externalPending||comment.dirty)return;
   if(simulate){setConfirmDone(false);onComplete();return;}
   setBusy(true);
   try{
@@ -523,7 +527,7 @@ function Contact({task,siblings,demoReview,onStop,ai,onComplete,onReschedule,can
       done={(result,reused)=>{
        clearReview(task,managerMode,returned.channel);
        updateReturns(prev=>prev.filter(t=>t.channel!==returned.channel));
-       onDirty?.(modified.current);
+       onDirty?.(modified.current||comment.dirty);
        if(result==="logged"){
         mark(returned.channel,undefined,reused);
         if(!reused&&step!==returned.channel)setMessage(names[returned.channel]+" logged in HubSpot.");
@@ -609,7 +613,7 @@ function Contact({task,siblings,demoReview,onStop,ai,onComplete,onReschedule,can
     {source&&(simulate&&source.source?<small>Company news · {source.source.date} · <bdi>{source.source.title}</bdi></small>:<NewsEvidence result={source}/>)}
     {step==="call"?<div className={styles.row}>{task.type==="CALL"?<>
       <MaqsamCallButton phone={task.phone} owner={task.owner} country={task.country} taskId={task.id}
-        managerMode={managerMode} onPending={value=>{if(value)spoken.current=language;setBusy(value)}} onAccepted={()=>{spoken.current=language;record(prev=>prev.filter(c=>c!=="call"));setDialedAt(Date.now())}} disabled={busy||!normalized} className={styles.primary}/>
+        managerMode={managerMode} onPending={value=>{if(value)spoken.current=language;setBusy(value)}} onAccepted={()=>{spoken.current=language;comment.newAttempt();record(prev=>prev.filter(c=>c!=="call"));setDialedAt(Date.now())}} disabled={busy||!normalized||(comment.activityId!==undefined&&comment.dirty)} className={styles.primary}/>
       <small>{!normalized?"Check the phone number in HubSpot.":simulate?"Practice without calling the contact.":managerMode==="live"?
         "One click starts a live call on "+repLabel(task.owner,"en")+"’s open Maqsam dialer.":"Keep your Maqsam dialer open and signed in."}</small>
     </>:<small>Maqsam is available for call tasks.</small>}</div>:<>
@@ -630,7 +634,7 @@ function Contact({task,siblings,demoReview,onStop,ai,onComplete,onReschedule,can
       </div>{simulate&&<small>Preview here without opening an external app.</small>}
     </>}
     {(step==="call"||dialedAt>0)&&<div hidden={step!=="call"}>
-      <WorkspaceLog key={"call"+dialedAt} task={{...task,trials:progress}} channel="call" body={draft.call} managerMode={managerMode} dialedAt={dialedAt}
+      <WorkspaceLog key={"call"+dialedAt} comment={comment} task={{...task,trials:progress}} channel="call" body={draft.call} managerMode={managerMode} dialedAt={dialedAt}
         consent={false} disabled={busy} lock={setBusy} logged={logged.includes("call")} mark={(outcome,reused)=>mark("call",outcome,reused)}/>
     </div>}
     {simulate&&step!=="email"&&step!=="call"&&href&&<WorkspaceLog key={step} task={task} channel={step} body={draft[step]} managerMode={managerMode}
@@ -702,23 +706,25 @@ function Contact({task,siblings,demoReview,onStop,ai,onComplete,onReschedule,can
     </div>
     {trial&&!paused&&step==="call"&&!logged.includes("call")&&<small>Use Maqsam for attempt {progress.attempts+1}. A skipped step never counts as a call.</small>}
     </>}
+    {logged.includes("call")&&(step==="call"||comment.dirty||recovery)&&<SyncedComment task={task} mode={managerMode} comment={comment} disabled={busy} lock={setBusy}/>}
     <div className={styles.research}>
     <WorkspaceAts key={task.id} task={task} canWork={canWork} ai={ai} onPending={setBusy} disabled={busy} managerMode={managerMode}/>
     {canWork&&!uncertain&&!externalPending&&!simulate&&!channelBlocked(task,"call")&&!paused&&<FindPhone task={task} mode={managerMode} disabled={busy} lock={setBusy}/>}
     </div>
   </div>
   {canWork&&<div className={styles.done}>
+    {comment.dirty&&<small role="status">Save or clear your call comment before completing or rescheduling this task.</small>}
     {message&&<p role="status" className={styles.feedback}>{message}</p>}
      {!uncertain&&!externalPending&&!confirmDone&&next&&next!==step&&!paused&&!task.doNotContact&&<button className={styles.secondary} disabled={busy} onClick={()=>change(next)}>{step==="call"?"No answer · ":"Next · "}{label(next)}{next==="call"?" "+(progress.attempts+1):""} {arrow}</button>}
-    {!uncertain&&!externalPending&&!confirmDone&&onReschedule&&!task.workspaceStop&&(!taskChannel||!task.workspaceChannels?.[taskChannel])&&<TaskReschedule task={{...task,trials:progress}} disabled={busy} mode={managerMode} lock={setBusy} onSaved={onReschedule} onComplete={onComplete}/>}
+    {!uncertain&&!externalPending&&!confirmDone&&onReschedule&&!task.workspaceStop&&(!taskChannel||!task.workspaceChannels?.[taskChannel])&&<TaskReschedule task={{...task,trials:progress}} disabled={busy||comment.dirty} mode={managerMode} lock={setBusy} onSaved={onReschedule} onComplete={onComplete}/>}
     {confirmDone&&!externalPending?<><p>{simulate?"Advance in this simulation? The HubSpot task will stay open.":managerMode==="live"?
       "Complete "+repLabel(task.owner,"en")+"’s task in HubSpot?":"Complete this task in HubSpot?"}</p>
       {!simulate&&task.mailReceipt&&task.mailReceipt!=="logged"&&<p role="status" className={styles.warning}>
        {task.mailReceipt==="uncertain"?"Check the sender’s Gmail Sent folder first.":"Check sends has an unresolved HubSpot log for this email."} Completing removes this task from the open list.
       </p>}
       <button className={styles.secondary} disabled={busy} onClick={()=>setConfirmDone(false)}>Back</button>
-      <button className={styles.primary} disabled={busy} onClick={complete}>{simulate?"Confirm simulation":"Confirm completion"}</button></>:
-      <button className={styles.primary} disabled={busy||externalPending} onClick={()=>setConfirmDone(true)}><CheckCircle2 size={18}/>{simulate?"Simulate completion":progress.exhausted?"All trials done · Complete in HubSpot":"Mark done in HubSpot"}</button>}
+      <button className={styles.primary} disabled={busy||comment.dirty} onClick={complete}>{simulate?"Confirm simulation":"Confirm completion"}</button></>:
+      <button className={styles.primary} disabled={busy||externalPending||comment.dirty} onClick={()=>setConfirmDone(true)}><CheckCircle2 size={18}/>{simulate?"Simulate completion":progress.exhausted?"All trials done · Complete in HubSpot":"Mark done in HubSpot"}</button>}
     </div>}
  </section>
 }

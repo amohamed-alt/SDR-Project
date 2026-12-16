@@ -7,11 +7,12 @@ import {createJournaledTask,FollowupTaskError} from "./rm-task-journal.ts";
 import {acceptedDialReceipt,acceptedDialTime} from "./maqsam-dial.ts";
 import {maqsamPhone} from "./maqsam-phone.ts";
 import {trackConfirmation} from "./quality-receipts.ts";
+import {callComment,callCommentBody} from "./workspace-call-comment-text.ts";
 
 const id=z.string().regex(/^[1-9]\d{0,19}$/);
 const shared={taskId:id,contactId:id,companyId:id,confirm:z.literal(true)};
 export const logInput=z.discriminatedUnion("channel",[
-  z.strictObject({...shared,channel:z.literal("call"),attempt:z.number().int().min(1).max(3).optional(),outcome:z.enum(["connected","busy","no_answer","voicemail","wrong_number"])}),
+  z.strictObject({...shared,channel:z.literal("call"),comment:callComment.optional(),attempt:z.number().int().min(1).max(3).optional(),outcome:z.enum(["connected","busy","no_answer","voicemail","wrong_number"])}),
   z.strictObject({...shared,channel:z.enum(["whatsapp","linkedin"]),body:z.string().trim().min(1).max(5000).refine(t=>!privateBriefText(t)),
     consent:z.boolean().optional()}),
 ]);
@@ -46,6 +47,7 @@ function dataFor(input:Input,task:WorkspaceTask):Record<string,string> {
     hubspot_owner_id,hs_call_direction:"OUTBOUND",hs_call_disposition:dispositions[input.outcome],
     hs_call_status:input.outcome==="busy"?"BUSY":input.outcome==="no_answer"?"NO_ANSWER":"COMPLETED",
     hs_call_title:"Outbound call · SDR workspace",hs_call_to_number:task.phone,
+    ...(input.comment?{hs_call_body:callCommentBody(input.comment)}:{}),
   };
   return {
     hubspot_owner_id,hs_communication_channel_type:input.channel==="whatsapp"?"WHATS_APP":"LINKEDIN_MESSAGE",

@@ -25,7 +25,7 @@ function reply(code: string, status: number, details?:Awaited<ReturnType<typeof 
 export async function GET(request: NextRequest) {
   return repApi(request, "activity", async ({owner}) => {
     const taskId=crmId.parse(request.nextUrl.searchParams.get("taskId"));
-    return taskJson(await callStatus(owner,taskId,{lookup:getWorkspaceTask,crm,providerCalls:listMaqsamCalls}));
+    return taskJson(await callStatus(owner,taskId,{lookup:getWorkspaceTask,crm,providerCalls:listMaqsamCalls,includeActivityId:true}));
   });
 }
 

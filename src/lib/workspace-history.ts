@@ -2,7 +2,7 @@ import {ATTEMPT_DISPOSITIONS,CONNECTED_DISPOSITIONS,WRONG_NUMBER_DISPOSITION} fr
 import type {WorkspaceTask} from "./workspace-task-types.ts";
 import type {HubSpotRecord} from "./types.ts";
 type Crm=Pick<typeof import("./hubspot.ts"),"readAssociations"|"batchRead"|"confirmEmptyHistory">;
-const clean=(v:unknown)=>String(v||"").replace(/<[^>]*>/g," ").replace(/&nbsp;/gi," ").replace(/&amp;/gi,"&").replace(/\s+/g," ").trim().slice(0,380);
+const clean=(v:unknown,limit=380)=>String(v||"").replace(/<[^>]*>/g," ").replace(/&nbsp;/gi," ").replace(/&lt;/gi,"<").replace(/&gt;/gi,">").replace(/&amp;/gi,"&").replace(/\s+/g," ").trim().slice(0,limit);
 const at=(r:HubSpotRecord)=>{
   const raw=String(r.properties.hs_timestamp||r.createdAt);
   return /^\d{13}$/.test(raw)?Number(raw):Date.parse(raw)||0;
@@ -44,7 +44,7 @@ export async function contactHistory(crm:Crm,t:Pick<WorkspaceTask,"companyId"|"c
   const last=personal.length===people?.length?personal[0]:undefined;
   const note=notesChecked?checkedNotes[0]:undefined;
   return {contact:status(people,personal),company:status(accounts,company),count:personal.length,
-    lastCall:last?{at:at(last),note:clean(last.properties.hs_call_body),outcome:connected(last)?"Connected":disposition(last)===WRONG_NUMBER_DISPOSITION?"Wrong number":failed(last)?"Unanswered":"Unconfirmed"}:null,
+    lastCall:last?{at:at(last),note:clean(last.properties.hs_call_body,4000),outcome:connected(last)?"Connected":disposition(last)===WRONG_NUMBER_DISPOSITION?"Wrong number":failed(last)?"Unanswered":"Unconfirmed"}:null,
     lastNote:note?{at:at(note),note:clean(note.properties.hs_note_body)}:null,
     notesChecked};
 }

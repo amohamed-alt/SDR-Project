@@ -212,6 +212,14 @@ export async function createActivityOnce(kind:OutreachObject, properties:Record<
   },0);
 }
 
+// A call body is shared with the dialer. Never retry an old body over a later edit.
+export async function updateCallBodyOnce(id: string, body: string) {
+  if (!/^[1-9]\d{0,19}$/.test(id) || !body.trim()) throw Error("Invalid call comment");
+  await hubspotRequest("/crm/v3/objects/calls/" + id, {
+    method:"PATCH", body:JSON.stringify({properties:{hs_call_body:body}}),
+  },0);
+}
+
 export async function readActivity(kind:OutreachObject|"meetings",id:string,fields:string[]) {
   const query=new URLSearchParams({properties:fields.join(","),associations:"contacts,companies"});
   return hubspotRequest<HubSpotRecord & {associations?: Record<string,{results:{id:string}[]}>}>(

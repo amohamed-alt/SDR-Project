@@ -7,9 +7,11 @@ import type {WorkspaceTask} from "@/lib/workspace-task-types";
 import {repHeaders,type ManagerMode} from "@/lib/rep-view";
 import ui from "./OutreachHome.module.css";
 import s from "./WorkspaceLog.module.css";
+import {CommentField,type CommentState} from "./CallComment";
 
 const names={whatsapp:"WhatsApp",linkedin:"LinkedIn",call:"call"};
-export function WorkspaceLog({task,channel,body,consent,disabled,lock,logged,mark,managerMode,dialedAt=0,handoff,expiresAt,cancel,reviewing=false,copyFailed}:{
+export function WorkspaceLog({task,channel,body,consent,disabled,lock,logged,mark,managerMode,dialedAt=0,handoff,expiresAt,cancel,reviewing=false,copyFailed,comment}:{
+  comment?:CommentState;
   task:WorkspaceTask;channel:Exclude<Channel,"email">;body:string;consent:boolean;
   managerMode?:ManagerMode;dialedAt?:number;handoff?:string;expiresAt?:number;cancel?:()=>void;reviewing?:boolean;copyFailed?:boolean;
   disabled:boolean;lock:(pending:boolean)=>void;logged:boolean;mark:(outcome?:string,reused?:boolean)=>void;
@@ -25,7 +27,10 @@ export function WorkspaceLog({task,channel,body,consent,disabled,lock,logged,mar
   const [sync,setSync]=useState<"waiting"|"checking"|"pending"|"unknown">("waiting");
   const [provider,setProvider]=useState("");
   const [retry,recheck]=useState(0);
-  const matched=useEffectEvent((outcome?:string)=>mark(outcome));
+  const matched=useEffectEvent((outcome?:string,activityId?:string)=>{
+    comment?.matched(activityId);
+    mark(outcome);
+  });
   useEffect(()=>{
     if(!reconcile)return;
     const controller=new AbortController();
@@ -45,7 +50,7 @@ export function WorkspaceLog({task,channel,body,consent,disabled,lock,logged,mar
           setProvider(result.outcome==="no_answer"?"No answer":result.outcome==="busy"?"Busy":result.outcome==="wrong_number"?"Wrong number":result.outcome==="voicemail"?"Voicemail":"Connected");
           choose(previous=>previous||result.outcome);
         }
-        if(response.ok&&result.status==="logged")matched(result.outcome);
+        if(response.ok&&result.status==="logged")matched(result.outcome,result.activityId);
         else setSync(response.ok&&result.status==="pending"?"pending":"unknown");
       }catch{if(!signal.aborted)setSync("unknown");}
       finally{checking=false;}
@@ -74,16 +79,19 @@ export function WorkspaceLog({task,channel,body,consent,disabled,lock,logged,mar
   }
   async function submit(){
     if(pending.current||disabled||!ready)return;
-    if(simulate){mark(outcome);return;}
+    if(simulate){if(call)comment?.finish();mark(outcome);return;}
     if(!call&&(!expiresAt||expiresAt<=Date.now())){report("Confirmation expired. Check the conversation and HubSpot timeline before continuing.");return;}
     pending.current=true;
     lock(true);report("");
     const payload={taskId:task.id,companyId:task.companyId,contactId:task.contactId,channel,confirm:true,
-      ...(call?{outcome,...(task.trials?.attempts?{attempt:task.trials.attempts+1}:{})}:{body:sentText,consent,handoff})};
+      ...(call?{outcome,...(comment?.dirty?{comment:comment.text.trim()}:{}),...(task.trials?.attempts?{attempt:task.trials.attempts+1}:{})}:{body:sentText,consent,handoff})};
     try{
       const r=await fetch("/api/workspace/activity",{method:"POST",headers:{"Content-Type":"application/json",...repHeaders(task.owner,managerMode)},body:JSON.stringify(payload)});
       const data=await r.json();
-      if(r.ok&&data.logged)mark(outcome,data.reused);
+      if(r.ok&&data.logged){
+        if(call)comment?.finish();
+        mark(outcome,data.reused);
+      }
       else report(data.error||"Check the HubSpot timeline. Logging was not confirmed.");
     }catch{report("Connection interrupted. Check the HubSpot timeline before retrying.")}
     finally{pending.current=false;lock(false)}
@@ -109,6 +117,7 @@ export function WorkspaceLog({task,channel,body,consent,disabled,lock,logged,mar
           <option value="no_answer">No answer</option><option value="busy">Busy</option>
           <option value="voicemail">Left voicemail</option><option value="wrong_number">Wrong number</option>
         </select></label>:<strong>{simulate?names[channel]+" activity":"Did you send this to "+(task.firstName||task.company)+" on "+names[channel]+"?"}</strong>}
+      {call&&comment&&<CommentField value={comment.text} onChange={comment.edit} disabled={disabled} practice={simulate}/>}
       <button className={call||simulate?ui.secondary:ui.primary} type="button" disabled={!ready||disabled} onClick={submit}><BookCheck size={16} aria-hidden/>
         {simulate?"Simulate "+names[channel]+" log":"Log "+names[channel]+" in HubSpot"}
       </button>
