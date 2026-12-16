@@ -156,7 +156,7 @@ export function CareerCoverage({
           {total > 0 && (
             <>
               <div className={s.head}>
-                <strong>HubSpot · Zapier fields</strong>
+                <strong>HubSpot hiring fields</strong>
                 <span>
                   {complete} of {total} eligible companies with posting, application and ATS fields
                 </span>
@@ -267,7 +267,7 @@ export function CareerCoverage({
         </>
       )}
       <small>
-        Checks start on loading due and overdue tasks. Up to 600 company checks per Riyadh day. Results cover
+        The daily team scan and worklist share results for due and overdue tasks. Up to 4,000 source checks per Riyadh day. Results cover
         the public sources inspected.
       </small>
     </section>

@@ -777,6 +777,16 @@ export async function updateWorkspaceAtsOnce(id: string, properties: Record<stri
   }, 0);
 }
 
+// Separate from the interactive ATS editor. No creation, deletion or ownership fields.
+export async function fillHiringCompanyOnce(id:string,properties:Record<string,string>){
+ const allowed = new Set(["career_page_url","detected_ats","ats_status","ats_confidence","ats_evidence_url",
+  "ats_evidence_reason","career_portal_type","gtm_job_posting_channels","gtm_job_application_channels",
+  "gtm_hiring_channel_evidence","public_application_method"])
+ if(!/^[1-9]\d{0,19}$/.test(id)||!Object.keys(properties).length||
+  Object.entries(properties).some(([k,v])=>!allowed.has(k)||!v?.trim()||v.length>3000))throw Error("Invalid company fill")
+ await hubspotRequest("/crm/v3/objects/companies/"+id,{method:"PATCH",body:JSON.stringify({properties})},0)
+}
+
 // Bounded, user-triggered company lookup; candidates never establish meeting identity.
 export async function searchCompanyCandidates(query:string) {
  return scheduleSearch(()=>hubspotRequest<SearchResponse>('/crm/v3/objects/companies/search',{

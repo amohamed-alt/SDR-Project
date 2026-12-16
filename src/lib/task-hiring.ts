@@ -6,6 +6,7 @@ import { publicAtsLink, type WorkspaceAtsInfo } from "./workspace-ats-fields.ts"
 import { newsDomain } from "./workspace-news.ts";
 import { hiringState, scanTaskHiring, type HiringSubject, type TaskHiring } from "./task-hiring-source.ts";
 import { createCareerHistory } from "./task-hiring-history.ts";
+import { scanDailySource } from "./daily-source.ts";
 export type { TaskHiring } from "./task-hiring-source.ts";
 
 type Task = {
@@ -21,8 +22,8 @@ function companyItem(task: Task): Item | null {
   const domain = newsDomain(task.domain);
   if (!domain || shouldExcludeHiringCompany({domain, name:task.company})) return null;
   const urls = task.recruiting?.links?.slice(0,8).map(link => publicAtsLink(link.url)).filter(Boolean) || [];
-  const subject = {domain, company:task.company, career:publicAtsLink(task.ats.careerUrl), evidence:publicAtsLink(task.ats.evidenceUrl), urls};
-  const key = createHash("sha256").update(JSON.stringify([task.companyId, subject])).digest("hex");
+  const subject = {domain, company:task.company, vendor:task.ats.vendor||'', career:publicAtsLink(task.ats.careerUrl), evidence:publicAtsLink(task.ats.evidenceUrl), urls};
+  const key = createHash("sha256").update(JSON.stringify(['team-v2',task.companyId, subject])).digest("hex");
   const identity=createHash("sha256").update(JSON.stringify([task.companyId,domain])).digest("hex");
   return {key, subject, identity, due:Date.parse(task.due || "") || Infinity, id:task.companyId};
 }
@@ -54,8 +55,8 @@ export function createTaskHiring(options: {
   directory?: string; now?: () => number; scan?: typeof scanTaskHiring; limit?: number;
 } = {}) {
   const now = options.now ?? Date.now;
-  const scan = options.scan ?? scanTaskHiring;
-  const limit = options.limit ?? 600;
+  const scan = options.scan ?? scanDailySource;
+  const limit = options.limit ?? 4000;
   const dir = options.directory ?? process.env.SDR_WORKSPACE_DIR ?? "/app/data/workspace";
   const file = path.join(dir, filename);
   const historyFile=path.join(dir,"career-history-v1.json");
@@ -95,6 +96,7 @@ export function createTaskHiring(options: {
       if (!Array.isArray(saved.results) || !/^\d{4}-\d\d-\d\d$/.test(saved.day)||saved.day>currentDay) return;
       currentDay=saved.day;
       for (const [key,value,identity] of saved.results.slice(0,limit)) {
+        if(saved.day===dayAt(now()) && saved.schema!==2)continue;
         if (/^[a-f0-9]{64}$/.test(key) && Array.isArray(value?.jobs) && Date.parse(value.checkedAt) <= now() &&
             dayAt(Date.parse(value.checkedAt)) === currentDay) {
           cache.set(key,value);
@@ -112,7 +114,7 @@ export function createTaskHiring(options: {
     writing = writing.then(async () => {
       await mkdir(/* turbopackIgnore: true */ dir,{recursive:true,mode:0o700});
       dirty = false;
-      await snapshot(file,{day:currentDay,results:[...cache].map(([key,h])=>[key,h,identities.get(key)])});
+      await snapshot(file,{schema:2,day:currentDay,results:[...cache].map(([key,h])=>[key,h,identities.get(key)])});
     }).catch(() => {
       dirty = false;
       console.warn("Daily career signals are available in memory only.");
@@ -121,7 +123,7 @@ export function createTaskHiring(options: {
 
   function pump() {
     refreshDay();
-    while (waiting.size && running.size < 4 && cache.size + running.size < limit) {
+    while (waiting.size && running.size < (options.scan?4:10) && cache.size + running.size < limit) {
       const item = [...waiting.values()].reduce((best,row) => row.due < best.due ? row : best);
       waiting.delete(item.key);
       running.add(item.key);
@@ -147,7 +149,7 @@ export function createTaskHiring(options: {
     pump();
   }
 
-  async function lookup(tasks: readonly Task[]) {
+  async function lookup(tasks: readonly Task[],retry=false) {
     await (ready ??= restore());
     refreshDay();
     const byCompany = new Map<string,TaskHiring>();
@@ -155,6 +157,8 @@ export function createTaskHiring(options: {
     const todayEnd = Date.parse(currentDay + "T23:59:59.999+03:00");
     for (const item of items) {
       if (byCompany.has(item.id)) continue;
+      const prior=cache.get(item.key);
+      if(retry&&prior&&(prior.status==='unavailable'||(prior.status==='unconfirmed'&&!prior.applyVia)))cache.delete(item.key);
       const saved = cache.get(item.key);
       if (saved) { byCompany.set(item.id,saved); continue; }
       // Reserve the budget for work due today or earlier, including follow-ups.
@@ -179,9 +183,18 @@ export function createTaskHiring(options: {
   return {lookup, idle};
 }
 
-let daily: ReturnType<typeof createTaskHiring> | undefined;
+const scope=globalThis as typeof globalThis & {__sdrTeamHiringWorker?:ReturnType<typeof createTaskHiring>}
+const shared=()=>scope.__sdrTeamHiringWorker??=createTaskHiring()
 export async function taskHiring(tasks: readonly Task[]) {
   if (!tasks.length || process.env.DEMO_MODE === "true" || process.env.NODE_TEST_CONTEXT ||
       process.env.SDR_DAILY_CAREERS === "false") return new Map<string,TaskHiring>();
-  return (daily ??= createTaskHiring()).lookup(tasks);
+  return shared().lookup(tasks);
+}
+
+export async function awaitTaskHiring(tasks:readonly Task[],retry=false){
+  if(!tasks.length||process.env.DEMO_MODE==="true"||process.env.SDR_DAILY_CAREERS==="false")return new Map<string,TaskHiring>()
+  const worker=shared()
+  await worker.lookup(tasks,retry)
+  await worker.idle()
+  return worker.lookup(tasks)
 }

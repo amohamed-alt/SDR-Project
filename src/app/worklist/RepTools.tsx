@@ -382,7 +382,7 @@ function CorrectionForm({ task, session }: Props) {
         </>
       ) : null}
       <small>
-        Company-wide review in this workspace. No change to HubSpot or Zapier. Only a manager can restore
+        Company-wide review in this workspace. This correction stays here. Only a manager can restore
         hooks after verification.
       </small>
       {canWrite ? (

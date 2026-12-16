@@ -81,7 +81,12 @@ export function coverageStatus(t:WorkspaceTask,now=Date.now()):{status:CoverageS
   if(h.status==='verified'&&h.jobs.length)return {status:'jobs',reason:h.graduate?.title||h.jobs[0].title}
   if(h.status==='empty')return {status:'empty',reason:'No open roles on checked source'}
   if(h.applyVia&&publicAtsLink(h.applyUrl||''))return {status:'route',reason:applicationName[h.applyVia]}
-  const reason=h.issue==='javascript'?'Needs JavaScript':h.issue==='no_link'?'No verified careers link':'No dated opening verified'
+  const issues:Partial<Record<NonNullable<TaskHiring['issue']>,string>>={
+    javascript:'Needs JavaScript',no_link:'No verified careers link',closed:'Posting closed',
+    undated:'Posting date unverified',expired:'Expired or stale job',external:'External portal not verified',
+    ownership:'Employer not confirmed',details:'Job detail not verified',board:'Board unavailable',
+  }
+  const reason=h.issue&&issues[h.issue]||'No dated opening verified'
   return {status:'review',reason}
 }
 

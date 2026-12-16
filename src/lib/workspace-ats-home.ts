@@ -2,6 +2,7 @@ import dns from "node:dns";
 import https from "node:https";
 import { BlockList, isIPv4 } from "node:net";
 import { newsDomain } from "./workspace-news.ts";
+import { createGunzip, createBrotliDecompress } from "node:zlib";
 
 const special = new BlockList();
 for (const [network, bits] of [
@@ -22,7 +23,7 @@ export async function readEmployerHome(domain: string, host: string): Promise<st
 
 // The caller verifies ownership of the page or board tenant. No redirects,
 // cookies, CRM data or third-party search credits go into these reads.
-export async function readPublicCareerResource(url: URL, accept: "text/html" | "application/json", limit = 1_000_000) {
+export async function readPublicCareerResource(url: URL, accept: "text/html" | "application/json", limit = 1_000_000, taskPage=false, hops=0) {
   const host = url.hostname;
   if (url.protocol !== "https:" || url.username || url.password || url.port ||
       !/^(?:[a-z0-9-]+\.)+[a-z]{2,63}$/.test(host) || /\.(?:internal|test|local|localhost|invalid|example|onion|arpa)$/.test(host)) {
@@ -33,7 +34,7 @@ export async function readPublicCareerResource(url: URL, accept: "text/html" | "
     const req = https.get({
       hostname: host, port: 443, path: url.pathname + url.search, agent: false, family: 4, signal,
       servername: host, rejectUnauthorized: true, maxHeaderSize: 32_768,
-      headers: { Accept: accept, "Accept-Encoding": "identity" },
+      headers: { Accept: accept, "Accept-Encoding": "identity", ...(taskPage?{"User-Agent":"Talentera-Public-Careers/1.0"}:{}) },
       // Resolve once inside the connection and pin a public address. Keep TLS
       // certificate checks and SNI bound to the original employer hostname.
       lookup(name, _, done) {
@@ -53,22 +54,47 @@ export async function readPublicCareerResource(url: URL, accept: "text/html" | "
       response.on("error", fail);
       response.once("aborted", fail);
       const headers = response.headers;
-      if (response.statusCode !== 200 || (headers["content-type"] || "").split(";")[0].trim().toLowerCase() !== accept ||
-          (headers["content-encoding"] || "identity") !== "identity" || Number(headers["content-length"]) > limit) {
+      if(taskPage && accept==='text/html' && hops<2 && [301,302,303,307,308].includes(response.statusCode||0)){
+        const next=careerRedirect(url,headers.location)
+        if(!next)return fail()
+        response.resume()
+        resolve(readPublicCareerResource(next,accept,limit,true,hops+1))
+        return
+      }
+      const mime = (headers["content-type"] || "").split(";")[0].trim().toLowerCase()
+      const encoding=headers["content-encoding"] || "identity"
+      if (response.statusCode !== 200 || (mime!==accept && !(taskPage && accept==='application/json' && mime==='application/vnd.oracle.adf.resourcecollection+json')) ||
+          !(taskPage?['identity','gzip','br']:['identity']).includes(encoding) || Number(headers["content-length"]) > limit) {
         return fail();
       }
       const chunks: Buffer[] = [];
       let bytes = 0;
-      response.on("data", (chunk: Buffer) => {
+      const stream=encoding==='identity'?response:response.pipe(encoding==='gzip'?createGunzip():createBrotliDecompress())
+      if(stream!==response)stream.on('error',fail)
+      stream.on("data", (chunk: Buffer) => {
         bytes += chunk.length;
-        if (bytes > limit) return fail();
+        if (bytes > limit) {stream.destroy();return fail()}
         chunks.push(chunk);
       });
-      response.once("end", () => {
+      stream.once("end", () => {
         if (!response.complete || !bytes || bytes > limit) return fail();
         resolve(Buffer.concat(chunks).toString("utf8"));
       });
     });
     req.on("error", reject);
   });
+}
+
+// Allow canonical HTTPS and language redirects for the same public page only.
+// Every hop repeats address checks. No session, query, or arbitrary redirect target.
+export function careerRedirect(from:URL, location?:string) {
+  if(!location || location.length>600 || /[%\\@\s]/.test(location))return
+  try{
+    const u=new URL(location,from)
+    if(u.protocol!=='https:'||u.port||u.username||u.password||u.search||u.hash||u.href===from.href)return
+    if(u.hostname.replace(/^www\./,'')!==from.hostname.replace(/^www\./,''))return
+    const normalize=(s:string)=>s.toLowerCase().replace(/^\/[a-z]{2}(?:[-_][a-z]{2})?(?=\/|$)/,'').replace(/\/+$/,'')
+    if(normalize(u.pathname)!==normalize(from.pathname)||/login|logout|admin|unsubscribe|submit|delete|cancel|remove|withdraw|reset|auth/i.test(u.pathname))return
+    return u
+  }catch{return}
 }

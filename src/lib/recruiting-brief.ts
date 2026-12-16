@@ -54,8 +54,8 @@ export function hiringBrief(t: WorkspaceTask, now = Date.now()) {
         : liveVia === 'form'
           ? 'direct_cv_form'
           : undefined
-  const methods = Array.from(new Set([...(via ? [via] : []), ...(e?.methods || [])]))
-  const posting = e?.posting || []
+  const methods = Array.from(new Set([...(via ? [via] : []), ...(job && live?.portalVendor ? ['ats_portal' as const] : []), ...(e?.methods || [])]))
+  const posting = Array.from(new Set([...(e?.posting || []), ...(job?['company_careers' as const]:[])]))
   const recentChannels = recent(e?.observed, now, evidenceDays)
   // A CRM research date can be much newer than the individual ad it links to.
   // Keep the ad as context, without treating its instructions as current policy.
@@ -104,7 +104,7 @@ export function hiringBrief(t: WorkspaceTask, now = Date.now()) {
       : ''
   // Hosting a verified job board is evidence of a public portal, not of the employer's internal software.
   const host = job && publicAtsLink(live?.sourceUrl || '') ? new URL(live!.sourceUrl).hostname : ''
-  const board = /^(job-)?boards\.greenhouse\.io$/.test(host)
+  const board = job && live?.portalVendor ? live.portalVendor : /^(job-)?boards\.greenhouse\.io$/.test(host)
     ? 'Greenhouse'
     : /^jobs(\.eu)?\.lever\.co$/.test(host)
       ? 'Lever'

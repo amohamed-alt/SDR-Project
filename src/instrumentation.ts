@@ -3,8 +3,10 @@ export async function register() {
     const { startDashboardWarmup } = await import("@/lib/dashboard-snapshot");
     const { startRmWorkspaceWarmup } = await import("@/lib/rm-journey");
     const { startMorningSchedule } = await import("@/lib/morning-schedule");
+    const { startTeamHiringSchedule } = await import("@/lib/team-hiring-schedule");
     startDashboardWarmup();
     startRmWorkspaceWarmup();
     startMorningSchedule();
+    startTeamHiringSchedule();
   }
 }

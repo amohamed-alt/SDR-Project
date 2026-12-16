@@ -4,6 +4,7 @@ import { CalendarClock, BriefcaseBusiness, ChartNoAxesCombined, Building2, Prese
 import type { WorkSession } from './Gate'
 import { dateFrom, type Task } from './queue'
 import { CareerCoverage } from './CareerIntel'
+import { TeamHiring } from './TeamHiring'
 import { TriggerResults } from './TriggerResults'
 import { DayPlan } from './InsightPlan'
 import { AccountReview, Events } from './OpportunityReview'
@@ -51,6 +52,7 @@ export function Insights({ session, tasks, onOpen, partial }: Props) {
           The worklist is incomplete. Company checks, commitments and matching tasks may still change.
         </p>
       )}
+      {session.actor==='manager'&&area==='Career coverage'&&<TeamHiring session={session}/>}
       <div hidden={area !== 'Career coverage'}>
         <CareerCoverage
           key={session.owner + dateFrom()}

@@ -90,7 +90,7 @@ export function recruitingEvidence(fields: Record<string, unknown>): RecruitingE
   const observed = safeDate(raw)
   const links: EvidenceSource[] = []
   let mailbox: string | undefined
-  // Zapier/CRM evidence can also include names, notes and private addresses.
+  // CRM evidence can also include names, notes and private addresses.
   // Return only typed fields and public links, never the original free text.
   for (const fragment of raw.split(/[|\r\n]/).slice(0, 20)) {
     const url = publicAtsLink(fragment.match(/https:\/\/[^\s|<>"→]+/i)?.[0]?.replace(/[.,;)]+$/, '') || '')
