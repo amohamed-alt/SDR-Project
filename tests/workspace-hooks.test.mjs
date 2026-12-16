@@ -190,3 +190,52 @@ test("only the confirmed body with its generated ask earns that angle, including
  assert.equal(report.filter(r=>r.label==="Edited or local").length,2);
  assert.doesNotMatch(JSON.stringify(report),/Omar|graduate check|Which figure/);
 });
+
+test("one recorded send uses all companies before filtering rows, with no identity or text in the report",async t=>{
+ const dir=await mkdtemp(path.join(os.tmpdir(),"hook-coverage-"));
+ t.after(()=>rm(dir,{recursive:true,force:true}));
+ const {readFile,readdir}=await import("node:fs/promises");
+ const day=86_400_000,now=Date.parse("2026-12-16T10:00:00Z");
+ let at=now;
+ t.mock.method(Date,"now",()=>at);
+ const send=async(days,owner,contactId,companyId,channel="email",delegate=false)=>{
+   at=now-day*days;
+   const taskId="33"+contactId;
+   const m={taskId,contactId,companyId,channel,subject:"Private billing question",body:"Private hiring text"};
+   await trackTouch(owner,m,dir,delegate);
+   await trackTouch(owner,m,dir,delegate);
+ };
+ await send(75,"daniel","11101","980654300");
+ await send(33,"marita","11102","980654301","whatsapp");
+ await send(28,"daniel","11103","980654301");
+ await send(25,"daniel","11104","980654302");
+ assert.equal(await trackOutcome("daniel","11104","positive","email",dir,undefined,{companyId:"980654302",at}),true);
+ await send(19,"daniel","11105","980654303");
+ await send(19,"daniel","11106","980654303");
+ await send(16,"daniel","11107","980654304");
+ await send(7,"marita","11108","980654304","linkedin",true);
+ await send(6,"daniel","11109","980654305");
+ at=now;
+ const crm={batchRead:async()=>{throw Error("No contact lookup")},readAssociations:async()=>{throw Error("No contact lookup")}};
+ const mature=await hookReport(dir,crm,true);
+ assert.equal(mature.length,1);
+ assert.deepEqual(mature[0].companies,{known:4,single:1,overlap:4,unknown:0,incomplete:0});
+ assert.equal(mature[0].sent,5);
+ const all=await hookReport(dir,crm);
+ assert.deepEqual(all.find(x=>x.owner==="daniel").companies,{known:5,single:1,overlap:4,unknown:0,incomplete:1});
+ assert.equal(all.find(x=>x.operator==="manager").companies.overlap,1);
+ const solo=await hookReport(dir,crm,false,true);
+ assert.equal(solo.length,1);
+ assert.deepEqual([solo[0].sent,solo[0].fullWindow,solo[0].people,solo[0].replies,solo[0].positive],[1,1,1,1,1]);
+ assert.doesNotMatch(JSON.stringify({all,mature,solo}),/9806543|1110|Private|account|firm|[a-f\d]{64}/u);
+ const folder=path.join(dir,"hooks-v1","sent");
+ for(const file of await readdir(folder)){
+   assert.doesNotMatch(await readFile(path.join(folder,file),"utf8"),/9806543\d\d|Private|contactId|companyId/);
+ }
+ await send(22,"marita","11110",undefined,"whatsapp");
+ at=now;
+ const unknown=await hookReport(dir);
+ assert.equal(unknown.find(x=>x.owner==="daniel").companies.unknown,2);
+ assert.equal(unknown.find(x=>x.channel==="whatsapp").companies.unknown,1);
+ assert.deepEqual(await hookReport(dir,undefined,false,true),[]);
+});

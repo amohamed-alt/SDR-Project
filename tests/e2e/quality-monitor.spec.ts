@@ -299,3 +299,76 @@ test("an unanswered attempt can be marked for sync checks without a performance 
  await expect(panel).toContainText("Sync review · no score");
  expect(writes[0].review).toEqual({kind:"sync"});
 });
+
+test("hook practice and coverage never reveal a real recipient, send a message, or call a model",async({page})=>{
+ const {posts}=await setup(page);
+ const paths:string[]=[];
+ const base={
+   label:"One invitation · Reply",lang:"ar",market:"SA",owner:"marita",sector:"retail",example:"retail",news:false,
+   people:3,operator:"rep",channel:"whatsapp",evidence:{example:2,price:0,process:0,need:0,meeting:0,declined:0,unknown:0},
+   sent:3,positive:1,replies:2,meetings:0,held:0,noShows:0,changed:0,upcoming:0,unverified:0,fullWindow:3,
+   qualified:0,notQualified:0,companies:{known:3,overlap:2,single:0,unknown:1,incomplete:0},
+ };
+ await page.route("**/api/workspace/hooks*",route=>{
+   const u=new URL(route.request().url());
+   paths.push(u.search);
+   return route.fulfill({json:{rows:u.searchParams.get("company")==="single"?[]:[base]}});
+ });
+ await button(page,"Assign").click();
+ await button(page,"Hook performance").click();
+ const panel=page.getByRole("region",{name:"Hook outcomes"});
+ const coverage=panel.getByRole("group",{name:"Company history"});
+ await expect(coverage).toContainText("2 overlap");
+ await expect(coverage).toContainText("1 unknown");
+ await expect(panel.getByRole("row",{name:/One invitation/})).not.toContainText("%");
+ await panel.getByRole("button",{name:/Review One invitation/}).click();
+ const d=page.getByRole("dialog",{name:"Review this hook"});
+ await expect(d).toContainText("Try one more specific question");
+ await expect(d).toContainText("Local rehearsal");
+ await expect(d).toContainText("سامي");
+ await expect(d).toContainText("تالنتيرا");
+ await expect(d).not.toContainText("Skyline");
+ await expect(d.getByRole("link")).toHaveCount(0);
+ await expect(d.getByRole("button")).toHaveCount(1);
+ await expect(d.locator('[dir="rtl"]')).toHaveCount(1);
+ await page.setViewportSize({width:390,height:844});
+ expect(await d.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+ if(process.env.SDR_WALKTHROUGH_DIR)await d.screenshot({path:process.env.SDR_WALKTHROUGH_DIR+"/hook-rehearsal-21.png",animations:"disabled"});
+ await d.getByRole("button",{name:"Close"}).click();
+ await panel.getByLabel("Company scope").selectOption("single");
+ await expect(panel).toContainText("No sends with a complete company history");
+ await panel.getByLabel("Observation window").selectOption("full");
+ await expect(panel).toContainText("No sends with a complete company history");
+ expect(paths).toEqual(["","?company=single","?window=full&company=single"]);
+ expect(posts).toEqual([]);
+});
+
+test("one booking request and two price-only labels stay distinct inside a manager review",async({page})=>{
+ const {posts}=await setup(page);
+ const orig={label:"Candidate replies · Meeting",lang:"en",market:"EG",owner:"daniel",operator:"rep",sector:"support",example:"refund",news:false,
+   channel:"email",evidence:{example:0,price:2,process:0,need:0,meeting:1,declined:0,unknown:1},
+   sent:10,people:9,positive:1,replies:4,meetings:0,held:0,noShows:0,changed:0,upcoming:0,unverified:0,fullWindow:5,
+   qualified:0,notQualified:0,companies:{known:7,overlap:5,single:0,unknown:0,incomplete:5}};
+ const other={...orig,owner:"marita",label:"Handover · Reply",market:"SA",operator:"manager",channel:"whatsapp",lang:"ar",sent:20,people:20,fullWindow:20,
+   companies:{known:20,overlap:0,single:20,unknown:0,incomplete:0}};
+ await page.route("**/api/workspace/hooks*",route=>route.fulfill({json:{rows:[orig,other]}}));
+ await button(page,"Assign").click();
+ await button(page,"Hook performance").click();
+ const panel=page.getByRole("region",{name:"Hook outcomes"});
+ await expect(panel.getByRole("row",{name:/Handover/})).toContainText("20%");
+ await panel.getByLabel("Filter by channel").selectOption("email");
+ await expect(panel.getByRole("row",{name:/Handover/})).toHaveCount(0);
+ await expect(panel.getByRole("group",{name:"Company history"})).toContainText("5 overlap");
+ await expect(panel.getByRole("group",{name:"Buyer responses"})).toContainText("2 Price only");
+ await expect(panel.getByRole("group",{name:"Buyer responses"})).toContainText("1 Asked to meet");
+ await panel.getByRole("button",{name:/Review Candidate replies/}).click();
+ const d=page.getByRole("dialog",{name:"Review this hook"});
+ await expect(d).toContainText("1 of 4 replies asked to meet");
+ await expect(d).toContainText("2 price-only");
+ await expect(d).toContainText("5 sends still have time");
+ await expect(d).not.toContainText("Local rehearsal");
+ await expect(d.getByRole("button")).toHaveCount(1);
+ await page.keyboard.press("Escape");
+ await expect(d).not.toBeVisible();
+ expect(posts).toEqual([]);
+});

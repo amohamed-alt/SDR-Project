@@ -24,3 +24,24 @@ small.note{padding:9px 12px;background:#fff5d7;color:#754409;border-radius:8px}
 .signals span{padding:5px 9px;border-radius:12px;background:#f1f6f5}
 .signals small{flex-basis:100%}
 .signal{display:block;margin-top:3px;color:#305b4f}
+
+.company{border:1px solid #d9e9e4;background:#fbfdfc;border-radius:12px;padding:12px 14px}
+.company span{background:#e8f6f0}
+.review{display:block;margin-top:6px;border:1px solid #c7e1d6;border-radius:8px;min-height:32px;padding:5px 11px;font-size:13px;font-weight:650;background:#fff;color:var(--green);cursor:pointer}
+.review:focus-visible,.review:hover{background:var(--mint);outline:2px solid var(--green);outline-offset:1px}
+dialog.guide{width:min(94vw,560px);max-height:90dvh;overflow:auto;background:white;overscroll-behavior:contain}
+.guide>div{display:grid;gap:12px;padding:clamp(14px,3vw,22px);overflow-wrap:anywhere}
+.guide h3,.guide p{margin:0}
+.guide p{font-size:15px;line-height:1.5}
+.guide small{display:block;line-height:1.48;white-space:normal}
+.context,.takeaway,.reasons,.rehearsal{display:grid;gap:5px;text-align:left;min-width:0}
+.context b{font-size:18px}
+.takeaway{background:#ebf8f1;border-radius:12px;border-left:4px solid #10704d;padding:12px 14px;color:#103d30}
+.takeaway h3{font-size:16px}
+.reasons{font-size:14px;gap:7px}
+.reasons>div{display:flex;flex-wrap:wrap;gap:5px}
+.reasons span{padding:3px 9px;background:#f1f5f4;border-radius:9px;font-size:13px}
+.rehearsal{border-top:1px solid #d6e8de;padding-top:12px}
+.rehearsal>div{margin-top:4px;padding:12px 14px;border-radius:10px;background:#f5f7f7;text-align:start;font-size:15px;white-space:pre-line;line-height:1.6}
+.rehearsal>div[dir=rtl]{font-family:Tahoma,Arial,sans-serif;line-height:1.9;font-size:16px}
+.rehearsal b{display:block;padding-bottom:8px}
