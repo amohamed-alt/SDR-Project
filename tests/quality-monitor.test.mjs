@@ -222,3 +222,66 @@ test("Arabic contact information is masked before excerpts and transcript eviden
  const output=qualityConversation([other],1,r.id,now);
  assert.equal(output.text.split("\n").length,3);assert.doesNotMatch(output.text,/[٠-٩]{3}/);
 });
+
+test("midnight cannot hide the second Maqsam candidate on either side of a timed CRM entry",async()=>{
+  const midnight=Date.parse("2026-12-15T00:00:00+03:00");
+  const provider=(callId,seconds)=>({...base,callId,timestamp:midnight/1000+seconds});
+  const activity=(seconds,number=entry.properties.hs_call_to_number)=>({...entry,properties:{...entry.properties,
+    hs_timestamp:iso(midnight+seconds*1000),hs_call_to_number:number,hs_call_body:"A competing note"}});
+  for(const [left,right,logged] of [[-30,30,5],[-159,20,-70],[-60,60,30]]){
+    const deps=mock([provider(1,left),provider(2,right)],[activity(logged)]);
+    const today=(await qualityReport(1,deps,now)).team[0];
+    assert.deepEqual([today.provider,today.crm,today.matched,today.unresolved],[1,logged<0?0:1,0,1]);
+    assert.equal(today.rows[0].conflict,"record-reused");
+    assert.equal(today.rows[0].match,undefined);
+    assert.doesNotMatch(JSON.stringify(today.rows),/competing note/);
+    const week=(await qualityReport(7,deps,now)).team[0];
+    assert.deepEqual([week.provider,week.crm,week.matched,week.unresolved],[2,1,0,2]);
+    assert.deepEqual(week.rows.map(r=>r.sync),["ambiguous","ambiguous"]);
+  }
+  const probable=(await qualityReport(1,mock([provider(1,-30),provider(2,30)],[activity(5,null)]),now)).team[0];
+  assert.equal(probable.rows[0].conflict,"record-reused");
+  const single=(await qualityReport(1,mock([provider(1,-161),provider(2,20)],[activity(-70)]),now)).team[0];
+  assert.deepEqual([single.provider,single.crm,single.matched],[1,0,1]);
+});
+
+test("an otherwise unclaimed outbound log for the other rep needs review, never a repair or a transferred note",async()=>{
+  const other=(patch={})=>({id:"701",properties:{...entry.properties,hubspot_owner_id:SDR_OWNERS.marita.ownerId,
+    hs_call_body:"Do not copy this",...patch}});
+  const read=async(logs,calls=[base])=>(await qualityReport(1,mock(calls,logs),now)).team;
+  const [daniel,marita]=await read([other()]);
+  assert.deepEqual([daniel.crm,marita.crm,daniel.matched,daniel.missing,daniel.unresolved],[0,1,0,0,1]);
+  const r=daniel.rows[0];
+  assert.deepEqual([r.sync,r.conflict,r.match,r.disposition],["ambiguous","other-owner",undefined,undefined]);
+  assert.doesNotMatch(JSON.stringify(r),/Do not copy this|review\/701/);
+  for(const patch of [{hs_call_direction:"INBOUND"},{hs_call_direction:""},{hs_call_to_number:null},
+    {hs_call_to_number:"+966544440000"},{hs_timestamp:iso(at+91_000)}]){
+    const [d]=await read([other(patch)]);
+    assert.equal(d.missing,1,JSON.stringify(patch));
+  }
+  // A distinct outbound call by the other owner already accounts for the log.
+  const [d,m]=await read([other()],[base,{...base,agentName:"Marita Chedid",callId:55,timestamp:at/1000+5}]);
+  assert.deepEqual([d.missing,d.unresolved,m.matched],[1,0,1]);
+});
+
+test("a same-contact CRM entry to another number in the window is a conflict, not a match",async()=>{
+  const different={...entry,properties:{...entry.properties,hs_call_to_number:"+966500000003",hs_call_body:"Different line"}};
+  const report=await qualityReport(1,mock([base],[different]),now);
+  const row=report.team[0].rows[0];
+  assert.equal(row.conflict,"different-number");
+  assert.equal(row.sync,"ambiguous");
+  assert.equal(row.match,undefined);
+  assert.doesNotMatch(JSON.stringify(row),/Different line/);
+  const independent=mock([base],[different]);
+  independent.crm.readAssociations=async()=>new Map([["200",["19"]]]);
+  assert.equal((await qualityReport(1,independent,now)).team[0].missing,1);
+});
+
+test("a missing Maqsam number can still explain the other rep's activity by contact and time",async()=>{
+  const other={id:"900",properties:{...entry.properties,hubspot_owner_id:SDR_OWNERS.marita.ownerId}};
+  const provider={...base,callId:52,agentName:"Marita Chedid",timestamp:at/1000+14,phone:""};
+  const [d,m]=(await qualityReport(1,mock([base,provider],[other]),now)).team;
+  assert.equal(m.probable,1);
+  assert.equal(d.missing,1);
+  assert.equal(d.rows[0].conflict,undefined);
+});

@@ -14,6 +14,7 @@ function valid(value:PhoneSettings){
 
 export function PhoneCredits(){
   const [state,set]=useState<PhoneSettings>();
+  const [readAttempt,retryRead]=useState(0);
   const [limits,edit]=useState<PhoneLimits>(defaultLimits);
   const [busy,lock]=useState(false),[connecting,connect]=useState(false),[price,confirm]=useState(false);
   const [note,tell]=useState(""),[error,report]=useState("");
@@ -24,13 +25,13 @@ export function PhoneCredits(){
   }
   useEffect(()=>{
     const req=new AbortController();
-    void fetch(endpoint,{signal:req.signal,cache:"no-store"}).then(async r=>{
+    void fetch(endpoint,{signal:req.signal,cache:"no-store",redirect:"error"}).then(async r=>{
       if(!r.ok)throw Error();
       const data=await r.json();
       if(!req.signal.aborted)apply(data);
-    }).catch(()=>{if(!req.signal.aborted)report("Phone settings unavailable. Refresh to check.");});
+    }).catch(()=>{if(!req.signal.aborted)report("Phone settings unavailable.");});
     return ()=>req.abort();
-  },[]);
+  },[readAttempt]);
   async function submit(action:"balance"|"connect"|"limits"|"disconnect"){
     if(pending.current)return;
     if(action==="disconnect"&&!window.confirm("Turn off paid lookups for both reps and remove the saved key? Cached results and daily usage stay available."))return;
@@ -95,5 +96,7 @@ export function PhoneCredits(){
     </>:!error&&<small>Reading phone credit limits…</small>}
     {(busy||note)&&<small role="status">{busy?"Checking settings…":note}</small>}
     {error&&<p className={ui.warning} role="alert">{error}</p>}
+    {!state&&error&&<div><button type="button" className={ui.secondary}
+      onClick={()=>{report("");retryRead(n=>n+1)}}>Retry phone settings</button></div>}
   </section>;
 }

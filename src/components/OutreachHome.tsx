@@ -491,7 +491,10 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
         <p>MillionVerifier · {aiUsage.data.verifierConfigured?"Key configured · safe addresses only":"Unavailable · email sending blocked"}</p>
         {aiUsage.data.workspace!==undefined&&<p><b>Workspace drafts · {aiUsage.data.workspace}</b> {aiUsage.data.workspaceDailyLimit==null?"requests today · no daily cap":"of "+aiUsage.data.workspaceDailyLimit+" today"} · 30-day reuse for matching inputs</p>}
         {goal("Other AI requests",aiUsage.data.draft,aiUsage.data.dailyLimit)}
-        {aiUsage.data.research?goal("News searches",aiUsage.data.news,aiUsage.data.newsLimit):<p>{"News lookup is disabled"}</p>}</>:<p>{aiUsage.error?"Could not load usage":loading}</p>}
+        {aiUsage.data.research?goal("News searches",aiUsage.data.news,aiUsage.data.newsLimit):<p>{"News lookup is disabled"}</p>}</>:aiUsage.error?
+          <div className={styles.inline}><p role="alert">Could not load usage.</p>
+          <button type="button" className={styles.secondary} onClick={()=>refreshUsage(n=>n+1)}>Retry usage</button></div>:
+          <p>{loading}</p>}
         <small role="status">{check==="ok"?"Live OpenAI request passed.":check==="cached"?"Verified today using the cached check.":check==="error"?"Check failed. Review key access and credit.":"A brief test uses no customer data. Counts include failed attempts."}</small>
         <NewsPreview lang={lang} onChecked={()=>refreshUsage(n=>n+1)}/>
       </section>
