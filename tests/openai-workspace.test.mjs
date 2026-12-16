@@ -1310,3 +1310,99 @@ test("model copy does not turn an optional service into a guarantee or an unreso
    assert.equal(firstTouchIssue("email",line,id),undefined);
  }
 });
+
+test("the speaker in a cold message cannot accidentally become the branch supervisor",async()=>{
+ const {firstTouchIssue}=await import("../src/lib/draft-context.ts");
+ for(const s of [
+   "أنا نقلت زميلي المدرّب للصندوق بأول الوردية، وخليت المشرف يواصل تدريب الموظف الجديد.",
+   "نقلت زميل مدرب للصندوق، وكملت تدريب الموظف الجديد.",
+   "وقت افتتاح الفرع، غطّيت الكاشير بنفسي.",
+   "«أنا نقلت زميلي للصندوق وكمّلت التدريب».",
+   "I moved my trained colleague to the till and kept coaching the new starter.",
+   "I covered the register while my colleague coached the trainee.",
+   "I’ll put my teammate on checkout and finish training the new starter.",
+ ])assert.equal(firstTouchIssue("whatsapp",s,"retail"),"voice",s);
+ for(const s of [
+   "المشرفة نقلت زميلة للصندوق وكمّلت تدريب الموظف الجديد.",
+   "قالت المرشحة «أنا نقلت زميلي للصندوق» في مقابلة الفرع.",
+   "مرشح كتب «غطيت الكاشير بنفسي» في تمرين مشرف فرع.",
+   "أنا جهّزت تمرين لمقابلة مدير الفرع.",
+   "المرشحة غطّت الصندوق بنفسها.",
+   "One candidate said “I covered the register.” Who checks the coaching plan?",
+   "I’d ask a candidate who kept training the new starter.",
+   "I wrote a short exercise about a till and a trainee.",
+ ])assert.equal(firstTouchIssue("whatsapp",s,"retail"),undefined,s);
+ assert.equal(firstTouchIssue("email","A store exercise.\n“I covered the register.”\n“I kept coaching the new starter.”","retail"),undefined);
+});
+
+test("each short opener introduces its own comparison and leaves the reader a real decision",async()=>{
+ const {firstTouchIssue,echoesAnswer}=await import("../src/lib/draft-context.ts");
+ for(const [id,s] of [
+  ["retail","في وظيفة الإشراف على الفرع، مين يواصل تدريب الموظف الجديد، وهل يبان هالفرق وقت الفرز؟"],
+  ["graduates","For this graduate, what detail prevents the second team sending another invitation?"],
+  ["analytics","For a graduate data analyst, one shares a labelled subtotal and one waits. Does that difference surface in screening?"],
+  ["refund","Would a support lead see both promises about the refund before interviewing the applicant?"]
+ ])assert.equal(firstTouchIssue("call",s,id),"context",s);
+ for(const s of [
+  "في الفرز، يبان الفرق بين تغطية الصندوق ومتابعة تدريب الموظف؟",
+  "مرشح غطى الصندوق بنفسه والثاني نقل زميله. هل يبان هالفرق بالفرز؟",
+  "One applicant sends a subtotal and another waits. Does that difference show in screening?",
+  "Would you check if a graduate can explain a missing figure?",
+  "If a graduate has two interviews, who sends the invitation?",
+  "A bilingual applicant promises an update today in Arabic and waits for the bank in English."
+ ])assert.equal(firstTouchIssue("call",s,"retail"),undefined,s);
+ assert.equal(firstTouchIssue("linkedin","في تقييم الإشراف على الفرع، توضيح أثر توزيع المهام على الموظف الجديد يعطي سياقًا عمليًا للقرار.","retail"),"quality");
+ assert.equal(firstTouchIssue("linkedin","Sharing the shift plan provides valuable context for hiring decisions.","retail"),"quality");
+ assert.equal(firstTouchIssue("whatsapp","Translated from Arabic: I’ll update you today. Translated from English: I’ll call when the bank confirms.","refund"),"quality");
+ assert.equal(firstTouchIssue("whatsapp","ترجمة من العربية «اليوم». وبالإنجليزي بعد تأكيد البنك.","refund"),"quality");
+ assert.equal(firstTouchIssue("whatsapp","One applicant offers a refund update today in Arabic and waits for confirmation in English.","refund"),undefined);
+ assert.equal(echoesAnswer("The coordinator needs the second team’s decision before closing the graduate’s invitation record.","What extra detail would clarify the second team’s decision?"),true);
+ assert.equal(echoesAnswer("The coordinator needs the second team’s decision.","Would the invitation need the team’s decision by Thursday?"),false);
+});
+
+test("a cached retail preview repairs a single broken sender without regenerating the email",async t=>{
+ await fixture(t);
+ let count=0;
+ globalThis.fetch=async(_url,options)=>{
+  count++;
+  assert.match(JSON.parse(options.body).messages[0].content,/صوت المندوب|بصوت المندوب/);
+  return completion({
+   setting:"اعتذر الكاشير قبل افتتاح الفرع وفيه موظف جديد يتدرب.",
+   observed:"نقل المرشح زميله المدرّب للصندوق وكمّل تدريب الموظف الجديد.",
+   nextCheck:"مدير الفرع يسأله عن خطته لو تأخر زميله.",
+   subject:"تدريب الموظف الجديد وقت الافتتاح",
+   call:"لو المرشح غطى الصندوق، مدير الفرع يعرف مين كمّل التدريب؟",
+   whatsapp:"أنا نقلت زميلي المدرّب للصندوق بأول الوردية، وخليت المشرف يواصل تدريب الموظف الجديد.",
+   linkedin:"في مقابلة مشرف فرع، الملاحظة عن فتح الصندوق ممكن تنسى تدريب الموظف الجديد.",
+   emailQuestion:"يفيدكم السؤال عن زميل بديل قبل المقابلة؟",
+   linkedinQuestion:"هل خطة التدريب تظهر لمدير الفرع؟"
+  });
+ };
+ for(const cached of [false,true]){
+   const a=await draftTask({...task,owner:"marita",caseId:"retail"},"ar",false);
+   assert.equal(a.cached,cached);
+   assert.deepEqual(a.localChannels,["whatsapp"]);
+   assert.equal(a.checks.whatsapp,"voice");
+   assert.match(a.draft.email,/لو تأخر زميله/);
+   assert.doesNotMatch(a.draft.whatsapp,/أنا نقلت|خليت المشرف/);
+   assert.match(a.draft.whatsapp,/تدريب/);
+ }
+ assert.equal(count,1);
+});
+
+test("billing-style refund subjects and mislabeled translations cannot sneak into a recruiting message",async()=>{
+ const {firstTouchIssue}=await import("../src/lib/draft-context.ts");
+ for(const text of ["Same-day refund update","Refund status","RE: update requested","FW: Support interview","التحديث اليوم بخصوص الاسترداد","رد: مقابلة دعم العملاء"]){
+   assert.equal(firstTouchIssue("subject",text,"refund"),"quality",text);
+ }
+ for(const text of ["One applicant, two refund promises","Refund wording in the interview note","رد المرشح عن طلب الاسترداد","تحديث الاسترداد في المقابلة"]){
+   assert.equal(firstTouchIssue("subject",text,"refund"),undefined,text);
+ }
+ const s="One bilingual applicant gives a same-day Arabic update on a delayed refund. Another calls after bank confirmation in English.";
+ assert.equal(firstTouchIssue("linkedin",s,"refund"),"role");
+ assert.equal(firstTouchIssue("linkedin","Two bilingual applicants answer the same refund request.","refund"),"role");
+ assert.equal(firstTouchIssue("linkedin","The same bilingual applicant writes another reply in English about the delayed refund.","refund"),undefined);
+ assert.equal(firstTouchIssue("linkedin","One applicant offers a refund update. In another language the same applicant waits for the bank.","refund"),undefined);
+ assert.equal(firstTouchIssue("whatsapp","English (translated) “I will call once the bank confirms.”","refund"),"quality");
+ assert.equal(firstTouchIssue("email","Arabic (translated) “I’ll update you today.”\nEnglish “I’ll call when the bank confirms.”","refund"),undefined);
+});

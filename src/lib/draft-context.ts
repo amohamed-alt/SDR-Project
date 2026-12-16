@@ -6,6 +6,29 @@ function norm(s:string){
   .replace(/\s+/gu," ").trim().toLowerCase();
 }
 
+// Check unquoted actions specific to the role. In Arabic a first-person past
+// verb can also describe a woman. Match the speaker or a bare clause and
+// object, not the verb alone. A whole, unattributed quote still needs a speaker.
+function supervisorVoice(s:string){
+ const wrapped=/^[«“"]([^»”"]+)[»”"][.!، ]*$/u.exec(s);
+ const outside=wrapped?.[1]??s.replace(/[«“"][^»”"]+[»”"]/gu,"");
+ if(/(?:استلامي (?:للصندوق|الكاشير)|زميلي (?:يدرب|يكمل|يغطي|يمسك|يفتح)|(?:بمسك|همسك|امسك) (?:انا )?(?:الصندوق|الكاشير)|انا (?:انقل|ادرب|اغطي) (?:الكاشير|الموظف|الصندوق|زميلي))/u.test(outside))return true;
+ if(/(?:^|[.،,!] |(?:^| )انا )(?:و|ف)?(?:نقلت|خليت|حولت|كلفت|وقفت|بنقل|هنقل|انقل) (?:زميلي|زميلتي|زميل |زميلة |المشرف )|(?:^|[.،,!] |(?:^| )انا )(?:و|ف)?(?:غطيت|مسكت|فتحت|اغطي|بغطي|هغطي|وقفت (?:على|عند)) (?:الصندوق|الكاشير)/u.test(outside))return true;
+ return /\bi(?:[’'](?:ll|d)| will| would)? (?:(?:run|work|take|cover|open|took|covered|opened|ran|worked) (?:over )?(?:at )?the (?:till|checkout|register)|(?:moved?|put|assigned?|assign|sent|send) (?:my|a|the) (?:trained )?(?:colleague|teammate|co.worker|supervisor) (?:to|on|onto|over to) (?:the )?(?:till|checkout|register))\b/u.test(outside);
+}
+
+function missingComparison(s:string){
+ const pointer=s.match(/(?:هالفرق|هذا الفرق|الفرق ده)(?! بين)|\b(?:that|this) (?:difference|distinction|contrast)\b/u);
+ if(!pointer)return false;
+ const setup=s.slice(0,pointer.index);
+ if(/\b(?:for|as) a (?:graduate |junior )?[\p{L} ]+, one \w+.{0,72}\band one \w+/u.test(setup))return true;
+ return !/["«“]|\b(?:one|first)\b.{0,94}\b(?:other|another|second|one)\b|\b(?:or|versus|between|instead of|while)\b|(?:الاول|مرشح|واحد|احدهم|متقدم|مشرف).{0,80}(?:الثاني|التاني|اخر)|(?:^| )(?:او|ولا|بين|بدل|بينما) /u.test(setup);
+}
+
+function genericConclusion(s:string){
+ return /(?:يعطي|يوفر|يضيف|يمنح) سياقا? (?:عمليا? |مهما? |مفيدا? )?(?:للقرار|لقرار|للتقييم)|\b(?:gives?|provides?|adds?) (?:useful |valuable |practical |important )?context for (?:the |a )?(?:hiring|recruitment|screening|interview) decisions?\b/u.test(s);
+}
+
 // Judge each original fragment on its own. A cold phone call cannot point
 // to an unseen example in an email. Quoted candidates may speak in the first
 // person. The salesperson introducing a case is a different speaker.
@@ -15,19 +38,28 @@ export function firstTouchIssue(key:keyof DraftSet,text:string,scenario?:Example
  if(scenario==="catalogue"&&/\b(?:guessed|invented|estimated|made.up) sizes|مقاسات (?:تقديري|افتراضي|تخميني)/u.test(s))return "quality" as const;
  if(scenario==="merchandising"&&/\b(?:skip(?:s|ped)?|miss(?:es|ed)?) both (?:visits|stores)|الغي الزيارتين/u.test(s))return "quality" as const;
  if(scenario==="tender"&&/(?:\bconfirmed the (?:launch )?date (?:with|to) (?:our |the )?(?:customer|client)\b|\bpromised a launch date\b|اكد(?:ت|نا)? للعميل (?:تاريخ|موعد) الاطلاق)/u.test(s))return "quality" as const;
- if(key==="subject")return;
+ if(key==="subject"){
+   // A first contact must not masquerade as a service update or reply.
+   if(/^(?:re|fw|fwd|رد|اعادة توجيه)\s*[:：]/u.test(s))return "quality" as const;
+   if(scenario==="refund"&&/\brefund\b|استرداد|استرجاع/u.test(s)&&
+     !/\b(?:applicant|candidate|interview|hiring|recruiter|assessment|test|exercise|screening|role.play)\b|متقدم|مرشح|مقابل|توظيف|تقييم|اختبار|تمرين|فرز/u.test(s))return "quality" as const;
+   return;
+ }
  if(scenario==="refund"){
-   if(/\bone (?:candidate|applicant|agent)\b.{0,95}\b(?:the other|another)\b|\btwo (?:candidates?|applicants?|agents?)\b|(?:مرشح|متقدم)(?:ين|ان) |(?:مرشح|متقدم) .{0,55}(?:مرشح|متقدم) (?:اخر|ثان)/u.test(s))return "role" as const;
+   if(/\bone (?:bilingual |support )?(?:candidate|applicant|agent)\b.{0,110}\b(?:the other|another) (?:bilingual |support )?(?:applicant|candidate|agent|waits?|calls?|promises?|offers?|says?|replie[ds]|responds?|writes?|gives?|makes?)\b|\btwo (?:bilingual |support )?(?:candidates?|applicants?|agents?)\b|(?:مرشح|متقدم)(?:ين|ان) |(?:مرشح|متقدم) .{0,55}(?:مرشح|متقدم) (?:اخر|ثان)/u.test(s))return "role" as const;
    if(/\b(?:you(?:’ll|'ll| will) (?:get|have|receive) (?:your|the) (?:money|refund)|i(?:’ll|'ll| will) (?:return the money|refund you|have your money back)|(?:refund|money) (?:will |would )?(?:be (?:paid|returned)|arrive|reach you)) (?:by )?(?:tomorrow|today)|(?:المبلغ|الفلوس) (?:بترجع|هيرجع|هترجع|يرجع|بيوصلك|هتوصلك) (?:بكر[اه]|اليوم|النهارده)/u.test(s))return "quality" as const;
  }
  if(scenario==="analytics"&&/\b(?:fell|dropped|down|declined) to zero\b|\b(?:friday[’']?s? (?:count|figure|total|applications?) (?:is|was|are|were)|(?:report|log|enter|record|assume) (?:a )?) ?zero\b|(?:نزلت? (?:ل|ال[ىي])|نسجلها |اكتبها |نعتبرها |حسبها |حسبتها )صفر(?:ا)?(?:[ .»]|$)/u.test(s)&&
    !/(?:\bnot (?:a )?zero|isn.t zero|\bnever (?:enter|assume)|مش صفر|مو صفر|ما (?:اعتبر|احط|اسجل))/u.test(s))return "quality" as const;
  if(key==="email")return;
+ if(scenario==="refund"&&/\b(?:translated from english\b|english \(translated\))|(?:ترجم[ةه]|مترجم[ةه]?) (?:من|عن) (?:اللغة )?العربي/u.test(s))return "quality" as const;
+ if(genericConclusion(s))return "quality" as const;
+ if(/^(?:for|with|about|in the case of) (?:this|that) (?:graduate|candidate|applicant)\b|^(?:بالنسبة ل|عن )(?:هذا ال|هال|هذه ال)(?:مرشح|متقدم|خريج)/u.test(s)||missingComparison(s))return "context" as const;
+ if(scenario==="refund"&&/\bboth (?:refund )?promises\b|الوعدين/u.test(s)&&!/\b(?:today|arabic|english|when|until|if)\b|اليوم|النهارده|بالانجليزي|بالعربي/u.test(s))return "context" as const;
  if(/^(?:في |به)(?:هال|هذا ال|هذه ال|هذي ال|ذلك ال)(?:موقف|مثال|سيناريو|تمرين|حالة|سياق|قرار)(?: |[،.])|^(?:مثال (?:محتمل|افتراضي)|نموذج مقترح)\s*[:،]|^(?:in |given |for |with )(?:that|this) (?:situation|scenario|example|case|exercise)\b/u.test(s))return "context" as const;
  const pair=s.match(/\b(?:between|compare|comparing|of|about) (?:these|the|those) (?:two )?(?:answers|responses|replies|options)\b|(?:بين |من |في |عن )(?:هال|ال)(?:ردين|اجابتين|خيارين|جوابين)|^(?:the two (?:answers|responses|replies)|الردين |الاجابتين )/u);
  if(pair&&!/[“«"»”]|\bone (?:candidate|applicant|reply|says)\b.{1,75}\b(?:another|other)\b|(?:واحد |الاول |احدهم ).{0,60}(?:الثاني|التاني|اخر)/u.test(s.slice(0,pair.index)))return "context" as const;
- const outside=s.replace(/[«“"][^»”"]+[»”"]/gu,"");
- if(/(?:استلامي (?:للصندوق|الكاشير)|زميلي (?:يدرب|يكمل|يغطي|يمسك|يفتح)|(?:بمسك|همسك|امسك) (?:انا )?(?:الصندوق|الكاشير)|انا (?:انقل|ادرب|اغطي) (?:الكاشير|الموظف|الصندوق|زميلي))|\b(?:i (?:run|work|take|cover|open)|i['’]ll (?:run|take|cover|open)) the (?:till|checkout|register)\b/iu.test(outside))return "voice" as const;
+ if(supervisorVoice(s))return "voice" as const;
 }
 
 // A sensible follow-up asks about one piece of evidence still missing. It
@@ -44,6 +76,11 @@ export function echoesAnswer(body:string,ask:string){
  if(/\b(?:or|instead|except|unless)\b|(?:^| )(?:او|ولا|بدل|لو|الا) /u.test(a))return false;
  const seen=new Set(keys(b)),question=[...new Set(keys(a))];
  if(question.length>=4&&question.every(w=>seen.has(w)))return true;
+ const emptyAsk=a.match(/^what (?:other |extra |additional )?(?:detail|information|context) would (?:clarify|explain|confirm|make clear) (.+?)\?$/u);
+ if(emptyAsk){
+   const terms=keys(emptyAsk[1]);
+   if(terms.length>=2&&terms.every(word=>seen.has(word)))return true;
+ }
  const roles=(s:string)=>/\b(?:coordinator|team|recruiter|panel)\b|المنسق|الفريق|مسؤول/u.test(s);
  const invite=(s:string)=>/invit\w+|الدعوة/u.test(s);
  return roles(a)&&roles(b)&&invite(a)&&invite(b)&&
@@ -66,8 +103,8 @@ export function scenarioAdvice(scenario:ExampleId|undefined,assessment:boolean,l
   "المقارنة في المتجر تحتاج مقاس قطعتين. التأكيد متوقع خلال ساعة. قارِن نشر المؤكد بانتظار المقاسات. لا تخمين أو وعد مؤكد بوقت وصولها.":
   "The missing sizes matter for comparison and may arrive in an hour. Publish verified items or wait for the set. No guessed sizes or guaranteed time.";
  if(scenario==="refund")return ar?
-  "نفس المرشح يرد مرتين على طلب استرداد واحد، بالعربي وبالإنجليزي. الفرق في ميعاد تحديث العميل لو البنك ما رد. لا موعد لرد الفلوس ولا مقارنة أشخاص أو مستوى لغة. ثبّت المعنى في كل قناة.":
-  "One bilingual applicant, one refund request, two languages. The reply in Arabic offers a same-day update. The reply in English offers a call once the bank confirms. Compare the expected follow-up, never fluency or people. No payout date in any channel.";
+  "مرشح واحد يرد على طلب استرداد بالعربي وبالإنجليزي. اذكر الترجمة في الإيميل فقط، ولا تكتب اسم اللغة قبل الاقتباس. الفرق في ميعاد تحديث العميل لو البنك ما رد. لا موعد لرد الفلوس ولا مقارنة أشخاص أو مستوى لغة. ثبّت المعنى في كل قناة.":
+  "One bilingual applicant, one refund request, two languages. The app labels the email. No translation labels on chat. Mention hiring in the subject. The reply in Arabic offers a same-day update. The reply in English offers a call once the bank confirms. Compare the expected follow-up, never fluency or people. No payout date in any channel.";
  if(scenario==="analytics"&&assessment)return ar?
   "رقم الجمعة ناقص. خريجان لاحظا المعلومة الناقصة، واحد يرسل مجموعًا مبدئيًا من دون الجمعة والآخر ينتظر التأكيد. لا تستنتج رقمًا. اسأل إن كان شرح السبب يبان بالفرز.":
   "Friday’s count is missing. Both graduates spot it. One sends a clearly labelled subtotal through Thursday. The other waits to confirm Friday before releasing a total. No invented figures. Ask when the reasoning becomes visible.";

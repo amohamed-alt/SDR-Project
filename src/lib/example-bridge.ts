@@ -3,6 +3,26 @@ import type {OutreachLanguage} from "./outreach-copy.ts";
 
 type Bridge=[assessment:string,hiring:string];
 const bridges:Partial<Record<ExampleId,Record<"en"|"ar"|"eg",Bridge>>>={
+ retail:{
+  en:["In Evalufy I’d check who keeps coaching during the shift.","In Talentera I’d leave the branch manager this interview note."],
+  ar:["في إيفاليوفاي أقارن مين يكمّل التدريب وقت الوردية.","في تالنتيرا أترك لمدير الفرع ملاحظة على ملف المرشح."],
+  eg:["في إيفاليوفاي أبص على مين هيكمّل التدريب أول الوردية.","في تالنتيرا أسيب لمدير الفرع ملاحظة على ملف المرشح."],
+ },
+ refund:{
+  en:["In Evalufy I’d compare the timing in Arabic and English.","I’d leave the support lead the applicant’s wording in Talentera."],
+  ar:["في إيفاليوفاي أقارن وقت التحديث بالعربي والإنجليزي.","في تالنتيرا أترك لمشرف الدعم كلام المرشح بنصّه."],
+  eg:["في إيفاليوفاي بقارن ميعاد الرد بالعربي والإنجليزي.","في تالنتيرا أسيب لمشرف الدعم كلام المرشح زي ما قاله."],
+ },
+ graduates:{
+  en:["In Evalufy I’d check how each coordinator confirms one invitation.","I’d name the invitation owner on the graduate’s Talentera profile."],
+  ar:["في إيفاليوفاي أراجع كيف ينسّق المرشح دعوة واحدة.","في تالنتيرا أسجّل مسؤول الدعوة في ملف الخريج."],
+  eg:["في إيفاليوفاي أشوف إزاي المرشح بينسّق دعوة واحدة.","في تالنتيرا أكتب مين هيبعت الدعوة في ملف الخريج."],
+ },
+ analytics:{
+  en:["In Evalufy I’d compare how graduates explain a missing figure.","I’d leave the data lead this Talentera note about Friday."],
+  ar:["في إيفاليوفاي أقارن شرح الخريجين للرقم الناقص.","في تالنتيرا أكتب لمسؤول التحليل ملاحظة عن رقم الجمعة."],
+  eg:["في إيفاليوفاي أقارن إزاي الخريجين شرحوا الرقم الناقص.","في تالنتيرا أسيب لمسؤول التحليل ملاحظة عن رقم الجمعة."],
+ },
  service:{
   en:["In Evalufy I’d compare who checks before committing to a time.","I’d keep the pickup decision on the candidate’s Talentera profile."],
   ar:["في إيفاليوفاي أقارن متى يتأكد كل مرشح من رغبة العميل.","في تالنتيرا أكتب قرار التسليم في ملف المرشح."],

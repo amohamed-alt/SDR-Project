@@ -125,3 +125,55 @@ test("only the whole question word changes in a fixed example",async()=>{
  assert.equal(exampleWording("وش اتفقوا عليه؟","ar","AE"),"شو اتفقوا عليه؟");
  assert.equal(exampleWording("وش اتفقوا عليه؟","ar","SA"),"وش اتفقوا عليه؟");
 });
+
+test("short contacts show the hiring decision and do not offer to send the answers the buyer just saw",()=>{
+ for(const owner of ["daniel","marita"])for(const country of ["EG","QA","SA","AE","KW"])
+ for(const lang of ["ar","en"]){
+   const s=rep(owner,country),ar=lang==="ar";
+   for(const id of ["retail","refund","graduates","analytics","service"]){
+    const p=pack(s,id,lang);
+    for(const ch of ["whatsapp","linkedin"]){
+      const key=id+" "+ch+" "+p[ch];
+      assert.doesNotMatch(p[ch],/Can I share (?:the two replies|a sample interview note) here|Would that (?:help the next interviewer|come up in screening)|(?:أرسل لك|أبعتلك) (?:مثال |الردّين)|يفيد ذكر هالنقطة|ده بيبان من أول مقابلة|تبان هالنقطة/u,key);
+      assert.match(p[ch],ar?/تقييم|فرز|مقابل|مرشح|ملاحظ|سؤال|مسؤول|رد|تراجع|تسجل|تسجّل|متقدم|طلب|اختبار|مدير|مشرف|ملف|تسال|تسأل|دعوة|خريج|لجنة|بتسأل|مقيّم/:/assess|screen|interview|applicant|question|test|hiring|note|score|panel|graduate|lead|candidate|shortlist|manager|recruiter/i,key);
+    }
+    const brand=p.email.split("\n").find(x=>x.includes(ar?(s.owner==="daniel"?"إيفاليوفاي":"تالنتيرا"):(s.owner==="daniel"?"Evalufy":"Talentera")));
+    assert.doesNotMatch(brand,/to the same (?:scenario|exercise)|share a note on the candidate|على نفس الموقف|ملاحظة مثل هذي|ملاحظة على ملف المرشح زي /i);
+   }
+   const r=pack(s,"refund",lang);
+   assert.doesNotMatch(r.call,/both promises|في الردّين/);
+   assert.match(r.call,ar?/البنك|باللغتين|بالعربي|بالإنجليزي/:/languages|bilingual|Arabic|bank/i);
+   const body=exampleDraft(s,"refund",lang);
+   const q=ar?"تراجعون وعد الرد قبل المقابلة؟":"Would you review the wording before the interview?";
+   assert.ok(replyDraft(s,lang,body,{linkedin:q},"refund").linkedin.endsWith(q));
+ }
+});
+
+test("a missing journey detail is never rewritten as an agreement on pickup time",()=>{
+ for(const lang of ["ar","en"])for(const code of ["EG","QA","KW","AE"]){
+  const s=pack(rep("daniel",code),"service",lang);
+  assert.doesNotMatch(s.linkedin,/both.*(?:time|five)|two applicants can keep|اتنين متفقين|اثنين اتفقوا/iu);
+  assert.match(s.linkedin,lang==="ar"?/مشوار|بكر|باكر|رجع/:/trip|tomorrow|return/i);
+ }
+});
+
+test("every exercise ends on a concrete, distinct question on chat and LinkedIn in each market",async()=>{
+ const {shortQuestion}=await import("../src/lib/short-questions.ts");
+ for(const lang of ["en","ar"])for(const country of ["SA","EG","AE","KW","QA","BH","LB","JO","OM"]){
+  const seen=new Set();
+  for(const {id} of caseOptions)for(const name of ["daniel","marita"]){
+   const t=rep(name,country);
+   const draft=pack(t,id,lang);
+   for(const ch of ["whatsapp","linkedin"]){
+    const ask=shortQuestion(id,lang,country,name==="daniel",ch);
+    const label=[name,ch,id,lang,country,ask].join(" / ");
+    assert.ok(ask&&draft[ch].endsWith(ask),label);
+    assert.match(ask,lang==="en"?/^[^?؟]+\?$/:/^[^?؟]+؟$/u,label);
+    assert.ok(!seen.has(ask),label);
+    seen.add(ask);
+    assert.doesNotMatch(ask,/Can I share|Would that (help|come up)|تفيدكم الملاحظة|يفيد ذكر هالنقطة|أرسل لك مثال/iu);
+   }
+  }
+  assert.equal(seen.size,caseOptions.length*4);
+ }
+});
