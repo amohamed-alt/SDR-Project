@@ -148,3 +148,9 @@ The first message a recipient opens might be on any channel. An exercise can sta
 The short-message library supplies a separate recruiter question for each of the 28 exercises, both products and both short channels. A valid generated LinkedIn question takes precedence. English, Egyptian Arabic and Arabic with regional wording are checked across the nine market settings. A meeting invitation remains a separate choice. A field the rep has edited is left alone.
 
 An example in two languages belongs to one support applicant. The applicant offers an update today in Arabic and a call when the bank confirms in English. Neither answer promises a payout date. Interview subjects should not read like customer support tickets. If a generated field accidentally changes speaker, repeats the answer or relies on an unseen comparison, review the affected field against its local version. A local repair does not require a second model call. Checks are heuristics, so read the result before using it.
+
+## Navigating open tasks
+
+Worklist reads in ascending HubSpot object-ID order and sorts by due time locally, then by ID for a tie. Finishing a row during a scan cannot shift a numeric offset. A newer page can contribute an earlier due time. The draft stays on the selected task. The position indicates the current filtered list, with a partial label while pages remain. The count of unopened cards is local to this scan and carries across filters.
+
+Next task follows the displayed order. At the end, Open earlier task takes the rep to a previously unopened item above. Back to first appears only after the entire scan and all matching cards are open. Neither action dials, sends, completes or reschedules anything. Only confirmed HubSpot actions advance task progress. A task assigned or reopened behind the running cursor can arrive after the scan. Refresh to include those changes.
