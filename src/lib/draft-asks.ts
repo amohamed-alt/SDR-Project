@@ -30,15 +30,15 @@ function replyAsk(task:OutreachRecipient,lang:OutreachLanguage,channel:Written,i
  const company=includeEmployer?employerDisplay(task,lang):"";
  if(lang==="en"){
    const location=company?" at "+company:"";
-   if(channel==="linkedin")return evaluation?"Would you try this before interviewing"+location+"?":"What would you want on the interview note"+location+"?";
+   if(channel==="linkedin")return evaluation?"Would that come up in screening"+location+"?":"Would that help the next interviewer"+location+"?";
    if(channel==="whatsapp")return evaluation?"Can I share the two replies here?":"Can I share a sample interview note here?";
    return evaluation?"Would you test this before the interview"+location+" or during it?":
      "Would a note like this be useful"+location+" at the next interview?";
  }
  const eg=market==="EG",at=company?" في "+company:"";
  if(channel==="linkedin")return evaluation?
-    (eg?"ينفع تجرّبوا ده قبل المقابلة":"يناسبكم تجرّبون الفكرة قبل المقابلة")+at+"؟":
-    (eg?"إيه اللي يهمكم يتسجّل بعد المقابلة":"أي نقطة يهمّكم توثيقها بعد المقابلة")+at+"؟";
+    (eg?"ده بيبان من أول مقابلة":"تبان هالنقطة وقت الفرز")+at+"؟":
+    (eg?"التفصيلة دي تفيد اللي هيقابل المرشح":"يفيد ذكر هالنقطة في ملاحظة المقابلة")+at+"؟";
  if(channel==="whatsapp"){
    const asset=evaluation?(eg?"الردّين":"مثال الردّين"):"مثال للملاحظة";
    if(eg)return "أبعتلك "+asset+" هنا؟";

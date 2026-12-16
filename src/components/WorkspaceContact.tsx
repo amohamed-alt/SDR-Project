@@ -25,6 +25,7 @@ import {sharedNumber} from "@/lib/queue-capacity";
 import {relatedTasks} from "@/lib/workspace-queue";
 import {marketTime} from "@/lib/market-time";
 import {ConversationGuide} from "./ConversationGuide";
+import {firstWorkExample,caseOptions} from "@/lib/conversation-examples";
 import {chooseCase,caseFor,meetingAgenda,sampleText,type ExampleId} from "@/lib/conversation-kit";
 import {exampleDraft} from "@/lib/example-draft";
 import {replyDraft} from "@/lib/draft-asks";
@@ -105,7 +106,7 @@ type ContactProps={
 };
 export function WorkspaceContact(props:ContactProps){
  // Consent, drafts, simulated logs and pending confirmations belong to one mode.
- return <Contact key={[props.task.owner,props.task.id,props.managerMode].join("/")} {...props}/>;
+ return <Contact key={[props.task.owner,props.task.id,props.task.contactId,props.task.companyId,props.managerMode].join("/")} {...props}/>;
 }
 function Contact({task,siblings,onStop,ai,onComplete,onReschedule,canWork,onPending,onDirty,managerMode,onProgress}:ContactProps){
  const simulate=managerMode==="simulate";
@@ -143,7 +144,13 @@ function Contact({task,siblings,onStop,ai,onComplete,onReschedule,canWork,onPend
  const [explicitLanguage,chooseLanguage]=useState(step!=="call");
  const [tried,setTried]=useState<Partial<Record<OutreachLanguage,boolean>>>({});
  const [writing,write]=useState(false);
- const [sets,setSets]=useState(()=>({ar:templates(task,"ar"),en:templates(task,"en")}));
+ const [initial]=useState(()=>related?.scheduled||related?.emailed?undefined:firstWorkExample(task));
+ const [sets,setSets]=useState(()=>initial?
+   {ar:exampleDraft(task,initial,"ar"),en:exampleDraft(task,initial,"en")}:
+   {ar:templates(task,"ar"),en:templates(task,"en")});
+ // Dial can be faster than the model. Preserve the words already on
+ // screen while updating the other channels from the same paid response.
+ const spoken=useRef<OutreachLanguage|null>(null);
  const [example,selectExample]=useState(()=>chooseCase(task));
  const scheduler=useRef<HTMLButtonElement>(null);
  const [meetingAsks,setMeetingAsks]=useState<Record<OutreachLanguage,Partial<Record<Channel,boolean>>>>({ar:{},en:{}});
@@ -157,6 +164,7 @@ function Contact({task,siblings,onStop,ai,onComplete,onReschedule,canWork,onPend
  const [logged,record]=useState<Channel[]>(()=>steps.filter(c=>c!=="call"&&progress[c]));
  const [dialedAt,setDialedAt]=useState(0);
  const [opened,setOpened]=useState<Partial<Record<Channel,PendingMessage>>>({});
+ const externalPending=Object.values(opened).some(Boolean);
  const modified=useRef(false),version=useRef(0);
  const [sector,chooseSector]=useState(inferSector(task));
  const hook=sectorHook(task,language,sector);
@@ -234,7 +242,9 @@ function Contact({task,siblings,onStop,ai,onComplete,onReschedule,canWork,onPend
  }
  const field=useRef<HTMLTextAreaElement>(null);
  const input=inputs[language],detail=checkDetail(input,language),manual=edited[language];
- const meeting=sets[language],cold=replyDraft(task,language,meeting,origin[language]?.questions,origin[language]?.differentEmail?undefined:origin[language]?.caseId??origin[language]?.suggestedExample);
+ const current=origin[language];
+ const replyCase=current?(current.differentEmail?undefined:current.caseId??current.suggestedExample):initial;
+ const meeting=sets[language],cold=replyDraft(task,language,meeting,current?.questions,replyCase);
  const base={...meeting};
  for(const k of steps)if(!meetingAsks[language][k])base[k]=cold[k];
  const draft={...base,subject:manual.subject?.text??base.subject};
@@ -276,7 +286,7 @@ function Contact({task,siblings,onStop,ai,onComplete,onReschedule,canWork,onPend
   catch{field.current?.select();setMessage("Select and copy the text.")}
  }
  async function generate(research:boolean,replace=false,background=false,caseId=research?undefined:generated?.caseId) {
-  if(busy||!ai||!allowed||blocked||writing)return;
+  if(busy||!ai||!allowed||blocked||writing||externalPending)return;
   if(!replace&&Object.values(manual).some(Boolean)){setRequestReplace({research,caseId});return}
   setRequestReplace(undefined);
   setTried(x=>({...x,[language]:true}));
@@ -288,7 +298,12 @@ function Contact({task,siblings,onStop,ai,onComplete,onReschedule,canWork,onPend
    if(!res.ok)throw Error(res.status===429?"limit":"unavailable");
    const result=await res.json() as NewsResult & Generation & {draft:DraftSet};
    if(!result.draft||![...steps,"subject" as const].every(k=>typeof result.draft[k]==="string"&&result.draft[k].trim()))throw Error();
-   if(background&&revision!==version.current)return;
+   if(revision!==version.current)return;
+   if(background&&spoken.current===language){
+     result.draft={...result.draft,call:meeting.call};
+     result.localChannels=[...new Set<Channel>([...result.localChannels??[],"call"])];
+     result.newsChannels=result.newsChannels?.filter(k=>k!=="call");
+   }
    setNews(x=>({...x,[language]:(research||result.source)?{source:result.source,newsStatus:result.newsStatus,newsReason:result.newsReason}:undefined}));
    setOrigin(x=>({...x,[language]:{caseId,suggestedExample:result.suggestedExample,questions:result.questions,angle:result.angle,angleLabel:result.angleLabel,angleCount:result.angleCount,cached:result.cached,fallbackReason:result.fallbackReason,local:result.local,localChannels:result.localChannels,newsChannels:result.newsChannels}}));
    const hint=result.suggestedExample;
@@ -301,7 +316,7 @@ function Contact({task,siblings,onStop,ai,onComplete,onReschedule,canWork,onPend
  }
  // One request covers all channels. Let fast navigation settle and never replace manual edits.
  const auto=Boolean(ai&&allowed&&step===selectedStep&&!related?.scheduled&&!related?.emailed&&!simulate&&!progress.connected&&history?.contact!=="connected"&&!blocked&&!writing&&task.company&&
-   (step==="call"?task.insights&&guided&&normalized:recipient)&&
+   (step==="call"?task.insights&&guided&&normalized&&!dialedAt:recipient)&&
    !busy&&!tried[language]&&!generated&&!input.name&&!input.opening&&!Object.values(manual).some(Boolean)&&
    !logged.includes(step)&&!Object.values(opened).some(Boolean)&&!confirmDone);
  const startDraft=useEffectEvent(()=>{if(auto)void generate(false,false,step==="call")});
@@ -415,7 +430,7 @@ function Contact({task,siblings,onStop,ai,onComplete,onReschedule,canWork,onPend
        onStop={linked&&!simulate&&onStop?stopOutreach:undefined}
        onPause={linked&&!paused?()=>void pause(true,false):undefined}
        onLocal={allowed&&!blocked&&!writing&&!progress.connected&&!Object.values(opened).some(Boolean)?localDrafts:undefined}
-       onDraft={!paused&&!blocked&&!writing&&ai&&!progress.connected?()=>void generate(false,false,false,example):undefined}
+       onDraft={!paused&&!blocked&&!writing&&!externalPending&&ai&&!progress.connected?()=>void generate(false,false,false,example):undefined}
        onEmail={!paused&&!short&&task.email&&!channelBlocked(task,"email")&&!opened.whatsapp&&!opened.linkedin?useSample:undefined}/>
       {preferences}
       {progress.connected&&!paused&&<small>Connected · check what they asked for before reaching out again.</small>}
@@ -449,7 +464,7 @@ function Contact({task,siblings,onStop,ai,onComplete,onReschedule,canWork,onPend
     </>:<>
     <div className={styles.row}><strong>{step==="call"?"Call opener":"Review draft"}</strong>
       {preparing?<small role="status" className={styles.writing}><Sparkles size={14}/>{step==="call"?"Preparing opener and messages…":"Writing email and follow-ups…"}</small>:
-       !generated&&ai&&!manual[step]&&<small>Local draft · review before use</small>}
+       !generated&&!manual[step]&&(initial?<small>Suggested example · {caseOptions.find(c=>c.id===initial)?.label}</small>:ai&&<small>Local draft · review before use</small>)}
       <div className={action.languages} role="group" aria-label="Draft language">
         {(["en","ar"] as const).map(l=><button key={l} type="button" aria-pressed={language===l} disabled={busy}
          onClick={()=>{chooseLanguage(true);setLanguage(l);setMessage("");setRequestReplace(undefined)}}>{l==="en"?"English":"Arabic"}</button>)}
@@ -465,8 +480,9 @@ function Contact({task,siblings,onStop,ai,onComplete,onReschedule,canWork,onPend
     <textarea lang={language} dir={language==="ar"?"rtl":"ltr"} ref={field} rows={step==="email"?7:4} aria-label="Draft" value={draft[step]} disabled={busy} onChange={ev=>edit(step,ev.target.value)}/>
     <div className={`${styles.inline} ${action.tools}`}>
       <button className={styles.light} disabled={busy||preparing||!draft[step].trim()} onClick={copy}><Copy size={14}/>Copy</button>
-      {ai?<><button className={styles.light} disabled={busy||writing} onClick={()=>generate(false)}><Sparkles size={15}/>{generated&&(!generated.local||generated.angleCount)?"New angle":"AI draft"}</button><button className={styles.light} disabled={busy||writing} onClick={()=>generate(true)}><Search size={15}/>Find news & draft</button></>:<small>Free local template</small>}
+      {ai?<><button className={styles.light} disabled={busy||writing||externalPending} onClick={()=>generate(false)}><Sparkles size={15}/>{generated&&(!generated.local||generated.angleCount)?"New angle":"AI draft"}</button><button className={styles.light} disabled={busy||writing||externalPending} onClick={()=>generate(true)}><Search size={15}/>Find news & draft</button></>:<small>Free local template</small>}
     </div>
+    {externalPending&&ai&&<small>Confirm or cancel the open message before drafting another set.</small>}
     {simulate&&ai&&<small>New AI requests use account credit. News search has a separate daily limit.</small>}
     {requestReplace!==undefined&&<div className={local.notice}>
       <span>Replace your edited {language==="ar"?"Arabic":"English"} drafts? Your personal details will stay.</span>
@@ -478,7 +494,7 @@ function Contact({task,siblings,onStop,ai,onComplete,onReschedule,canWork,onPend
     {source&&(simulate&&source.source?<small>Company news · {source.source.date} · <bdi>{source.source.title}</bdi></small>:<NewsEvidence result={source}/>)}
     {step==="call"?<div className={styles.row}>{task.type==="CALL"?<>
       <MaqsamCallButton phone={task.phone} owner={task.owner} country={task.country} taskId={task.id}
-        managerMode={managerMode} onPending={setBusy} onAccepted={()=>{record(prev=>prev.filter(c=>c!=="call"));setDialedAt(Date.now())}} disabled={busy||!normalized} className={styles.primary}/>
+        managerMode={managerMode} onPending={value=>{if(value)spoken.current=language;setBusy(value)}} onAccepted={()=>{spoken.current=language;record(prev=>prev.filter(c=>c!=="call"));setDialedAt(Date.now())}} disabled={busy||!normalized} className={styles.primary}/>
       <small>{!normalized?"Check the phone number in HubSpot.":simulate?"Practice without calling the contact.":managerMode==="live"?
         "One click starts a live call on "+repLabel(task.owner,"en")+"’s open Maqsam dialer.":"Keep your Maqsam dialer open and signed in."}</small>
     </>:<small>Maqsam is available for call tasks.</small>}</div>:<>

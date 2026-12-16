@@ -1,6 +1,7 @@
+import {buyerMismatch,buyerQuiz,buyerInstruction} from "./draft-buyer.ts";
 import {writingBrief,productFields,structureProduct,type Pack} from "./draft-structure.ts";
 import {analyticsCase,officialDetail,signalExample,storyDrift,suggestedCase} from "./draft-evidence.ts";
-import {caseFor, chooseCase, type ExampleId} from "./conversation-examples.ts";
+import {caseFor, chooseCase, firstWorkExample, type ExampleId} from "./conversation-examples.ts";
 import {exampleDraft,fitsCase} from "./example-draft.ts";
 import {companyInvitation,standaloneQuestion,replyDraft,type ReplyQuestions} from "./draft-asks.ts";
 import {commandCodeConfig, outreachMemo, outreachProfile} from "./commandcode-outreach.ts";
@@ -97,6 +98,7 @@ function writtenText(text:string){
 }
 function needsReview(key:keyof DraftSet,text:string,source:News|null,owner:string,caseId?:ExampleId){
  if(caseId&&!fitsCase(caseId,text)||storyDrift(owner,source,text))return true;
+ if(buyerMismatch(text)||key==="call"&&buyerQuiz(text))return true;
  if(/^(?:عندكم|لديكم)\s+(?:مشرف|تنسيق|فريق|لجنة|عملية|نظام|مدير)|يكشف تقدير أثر القرار|من اختصاصكم|\b(?:does screening sit with you|do you handle manager feedback|are you the right person)\b/iu.test(text.trim()))return true;
  if(/\b(?:earns? (?:an? |the )?interview|interview[- ]worthy|deserves? (?:an? |the )?interview|a short practical answer|compare the below|attached|see attachment|as you can see (?:above|below)|the (?:best|correct) (?:reply|answer) is|wins? the interview|interview[- ]ready choice)\b|تحقق المرشح من القدرة|تحقق فتح الصندوق|بقي تحديد أول خطوة عملية|الفرق في الجملة الأولى|الملف المرفق|في المرفقات|الردّ? (?:الثاني|الأول) يستحق|الإجابة (?:الصحيحة|الأفضل) هي/iu.test(text))return true;
  // Permission to use a channel does not establish a prior conversation.
@@ -135,7 +137,7 @@ function questionsFor(task:DraftContext,lang:OutreachLanguage,source:News|null,r
    if(placeholder.test(q)||/talentera|evalufy|تالنتيرا|[اإ]يفاليوفاي|اجتماع|تواصل|دقايق|دقائق|نحجز|نتقابل|أرسل|أبعت|نعرض|نتكلم|اتفقنا|وعدنا|موافقت|عرض أسعار|تجربة|وقتكم|\b(?:demo|discuss|free|try our|schedule|book|send you|sign up|meet|meeting|minutes?|next week|chat|presentation|connect|introduce|promise you|quick call|can i|could i|will you|could we|would you like)\b/i.test(q))continue;
    if(k==="email"&&task.owner==="marita"&&/^(?:who (?:should|would|will|checks?|can|owns?|is responsible)|مين (?:ي|ب|ه)|من (?:ي|سيت))/iu.test(q))continue;
    if(k==="linkedin"&&/(?:these|those|following) (?:two )?(?:answers|replies|responses)|which (?:reply|answer|response)|أي (?:ردّ?|إجابة) (?:من|ي|ت)|من الردّ?ين|من الإجابتين/iu.test(q))continue;
-   if(needsReview(k,q,source,task.owner,task.caseId))continue;
+   if(buyerQuiz(q)||needsReview(k,q,source,task.owner,task.caseId))continue;
    const context=analyticsCase(task.owner,source);
    if(context&&!fitsCase("analytics",q))continue;
    if(k==="linkedin"&&q===questions.email)continue;
@@ -179,7 +181,8 @@ function graduateAlternative(task:DraftContext,source:News|null,hi:string,who:st
 function safeBase(task:DraftContext,lang:OutreachLanguage,source:News|null){
  if(task.caseId)return exampleDraft(task,task.caseId,lang);
  if(source&&suggestedCase(task.owner,source))return signalExample(task,lang,source);
- return templates(task,lang);
+ const initial=!source&&firstWorkExample(task);
+ return initial?exampleDraft(task,initial,lang):templates(task,lang);
 }
 function productLine(task:DraftContext,lang:OutreachLanguage){
  const evaluation=task.owner==="daniel";
@@ -330,7 +333,7 @@ function brief(task:DraftContext,lang:OutreachLanguage,source:News|null){
    const ex=caseFor(selected,lang);
    // Never mix a teaching interview with an admissions exercise, or a
    // nursing interview with a patient service case.
-   const sectorNote=!assessment&&industry&&selected!=="nursing";
+   const sectorNote=!assessment&&industry&&selected!=="nursing"&&(source||!firstWorkExample(task));
    const scene=sectorNote?industry[lang][1]:ex.problem;
    return {
      example:sectorNote?[selected==="hospitality"?job:"",industry[lang][0]].filter(Boolean).join(" · "):ex.role,
@@ -411,6 +414,7 @@ export async function draftTask(task:DraftContext,lang:OutreachLanguage,withNews
  if(task.caseId&&withNews)throw Error("Choose either a work example or news");
  const {angle}=copyAngle(task.owner,selected);
  if (!canDraft()||commandCodeConfig().workspaceDailyLimit===0) return {draft:safeBase(task,lang,null),source:null,local:true,
+   ...(!task.caseId&&firstWorkExample(task)?{suggestedExample:firstWorkExample(task)}:{}),
    ...(withNews?{newsStatus:"disabled",newsReason:"AI drafting is disabled. Check the API key and workspace limit. No search credit was used."}:{})};
  const evidence=task.caseId?undefined:withNews?await research(task.domain,task.company):cachedNews(task.domain,task.company);
  return compose(task,lang,evidence,onFailure,angle);
@@ -423,7 +427,7 @@ function canDraft() {
 
 async function compose(task:DraftContext,lang:OutreachLanguage,evidence?:NewsResult,onFailure?:(category:string)=>void,selection?:number) {
  const source=evidence?.source??null;
- const suggestedExample=suggestedCase(task.owner,source);
+ const suggestedExample=source?suggestedCase(task.owner,source):task.caseId?undefined:firstWorkExample(task);
  const credited=new Set<string>();
  if(suggestedExample){
    if(officialDetail(source,lang))credited.add("email");
@@ -435,7 +439,7 @@ async function compose(task:DraftContext,lang:OutreachLanguage,evidence?:NewsRes
    const assessment=task.owner==="daniel";
    const {angle,angleLabel,angleCount}=copyAngle(task.owner,selection);
    const fields=productFields(assessment);
-   const system=writingBrief(assessment,lang)+" "+personalInstruction(task,lang,source,angle);
+   const system=[writingBrief(assessment,lang),personalInstruction(task,lang,source,angle),buyerInstruction(assessment,lang)].join(" ");
    const topic=lang==="ar"?(assessment?"تقييم مهارات المرشحين قبل المقابلات":"تنظيم التوظيف ومتابعة المرشحين"):
      (assessment?"assessing candidates' skills before interviews":"coordinating recruitment and tracking applicants");
    const user=JSON.stringify({

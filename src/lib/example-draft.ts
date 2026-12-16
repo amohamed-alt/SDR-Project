@@ -7,7 +7,7 @@ import { greeting, invitation, marketCode, repBrand, repLabel, type DraftSet, ty
 type Hook=[subject:string,observation:string];
 const hooks:Record<ExampleId,Record<OutreachLanguage,Hook>>={
  retail:{
-   en:["Opening a store short-staffed","Running a closing shift doesn’t show who you’d put on the till at opening."],
+   en:["Opening a store short-staffed","Two supervisors can cover a missing cashier. Just one checks who’s trained to open the till."],
    ar:["فتح الفرع لو غاب الكاشير","نقل موظف من الصالة للصندوق يفرق إذا كان مدرّب على فتحه."]},
  refund:{
    en:["Two replies to a late refund","Two polite refund replies. Only one promises a date the bank hasn’t confirmed."],
@@ -93,7 +93,7 @@ export function exampleDraft(task:OutreachRecipient,id:ExampleId,lang:OutreachLa
  const [subject,observation]=hooks[id][lang];
  const egRefund=eg&&id==="refund",egBill=eg&&id==="billing",hiring=workLines(id,lang,marketCode(task.country));
  const managerNote=hiring.handOver;
- const note=ar&&egRefund?"الشرح واضح باللغتين. مشرف الدعم يتأكد إزاي المرشح هيرد لو البنك لسه ما حددش ميعاد.":ar&&egBill?"شرحه واضح بالإنجليزي. المشرف يسأله إزاي عرف سبب الزيادة من الفاتورتين.":c.note;
+ const note=ar&&egRefund?"وعد العميل إن فلوسه هترجع بكرة. المشرف يسأله البنك كان أكّد الميعاد ولا لسه.":ar&&egBill?"قال إن الباقة اتغيّرت. المشرف يسأله قارن أنهي بند في الفاتورتين.":c.note;
  const contrast=ar&&id==="retail"?(eg?"لو الكاشير غاب، فيه فرق بين نقل أي حد من الصالة والتأكد إنه متدرّب.":"مو كل موظف يقدر يفتح الصندوق. لو غاب الكاشير، يفرق مين مدرّب على تغطيته."):ar&&egRefund?"ردّين عن استرداد المبلغ بنفس الذوق، بس واحد وعد بميعاد البنك لسه ما أكّدوش.":observation;
  const sameCase=ar&&egBill?"عميل بيسأل عن زيادة في الفاتورة مع إنه ما غيّرش الباقة.":id==="refund"?(ar?eg?"عميل مستني فلوسه والبنك لسه ما حددش ميعاد.":"عميل ينتظر استرداد المبلغ والبنك ما أكّد موعدًا.":"A customer wants a refund date. The bank hasn’t confirmed one."):c.problem;
  const first=ar&&egRefund?"آسف على التأخير. الفلوس هتوصلك بكرة.":ar&&egBill?"هشرح له السعر الجديد.":c.first;
