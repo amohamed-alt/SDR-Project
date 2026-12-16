@@ -25,3 +25,7 @@
 .choice{grid-template-columns:minmax(112px,1fr) minmax(230px,2fr);font-size:.9em}
 @container (max-width:720px){.cards{grid-template-columns:1fr}.call summary>span:first-child{flex-basis:85%}}
 @container (max-width:450px){.choice{grid-template-columns:minmax(0,1fr);width:100%}.call,.messages,.rep{padding:10px}.totals{gap:6px}}
+
+.compare{display:grid;gap:5px;border-inline-start:3px solid #88bcaa;padding:6px 10px;background:#f4faf7;font-size:.92rem}
+.compare a{display:inline-flex;gap:5px;align-items:center}
+.hint{font-variant-numeric:tabular-nums;line-height:1.55;color:#38594f}

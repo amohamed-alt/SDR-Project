@@ -1,7 +1,8 @@
 import type {NextRequest} from "next/server";
 import * as crm from "@/lib/hubspot";
 import {listMaqsamCalls,maqsamHistoryStatus} from "@/lib/maqsam-calls";
-import {qualityConversation,qualityReport} from "@/lib/quality-monitor";
+import {reviewInput,saveReview} from "@/lib/quality-ledger";
+import {qualityConversation,qualityReport,reviewScope} from "@/lib/quality-monitor";
 import {workspaceManagerName} from "@/lib/workspace-auth";
 import {hasRepHeaders} from "@/lib/workspace-delegation";
 import {taskApi,taskJson} from "@/lib/workspace-task-api";
@@ -28,5 +29,26 @@ export function GET(request:NextRequest){
       pending.set(days,report);
     }
     return taskJson(await report);
+  });
+}
+
+// Reviews stay inside the manager's workspace. The permission to act for an
+// SDR, an ordinary work account or a performance viewer is not sufficient.
+export function POST(request:NextRequest){
+  return taskApi(request,"manager",async()=>{
+    if(workspaceManagerName(request)!=="Abdullah"||hasRepHeaders(request))return taskJson({error:"Manager access required."},403);
+    if(Number(request.headers.get("content-length")??0)>4096)return taskJson({error:"Review too large."},413);
+    const raw=await request.text();
+    if(raw.length>4096)return taskJson({error:"Review too large."},413);
+    const input=reviewInput.parse(JSON.parse(raw));
+    try{
+      const scope=reviewScope(await listMaqsamCalls(),input.days,input.id);
+      if(!scope)return taskJson({error:"Call unavailable in this date range."},404);
+      const result=await saveReview(scope,input);
+      if(result.status==="changed")return taskJson({error:"Refresh to review current evidence."},409);
+      if(result.status==="invalid")return taskJson({error:"Check evidence, time and marks."},400);
+      pending.clear();
+      return taskJson(result);
+    }catch{return taskJson({error:"Save unconfirmed. Refresh the monitor before retrying."},503)}
   });
 }
