@@ -3,8 +3,16 @@ import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { replyKinds, type ReplyEvidence, type ReplyKind } from "./reply-options.ts";
 
+import { caseIds } from "./conversation-examples.ts";
+
 type Subject = {owner: string; contactId: string; companyId: string};
-type Link = {k: string; channel: ReplyEvidence["channel"]};
+type Link = {k: string; channel: ReplyEvidence["channel"]} & Pick<ReplyEvidence, "pack">;
+function metadata(pack: Link["pack"]) {
+  if (pack && caseIds.includes(pack.example) && (pack.language === "ar" || pack.language === "en")) {
+    return {pack: {example: pack.example, language: pack.language}};
+  }
+  return {};
+}
 const validKey = /^[a-f0-9]{64}$/;
 const base = (root?: string) => path.join(root ?? process.env.SDR_WORKSPACE_DIR ?? "/app/data/workspace", "hooks-v1", "reply-signals");
 const linkFor = (t: Subject, at: number, root?: string) => path.join(base(root), "links",
@@ -25,7 +33,7 @@ async function append(file: string, data: object) {
 // Freeze the receipt at report time. A correction must never look up a newer send.
 export async function bindReplyEvidence(t: Subject, at: number, link: Link, root?: string) {
   if (!t.contactId || !t.companyId || !validKey.test(link.k) || !Number.isSafeInteger(at) || at <= 0) return;
-  await append(linkFor(t, at, root), {k: link.k, channel: link.channel});
+  await append(linkFor(t, at, root), {k: link.k, channel: link.channel, ...metadata(link.pack)});
 }
 
 export async function readLabel(k: string, root?: string): Promise<Pick<ReplyEvidence, "value" | "revision">> {
@@ -48,13 +56,13 @@ async function receipt(t: Subject, at: number, root?: string): Promise<Link | un
     return "";
   });
   if (!raw) return;
-  const {k, channel} = JSON.parse(raw);
-  if (validKey.test(k) && ["email", "whatsapp", "linkedin"].includes(channel)) return {k, channel};
+  const {k, channel, pack} = JSON.parse(raw);
+  if (validKey.test(k) && ["email", "whatsapp", "linkedin"].includes(channel)) return {k, channel, ...metadata(pack)};
 }
 
 export async function evidenceFor(t: Subject, at: number, root?: string): Promise<ReplyEvidence | undefined> {
   const link = await receipt(t, at, root);
-  if (link) return {channel: link.channel, ...await readLabel(link.k, root)};
+  if (link) return {channel: link.channel, ...metadata(link.pack), ...await readLabel(link.k, root)};
 }
 
 // Only called after the route has checked the current task and the pause was re-read.

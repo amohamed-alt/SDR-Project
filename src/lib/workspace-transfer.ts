@@ -1,3 +1,4 @@
+import {accountFields,stockGuard} from "./inbound-stock.ts";
 import {restrictedPeople} from "./workspace-contact-stop.ts";
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { mkdir, rmdir, writeFile } from "node:fs/promises";
@@ -76,7 +77,7 @@ export function createAccountTransfer(crm:Crm,secret:string,clock:()=>number=Dat
   async function inspect(id:string,from:SdrKey,staged?:{before:State;target:string}) {
     const owner=SDR_OWNERS[from].ownerId;
     const [[company],people,companyTasks]=await Promise.all([
-      read("companies",[id],["name","country","gtm_country",...historyFields]),
+      read("companies",[id],unique(["name","country","gtm_country",...historyFields,...accountFields])),
       links("companies","contacts",[id]), links("companies","tasks",[id]),
     ]);
     const peopleIds=flatten(people);
@@ -86,6 +87,10 @@ export function createAccountTransfer(crm:Crm,secret:string,clock:()=>number=Dat
         "hs_last_sales_activity_timestamp",...historyFields,...STOCK_CONTACT_FIELDS])),
       links("contacts","companies",peopleIds),links("contacts","tasks",peopleIds)
     ]);
+    const [protectCompany,protectPerson]=await Promise.all([
+      stockGuard(crm,"companies",[company]),stockGuard(crm,"contacts",members)]);
+    const protection=protectCompany(company)||members.map(protectPerson).find(Boolean);
+    if(protection)fail(protection);
     for(const row of [company,...members]) {
       if(staged?val(row,"sdr_owner")!==staged.target:(val(row,"sdr_owner")&&val(row,"sdr_owner")!==owner))
         fail("Account already has another SDR.");

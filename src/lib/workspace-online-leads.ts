@@ -1,3 +1,7 @@
+import {formEvidence,type Attention} from "./inbound-evidence.ts";
+import {lifecycleMap,leadState} from "./inbound-lifecycle.ts";
+import {formActivity} from "./inbound-activity.ts";
+import {taskKind} from "./workspace-task-kind.ts";
 import {contactStops} from "./workspace-contact-stop.ts";
 import {withChannelStops} from "./channel-preferences.ts";
 import { ATTEMPT_DISPOSITIONS, CONNECTED_DISPOSITIONS, WRONG_NUMBER_DISPOSITION } from "./meeting-creator-queue.ts";
@@ -7,7 +11,7 @@ import type { HubSpotRecord } from "./types.ts";
 import type { WorkspaceCandidate, WorkspaceOnlineLeadsResponse } from "./workspace-task-types.ts";
 
 type Crm = Pick<typeof import("./hubspot.ts"),
-  "searchWorkspacePage" | "batchRead" | "readAssociations" | "confirmEmptyHistory">;
+  "getPropertyDefinitions" | "searchWorkspacePage" | "batchRead" | "readAssociations" | "confirmEmptyHistory">;
 
 // Dashboard workspace-online uses Original Traffic Source, excluding Offline
 // and Unknown. Match the confirmed portal options, never a free-text source.
@@ -51,11 +55,15 @@ export async function onlineLeadsPage(
   crm:Crm, owner:SdrKey, after:string|undefined, contactFields:string[],
   describe:(contact:HubSpotRecord,company?:HubSpotRecord)=>WorkspaceCandidate,
   isOpen:(task:HubSpotRecord)=>boolean,
+  view:"forms"|"all"="all",
 ):Promise<WorkspaceOnlineLeadsResponse> {
   const ownerId = SDR_OWNERS[owner].ownerId;
+  const now=Date.now(),since=now-90*86400000;
+  const forms=view==="forms";
   const page = await crm.searchWorkspacePage("contacts",["hs_object_id"],[
     {propertyName:"sdr_owner",operator:"EQ",value:ownerId},
     {propertyName:"hs_analytics_source",operator:"IN",values:[...sources.keys()]},
+    ...(forms?[{propertyName:"recent_conversion_date",operator:"GTE",value:String(since)}]:[]),
     ...(after ? [{propertyName:"hs_object_id",operator:"GT",value:after}] : []),
   ],"hs_object_id",50);
   const next = nextObjectId(page,after);
@@ -63,9 +71,14 @@ export async function onlineLeadsPage(
   const output:WorkspaceOnlineLeadsResponse = {owner,items:[],scanned:scanned.length,after:next,unverified:0};
   if (!scanned.length) return output;
   // Search results can be stale. Never fetch activity for a reassigned contact.
-  const fresh = index(await crm.batchRead("contacts",scanned,distinct([
-    ...contactFields,"sdr_owner","hs_analytics_source","createdate","lifecyclestage",
-  ])));
+  const [contactStages,companyStages,fresh]=await Promise.all([
+    lifecycleMap(crm,"contacts"),lifecycleMap(crm,"companies"),
+    crm.batchRead("contacts",scanned,distinct([
+      ...contactFields,"sdr_owner","hs_analytics_source","createdate","lifecyclestage",
+      "recent_conversion_event_name","recent_conversion_date","num_associated_deals",
+    ])).then(index),
+  ]);
+  const signal=(r:HubSpotRecord)=>formEvidence(field(r,"recent_conversion_event_name"),field(r,"recent_conversion_date"),now);
   const contacts:HubSpotRecord[] = [];
   for (const id of scanned) {
     const row = fresh.get(id);
@@ -74,6 +87,11 @@ export async function onlineLeadsPage(
       /^(?:connected|replied_connected)$/i.test(field(row,"sdr_outreach_outcome")) ||
       /@(?:[\w-]+\.)*(?:evalufy\.com|talentera\.com|bayt\.com|bayt\.net)$/i.test(field(row,"email")) ||
       describe(row).doNotContact) continue;
+    const stage=leadState(field(row,"lifecyclestage"),contactStages);
+    if(stage==="exclude")continue;
+    if(stage==="unknown"){output.unverified++;continue}
+    const form=signal(row);
+    if(forms&&(!form||Date.parse(form.at)<since))continue;
     contacts.push(row);
   }
   if (!contacts.length) return output;
@@ -98,15 +116,19 @@ export async function onlineLeadsPage(
   await Promise.all(Array.from({length:Math.min(3,missing.length)},confirmMissing));
   const [calls,tasks] = await Promise.all([
     crm.batchRead("calls",linkedIds(ids,links),["hs_call_disposition","hs_call_status"]).then(index),
-    crm.batchRead("tasks",linkedIds(ids,taskLinks),["hs_task_status","hubspot_owner_id","hs_timestamp"]).then(index),
+    crm.batchRead("tasks",linkedIds(ids,taskLinks),["hs_task_status","hubspot_owner_id","hs_timestamp","hs_task_subject"]).then(index),
   ]);
   const ownedTasks = [...tasks.values()].filter(t=>isOpen(t) && field(t,"hubspot_owner_id")===ownerId)
     .sort((a,b)=>field(a,"hs_timestamp").localeCompare(field(b,"hs_timestamp")));
   const people = await crm.readAssociations("tasks","contacts",ownedTasks.map(t=>t.id),complete);
+  const eligible=[];
   for (const row of contacts) {
     const company = companies.get(account(row));
     if (account(row) && !company) { output.unverified++; continue; }
     if (company && (excluded(company) || field(company,"sdr_owner") && field(company,"sdr_owner")!==ownerId)) continue;
+    const stage=leadState(field(company,"lifecyclestage"),companyStages);
+    if(stage==="exclude")continue;
+    if(stage==="unknown"){output.unverified++;continue}
     const history = links.get(row.id);
     const outcome = history ? callHistory(history,calls) : "unknown";
     if (outcome==="unknown") { output.unverified++; continue; }
@@ -119,9 +141,27 @@ export async function onlineLeadsPage(
       candidate.phone="";
       candidate.whatsappOptIn=false;
     }
+    eligible.push({row,candidate,form:signal(row),outcome,stage});
+  }
+  const activity=await formActivity(crm,eligible.filter(x=>x.form).map(x=>x.row.id));
+  for(const {row,candidate,form,outcome,stage} of eligible){
     const task = ownedTasks.find(t=>taskLinks.get(row.id)?.includes(t.id) &&
       people.get(t.id)?.length===1 && people.get(t.id)?.[0]===row.id);
-    output.items.push({...candidate,source:sources.get(field(row,"hs_analytics_source"))!,
+    const attention=activity.get(row.id)??new Set<Attention>();
+    if(stage==="sales"||leadState(field(row,"lifecyclestage"),contactStages)==="sales"||
+       field(row,"hs_lead_status")==="OPEN_DEAL"||Number(field(row,"num_associated_deals"))>0)attention.add("open-deal");
+    if(field(row,"hs_lead_status")==="BAD_TIMING")attention.add("bad-timing");
+    if(field(row,"hs_sequences_is_enrolled")==="true")attention.add("sequence");
+    if(field(row,"rm_meeting_outcome"))attention.add("rm");
+    if(outcome==="wrong")attention.add("wrong");
+    const related=taskLinks.get(row.id);
+    if(!related||related.some(id=>!tasks.has(id)))attention.add("unverified");
+    const open=(related??[]).map(id=>tasks.get(id)).filter((t):t is HubSpotRecord=>!!t&&isOpen(t));
+    if(open.some(t=>field(t,"hubspot_owner_id")!==ownerId))attention.add("other-owner");
+    if(open.length>1)attention.add("other-task");
+    if(open.some(t=>taskKind(field(t,"hs_task_subject"),"")==="followup"))attention.add("followup");
+    output.items.push({...candidate,...(form?{form}:{}),...(attention.size?{attention:[...attention]}:{}),
+      ...(outcome==="clear"&&links.get(row.id)?.length?{priorAttempts:links.get(row.id)!.length}:{}),source:sources.get(field(row,"hs_analytics_source"))!,
       createdAt:field(row,"createdate") || row.createdAt || "",leadStatus:field(row,"hs_lead_status"),
       ...(task && {taskId:task.id})});
   }

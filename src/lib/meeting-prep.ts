@@ -1,9 +1,9 @@
 import {workLines} from "./conversation-lines.ts";
 import { marketZone } from "./market-time.ts";
 import { localDateTimeToUtc, meetingDurations } from "./meeting-time.ts";
-import { caseFor, type ExampleId } from "./conversation-examples.ts";
+import { answerPair, caseFor, type ExampleId } from "./conversation-examples.ts";
 import { marketCode, repBrand, repLabel, type OutreachLanguage } from "./outreach-copy.ts";
-import { replyLabels, type ReplyEvidence } from "./reply-options.ts";
+import { invitationHeld, replyLabels, type ReplyEvidence } from "./reply-options.ts";
 
 export type BuyerTopic = {
   owner:"daniel"|"marita";
@@ -65,10 +65,18 @@ export function timeProposal(topic:BuyerTopic,slot:WindowChoice,bookZone:string,
 
 // A rep's interpretation is separate from buyer confirmation. The brief has
 // no calendar, CRM or outbound send adapter. It is created on this device.
-export function salesBrief(topic:BuyerTopic,host:string){
+export const salesChecks=[
+ ["repeat","Repeated interviews","Do candidates hear the same questions again, repeat the same stage, or both?"],
+ ["scores","Different reviewer scores","Did reviewers see the same answer and give it different scores, or review different material?"],
+ ["late","Delayed feedback","Who is waiting for feedback and what decision would it change?"],
+ ["handoff","Missing interview details","What does the next interviewer need to see, and what can they see now?"]
+] as const;
+
+export function salesBrief(topic:BuyerTopic,host:string,check=""){
+  const prompt=salesChecks.find(([key])=>key===check)?.[2];
   const item=caseFor(topic.example,"en"),evaluation=topic.owner==="daniel";
   const prompts=workLines(topic.example,"en",marketCode(topic.country));
- const example=evaluation?"“"+item.first+"”\n“"+item.second+"”":"Interview note · "+item.note;
+ const example=evaluation?answerPair(topic.example,"en",item):"Interview note · "+item.note;
  const next={
    unknown:"Check the original conversation.",
    example:"Check what was requested before offering more.",
@@ -86,7 +94,7 @@ export function salesBrief(topic:BuyerTopic,host:string){
     "Illustration only · "+item.role,
     item.problem,
     example,
-    ...(lead?.value==="declined"?[]:["Ask · "+(evaluation?prompts.assessment:prompts.interview)]),
+    ...(lead?.value==="declined"?[]:prompt?["Check with buyer · "+prompt]:["Ask · "+(evaluation?prompts.assessment:prompts.interview)]),
     ...(lead?[next[lead.value]]:[]),
     "Interest, fit and attendance are unconfirmed."
   ].join("\n");
@@ -108,7 +116,7 @@ export type ProposalCheck = {
 // rechecks on the server, including permissions, attendee and guest data.
 export function canPropose(state:ProposalCheck & {start:number},now:number){
   const {check,start,checkedAt}=state;
-  return !!check&&state.allowed&&state.invitation&&!state.simulate&&!state.busy&&state.paired&&state.reply!=="declined"&&
+  return !!check&&state.allowed&&state.invitation&&!state.simulate&&!state.busy&&state.paired&&!invitationHeld(state.reply)&&
    Number.isFinite(start)&&start>now&&checkedAt>0&&now>=checkedAt&&now-checkedAt<300_000&&
    !check.previousInvitation&&check.status==="available"&&check.salesStatus==="available"&&check.secondaryStatus==="available"&&
    (check.hostOnly===true||check.canHost===true);

@@ -135,7 +135,7 @@ export function WorkspaceScheduler({ actor, task, managerMode, managerName, trig
         <h2 id={id}>{task ? "Schedule meeting" : "Scheduler settings"}</h2>
         <button type="button" aria-label="Close scheduler" onClick={() => dialog.current?.close()}><X size={18}/></button>
       </div>
-      {open && <SchedulerPanel key={[organizerId, task?.id, task?.contactId, task?.email, managerMode].join("/")} organizerId={organizerId}
+      {open && <SchedulerPanel key={[organizerId, task?.id, task?.contactId, task?.companyId, task?.email, managerMode].join("/")} organizerId={organizerId}
         task={task} callback={callback} managerMode={managerMode} suggestedAgenda={suggestedAgenda} topic={topic}/>}
     </dialog>
   </>;
@@ -354,7 +354,7 @@ function ScheduleForm({ connection, task, managerMode, refresh, children, sugges
         requestId: bookingId.current, organizerId, salesHostBooking: true, includeOrganizerAsAttendee, guestEmails,
         ...(task && { taskId: task.id, contactIds: [task.contactId] }),
         ...slot, secondaryEmail, title, agenda, meetingType: "google-meet",
-        reviewed: { invitationConfirmed: true, ...(task&&check.previousInvitation&&{previousInvitation:check.previousInvitation.key}), ...(task && { contactEmail: task.email }), salesEmail: owner.email,
+        reviewed: { invitationConfirmed: true, ...(task&&check.previousInvitation&&{previousInvitation:check.previousInvitation.key}), ...(task && { contactEmail: task.email, companyId: task.companyId || undefined }), salesEmail: owner.email,
           guestEmails, includeOrganizerAsAttendee, bassamEmail,
           secondaryEmail, calendarEmail: owner.calendarEmail, organizerEmail: connection.email },
       }, managerMode);
@@ -366,7 +366,7 @@ function ScheduleForm({ connection, task, managerMode, refresh, children, sugges
     } finally { setBusy(false); }
   }
   const prep=topic&&task&&owner&&topic.owner===task.owner&&allowed?
-    <PrivateBrief host={owner.name} topic={topic}/>:null;
+    <PrivateBrief key={[owner.name,topic.example,topic.evidence?.revision,topic.evidence?.value].join("/")} host={owner.name} topic={topic}/>:null;
   const proposal=check&&topic&&task&&topic.owner===task.owner&&owner&&secondaryEmail&&!invalidPair&&
     check.salesOwner?.email===owner.email&&check.salesOwner.secondaryEmail===secondaryEmail&&
     check.salesOwner.calendarEmail===owner.calendarEmail?

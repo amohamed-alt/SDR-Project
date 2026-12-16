@@ -1,9 +1,10 @@
+import {accountFields,formFields,stockGuard,type StageSource} from "./inbound-stock.ts";
 import {restrictedPeople} from "./workspace-contact-stop.ts";
 import { normalizeCountry } from "./country-normalization.ts";
 import { CONTACT_REVIEW_FIELDS, contactDisposition } from "./rm-review-core.ts";
 import type { HubSpotRecord } from "./types.ts";
 
-type Crm = Pick<typeof import("./hubspot.ts"), "batchRead" | "readAssociations">;
+type Crm = StageSource & Pick<typeof import("./hubspot.ts"), "batchRead" | "readAssociations">;
 const accounted = {complete:true,allowMissingSources:true} as const;
 const single = (links?:string[]) => links?.length===1 ? links[0] : "";
 const field = (row:HubSpotRecord|undefined,key:string) => String(row?.properties[key]??"").trim();
@@ -31,7 +32,7 @@ function countryNames() {
 const countries=countryNames();
 export const canonicalCountry=(raw:string)=>countries.get(normalizeCountry(raw).toLowerCase())||"";
 
-export const STOCK_CONTACT_FIELDS=[...CONTACT_REVIEW_FIELDS.filter(k=>k!=="rm_feedback"),"sdr_followup_signal","sdr_outreach_outcome",
+export const STOCK_CONTACT_FIELDS=["lifecyclestage",...formFields,...CONTACT_REVIEW_FIELDS.filter(k=>k!=="rm_feedback"),"sdr_followup_signal","sdr_outreach_outcome",
   "hs_sequences_is_enrolled","do_not_contact","do_not_call"];
 export function protectedContact(person:HubSpotRecord) {
   return contactDisposition(person.properties).stopped || !!field(person,"rm_next_followup_date") ||
@@ -53,29 +54,39 @@ export async function stockMarkets(crm:Crm,ids:string[],ownerId:string) {
   const fields=["associatedcompanyid","company_id","sdr_owner","country",...STOCK_CONTACT_FIELDS];
   const index=(rows:HubSpotRecord[])=>new Map(rows.filter(r=>!r.archived).map(r=>[r.id,r]));
   const people=index(await crm.batchRead("contacts",allIds,fields));
-  const stops=await restrictedPeople(allIds,"call");
+  const [stops,protectPerson]=await Promise.all([restrictedPeople(allIds,"call"),stockGuard(crm,"contacts",people.values())]);
   const candidates=new Map<string,string>();
   for(const id of ids){
     const person=people.get(single(contacts.get(id)));
     if(!person||(companies.get(id)?.length||0)>1)continue;
     const company=unique([field(person,"associatedcompanyid"),field(person,"company_id"),single(companies.get(id))]);
     if(company.length!==1)continue;
-    if(protectedContact(person)||stops.has(person.id))continue;
+    if(protectedContact(person)||protectPerson(person)||stops.has(person.id))continue;
     candidates.set(id,company[0]);
   }
   const companyIds=unique([...candidates.values()]);
   if(!companyIds.length)return result;
   const [accounts,members]=await Promise.all([
-    crm.batchRead("companies",companyIds,["country","gtm_country","sdr_owner"]).then(index),
+    crm.batchRead("companies",companyIds,["country","gtm_country","sdr_owner",...accountFields]).then(index),
     crm.readAssociations("companies","contacts",companyIds,accounted)
   ]);
+  const protectCompany=await stockGuard(crm,"companies",accounts.values());
   const more=unique([...members.values()].flat()).filter(id=>!people.has(id));
-  if(more.length)for(const [id,row] of index(await crm.batchRead("contacts",more,["sdr_owner"])))people.set(id,row);
+  if(more.length)for(const [id,row] of index(await crm.batchRead("contacts",more,
+    ["sdr_owner","hs_lead_status","lifecyclestage",...formFields])))people.set(id,row);
+  // A different person at the account may have requested a demo or be in
+  // sales discussions. Keep that business out of the automatic cold queue.
+  const siblingGuard=await stockGuard(crm,"contacts",people.values(),"sibling");
+  const protectedAccounts=new Set<string>();
+  for(const [id,linked] of members)if(linked.some(member=>{
+    const row=people.get(member);
+    return !row||!!siblingGuard(row);
+  }))protectedAccounts.add(id);
   const conflict=(record?:HubSpotRecord)=>!record||!!field(record,"sdr_owner")&&field(record,"sdr_owner")!==ownerId;
   for(const [id,companyId] of candidates){
     const account=accounts.get(companyId),contactId=single(contacts.get(id));
     const linked=members.get(companyId);
-    if(conflict(account)||!linked?.includes(contactId)||linked.some(c=>conflict(people.get(c))))continue;
+    if(!account||conflict(account)||protectedAccounts.has(companyId)||protectCompany(account)||!linked?.includes(contactId)||linked.some(c=>conflict(people.get(c))))continue;
     result.set(id,{companyId,country:canonicalCountry(field(people.get(contactId),"country"))||
       canonicalCountry(field(account,"country"))||canonicalCountry(field(account,"gtm_country"))});
   }

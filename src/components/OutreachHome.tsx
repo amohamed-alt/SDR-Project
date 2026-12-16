@@ -29,6 +29,7 @@ import {WorkspaceScheduler} from "./WorkspaceScheduler";
 import {ManagerView,RepShortcuts} from "./ManagerView";
 import type {ManagerMode} from "@/lib/rep-view";
 import {useTaskStream} from "./useTaskStream";
+import type {DemoReview,OpenOnlineTask} from "@/lib/demo-reply";
 import {OnlineLeads} from "./OnlineLeads";
 import {clearTabReviews} from "@/lib/channel-review";
 import {TodayQueue} from "./TodayQueue";
@@ -132,6 +133,7 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
  const optionalGoogle=session.pinsPaused&&session.googleExtra&&(loginAs==="zein"||loginAs==="ursula");
  const [revision,refresh]=useState(0),[scope,setScope]=useState<WorkspaceScope>("today");
  const [wanted,openWanted]=useState("");
+ const [enquiry,reviewEnquiry]=useState<DemoReview>();
  const [check,setCheck]=useState<"idle"|"waiting"|"ok"|"cached"|"error">("idle");
  const [search,setSearch]=useState(""),[fromManager,filterByManager]=useState(false);
  const [kind,filterKind]=useState<"all"|TaskKind>("all");
@@ -156,7 +158,7 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
  const changeMode=(next:ManagerMode)=>{
    if(!manager||!canLeave())return;
    resetSimulation();
-   setWorkMode(next);
+   reviewEnquiry(undefined);setWorkMode(next);
    try{
      if(next==="simulate")sessionStorage.setItem(practiceKey(managerName),"1");
      else sessionStorage.removeItem(practiceKey(managerName));
@@ -208,19 +210,19 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
  const handled=completed+moved;
  const loading="Loading…";
  const reload=()=>refresh(x=>x+1);
- const clear=()=>{select("");setSearch("");openWanted("");filterByManager(false);filterKind("all");filterCountry("");setStatus("")};
+ const clear=()=>{reviewEnquiry(undefined);select("");setSearch("");openWanted("");filterByManager(false);filterKind("all");filterCountry("");setStatus("")};
  const planner=administrator?<TaskPlanner key={owner} owner={owner} today={today} onChanged={()=>{clear();reload()}}/>:null;
  const switchOwner=(s:SdrKey)=>{if(!canLeave())return;clear();resetSimulation();setOwner(s);setLoginAs(s);if(manager)setScope("today")};
  const navigate=(s:Tab)=>{
    if(tab!==s&&!canLeave())return;
-   if(tab!==s)setDraftDirty(false);
+   if(tab!==s){setDraftDirty(false);reviewEnquiry(undefined)}
    if(s!=="tasks"&&s!=="outreach")resetSimulation();
    ask(false);setTab(s);setStatus("");window.scrollTo(0,0)
  };
  const openRep=(s:SdrKey)=>{if(!working){switchOwner(s);navigate("tasks")}};
  const leaveTask=()=>{
    if(!canLeave())return false;
-   setDraftDirty(false);
+   reviewEnquiry(undefined);setDraftDirty(false);
    return true;
  };
  const filterWorklist=(keepActive:boolean,apply:()=>void)=>{
@@ -232,9 +234,9 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
    apply();
  };
  const switchScope=(s:WorkspaceScope)=>{if(!leaveTask())return;clear();setScope(s)};
- const openOnlineTask=(id:string)=>{
+ const openOnlineTask:OpenOnlineTask=(id,review)=>{
    if(!leaveTask())return false;
-   clear();setScope("all");openWanted(id);setTab("tasks");ask(false);reload();return true;
+   clear();reviewEnquiry(review);setScope("all");openWanted(id);setTab("tasks");ask(false);reload();return true;
  };
  const nextTask=()=>{
    if(!following||!leaveTask())return;
@@ -378,7 +380,7 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
    </>}
   </section>
   <div ref={contact} className={styles.side}>
-   {active?<WorkspaceContact key={[owner,active.id,mode,simulation].join(":")} task={active} siblings={tasks.data?.tasks} lang={lang} ai={session.ai} canWork={manager||actor===active.owner}
+   {active?<WorkspaceContact key={[owner,active.id,mode,simulation].join(":")} task={active} demoReview={enquiry} siblings={tasks.data?.tasks} lang={lang} ai={session.ai} canWork={manager||actor===active.owner}
     managerMode={mode} onPending={setWorking} onDirty={setDraftDirty}
     onStop={(key,channels)=>tasks.update(data=>({...data,tasks:reflectStop(data.tasks,active.contactId,key,channels)}))}
         onProgress={trials=>tasks.update(data=>({...data,tasks:reflectTrials(data.tasks,active,trials)}))}

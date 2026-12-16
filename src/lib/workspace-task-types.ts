@@ -42,6 +42,7 @@ export interface WorkspaceTask extends WorkspaceCandidate {
   managedNew?: boolean;
   insights?:boolean;
   recentInbound?:boolean;
+  form?:import("./inbound-evidence").FormEvidence;
   verifiedSignal?:boolean;
   workspaceStop?: {key:string;crmBlocked:boolean};
   manualDue?: boolean;
@@ -58,6 +59,9 @@ export interface WorkspaceTasksResponse {
   owner: SdrKey;
 }
 export interface WorkspaceOnlineLead extends WorkspaceCandidate {
+  form?:import("./inbound-evidence").FormEvidence;
+  attention?:import("./inbound-evidence").Attention[];
+  priorAttempts?:number;
   source: string;
   createdAt: string;
   leadStatus: string;

@@ -38,7 +38,7 @@ test("a recognized first-touch industry opens on the role example before any AI 
  await expect(draft).toHaveValue(/مقابلة مشرف فرع/);
  await expect(page.getByText(/Suggested example · Store supervisor/)).toBeVisible();
  await page.getByLabel("Outreach sequence").getByRole("button",{name:"Email",exact:true}).click();
- await expect(draft).toHaveValue(/الصندوق[\s\S]*تدريب البديل/);
+ await expect(draft).toHaveValue(/أمسك الصندوق بنفسي[\s\S]*زميلي المدرّب يمسك الصندوق[\s\S]*تدريب الموظف الجديد/);
  await expect(draft).not.toHaveValue(/PRIVATE DETAIL|عشر دقايق/);
  await page.getByRole("button",{name:"Meet · 10 min"}).click();
  await expect(draft).toHaveValue(/عشر دقايق/);

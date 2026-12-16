@@ -79,6 +79,7 @@ const bookingSchema = z.object({
     invitationConfirmed: z.literal(true),
     previousInvitation: z.string().regex(/^[a-f0-9]{64}$/).optional(),
     contactEmail: normalizedEmailSchema.optional(),
+    companyId: z.string().regex(/^[1-9]\d{0,19}$/).optional(),
     bassamEmail: normalizedEmailSchema,
     guestEmails: z.array(normalizedEmailSchema).max(20),
     includeOrganizerAsAttendee: z.boolean(),
@@ -252,7 +253,7 @@ export async function POST(request: NextRequest) {
   const reviewed = input.reviewed;
   if (workspace && (!input.salesHostBooking || !body.organizerId || !reviewed || input.contactEmails.length ||
     input.includeBassamAsAttendee || input.contactIds.length !== (input.taskId ? 1 : 0) ||
-    !!reviewed.contactEmail !== !!input.taskId || (input.organizerId === "bassam" && !input.includeOrganizerAsAttendee))) {
+    !!reviewed.contactEmail !== !!input.taskId || (!input.taskId && reviewed.companyId) || (input.organizerId === "bassam" && !input.includeOrganizerAsAttendee))) {
     return NextResponse.json({ error: "Refresh the scheduler and review the sales host and guests." }, { status: 403 });
   }
   if (reviewed && (reviewed.includeOrganizerAsAttendee !== input.includeOrganizerAsAttendee ||
@@ -265,6 +266,7 @@ export async function POST(request: NextRequest) {
   let calendarEventId = "";
   let calendarAccessToken = "";
   let bookingCalendar: string | undefined;
+  let taskCompanyId: string | undefined;
   let hubspotMeetingId = "";
   let releaseInvite:(()=>void)|null=null;
 
@@ -282,10 +284,11 @@ export async function POST(request: NextRequest) {
     }
     if (input.taskId && actor !== "manager" && actor !== "legacy") {
       const task = await getWorkspaceTask(actor, input.taskId);
-      if (task?.id !== input.taskId || !reviewed?.contactEmail ||
+      if (task?.id !== input.taskId || !reviewed?.contactEmail || (task.companyId || undefined) !== reviewed.companyId ||
           !canInvite(task, actor, input.contactIds[0], reviewed.contactEmail)) {
-        return NextResponse.json({ error: "Task access, contact preferences or addresses changed. Refresh and review." }, { status: 409 });
+        return NextResponse.json({ error: "Task access, company, contact preferences or addresses changed. Refresh and review." }, { status: 409 });
       }
+      taskCompanyId = task.companyId || undefined;
       releaseInvite=holdInvitation(actor,task.contactId);
       if(!releaseInvite)return NextResponse.json({error:"An invitation is in progress for this contact. Check Calendar before retrying."},{status:409});
       const last=await recentInvite(actor,task.contactId);
@@ -485,7 +488,7 @@ export async function POST(request: NextRequest) {
     );
 
     if(input.taskId&&(actor==="daniel"||actor==="marita")&&input.contactIds[0]){
-      await trackOutcome(actor,input.contactIds[0],"meeting",undefined,undefined,{id:hubspotMeetingId,ownerId:input.salesOwnerId,scheduledEnd:Date.parse(interval.endUtc),operator:delegated?"manager":"rep"}).catch(()=>{});
+      await trackOutcome(actor,input.contactIds[0],"meeting",undefined,undefined,{id:hubspotMeetingId,ownerId:input.salesOwnerId,companyId:taskCompanyId,scheduledEnd:Date.parse(interval.endUtc),operator:delegated?"manager":"rep"}).catch(()=>{});
     }
     try {
       revalidateTag("sdr-dashboard", "max");

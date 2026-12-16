@@ -17,10 +17,11 @@ import s from "./TodayQueue.module.css";
 const lanes={all:"Ready",followup:"Follow-up",stock:"Managed new",other:"Other"};
 type Lane=keyof typeof lanes|"numbers"|"replies";
 const quantity=(n:number,noun:string)=>n+" "+noun+(n===1?"":"s");
-const time=(t:WorkspaceTask)=>t.due?new Date(t.due).toLocaleTimeString("en-GB",{timeZone:"Asia/Riyadh",hour:"2-digit",minute:"2-digit"}):"—";
+const riyadh=(at:number)=>new Date(at).toLocaleTimeString("en-GB",{timeZone:"Asia/Riyadh",hour:"2-digit",minute:"2-digit"});
+const time=(t:WorkspaceTask)=>Number.isFinite(Date.parse(t.due))?riyadh(Date.parse(t.due)):"—";
 const label=(t:WorkspaceTask)=>t.company||[t.firstName,t.lastName].join(" ").trim()||t.subject;
 type Props={owner:SdrKey; managerMode?:ManagerMode; today:string; ai:boolean; refresh:()=>void;
-  openOnlineTask:(id:string)=>boolean;simulationDone:string[];simulateDone:(id:string)=>void;
+  openOnlineTask:import("@/lib/demo-reply").OpenOnlineTask;simulationDone:string[];simulateDone:(id:string)=>void;
   onDirty?:(dirty:boolean)=>void;onPending?:(pending:boolean)=>void};
 
 export function TodayQueue({owner,managerMode,today,ai,refresh,openOnlineTask,simulationDone,simulateDone,onDirty,onPending}:Props) {
@@ -63,6 +64,8 @@ export function TodayQueue({owner,managerMode,today,ai,refresh,openOnlineTask,si
   // the current card while a rep is still writing or logging.
   const active=shortcut?available.find(t=>t.id===focus):undefined;
   const current=active??queue.find(t=>t.id===focus)??queue[0];
+  const firstSkipped=ready.find(t=>deferred.has(t.id));
+  const dueCallback=cap.callbacks&&scan==="ready"?available.find(t=>cap.queue.has(t.id)&&priorityReason(t)==="Scheduled callback"):undefined;
   // Incoming pages and scheduled tasks should never replace an active draft.
   if(current&&current.id!==focus)setFocus(current.id);
   const resetFocus=(to:string)=>{
@@ -119,19 +122,22 @@ export function TodayQueue({owner,managerMode,today,ai,refresh,openOnlineTask,si
             Review replies · {scan==="ready"?cap.replies.size:"–"}</button>
         </div>
         <details>
-          <summary>{scan==="ready"?quantity(cap.numbers,"distinct number")+" on open calls · "+cap.now+" now":"Partial list · wait for all tasks"}</summary>
-          <small>Across all lanes. Today’s open call tasks use the morning eligibility rules. This count falls as work closes. It excludes completed tasks and does not measure calls logged.</small>
+          <summary>{scan==="ready"?quantity(cap.numbers,"distinct number")+" on open calls · "+cap.now+" now · "+cap.timed+" later · "+cap.held+" held":"Partial list · wait for all tasks"}</summary>
+          <small>Left counts open tasks. The morning target counts different numbers on open calls across all lanes. It falls as tasks close. Logged calls are counted separately.</small>
+          <small>Held numbers need review or were handled or skipped here. Later numbers have a time today.{cap.nextTimed!==undefined?" Next at "+riyadh(cap.nextTimed)+" Riyadh time.":""}</small>
           <small>{cap.callbacks} callbacks in the shortcut · {cap.later} tasks for later · {quantity(cap.missing,"missing number")} · {quantity(cap.duplicates,"duplicate number")}</small>
           <small>{cap.paused} paused · {cap.review} to review · {cap.reserved} reserved for review · {cap.repeats} same buyer · {cap.handled} handled here · {cap.skipped} parked · {cap.other} other tasks</small>
           <small>Distinct calls takes one task per person and number. Check the name on a shared line. Future follow-ups, holds and skipped contacts stay out of this shortcut. Review replies shows one card per person and company. Your original tasks stay open.</small>
         </details>
       </section>}
+      {dueCallback&&current?.id!==dueCallback.id&&<button type="button" className={ui.secondary} disabled={pending}
+        onClick={()=>{if(move(dueCallback.id))setLane("numbers")}}><Clock3 size={15}/>Due callback · {time(dueCallback)} Riyadh</button>}
       <div className={s.request}>
         <OnlineLeads owner={owner} openTask={openOnlineTask} disabled={pending}/>
         <WorkspaceAssign owner={owner} manager={false} managerMode={managerMode} today={today} onChanged={()=>setNotice(simulate?"Simulated request · No request sent.":"Request updated. Your current tasks are unchanged.")} lang="en"/>
       </div>
       {notice?<small role="status">{notice}</small>:current&&<small>{simulate?"Practice only. HubSpot stays unchanged.":"Next skips this task and leaves it open in HubSpot."}</small>}
-      {skipped.length>0&&<button className={ui.secondary} disabled={pending} onClick={()=>{if(move(skipped[0])){setLane("all");skip([])}}}><Undo2 size={15}/>Return to skipped · {skipped.length}</button>}
+      {skipped.length>0&&<button className={ui.secondary} disabled={pending} onClick={()=>{if(move(firstSkipped?.id||"")){setLane("all");skip([])}}}><Undo2 size={15}/>Return to skipped · {skipped.length}</button>}
       {scan==="loading"&&<small role="status">Checking today’s tasks…{data?" "+data.tasks.length+" of "+data.total+" loaded":""}</small>}
       {scan==="error"&&<div role="alert" className={ui.warning}>
         Some tasks could not be loaded. Refresh to verify your queue.
