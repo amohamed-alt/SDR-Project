@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { caseOptions, chooseCase, caseFor, meetingAgenda, liveResponse, sampleText } from "../src/lib/conversation-kit.ts";
+import { forwardLine, caseOptions, chooseCase, caseFor, meetingAgenda, liveResponse, sampleText } from "../src/lib/conversation-kit.ts";
 import { templates,withSender } from "../src/lib/outreach-copy.ts";
 import { replyDraft } from "../src/lib/draft-asks.ts";
 
@@ -239,12 +239,29 @@ test("describing a process or answering an exercise is not an invitation, and sa
  }
 });
 test("the optional forwardable line stays role-specific, with no personal info, intro or meeting request",async()=>{
- const {forwardLine}=await import("../src/lib/conversation-kit.ts");
  for(const {id} of caseOptions)for(const t of [shop,client])for(const lang of ["en","ar"]){
   const s=forwardLine(t,id,lang);
   assert.ok(s.includes(caseFor(id,lang).role));
   assert.match(s,t===shop?/Talentera|تالنتيرا/:/Evalufy|إيفاليوفاي/);
   assert.doesNotMatch(s,/\?|؟|never repeat|Omar|Nile Desk|مدار|@|https:|referr|introduced|contact me|book|meeting|احجز|مكالمة|اجتماع/i);
   assert.ok(s.length<216);
+  assert.doesNotMatch(s,/short exercise on|has a sample interview note|عند إيفاليوفاي مثال|عند تالنتيرا مثال/);
+  const hook=s.split("\n")[1];
+  assert.ok(hook?.length>=28);
+  assert.match(hook,lang==="en"?/[a-z]/i:/[ء-ي]/);
  }
+});
+
+test("forwarding uses a complete, distinct illustration for both products in all markets",()=>{
+ const seen=new Set();
+ for(const {id} of caseOptions)for(const [lang,country] of [["ar","Egypt"],["ar","Kuwait"],["en","UAE"]])for(const owner of ["daniel","marita"]){
+  const s=forwardLine({owner,country},id,lang);
+  const hook=s.split("\n")[1];
+  assert.ok(hook&&!seen.has(hook),id);
+  seen.add(hook);
+  assert.ok(s.length<216,id);
+  assert.doesNotMatch(s,/[?؟@]|https:|referr|meeting|introduced|اجتماع|احجز|مكالمة/iu);
+  if(lang==="ar")assert.doesNotMatch(s,/[a-z]/i);
+ }
+ assert.equal(seen.size,caseOptions.length*6);
 });

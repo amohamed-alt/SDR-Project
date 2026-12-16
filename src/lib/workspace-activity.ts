@@ -1,3 +1,4 @@
+import {privateBriefText} from "./private-brief.ts";
 import {recordTrial} from "./workspace-trials.ts";
 import {z} from "zod";
 import type {WorkspaceTask} from "./workspace-task-types.ts";
@@ -11,7 +12,7 @@ const id=z.string().regex(/^[1-9]\d{0,19}$/);
 const shared={taskId:id,contactId:id,companyId:id,confirm:z.literal(true)};
 export const logInput=z.discriminatedUnion("channel",[
   z.strictObject({...shared,channel:z.literal("call"),attempt:z.number().int().min(1).max(3).optional(),outcome:z.enum(["connected","busy","no_answer","voicemail","wrong_number"])}),
-  z.strictObject({...shared,channel:z.enum(["whatsapp","linkedin"]),body:z.string().trim().min(1).max(5000),
+  z.strictObject({...shared,channel:z.enum(["whatsapp","linkedin"]),body:z.string().trim().min(1).max(5000).refine(t=>!privateBriefText(t)),
     consent:z.boolean().optional()}),
 ]);
 type Input=z.infer<typeof logInput>;

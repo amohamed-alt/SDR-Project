@@ -88,3 +88,11 @@ A note for the next interviewer can describe what an applicant said. Coordinatin
 - **Send an example** provides a standalone illustration. Check that it matches the conversation. The guide does not read the inbox.
 - **Wrong person** offers one line to forward. Copy is available only after the rep confirms the buyer agreed. Changing example or response clears the confirmation. This never creates a contact, sends anything, or records a referral.
 - **Not interested** and **Do not contact** continue to take priority over copy and scheduling. Choosing a practice response does not change the CRM.
+
+### Confirming an external message
+
+- Opening WhatsApp or LinkedIn leaves the send unconfirmed. Check the account, recipient and conversation in that app. Review the exact text if you edited it there. **I sent it · Log in HubSpot** records the activity. **Not sent** discards the reminder without recording an activity.
+- A reload in the same tab can restore the draft for up to 30 minutes. The tab keeps an encrypted receipt and a task reference. The server rechecks permission, actor, task, destination, channel and expiry. Browser storage may be unavailable. In that case, keep the tab open. Logging out clears reminders in that tab. Nothing is synchronized between devices.
+- An unavailable draft is never a reason to resend. Review the original app and CRM timeline. **Retry review** checks eligibility without reopening the app. Clearing a reminder adds no activity. A reply pause, channel restriction or contact stop takes priority. A paused task may be completed separately without attributing a send.
+- Private sales brief markers are rejected in both restored and edited external messages. Always review text manually. The marker check cannot identify every kind of confidential material.
+- **Wrong person** now includes a standalone example for each product and case. It describes a hypothetical exercise or interview note. A contact agreeing to pass it on does not grant permission to add or contact another person.

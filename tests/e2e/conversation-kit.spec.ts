@@ -324,6 +324,7 @@ test("keep a process description, a shared problem and an agreed meeting distinc
    await expect(guide.getByRole("button",{name:/Open scheduler|Copy example|Use in email/})).toHaveCount(0);
    if(name==="Shared a problem"){
     await expect(line).toContainText(/ten min/);
+    await expect(line).toBeInViewport({ratio:1});
     if(process.env.SDR_WALKTHROUGH_DIR)await page.screenshot({path:process.env.SDR_WALKTHROUGH_DIR+"/tour-problem-375.png",animations:"disabled"});
    }
    else await expect(line).not.toContainText(/\?|ten min/);
@@ -334,6 +335,7 @@ test("keep a process description, a shared problem and an agreed meeting distinc
  await expect(forward).toHaveCount(0);
  await permission.check();
  await expect(forward).toBeEnabled();
+ await expect(forward).toBeInViewport({ratio:1,timeout:900});
  if(process.env.SDR_WALKTHROUGH_DIR)await page.screenshot({path:process.env.SDR_WALKTHROUGH_DIR+"/tour-forward-375.png",animations:"disabled"});
  await expect(guide.getByLabel("Line to forward",{exact:true})).toContainText("bilingual customer support");
  await expect(guide.getByLabel("Line to forward",{exact:true})).not.toContainText(/Omar|PRIVATE|Nile|[?@]/);
