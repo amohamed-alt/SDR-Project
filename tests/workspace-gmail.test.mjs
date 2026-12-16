@@ -207,7 +207,8 @@ test("sender confirmation, ownership, CRM associations and opt-outs are rechecke
   const x = await fixture(t);
   await x.connect();
   for (const change of [{ from: other }, { confirm: false }]) await assert.rejects(x.send(change), { status: 403 });
-  for (const change of [{ subject: "Hello\r\nBcc: injected@example.invalid" }, { body: "" }, { companyId: "" }]) {
+  for (const change of [{ subject: "Hello\r\nBcc: injected@example.invalid" }, { body: "" }, { companyId: "" },
+    {body:"Private sales brief · Talentera"}, {subject:"Rep label · Accepted (email)"}]) {
     await assert.rejects(x.send(change), { status: 400 });
   }
   for (const change of [

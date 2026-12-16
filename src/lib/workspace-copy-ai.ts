@@ -1,8 +1,8 @@
 import {buyerMismatch,buyerQuiz,buyerInstruction} from "./draft-buyer.ts";
-import {writingBrief,productFields,structureProduct,type Pack} from "./draft-structure.ts";
+import {writingBrief,productFields,structureProduct,fieldGuide,type Pack,type DraftChecks} from "./draft-structure.ts";
 import {analyticsCase,officialDetail,signalExample,storyDrift,suggestedCase} from "./draft-evidence.ts";
 import {caseFor, chooseCase, firstWorkExample, type ExampleId} from "./conversation-examples.ts";
-import {exampleDraft,fitsCase} from "./example-draft.ts";
+import {exampleDraft,fitsCase,reviewedOpening} from "./example-draft.ts";
 import {companyInvitation,standaloneQuestion,replyDraft,type ReplyQuestions} from "./draft-asks.ts";
 import {commandCodeConfig, outreachMemo, outreachProfile} from "./commandcode-outreach.ts";
 import {openAIChat} from "./openai-provider.ts";
@@ -37,7 +37,7 @@ function emailBody(text:string) {
 function localTerms(raw:Pack,lang:OutreachLanguage){
  if(lang!=="ar")return;
  const terms:Record<string,string>={cv:"السيرة الذاتية",cvs:"السير الذاتية",hr:"الموارد البشرية",ats:"نظام تتبع المتقدمين"};
- for(const key of [...productFields(true),"observed","nextCheck"] as const)if(typeof raw[key]==="string"){
+ for(const key of [...productFields(true),"email","observed","nextCheck"] as const)if(typeof raw[key]==="string"){
    raw[key]=raw[key].replace(/(?<![\p{L}\p{N}])(?:الـ?\s*)?\b(?:CVs?|HR|ATS)\b/giu,term=>terms[term.replace(/^الـ?\s*/u,"").toLowerCase()])
      .replace(/نظام\s+نظام تتبع المتقدمين/gu,"نظام تتبع المتقدمين")
      .replace(/،\s*هيه\s*،/gu,"،");
@@ -192,6 +192,58 @@ function productLine(task:DraftContext,lang:OutreachLanguage){
    (eg?"في تالنتيرا تقدروا تشاركوا الملاحظة على ملف المرشّح.":"في تالنتيرا تقدرون تشاركون الملاحظة على ملف المرشّح.");
 }
 
+function badField(s:unknown,ar:boolean){
+ return typeof s!=="string"||s.trim().length<4||s.length>1200||placeholder.test(s)||
+   /https?:|www\.|[<>@{}\[\]]|\p{N}(?:[\s().+-]*\p{N}){5}|[\u202a-\u202e\u2066-\u2069]|ignore (previous|instructions)|تجاهل التعليمات/iu.test(s)||
+   (ar?/[a-z]/i.test(s)||!/[\u0621-\u064a]/.test(s):/[\u0600-\u06ff]/.test(s)||!/[a-z]/i.test(s))||
+   /talentera|evalufy|تالنتيرا|[اإ]يفاليوفاي/i.test(s);
+}
+
+// A bad field cannot discard good neighbours. Screen each raw part before
+// trimming a surplus question or replacing a malformed setting. Keep only
+// accepted text and fixed reason codes, never provider error bodies.
+function preparePack(task:DraftContext,lang:OutreachLanguage,source:News|null,raw:Pack,example?:ExampleId){
+ const assessment=task.owner==="daniel",ar=lang==="ar";
+ if(!raw||typeof raw!=="object"||Array.isArray(raw))throw Error("format");
+ const checks:DraftChecks={};
+ if(typeof raw.email==="string")raw.email=emailBody(raw.email);
+ localTerms(raw,lang);
+ const reject=new Set<keyof DraftSet>();
+ const structured="setting" in raw;
+ if(structured){
+   for(const key of productFields(assessment)){
+     const s=raw[key];
+     if(key==="emailQuestion"||key==="linkedinQuestion"){
+       if(badField(s,ar))delete raw[key];
+       continue;
+     }
+     const channel=key==="subject"||key==="call"||key==="whatsapp"||key==="linkedin"?key:"email";
+     if(badField(s,ar))checks[channel]="format";
+     else if((key==="setting"||key==="whatsapp"||key==="linkedin")&&s&&needsReview(channel,s,source,task.owner))checks[channel]="quality";
+     if(checks[channel])reject.add(channel);
+   }
+ }
+ const opening=structured&&example&&!reject.has("email")?reviewedOpening(task,example,lang):"";
+ const reasons:DraftChecks={};
+ const invalid=structureProduct(raw,assessment,lang,reasons,opening);
+ if(structured){
+   for(const k of ["subject","call","whatsapp","linkedin","email"] as const){
+     if(reject.has(k))continue;
+     if(reasons[k])checks[k]=reasons[k];
+     if(invalid.includes(k))reject.add(k);
+     else if(badField(raw[k],ar)){reject.add(k);checks[k]="format"}
+     else if(needsReview(k,raw[k],source,task.owner,task.caseId)){reject.add(k);checks[k]="quality"}
+   }
+   if(reject.has("email")){reject.add("subject");delete checks.subject}
+   for(const k of reject)raw[k]="";
+   if(reject.has("email"))delete raw.emailQuestion;
+   if(reject.has("linkedin"))delete raw.linkedinQuestion;
+ }
+ const skipped=structured?[...reject]:invalid;
+ applyCopy(task,lang,raw,source,skipped);
+ return {value:raw,invalid:skipped,checks:structured?checks:reasons};
+}
+
 export function applyCopy(task: DraftContext,lang:OutreachLanguage,raw:unknown,source:News|null,invalid:readonly (keyof DraftSet)[]=[]){
  const base=safeBase(task,lang,source),sender=repLabel(task.owner,lang),brand=repBrand(task.owner,lang);
  const ar=lang==="ar",hi=greeting(task,lang,"email");
@@ -205,10 +257,7 @@ export function applyCopy(task: DraftContext,lang:OutreachLanguage,raw:unknown,s
  for(const k of Object.keys(base) as Array<keyof DraftSet>){
   const field=(raw as Record<string,unknown>)[k];
   const s=k==="email" && typeof field==="string"?emailBody(field):field;
-  if(typeof s==="string" && placeholder.test(s))throw Error("format");
-  if(typeof s!=="string"||s.trim().length<4||s.length>1200||/https?:|www\.|[<>@{}\[\]]|\p{N}(?:[\s().+-]*\p{N}){5}|[\u202a-\u202e\u2066-\u2069]|ignore (previous|instructions)|تجاهل التعليمات/iu.test(s))throw Error("format");
-  if((ar?/[a-z]/i.test(s)||!/[\u0621-\u064a]/.test(s):/[\u0600-\u06ff]/.test(s)||!/[a-z]/i.test(s))||
-     /talentera|evalufy|تالنتيرا|[اإ]يفاليوفاي/i.test(s))throw Error("format");
+  if(typeof s!=="string"||(!invalid.includes(k)&&badField(s,ar)))throw Error("format");
   // Replace a generic pitch channel by channel, without a second paid call.
   if(invalid.includes(k)||needsReview(k,s,source,task.owner,task.caseId)){
     if(k==="email")replaceSubject=true;
@@ -402,7 +451,7 @@ function personalInstruction(task:DraftContext,lang:OutreachLanguage,source:News
    first?"هذه رسالة تعارف أولى.":"قدّم تفصيلة عملية جديدة من غير ذكر السجل أو تلميح لرد أو محادثة سابقة."
  ].join(" ");
  return [
-   "Write the example itself before any observation. Any possibleScenario is optional, never switch exercises to use it. Apply the recipient's roleLens to a detail from the scene. Make the scenario hypothetical. Never mention tracking or previous activity. Use plain, natural business English for the market.",
+   "Use a concrete example. Any possibleScenario is optional, never switch exercises to use it. Apply the recipient's roleLens to a detail from the scene. Make the scenario hypothetical. Never mention tracking or previous activity. Use plain, natural business English for the market.",
    source?"Use the supplied scene. The app credits the published event. Do not mention the announcement, repeat the programme name, switch the exercise, infer vacancies or assign it to the reader.":"No verified news. Start with a plausible scenario from their field.",
    focus,
    first?"Make a first approach.":"Give a new practical detail without mentioning the contact history or implying a prior exchange."
@@ -438,7 +487,7 @@ async function compose(task:DraftContext,lang:OutreachLanguage,evidence?:NewsRes
  try {
    const assessment=task.owner==="daniel";
    const {angle,angleLabel,angleCount}=copyAngle(task.owner,selection);
-   const fields=productFields(assessment);
+   const fields=productFields(assessment),fieldDescriptions=fieldGuide(lang);
    const system=[writingBrief(assessment,lang),personalInstruction(task,lang,source,angle),buyerInstruction(assessment,lang)].join(" ");
    const topic=lang==="ar"?(assessment?"تقييم مهارات المرشحين قبل المقابلات":"تنظيم التوظيف ومتابعة المرشحين"):
      (assessment?"assessing candidates' skills before interviews":"coordinating recruitment and tracking applicants");
@@ -447,25 +496,26 @@ async function compose(task:DraftContext,lang:OutreachLanguage,evidence?:NewsRes
      ...(source?{verifiedEvent:source.kind,publication:source.publisher,published:source.date}:{}),
      ...(task.caseId?{}:outreachProfile(task.company,task.title)),...brief(task,lang,source),headline:headlineForCopy(source,lang),
    });
-   const {value:stored,cached}=await outreachMemo(selection===undefined?"draft":"workspace",[cfg.model,task.owner,newsDomain(task.domain||""),system,user,source?.url],async()=>{
-     const {content}=await openAIChat({model:cfg.model,system,user,json:true,fields,maxOutputTokens:1050,timeoutMs:22_000});
+   const {value:stored,cached}=await outreachMemo(selection===undefined?"draft":"workspace",[cfg.model,task.owner,newsDomain(task.domain||""),system,user,source?.url,task.caseId??suggestedExample,fieldDescriptions],async()=>{
+     const {content}=await openAIChat({model:cfg.model,system,user,json:true,fields,fieldDescriptions,maxOutputTokens:1050,timeoutMs:22_000});
      if(content.length>5000)throw Error("format");
      const raw=JSON.parse(content) as Pack;
-     if(typeof raw?.email==="string")raw.email=emailBody(raw.email);
-     localTerms(raw,lang);
-     const invalid=structureProduct(raw,assessment,lang);
-     applyCopy(task,lang,raw,source,invalid);
-     return {value:raw,invalid};
+     return preparePack(task,lang,source,raw,angle===0?(task.caseId??suggestedExample):undefined);
    });
    const {value,invalid}=stored;
+   const checks:DraftChecks={...stored.checks};
    const draft=applyCopy(task,lang,value,source,invalid);
    const reviewed=(["email","whatsapp","linkedin","call"] as const).filter(k=>invalid.includes(k)||needsReview(k,value[k],source,task.owner,task.caseId));
+   for(const k of reviewed)checks[k]??="quality";
    const questions=questionsFor(task,lang,source,value,reviewed);
+   for(const k of ["email","linkedin"] as const){
+     if(!checks[k]&&!questions[k]&&value[k==="email"?"emailQuestion":"linkedinQuestion"])checks[k]="question";
+   }
    const alternative=lang==="ar"&&!analyticsCase(task.owner,source)&&reviewed.length&&graduateAlternative(task,source,"","");
    const newsChannels=reviewed.filter(k=>credited.has(k)||alternative&&(k==="whatsapp"||k==="email"));
    const localChannels=reviewed.filter(k=>!newsChannels.includes(k));
    if(reviewed.length===4)onFailure?.("content validation");
-   return {draft,questions,suggestedExample,cached,angle,angleLabel,angleCount,local:reviewed.length===4,localChannels,newsChannels,...(evidence??{source:null})};
+   return {draft,questions,suggestedExample,cached,checks,angle,angleLabel,angleCount,local:reviewed.length===4,localChannels,newsChannels,...(evidence??{source:null})};
  } catch (error) {
    const msg=error instanceof Error?error.message:"";
    onFailure?.(msg==="OpenAI daily message limit reached."?"limit":msg==="format"?"content validation":/^OpenAI unavailable \(HTTP \d{3}\)\.( [a-z_]+)?$/.test(msg)?msg:"request or cache");
@@ -484,11 +534,15 @@ export async function previewCompany(domain:string,country:string,lang:OutreachL
       owner,company:domain,domain,country,firstName:"",title:"Recruitment",caseId,
       doNotContact:false,status:"NOT_STARTED"
     };
-    const result=await compose(task,lang,evidence);
+    let issue:"limit"|"validation"|"unavailable"|undefined;
+    const result=await compose(task,lang,evidence,reason=>{
+      issue=reason==="limit"?"limit":reason==="content validation"?"validation":"unavailable";
+    });
     const {draft,local}=result;
     const localChannels="localChannels" in result?result.localChannels:[];
     const newsChannels="newsChannels" in result?result.newsChannels:[];
-    return {draft,reply:replyDraft(task,lang,draft,"questions" in result?result.questions:undefined,caseId??result.suggestedExample),suggestedExample:result.suggestedExample,local,localChannels,newsChannels};
+    const audit="checks" in result?{cached:result.cached,checks:result.checks}:{issue};
+    return {...audit,draft,reply:replyDraft(task,lang,draft,"questions" in result?result.questions:undefined,caseId??result.suggestedExample),suggestedExample:result.suggestedExample,local,localChannels,newsChannels};
   };
   const [daniel,marita]=await Promise.all([forOwner("daniel"),forOwner("marita")]);
   return {...(evidence??{source:null,newsStatus:"skipped"}),drafts:{daniel,marita}};

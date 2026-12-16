@@ -82,6 +82,14 @@ const hooks:Record<ExampleId,Record<OutreachLanguage,Hook>>={
 
 // An explicit rehearsal is not an assertion about this company. Do not blend
 // in a different industry's customer, a cached press item or a private note.
+export function reviewedOpening(task:OutreachRecipient,id:ExampleId,lang:OutreachLanguage){
+ const market=marketCode(task.country),eg=market==="EG";
+ if(task.owner!=="daniel")return workLines(id,lang,market).handOver;
+ if(id==="billing"&&lang==="ar"&&eg)return "عميل بيسأل عن زيادة في الفاتورة مع إنه ما غيّرش الباقة.";
+ if(id==="refund")return lang==="ar"?eg?"عميل مستني فلوسه والبنك لسه ما حددش ميعاد.":"عميل ينتظر استرداد المبلغ والبنك ما أكّد موعدًا.":"A customer wants a refund date. The bank hasn’t confirmed one.";
+ if(id==="analytics")return lang==="ar"?"خانة الجمعة فاضية في جدول الأسبوع.":"Friday’s cell in a weekly report is blank.";
+ return caseFor(id,lang).problem;
+}
 export function exampleDraft(task:OutreachRecipient,id:ExampleId,lang:OutreachLanguage):DraftSet{
  const c=caseFor(id,lang),ar=lang==="ar",eg=marketCode(task.country)==="EG";
  const assessment=task.owner==="daniel",sender=repLabel(task.owner,lang),brand=repBrand(task.owner,lang);
@@ -95,7 +103,7 @@ export function exampleDraft(task:OutreachRecipient,id:ExampleId,lang:OutreachLa
  const managerNote=hiring.handOver;
  const note=ar&&egRefund?"وعد العميل إن فلوسه هترجع بكرة. المشرف يسأله البنك كان أكّد الميعاد ولا لسه.":ar&&egBill?"قال إن الباقة اتغيّرت. المشرف يسأله قارن أنهي بند في الفاتورتين.":c.note;
  const contrast=ar&&id==="retail"?(eg?"لو الكاشير غاب، فيه فرق بين نقل أي حد من الصالة والتأكد إنه متدرّب.":"مو كل موظف يقدر يفتح الصندوق. لو غاب الكاشير، يفرق مين مدرّب على تغطيته."):ar&&egRefund?"ردّين عن استرداد المبلغ بنفس الذوق، بس واحد وعد بميعاد البنك لسه ما أكّدوش.":observation;
- const sameCase=ar&&egBill?"عميل بيسأل عن زيادة في الفاتورة مع إنه ما غيّرش الباقة.":id==="refund"?(ar?eg?"عميل مستني فلوسه والبنك لسه ما حددش ميعاد.":"عميل ينتظر استرداد المبلغ والبنك ما أكّد موعدًا.":"A customer wants a refund date. The bank hasn’t confirmed one."):c.problem;
+ const sameCase=reviewedOpening(task,id,lang);
  const first=ar&&egRefund?"آسف على التأخير. الفلوس هتوصلك بكرة.":ar&&egBill?"هشرح له السعر الجديد.":c.first;
  const second=ar&&egRefund?"آسف على التأخير. هراجع الطلب وأرجع لك النهارده.":ar&&egBill?"هقارن الفاتورتين قبل ما أقوله سبب الفرق.":c.second;
  const comparison=ar?(eg?"في إيفاليوفاي تقدروا تقارنوا الردود":"في إيفاليوفاي تقدرون تقارنون الردود")+

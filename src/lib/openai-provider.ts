@@ -19,6 +19,7 @@ type Options = {
   maxOutputTokens: number;
   json?: boolean;
   fields?: readonly string[];
+  fieldDescriptions?: Readonly<Record<string,string>>;
   timeoutMs?: number;
 };
 type Usage = { prompt_tokens:number; completion_tokens:number; total_tokens:number };
@@ -37,7 +38,9 @@ export async function openAIChat(input: Options): Promise<Reply> {
   const format=fields?.length ? {
     type:"json_schema", json_schema:{
       name:"outreach",strict:true,
-      schema:{type:"object",properties:Object.fromEntries(fields.map(f=>[f,{type:"string"}])),
+      schema:{type:"object",properties:Object.fromEntries(fields.map(f=>[f,{
+          type:"string",...(input.fieldDescriptions?.[f]?{description:input.fieldDescriptions[f]}:{})
+        }])),
         required:fields,additionalProperties:false},
     },
   } : {type:"json_object"};

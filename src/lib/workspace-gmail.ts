@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { calendarOrganizer } from "./calendar-organizers.ts";
 import { danielEvalufyEmail, danielTalenteraEmail, pinnedGoogleEmail } from "./workspace-identities.ts";
 import { workGoogleClient } from "./work-google-client.ts";
-import { schedulerEmail } from "./workspace-scheduler.ts";
+import { schedulerEmail, privateBriefText } from "./workspace-scheduler.ts";
 import { checkMailRecipient, requireVerifiedMailbox } from "./workspace-verification.ts";
 import { FollowupTaskError } from "./rm-task-journal.ts";
 import { openWorkspace, sealWorkspace } from "./workspace-sealed.ts";
@@ -230,6 +230,8 @@ export async function sendGmail(owner:SdrKey, manager:boolean, m:Message, deps:M
   if (![m.taskId,m.contactId,m.companyId].every(id=>/^[1-9]\d{0,19}$/.test(id)) ||
       !m.body.trim() || !m.subject.trim() || /[\r\n\0]/.test(m.subject+m.to+m.from))
     throw new FollowupTaskError("Check the recipient and message.",400);
+  if (privateBriefText(m.subject) || privateBriefText(m.body))
+    throw new FollowupTaskError("Remove the private sales brief before sending.",400);
   let current=await checkMailRecipient(owner,m,deps.lookup);
   const path=receiptPath(owner,m.taskId);
   const raw=rawMail(m);

@@ -95,7 +95,11 @@ test("company preview reuses one search across two distinct drafts and never con
   }
   assert.match(drafts.daniel.draft.email,/مهارات/);
   assert.match(drafts.marita.draft.email,/تتابعون/);
-  assert.deepEqual((await preview()).drafts,drafts);
+  const again=(await preview()).drafts;
+  for(const key of ["daniel","marita"]){
+    assert.equal(drafts[key].cached,false);
+    assert.deepEqual(again[key],{...drafts[key],cached:true});
+  }
   assert.deepEqual(requests.map(x=>x.url),[search,model,model]);
   assert.equal(requests[0].body.topic,"general");
   assert.deepEqual(requests[0].body.include_domains,[domain]);

@@ -1,5 +1,6 @@
 "use client";
 import {useState,type FormEvent} from "react";
+import type {DraftChecks} from "@/lib/draft-structure";
 import {replyDraft} from "@/lib/draft-asks";
 import {exampleDraft} from "@/lib/example-draft";
 import {caseOptions} from "@/lib/conversation-examples";
@@ -32,8 +33,41 @@ export type NewsResult={
 };
 type Preview=NewsResult & {
  offline?:boolean;
- drafts:Record<"daniel"|"marita",{draft:DraftSet;reply?:DraftSet;local:boolean;localChannels?:string[];newsChannels?:string[]}>;
+ drafts:Record<"daniel"|"marita",{draft:DraftSet;reply?:DraftSet;local:boolean;localChannels?:string[];newsChannels?:string[];cached?:boolean;checks?:DraftChecks;issue?:"limit"|"validation"|"unavailable"}>;
 };
+
+const explain={
+ setting:"AI example with a reviewed opening. The original repeated the example or included extra instructions or a question.",
+ trimmed:"Kept the AI observation and removed a second question.",
+ format:"Local copy used. The channel format or language did not pass review.",
+ voice:"Local copy used. The generated text mixed the two products or speakers.",
+ sample:"Local copy used. The two decisions or interview note did not form a usable example.",
+ quality:"Local copy used. Wording, context or evidence did not pass review.",
+ question:"Kept the AI body. The reply version uses a reviewed question."
+};
+const fallback={
+ limit:"Daily preview limit reached. Local copy used.",
+ validation:"The draft did not pass review. Local copy used.",
+ unavailable:"AI or saved drafts were unavailable. Local copy used."
+};
+const labels={subject:"Subject",call:"Call",email:"Email",linkedin:"LinkedIn",whatsapp:"WhatsApp"};
+function DraftReview({result}:{result:Preview}){
+ if(result.offline||!Object.values(result.drafts).some(p=>p.checks||p.issue||typeof p.cached==="boolean"))return null;
+ return <details className={styles.draftChecks}>
+  <summary>Draft checks</summary>
+  {(["daniel","marita"] as const).map(owner=>{
+   const {cached,checks,issue}=result.drafts[owner],name=repLabel(owner,"en");
+   return <div key={owner}>
+    <b>{name} · {issue?fallback[issue]:cached?"Reused from cache":"New AI response"}</b>
+    {(Object.keys(labels) as (keyof DraftSet)[]).map(k=>{
+     const code=checks?.[k];
+     return code?<p key={k}>{name} · {labels[k]} — {explain[code]}</p>:null;
+    })}
+   </div>;
+  })}
+  <small>AI counts include accepted examples with a reviewed opening or question. Review names, details and the ask before use.</small>
+ </details>;
+}
 
 function countLocal(data:Preview){
  return Object.values(data.drafts).reduce((n,p)=>n+(p.local?4:new Set([...(p.localChannels??[]),...(p.newsChannels??[])]).size),0);
@@ -138,7 +172,8 @@ export function NewsPreview({onChecked}:{lang?:OutreachLanguage;onChecked:()=>vo
      <div role="status">{busy?(searchNews?"Checking company news and preparing drafts…":"Preparing example drafts…"):
        result?.offline?"Local examples · no credits used. Company domain and news are ignored.":result?<NewsEvidence result={result}/>:null}</div>
      {result&&!result.offline&&<small>Channel drafts · {8-countLocal(result)} AI-generated · {countLocal(result)} local. Counts include reused drafts.</small>}
-      {result&&<div className={styles.row}>
+      {result&&<DraftReview result={result}/>}
+     {result&&<div className={styles.row}>
        <label>First name for this preview
          <input dir={direction} lang={language} value={name} maxLength={40} autoComplete="off"
            onChange={e=>setName(e.target.value)} placeholder={language==="ar"?"سعود":"Saud"}/>

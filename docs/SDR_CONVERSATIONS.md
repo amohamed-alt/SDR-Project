@@ -43,7 +43,16 @@ When a confirmed reply is labelled **Example only**, check the example, language
 
 The example library gives each role a spoken question and a distinct LinkedIn opening. A practical assessment shows two possible responses to one work situation, leaving the decision open. A hiring handover shows one note with an observed action and the next check. The closing should ask for a choice still open to the reader. A note that names a reviewer should not ask who that reviewer is.
 
-One generation request returns the four channels for a sender. The server assembles the two product formats separately. Weak optional questions can fall back to edited questions. An unsuitable example, missing attachment reference or premature hiring verdict can trigger a local replacement for the affected channel. Invalid or mixed-language payloads can trigger a complete local fallback. The system never retries a failed draft in the background for a fee. Always check the visible text before use.
+One generation request returns the four channels for a sender. The server assembles the two product formats separately. Weak optional questions can fall back to edited questions. An unsuitable example, missing attachment reference or premature hiring verdict can trigger a local replacement for the affected channel. Each field is checked before assembly. A single unusable field can be dropped without losing neighbouring channels. A malformed response can still trigger a complete local fallback. The system never retries a failed draft in the background for a fee. Always check the visible text before use.
+
+**Draft checks** in the manager preview explains reused results and reviewed parts for each sender. If the model repeats the exercise or adds a question to its opening, the first angle can keep accepted applicant decisions or the interview note and use a reviewed opening for the same example. The preview counts these as AI-assisted. An unsuitable email also loses its subject. Channel counts are separate from request counts.
+
+## Propose a time and prepare the host
+
+1. From a contact, choose **Schedule meeting**. Check the sales host, both work addresses, the date and duration. Use **Check availability** to read the host's calendars. This does not establish guest availability or permission to create an event.
+2. **Propose this time** appears on a fresh, eligible result when both calendars are free. Compare the market clock with the scheduling clock, including the date, then choose English or Arabic. Verify the buyer's location. A hint flags known markets when any part of the interval falls outside 08:00–18:00 there. It is a reminder only. Copying reserves no time. The copy control expires after five minutes or when the slot starts. A line already on the clipboard can go stale.
+3. **Private sales brief** prepares an internal illustration for the selected host, including any rep-selected reply label. Check the original response with Sales. The brief does not include the buyer's reply, CRM notes or contact details. Keep it out of outreach. Invitations, email and external handoffs reject recognizable internal markers. Review the actual text even if the marker is gone.
+4. Guest-facing agendas are separate. After agreement, check availability again and review the final guest list, title, agenda and time before choosing to send. The meeting server verifies the booking again.
 
 ## Reviewing quality
 

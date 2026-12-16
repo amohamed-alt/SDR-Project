@@ -4,6 +4,7 @@ import {ArrowRight,CheckCircle2,Copy,ExternalLink,Eye,Search,Sparkles} from "luc
 import type {WorkspaceTask} from "@/lib/workspace-task-types";
 import {repHeaders,type ManagerMode} from "@/lib/rep-view";
 import {channelUrl,marketCode,templates,repLabel,repBrand,contactName,type Channel,type DraftSet,type OutreachLanguage} from "@/lib/outreach-copy";
+import {privateBriefText} from "@/lib/private-brief";
 import {maqsamPhone} from "@/lib/maqsam-phone";
 import {localOpening} from "@/lib/local-opening";
 import {ChannelPreferences} from "./ChannelPreferences";
@@ -263,6 +264,7 @@ function Contact({task,siblings,onStop,ai,onComplete,onReschedule,canWork,onPend
  const allowed=canWork&&!task.doNotContact&&!paused&&!recovery&&!researchTask;
  const normalized=maqsamPhone(task.phone,task.country);
  const details={...task,phone:normalized,whatsappOptIn:!declined&&(task.whatsappOptIn||consent)};
+ const privateText=privateBriefText(draft[step])||(step==="email"&&privateBriefText(draft.subject));
  const href=allowed?channelUrl(step,details,draft):"";
  const recipient=step==="whatsapp"?normalized:step==="email"?task.email:task.linkedin;
  const change=(c:Channel)=>{
@@ -477,9 +479,10 @@ function Contact({task,siblings,onStop,ai,onComplete,onReschedule,canWork,onPend
       </button>
     </div>}
     {step==="email"&&<input lang={language} dir={language==="ar"?"rtl":"ltr"} value={draft.subject} disabled={busy} aria-label="Subject" onChange={ev=>edit("subject",ev.target.value)}/>}
+    {privateText&&<p role="alert">Remove the private sales brief from this draft before sharing it.</p>}
     <textarea lang={language} dir={language==="ar"?"rtl":"ltr"} ref={field} rows={step==="email"?7:4} aria-label="Draft" value={draft[step]} disabled={busy} onChange={ev=>edit(step,ev.target.value)}/>
     <div className={`${styles.inline} ${action.tools}`}>
-      <button className={styles.light} disabled={busy||preparing||!draft[step].trim()} onClick={copy}><Copy size={14}/>Copy</button>
+      <button className={styles.light} disabled={busy||preparing||privateText||!draft[step].trim()} onClick={copy}><Copy size={14}/>Copy</button>
       {ai?<><button className={styles.light} disabled={busy||writing||externalPending} onClick={()=>generate(false)}><Sparkles size={15}/>{generated&&(!generated.local||generated.angleCount)?"New angle":"AI draft"}</button><button className={styles.light} disabled={busy||writing||externalPending} onClick={()=>generate(true)}><Search size={15}/>Find news & draft</button></>:<small>Free local template</small>}
     </div>
     {externalPending&&ai&&<small>Confirm or cancel the open message before drafting another set.</small>}
@@ -565,7 +568,8 @@ function Contact({task,siblings,onStop,ai,onComplete,onReschedule,canWork,onPend
     </>}
     <div className={styles.row}>
      {!uncertain&&!channelBlocked(task,"email")&&!recovery&&!researchTask&&<WorkspaceScheduler actor={task.owner} task={task} managerMode={managerMode} triggerRef={scheduler}
-       suggestedAgenda={meetingAgenda(task.owner,example,language)}/>}
+       suggestedAgenda={meetingAgenda(task.owner,example,language)}
+       topic={task.owner==="daniel"||task.owner==="marita"?{owner:task.owner,example,country:task.country,language,evidence:progress.evidence}:undefined}/>}
      {!paused&&!recovery&&!researchTask&&!task.doNotContact&&<div className={styles.inline}>
       {linked&&!simulate&&(task.insights||onStop)&&<select aria-label="Reply channel and outcome" value={response} disabled={busy} onChange={e=>{
         if(e.target.value==="stop"){setResponse("unknown");stopDialog.current?.();return;}

@@ -155,7 +155,7 @@ test("one OpenAI request covers all channels, names stay local, and workspace an
   assert.equal(format.type,"json_schema");
   assert.equal(format.json_schema.strict,true);
   assert.equal(format.json_schema.schema.additionalProperties,false);
-  assert.deepEqual(format.json_schema.schema.required.sort(),[...Object.keys(ar),"emailQuestion","linkedinQuestion","firstAnswer","secondAnswer"].sort());
+  assert.deepEqual(format.json_schema.schema.required.sort(),["setting","subject","call","whatsapp","linkedin","emailQuestion","linkedinQuestion","firstAnswer","secondAnswer"].sort());
   assert.doesNotMatch(requests[0].body,/Saud|TestName|Omar|123456789|99887766|not-sent|966500000000|private-notes|Recruitment Leader/);
   assert.doesNotMatch(await readFile(state,"utf8"),/Saud|سعود|Omar|عمر|not-sent|test-secret/);
   assert.equal((await draftTask(task,"ar",false)).local,false);
@@ -912,5 +912,115 @@ test("an unambiguous fresh role survives a provider failure without misattributi
   const callback={...first,...x},r=await draftTask(callback,"ar",false);
   assert.equal(r.suggestedExample,undefined);
   assert.deepEqual(r.draft,templates(callback,"ar"));
+ }
+});
+
+const fictionalDraft=(isAssessment=true)=>({
+ setting:"An applicant takes a refund call before the bank confirms a date.",
+ ...(isAssessment?{firstAnswer:"I’ll return the money tomorrow.",secondAnswer:"I’ll have an update from our side tomorrow."}:
+   {observed:"Promised the refund would arrive tomorrow.",nextCheck:"Support lead to ask which date the bank had confirmed."}),
+ subject:"A date for the refund",
+ call:"In a support interview, would you record exactly what the applicant promised about the refund?",
+ whatsapp:"The bank never gave a refund date, but the applicant did.",
+ linkedin:"A good language score can miss the date promised in a refund reply.",
+ emailQuestion:"Would you flag that refund promise during screening?",
+ linkedinQuestion:"Does the refund date belong in a language review?"
+});
+test("one declarative setting field replaces a second email writer and all fields carry their own instructions",async t=>{
+ await fixture(t);
+ let req;
+ globalThis.fetch=async(_,opts)=>{req=JSON.parse(opts.body);return completion(fictionalDraft())};
+ const a=await draftTask({...task,caseId:"refund"},"en",false);
+ const schema=req.response_format.json_schema.schema;
+ assert.deepEqual(schema.required.slice(0,3),["setting","firstAnswer","secondAnswer"]);
+ assert.ok(!schema.required.includes("email"));
+ for(const k of schema.required)assert.ok(schema.properties[k].description?.length>10,k);
+ assert.doesNotMatch(req.messages[0].content,/end email by|write the example itself before/i);
+ assert.equal(a.local,false);
+ assert.match(a.draft.email,/takes a refund call/);
+ assert.equal(a.draft.email.split("takes a refund call").length,2);
+ assert.match(a.draft.email,/I’ll return the money tomorrow/);
+ assert.equal(a.draft.email.match(/\?/g)?.length,1);
+});
+test("an Arabic question leaking into the setting gets a reviewed opening and retains both AI decisions",async t=>{
+ await fixture(t);
+ let n=0;
+ globalThis.fetch=async()=>{n++;return completion({
+  setting:"قبل افتتاح الفرع بدقايق، يعتذر الكاشير عن الوردية، ويختلف ردّان بين نقل موظف والتأكد من تدريبه؛ وش أهمية هالتفصيلة في تقييمكم؟",
+  firstAnswer:"أنقل موظف من الصالة للصندوق عشان نفتح بوقتنا.",
+  secondAnswer:"أتأكد مين مدرّب على الصندوق قبل ما أنقل أي موظف.",
+  call:"لو تقدّم مشرف فرع، هل تتوقعون منه يسأل مين يقدر يغطّي الصندوق؟",
+  subject:"الصندوق قبل فتح الفرع",
+  whatsapp:"تغطية الصندوق وقت الزحمة ممكن تترك الصالة من غير أحد.",
+  linkedin:"في مقابلة مشرف فرع، تغطية الصالة ممكن تغيب عن ملاحظة المدير.",
+  emailQuestion:"يهمّكم يذكر المشرف تدريب البديل من أول مقابلة؟",linkedinQuestion:"وش تكتبون عن تغطية الصالة وقت المقابلة؟"
+ })};
+ for(const cached of [false,true]){
+  const a=await draftTask({...task,caseId:"retail"},"ar",false);
+  assert.equal(a.cached,cached);assert.equal(a.local,false);
+  assert.doesNotMatch(a.draft.email,/أهمية هالتفصيلة|ويختلف ردّان|؟\./u);
+  assert.match(a.draft.email,/نفتح بوقتنا/);assert.match(a.draft.email,/قبل ما أنقل/);
+  assert.equal(a.draft.email.match(/؟/g)?.length,1);
+  assert.equal(a.checks.email,"setting");assert.ok(!a.localChannels.includes("email"));
+ }
+ assert.equal(n,1);
+});
+test("the English exercise is not repeated, a separate social ask is removed, and cache preserves review reasons",async t=>{
+ await fixture(t);let n=0;
+ globalThis.fetch=async()=>{n++;return completion({...fictionalDraft(),
+   setting:"Imagine a bilingual support applicant responding to a customer chasing a late refund while the bank has not confirmed a date.\nA customer is chasing a late refund. The bank has not confirmed a date. Reply once in Arabic and once in English.",
+   whatsapp:"One refund reply promises tomorrow. The other checks the bank status first. What interview evidence is worth seeing?"
+ })};
+ const {previewCompany}=await import("../src/lib/workspace-copy-ai.ts");
+ for(const cached of [false,true]){
+  const a=(await previewCompany("example.org","EG","en",false,"refund")).drafts.daniel;
+  assert.equal(a.cached,cached);assert.deepEqual(a.localChannels,[]);
+  assert.equal(a.checks.email,"setting");
+  assert.equal(a.checks.whatsapp,"trimmed");
+  assert.doesNotMatch(a.draft.email,/Reply once|Imagine|undefined/);
+  assert.match(a.draft.email,/I’ll return the money tomorrow/);
+  assert.match(a.draft.whatsapp,/checks the bank status first/);
+  assert.equal(a.draft.whatsapp.match(/\?/g)?.length,1);
+  assert.equal(a.reply.email.match(/\?/g)?.length,1);
+  assert.doesNotMatch(a.draft.whatsapp,/worth seeing/);
+ }
+ assert.equal(n,2);
+});
+test("a long nested quote stays out of the handover and social copy cannot turn the product into another assessment",async t=>{
+ await fixture(t);
+ globalThis.fetch=async()=>completion({...fictionalDraft(false),
+   observed:"In the hypothetical exercise, the applicant writes in Arabic, “Your refund will arrive tomorrow,” although the bank has not confirmed a date.",
+   whatsapp:"In a bilingual refund exercise, one reply might promise tomorrow while the other avoids a date.",
+   linkedin:"For refund interviews the handover detail matters."
+ });
+ const {previewCompany}=await import("../src/lib/workspace-copy-ai.ts");
+ const a=(await previewCompany("example.org","EG","en",false,"refund")).drafts.marita;
+ assert.equal(a.checks.email,"sample");
+ assert.equal(a.checks.whatsapp,"voice");assert.equal(a.checks.linkedin,"quality");
+ assert.deepEqual(a.localChannels,["email","whatsapp","linkedin"]);
+ assert.doesNotMatch(JSON.stringify(a),/hypothetical exercise|handover detail matters|one reply might|writes in Arabic/i);
+ assert.match(a.draft.call,/exactly what the applicant/);
+});
+test("a bad field in the structured provider response never wipes its siblings or leaks into the saved copy",async t=>{
+ const {state}=await fixture(t);let n=0;
+ globalThis.fetch=async()=>{n++;return completion({...fictionalDraft(),whatsapp:"Check https://example.org/pasted-draft for the refund."})};
+ const p={...task,caseId:"refund"};
+ const a=await draftTask(p,"en",false);
+ assert.deepEqual(a.localChannels,["whatsapp"]);assert.equal(a.checks.whatsapp,"format");
+ assert.match(a.draft.email,/I’ll return the money tomorrow/);assert.doesNotMatch(JSON.stringify(a),/pasted-draft/);
+ const b=await draftTask(p,"en",false);
+ assert.equal(b.cached,true);assert.deepEqual(a.draft,b.draft);assert.equal(n,1);
+ for(const bucket of await readdir(state+".drafts"))assert.doesNotMatch(await readFile(join(state+".drafts",bucket),"utf8"),/pasted-draft/);
+});
+test("a claim or injected link in a broken opening still rejects the email without exposing it or its subject",async t=>{
+ await fixture(t);let count=0;
+ globalThis.fetch=async()=>completion({...fictionalDraft(),subject:"The refund route to avoid",
+  setting:count++?"As you requested, your refund agents are now hiring. Any comment?":"See https://example.org/bad for refund promises. Is the line correct?"
+ });
+ for(const angle of [0,1]){
+   const a=await draftTask({...task,caseId:"refund"},"en",false,undefined,angle);
+   assert.deepEqual(a.localChannels,["email"]);
+   assert.doesNotMatch(JSON.stringify(a),/route to avoid|example.org\/bad|you requested|now hiring/);
+   assert.match(a.draft.call,/exactly what the applicant/);
  }
 });

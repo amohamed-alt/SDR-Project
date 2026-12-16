@@ -158,6 +158,12 @@ test("Google and HubSpot booking flow verifies the contact, both calendars and t
   assigned = "37624223"; actor = null;
   assert.equal((await post()).status, 403);
   actor = "daniel";
+  for (const leaked of [
+    {agenda:"Private sales brief · Evalufy\nHost · Example"},
+    {agenda:"Discuss screening.\nInterest, fit and attendance are unconfirmed."},
+    {title:"Rep label · Asked to meet (email)."},
+    {title:"Private\u200b  SALES  BRIEF"}
+  ]) assert.equal((await post(leaked)).status, 400);
   assert.equal((await post({ contactIds:["22"] })).status, 409);
   assert.equal((await post({ salesHostBooking:false })).status, 403);
   assert.equal((await post({ reviewed:{...input.reviewed,bassamEmail:extraGuest} })).status, 409);

@@ -103,6 +103,10 @@
 .previewForm :is(input,select,button){min-height:46px}
 .previewGrid{grid-template-columns:repeat(auto-fit,minmax(min(360px,100%),1fr))}
 .previewGrid article{align-content:start;padding:16px;gap:8px;border:1px solid var(--line);border-radius:12px;overflow-wrap:anywhere}
+.draftChecks{font-size:.91em;overflow-wrap:anywhere;border:1px solid var(--line);border-radius:10px;background:var(--mint);color:var(--ink);padding:10px 14px}
+.draftChecks summary{cursor:pointer;font-weight:700}
+.draftChecks>div{margin-block:10px}
+.draftChecks p{margin-top:3px;line-height:1.55}
 .previewGrid h3{margin:0;color:var(--ink);font-size:1.06em}
 .previewGrid strong{font-size:.9em;border-top:1px solid var(--line);padding-top:10px;margin-top:4px}
 .previewGrid article p{white-space:pre-line;color:var(--ink);line-height:1.75}
