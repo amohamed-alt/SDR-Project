@@ -55,10 +55,20 @@ export function hiringBrief(t: WorkspaceTask, now = Date.now()) {
   const methods = Array.from(new Set([...(via ? [via] : []), ...(e?.methods || [])]))
   const posting = e?.posting || []
   const recentChannels = recent(e?.observed, now, evidenceDays)
+  // A CRM research date can be much newer than the individual ad it links to.
+  // Keep the ad as context, without treating its instructions as current policy.
+  const singlePost = /^https:\/\/([a-z0-9-]+\.)*linkedin\.com\/(?:posts\/|feed\/update\/|jobs\/view\/)/i
   const documented = (k: string) =>
-    recentChannels && e?.links.some((l) => l.channel === k && !!publicAtsLink(l.url))
+    recentChannels &&
+    e?.links.some((l) => l.channel === k && !singlePost.test(l.url) && !!publicAtsLink(l.url))
   const mail =
     via === 'recruitment_email' || (methods.includes('recruitment_email') && documented('recruitment_email'))
+  const emailPost = !!(
+    !mail &&
+    recentChannels &&
+    methods.includes('recruitment_email') &&
+    e?.links.some((l) => l.channel === 'recruitment_email' && singlePost.test(publicAtsLink(l.url)))
+  )
   const linkedIn =
     posting.includes('linkedin') &&
     recentChannels &&
@@ -125,12 +135,13 @@ export function hiringBrief(t: WorkspaceTask, now = Date.now()) {
   const hooks: string[] = []
   if (job) hooks.push('job')
   if (mail) hooks.push('email')
+  if (emailPost) hooks.push('emailPost')
   if (linkedIn) hooks.push('post')
   if (linkedInApply) hooks.push('apply')
   if (form) hooks.push('form')
   if (trusted) hooks.push('ats')
   if (posting.includes('linkedin') && !linkedIn) hooks.push('checkPost')
-  if (methods.includes('recruitment_email') && !mail) hooks.push('checkEmail')
+  if (methods.includes('recruitment_email') && !mail && !emailPost) hooks.push('checkEmail')
   if (methods.length > 1) hooks.push('multiple')
   if (!trusted && (detected || methods.includes('ats_portal'))) hooks.push('checkAts')
   if (!hooks.length) hooks.push('process')
@@ -150,7 +161,7 @@ export function hiringBrief(t: WorkspaceTask, now = Date.now()) {
     ? live?.newJobs7d
       ? 'New posting'
       : 'Open job'
-    : mail
+    : mail || emailPost
       ? 'HR email'
       : linkedIn
         ? 'LinkedIn post'
@@ -171,19 +182,21 @@ export function hiringBrief(t: WorkspaceTask, now = Date.now()) {
     ? job.title
     : mail
       ? 'CVs by email'
-      : linkedIn
-        ? 'Jobs on LinkedIn'
-        : linkedInApply
-          ? 'LinkedIn applications'
-          : form
-            ? 'Direct CV form'
-            : trusted
-              ? 'ATS portal'
-              : methods.length || posting.length
-                ? 'Confirm hiring channels'
-                : detected
-                  ? 'Confirm ATS workflow'
-                  : 'Check how they hire'
+      : emailPost
+        ? 'Email in LinkedIn ad · verify current method'
+        : linkedIn
+          ? 'Jobs on LinkedIn'
+          : linkedInApply
+            ? 'LinkedIn applications'
+            : form
+              ? 'Direct CV form'
+              : trusted
+                ? 'ATS portal'
+                : methods.length || posting.length
+                  ? 'Confirm hiring channels'
+                  : detected
+                    ? 'Confirm ATS workflow'
+                    : 'Check how they hire'
   return {
     job,
     board,
@@ -194,6 +207,7 @@ export function hiringBrief(t: WorkspaceTask, now = Date.now()) {
     via,
     role: role(t),
     recentChannels,
+    emailPost,
     atsLabel,
     named,
     noPublic,
@@ -259,6 +273,11 @@ export function hiringDraft(
       'لاحظت إن التقديم عندكم متاح بإرسال السيرة الذاتية على الإيميل.',
       'لاحظت إنكم بتستقبلوا السير الذاتية على الإيميل.',
     ),
+    emailPost: line(
+      'I saw a LinkedIn post of yours asking candidates to email their CVs.',
+      'شفت في إعلان لكم على LinkedIn إن التقديم كان بالإيميل.',
+      'شفت في إعلان ليكم على LinkedIn إن التقديم كان بالإيميل.',
+    ),
     post: boardPage
       ? line('I came across your jobs page on LinkedIn.', 'اطّلعت على صفحة وظائفكم على LinkedIn.')
       : line(
@@ -281,6 +300,11 @@ export function hiringDraft(
   }
   const intro = Object.hasOwn(observed, key) ? observed[key] : ''
   const asks: Record<string, string> = {
+    emailPost: line(
+      'Do you still collect CVs that way, or do you use a hiring portal now?',
+      'هل ما زلتم تستقبلون السير الذاتية بالإيميل، أو انتقلتم لبوابة توظيف؟',
+      'لسه بتستقبلوا السير الذاتية كده، ولا بقيتوا تستخدموا بوابة توظيف؟',
+    ),
     email: line(
       'How does the team keep track of each CV after it arrives in the inbox?',
       'كيف تتابعون كل طلب بعد ما يوصل للإيميل؟',
@@ -339,7 +363,7 @@ export function hiringDraft(
           'كيف تختارون المرشحين للمقابلة الأولى؟',
           'إزاي بتختاروا مين يدخل أول مقابلة؟',
         ))
-  if (evalufy && intro)
+  if (evalufy && intro && key !== 'emailPost')
     ask = line(
       'How do you compare candidates’ skills before the first interview?',
       'كيف تقارنون مهارات المرشحين قبل المقابلة الأولى؟',
@@ -367,7 +391,7 @@ export function hiringDraft(
   const subject =
     key === 'job' && title
       ? line('Applications for ', 'طلبات التقديم على ') + title
-      : key === 'email'
+      : key === 'email' || key === 'emailPost'
         ? line('CVs by email', 'السير الذاتية بالإيميل')
         : evalufy
           ? line('Before interviews', 'قبل المقابلة')

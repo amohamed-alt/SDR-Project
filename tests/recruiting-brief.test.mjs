@@ -127,6 +127,44 @@ test('system claims require a named vendor with dated, high-confidence CRM evide
   assert(!hiringBrief({ ...record, ats: { ...record.ats, status: 'unclear' } }, now).trusted)
   assert(!hiringBrief({ ...record, recruiting: evidence({ ats_confidence: 'low' }) }, now).trusted)
 })
+test('a recently researched LinkedIn post documents a past route, not the current application policy', () => {
+  for (const path of [
+    'posts/employer-hiring-activity-123',
+    'feed/update/urn:li:activity:123',
+    'jobs/view/123',
+  ]) {
+    const url = 'https://www.linkedin.com/' + path
+    const record = {
+      ...task,
+      country: 'Egypt',
+      recruiting: evidence({
+        gtm_job_posting_channels: 'linkedin',
+        gtm_job_application_channels: 'recruitment_email;linkedin_apply',
+        gtm_hiring_channel_evidence: `2026-12-02 | Recruitment Email — ${url} | linkedin — ${url} | linkedin apply — ${url}`,
+      }),
+    }
+    const b = hiringBrief(record, now)
+    assert.equal(b.hooks[0], 'emailPost')
+    assert(!b.hooks.includes('email') && !b.hooks.includes('apply'))
+    assert.equal(b.job, undefined)
+    assert.equal(matchesSignal('HR email', { raw: record }, b), true)
+    assert.match(hiringDraft(record, b, 'ar', 'call').opening, /LinkedIn.*بالإيميل.*لسه/)
+    assert.match(hiringDraft(record, b, 'en', 'email').opening, /LinkedIn.*email.*still/)
+    const unknown = { ...record, title: 'Operations' }
+    assert.match(
+      hiringDraft(unknown, hiringBrief(unknown, now), 'ar', 'call').opening,
+      /LinkedIn.*بالإيميل.*مين أنسب/,
+    )
+    const current = hiringBrief(
+      { ...record, hiring: { ...active.hiring, applyVia: 'email', applyUrl: job.url } },
+      now,
+    )
+    assert(current.hooks.includes('email') && !current.hooks.includes('emailPost'))
+    const outdated = hiringBrief(record, now + 31 * 86400000)
+    assert(!outdated.hooks.includes('emailPost'))
+    assert(outdated.hooks.includes('checkEmail'))
+  }
+})
 test('daily order protects timed followups and inbound leads ahead of verified hiring, does not rewrite CRM dates', () => {
   const rows = [
     t,

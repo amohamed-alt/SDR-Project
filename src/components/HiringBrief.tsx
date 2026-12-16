@@ -11,6 +11,7 @@ import s from './HiringBrief.module.css'
 const angle: Record<string, string> = {
   job: 'Job posting',
   email: 'HR email',
+  emailPost: 'Email in LinkedIn ad',
   post: 'LinkedIn post',
   apply: 'LinkedIn Apply',
   form: 'CV form',
@@ -98,6 +99,11 @@ function Facts({ task: t, b }: { task: WorkspaceTask; b: HiringBrief }) {
       {!!e?.observed && !b.recentChannels && (
         <small className={s.pending}>Recheck CRM channels · {day(e.observed)}</small>
       )}
+      {b.emailPost && (
+        <small className={s.pending}>
+          Email was listed in a LinkedIn ad. Confirm how candidates apply today.
+        </small>
+      )}
       <details className={s.sources}>
         <summary>
           Evidence & dates <ChevronDown size={13} aria-hidden />
@@ -127,7 +133,7 @@ function Facts({ task: t, b }: { task: WorkspaceTask; b: HiringBrief }) {
           <strong>HubSpot company · hiring channels</strong>
           <span>
             {e?.observed
-              ? 'Evidence dated ' + day(e.observed) + (b.recentChannels ? '' : ' · recheck before use')
+              ? 'Channel research ' + day(e.observed) + (b.recentChannels ? '' : ' · recheck before use')
               : 'Check date unknown'}
           </span>
           {e?.links.map((l, i) => (

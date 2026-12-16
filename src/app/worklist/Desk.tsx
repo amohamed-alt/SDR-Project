@@ -162,7 +162,8 @@ export default function Desk({ session }: { session: WorkSession }) {
     mutex = useRef(false)
   const { people, tasks: all, partial } = data
   useEffect(() => {
-    if (demo || loading || pending || busy || modal || run || drawer || error) return
+    // A selected profile can stay open all day. Pause for edits and outreach only.
+    if (demo || loading || pending || busy || modal || run || error) return
     const startTime = Date.now()
     const interval = all.some((t) => t.raw.hiring?.status === 'pending') ? 60000 : 300000
     function check() {
@@ -174,7 +175,7 @@ export default function Desk({ session }: { session: WorkSession }) {
       clearInterval(timer)
       document.removeEventListener('visibilitychange', check)
     }
-  }, [demo, loading, pending, busy, modal, run, drawer, refresh, error, all])
+  }, [demo, loading, pending, busy, modal, run, refresh, error, all])
   const byId = useMemo(() => new Map(people.map((p) => [p.id, p])), [people])
   const briefs = useMemo(() => {
     // Recheck freshness as a tab left open crosses the evidence window.
