@@ -11,6 +11,14 @@ REGISTRY=ghcr.io/amohamed-alt/sdr-project
 WEB="$REGISTRY:web-$DEPLOY_SHA"
 CACHE="$REGISTRY:cache-$DEPLOY_SHA"
 
+# Public base images must not inherit a hosted runner's Docker Hub login.
+# Scope this empty client configuration to the build script. Publication
+# authenticates to GHCR separately after both offline smoke checks pass.
+if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+  DOCKER_CONFIG="$(mktemp -d)"
+  export DOCKER_CONFIG
+fi
+
 build() {
   docker build --platform linux/amd64 --pull \
     --label "org.opencontainers.image.source=https://github.com/amohamed-alt/SDR-Project" \

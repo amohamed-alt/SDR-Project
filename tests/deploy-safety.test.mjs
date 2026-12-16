@@ -77,6 +77,9 @@ test("publication builds clean tracked inputs and only grants package writes to 
   assert.match(wf.jobs.preflight.if,/github\.event\.workflow_run\.event == 'push'/);
   assert.match(wf.jobs.preflight.if,/github\.event\.workflow_run\.head_repository\.full_name == github\.repository/);
   const build=await read("scripts/release-images.sh");
+  assert.match(build,/DOCKER_CONFIG="\$\(mktemp -d\)"\s+export DOCKER_CONFIG/);
+  assert.ok(build.indexOf("export DOCKER_CONFIG") < build.indexOf("docker build"));
+  assert.doesNotMatch(build,/docker login/);
   assert.match(build,/git archive "\$DEPLOY_SHA" -- Dockerfile/);
   assert.match(build,/\$DEPLOY_SHA:services\/dashboard-cache/);
   assert.doesNotMatch(build,/git archive "\$DEPLOY_SHA"\s*\||--build-arg|--secret|docker\.sock|\/root\/|--network host|\.env\.example/);
