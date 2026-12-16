@@ -1,3 +1,4 @@
+import {formEvidence} from "./inbound-evidence.ts";
 import { createHash } from "node:crypto";
 import { mkdir, readdir, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -39,7 +40,7 @@ const COMPANY_FIELDS = ["name", "domain", "country", "gtm_country", "notes_next_
 const INDUSTRY_FIELDS = ["gtm_industry", "industry"];
 const BASE_CONTACT = ["firstname", "lastname", "country", "jobtitle", "mobilephone", "phone", "email", "company",
   "company_id", "notes_next_activity_date", "hs_email_optout", "hs_lead_status"];
-const OPTIONAL_CONTACT = [...CONTACT_LINKEDIN_PROPERTIES, ...CONTACT_REVIEW_FIELDS, "hs_email_bounce", "hs_analytics_source","createdate",
+const OPTIONAL_CONTACT = [...CONTACT_LINKEDIN_PROPERTIES, ...CONTACT_REVIEW_FIELDS, "hs_email_bounce", "hs_analytics_source","createdate","recent_conversion_date","recent_conversion_event_name",
   "associatedcompanyid","phone_number_status", "sdr_outreach_outcome", "sdr_followup_signal", "hs_sequences_is_enrolled", "do_not_contact", "do_not_call",
   "whatsapp_opt_in", "whatsapp_opt_out", "hs_whatsapp_opt_out", "do_not_whatsapp"];
 // HubSpot can return 207 for a mix of linked and unlinked tasks. Accept only
@@ -184,7 +185,11 @@ export function createWorkspaceTaskStore(crm: Crm, directory = "/app/data/worksp
       const body = value(task, "hs_task_body");
       const due = when(value(task, "hs_timestamp"));
       const created=when(value(contact,"createdate"));
-      const recentInbound=created<=Date.now()&&created>Date.now()-7*86400000&&
+      const now=Date.now();
+      const form=ownershipConflict||details.doNotContact?undefined:
+        formEvidence(value(contact,"recent_conversion_event_name"),value(contact,"recent_conversion_date"),now);
+      const recentInbound=form?form.kind==="demo"&&Date.parse(form.at)>now-7*86400000:
+        created<=now&&created>now-7*86400000&&
         /^(ORGANIC_SEARCH|PAID_SEARCH|EMAIL_MARKETING|SOCIAL_MEDIA|REFERRALS|OTHER_CAMPAIGNS|DIRECT_TRAFFIC|PAID_SOCIAL|AI_REFERRALS)$/.test(value(contact,"hs_analytics_source"));
       const stops=await contactStops(details.contactId),stop=stops.all;
       const workspaceStop=stop?{key:stop,crmBlocked:details.doNotContact}:undefined;
@@ -192,6 +197,7 @@ export function createWorkspaceTaskStore(crm: Crm, directory = "/app/data/worksp
       const trials = details.contactId && details.companyId
         ? await getTrials({...details,id:task.id,owner}) : undefined;
       return {
+        ...(form&&!stop?{form}:{}),
         ...(trials && (trials.attempts||trials.wrong||trials.connected||trials.replied||trials.email||trials.linkedin||trials.whatsapp) ? {trials}:{}),
         ...withChannelStops(details,stops),...(workspaceStop?{workspaceStop}:{}),...(linked&&!ownershipConflict?{insights:true}:{}),...(recentInbound?{recentInbound:true}:{}), ownershipConflict, owner, id: task.id, subject, due: Number.isFinite(due) ? new Date(due).toISOString() : "",
         ats: company ? workspaceAtsInfo(company.properties, linked) : undefined,
@@ -253,8 +259,8 @@ export function createWorkspaceTaskStore(crm: Crm, directory = "/app/data/worksp
     return { tasks, owner, total: page.total, after: next };
   }
 
-  async function online(owner:SdrKey, after?:string) {
-    return onlineLeadsPage(crm, owner, after, await contactFields(), describe, isOpen);
+  async function online(owner:SdrKey, after?:string,view:"forms"|"all"="all") {
+    return onlineLeadsPage(crm, owner, after, await contactFields(), describe, isOpen,view);
   }
 
   async function owned(owner: SdrKey, taskId: string) {

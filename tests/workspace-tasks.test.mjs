@@ -866,3 +866,68 @@ test("no future call is proposed against a current no-call choice",async t=>{
  await assert.rejects(store().reschedule("marita","30",due,"2099-10-12T07:30:00.000Z"),/Calls are stopped/);
  assert.equal(row.hs_timestamp,due);assert.equal(updates.length,0);
 });
+
+test("online form review checks existing activity, lifecycle IDs and the product before suggesting any action",async t=>{
+ const {records,links,queries,store,crm,creates,updates}=await fixture(t);
+ const old=crm.availablePropertyNames;
+ crm.availablePropertyNames=async type=>new Set([...await old(type),"recent_conversion_date","recent_conversion_event_name","lifecyclestage"]);
+ crm.getPropertyDefinitions=async type=>[{name:"lifecyclestage",options:[
+  {value:"111",label:type==="contacts"?"Unqualified":"Lead"},{value:"222",label:"Customer"},
+  {value:"333",label:"Opportunity"},{value:"444",label:"Lead"}
+ ]}];
+ const at=new Date().toISOString();
+ const add=(id,extras={})=>records.contacts[id]={id,properties:{associatedcompanyid:"20",sdr_owner:owner,
+    hs_analytics_source:"ORGANIC_SEARCH",recent_conversion_event_name:"Team: Evalufy Demo Request",recent_conversion_date:at,
+    lifecyclestage:"444",hs_lead_status:"NEW",...extras}};
+ add("10");add("11",{lifecyclestage:"111"});add("12",{lifecyclestage:"333"});add("13",{lifecyclestage:"947"});
+ add("14",{recent_conversion_event_name:"Internal: Consent form"});add("15",{recent_conversion_date:"2010-01-01T00:00:00Z"});
+ add("16",{sdr_owner:other,firstname:"Confidential"});add("17",{associatedcompanyid:"21"});
+ add("18",{recent_conversion_event_name:"Private title: Talentera final demo request"});
+ records.companies["20"].properties.lifecyclestage="111";
+ records.companies["21"]={id:"21",properties:{lifecyclestage:"222"}};
+ records.tasks["30"].properties.hs_task_subject="Follow-up after call";
+ links["contacts/tasks"]["10"]=["30"];links["contacts/tasks"]["12"]=["33"];
+ links["contacts/emails"]={"10":["955"]};
+ links["contacts/meetings"]={"12":["72"]};
+ links["contacts/communications"]={"14":["44"]};
+ records.emails={"955":{id:"955",properties:{hs_email_direction:"INCOMING_EMAIL",hs_email_text:"CONFIDENTIAL MAIL"}}};
+ const result=await store().online("marita",undefined,"forms");
+ assert.ok(queries[0].filters.some(f=>f.propertyName==="recent_conversion_date"&&f.operator==="GTE"&&Number(f.value)<Date.now()));
+ assert.deepEqual(result.items.map(p=>p.contactId),["10","12","14","18"]);
+ assert.equal(result.unverified,1);
+ const [first,sales,consent,fresh]=result.items;
+ assert.equal(first.form.product,"Evalufy");assert.equal(first.taskId,"30");
+ for(const v of ["incoming","followup"])assert.ok(first.attention.includes(v),v);
+ assert.equal(sales.taskId,undefined);
+ for(const v of ["other-owner","open-deal","meeting"])assert.ok(sales.attention.includes(v),v);
+ assert.ok(consent.attention.includes("message"));
+ assert.equal(fresh.form.product,"Talentera");
+ assert.doesNotMatch(JSON.stringify(result),/Private title|CONFIDENTIAL|Confidential|Team:|Consent form|955/);
+ const original=crm.readAssociations;
+ crm.readAssociations=async (from,to,ids,opts)=>{
+   if(to==="communications")throw Object.assign(Error("scope"),{status:403});
+   return original(from,to,ids,opts);
+ };
+ const again=await store().online("marita",undefined,"forms");
+ assert.ok(again.items.every(t=>t.attention.includes("unverified")));
+ assert.deepEqual([creates,updates],[[],[]]);
+});
+
+test("a new form on an older person has a date, the raw form stays private and follow-up deadlines stay fixed",async t=>{
+ const {records,crm,store,updates}=await fixture(t);
+ const old=crm.availablePropertyNames;
+ crm.availablePropertyNames=async type=>new Set([...await old(type),"recent_conversion_date","recent_conversion_event_name","lifecyclestage"]);
+ Object.assign(records.contacts["10"].properties,{hs_analytics_source:"PAID_SEARCH",createdate:"2018-01-01T00:00:00Z",
+   recent_conversion_event_name:"Private request: Evalufy demo request",recent_conversion_date:new Date().toISOString()});
+ records.tasks["30"].properties.hs_task_subject="Follow-up with contact";
+ const t1=await store().get("marita","30");
+ assert.equal(t1.kind,"followup");assert.equal(t1.form.kind,"demo");assert.equal(t1.form.product,"Evalufy");
+ assert.equal(Date.parse(t1.due),Date.parse(records.tasks["30"].properties.hs_timestamp));
+ assert.ok(t1.recentInbound);assert.doesNotMatch(JSON.stringify(t1),/Private request/);
+ records.contacts["10"].properties.recent_conversion_event_name="Consent form";
+ const t2=await store().get("marita","30");assert.equal(t2.form.kind,"permission");
+ assert.ok(!t2.recentInbound);
+ records.contacts["10"].properties.sdr_owner=other;
+ assert.equal((await store().get("marita","30")).form,undefined);
+ assert.deepEqual(updates,[]);
+});

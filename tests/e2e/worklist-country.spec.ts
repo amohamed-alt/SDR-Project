@@ -178,3 +178,72 @@ test("online leads find the linked task on a later All open page and clear stale
   expect(reads.slice(2)).toEqual(["daniel/all/stable/first", "daniel/all/stable/102"]);
   expect(unexpected).toEqual([]);
 });
+
+test("online forms separate product checks, repeat submissions and existing work across pages",async({page})=>{
+ const {posts,unexpected}=await worklist(page);
+ const views:string[]=[];
+ await page.route("**/api/workspace/online-leads?**",async route=>{
+   const url=new URL(route.request().url()),view=url.searchParams.get("view"),after=url.searchParams.get("after");
+   views.push(view||"");
+   if(after==="600"||after==="700")return route.fulfill({json:{owner:"daniel",items:[],after:after==="600"?"700":"800",scanned:50,unverified:0}});
+   const lead={...online,contactId:"501",companyId:"88",lastName:"Khalil",createdAt:"2021-01-01T00:00:00Z",
+     source:"Organic Search",leadStatus:"NEW",form:{kind:"demo",product:"Talentera",at:"2026-12-14T10:10:00Z"}};
+   const items=view==="all"?[{...lead,firstName:"Nabil",form:undefined}]:after?
+     [{...lead,contactId:"502",form:{...lead.form,at:"2026-12-14T10:10:55Z"}},
+      {...lead,contactId:"601",companyId:"98",firstName:"Rana",form:{...lead.form,product:"Evalufy"},attention:["incoming","followup"]}]:
+     [lead,{...lead,contactId:"503",firstName:"Samer",form:{...lead.form,kind:"event",product:undefined}}];
+   return route.fulfill({json:{owner:"daniel",items,after:!after&&view==="forms"?"600":null,scanned:5,unverified:0}});
+ });
+ await page.setViewportSize({width:390,height:840});
+ await button(page,"Online leads").click();
+ const d=page.getByRole("dialog",{name:"Online leads"});
+ await expect(d.getByRole("button",{name:"Forms · 90 days"})).toHaveAttribute("aria-pressed","true");
+ await expect(d.getByText("Check product",{exact:true})).toHaveCount(1);
+ await expect(d.getByText("Possible repeat",{exact:true})).toHaveCount(0);
+ await d.getByRole("button",{name:"Check more contacts"}).click();
+ await expect(d.getByText("Possible repeat",{exact:true})).toHaveCount(2);
+ await expect(d.getByText("Inbound email on record",{exact:true})).toBeVisible();
+ await expect(d.getByText("Existing follow-up",{exact:true})).toBeVisible();
+ await d.getByRole("combobox",{name:"Show loaded leads"}).selectOption("product");
+ await expect(d.getByRole("article")).toHaveCount(2);
+ await expect(d.getByText("Rana Khalil")).toHaveCount(0);
+ await d.getByRole("combobox",{name:"Show loaded leads"}).selectOption("repeats");
+ await expect(d.getByRole("article")).toHaveCount(2);
+ expect(await d.evaluate(e=>e.scrollWidth<=e.clientWidth+1)).toBe(true);
+ await d.getByRole("button",{name:"All online"}).click();
+ await expect(d.getByText("Nabil Khalil")).toBeVisible();
+ await expect(d.getByText("Possible repeat",{exact:true})).toHaveCount(0);
+ expect(views).toEqual(["forms","forms","forms","forms","all"]);
+ expect(posts).toHaveLength(0);expect(unexpected).toEqual([]);
+});
+
+test("a checked product request can seed a local email in the linked task without sending or granting WhatsApp",async({page})=>{
+ const {unexpected,posts}=await worklist(page);
+ const lead={...online,form:{kind:"demo",product:"Evalufy",at:"2026-12-15T05:40:00Z"},taskId:online.id,leadStatus:"NEW",source:"Organic Search"};
+ await page.route("**/api/workspace/online-leads?**",route=>route.fulfill({json:{items:[lead],owner:"daniel",after:null,scanned:1,unverified:0}}));
+ await page.route("**/api/workspace/tasks?**",route=>route.fulfill({json:{tasks:[lead],owner:"daniel",total:1,after:null}}));
+ await page.setViewportSize({width:390,height:840});
+ await button(page,"Online leads").click();
+ const dialog=page.getByRole("dialog",{name:"Online leads"});
+ await dialog.getByRole("button",{name:"Open task"}).click();
+ const note=page.getByRole("note",{name:"Online request"});
+ await expect(note).toContainText("Evalufy");
+ await expect(note.getByText(/WhatsApp reply/)).toHaveCount(0);
+ await note.getByRole("button",{name:"Draft email reply"}).click();
+ await expect(page.getByLabel("Subject",{exact:true})).toHaveValue(/Evalufy/);
+ const draft=page.getByLabel("Draft",{exact:true});
+ await expect(draft).toHaveValue(/refund/);
+ await expect(draft).toHaveValue(/Daniel\nEvalufy$/);
+ await expect(page.getByRole("status").filter({hasText:"Nothing sent"})).toBeVisible();
+ await draft.fill("Save these edits");
+ page.once("dialog",d=>d.dismiss());
+ await note.getByRole("button",{name:"Draft email reply"}).click();
+ await expect(draft).toHaveValue("Save these edits");
+ await page.getByRole("group",{name:"Draft language"}).getByRole("button",{name:"Arabic"}).click();
+ await note.getByRole("button",{name:"Draft email reply"}).click();
+ await expect(draft).toHaveValue(/سلمى/);
+ await expect(draft).toHaveValue(/دانيال\nإيفاليوفاي$/);
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
+ expect(posts).toHaveLength(0);
+ expect(unexpected).toEqual([]);
+});
