@@ -51,17 +51,77 @@ test("production compose is canonical, Traefik-only, and volume-safe", async () 
   assert.doesNotMatch(compose, /volume prune|--volumes/);
 });
 
-test("Hostinger builds application and cache service from the exact GitHub revision", async () => {
-  const compose = await read("docker-compose.yml");
-  assert.match(compose, /context:\s*"https:\/\/github\.com\/amohamed-alt\/SDR-Project\.git#\$\{SDR_BUILD_REF:\?SDR_BUILD_REF is required\}"/);
-  assert.match(compose, /context:\s*"https:\/\/github\.com\/amohamed-alt\/SDR-Project\.git#\$\{SDR_BUILD_REF:\?SDR_BUILD_REF is required\}:services\/dashboard-cache"/);
-  assert.doesNotMatch(compose, /build:\s*\n\s+context: \./);
-  assert.doesNotMatch(compose, /build:\s*\n\s+context: \.\/services\/dashboard-cache/);
+test("Hostinger consumes the exact prebuilt GitHub release without an unsupported remote build",async()=>{
+  const ref="a".repeat(40);
+  const compose=load((await read("docker-compose.yml")).replaceAll("${SDR_BUILD_REF:?SDR_BUILD_REF is required}",ref));
+  const services=compose.services;
+  assert.ok(Object.values(services).every(s=>!s.build));
+  const image="ghcr.io/amohamed-alt/sdr-project:";
+  assert.equal(services["sdr-dashboard"].image,image+"web-"+ref);
+  assert.equal(services["dashboard-cache-api"].image,image+"cache-"+ref);
+  assert.equal(services["sdr-dashboard"].environment.SDR_BUILD_REF,ref);
+  for(const name of ["maqsam-sync","sdr-dashboard","dashboard-cache-api"]){
+    assert.equal(services[name].pull_policy,"missing");
+    assert.equal(services[name].ports,undefined);
+  }
+});
+
+test("publication builds clean tracked inputs and only grants package writes to the isolated image job",async()=>{
+  const wf=load(await read(".github/workflows/deploy-hostinger.yml"));
+  const images=wf.jobs.images;
+  assert.equal(images.needs,"preflight");
+  assert.deepEqual(images.permissions,{contents:"read",packages:"write"});
+  assert.equal(wf.permissions.packages,undefined);
+  assert.doesNotMatch(JSON.stringify(images),/secrets\.|HOSTINGER_|HUBSPOT_|OPEN_AI_API/);
+  assert.equal(images.steps.find(x=>x.uses?.startsWith("actions/checkout@")).with["persist-credentials"],false);
+  assert.match(wf.jobs.preflight.if,/github\.event\.workflow_run\.event == 'push'/);
+  assert.match(wf.jobs.preflight.if,/github\.event\.workflow_run\.head_repository\.full_name == github\.repository/);
+  const build=await read("scripts/release-images.sh");
+  assert.match(build,/git archive "\$DEPLOY_SHA" -- Dockerfile/);
+  assert.match(build,/\$DEPLOY_SHA:services\/dashboard-cache/);
+  assert.doesNotMatch(build,/git archive "\$DEPLOY_SHA"\s*\||--build-arg|--secret|docker\.sock|\/root\/|--network host|\.env\.example/);
+  assert.match(build,/--network none/);
+  assert.match(build,/\/api\/health/);
+  assert.match(build,/org\.opencontainers\.image\.revision/);
+  assert.match(build,/git rev-parse HEAD/);
+  assert.match(await read(".github/workflows/ci.yml"),/bash scripts\/release-images\.sh/);
+  const steps=images.steps.map(s=>s.run||"").join("\n");
+  assert.ok(steps.indexOf("bash scripts/release-images.sh")>=0&&steps.indexOf("docker login")>steps.indexOf("bash scripts/release-images.sh"));
+  assert.match(steps,/--password-stdin/);
+  assert.match(steps,/docker logout/);
+  assert.match(steps,/docker push/);
+});
+
+test("missing images and a stale ref prevent a production mutation",async()=>{
+  const raw=await read(".github/workflows/deploy-hostinger.yml");
+  const wf=load(raw);
+  const deploy=wf.jobs.deploy;
+  assert.deepEqual(deploy.needs,["preflight","images"]);
+  const checks=deploy.steps.findIndex(s=>s.run?.includes("docker pull"));
+  const mutate=deploy.steps.findIndex(s=>s.run?.includes('"$VM/docker"'));
+  assert.ok(checks>=0&&checks<mutate);
+  const verify=deploy.steps[checks].run;
+  assert.match(verify,/DOCKER_CONFIG=/);
+  assert.match(verify,/org\.opencontainers\.image\.revision/);
+  assert.ok(verify.includes("docker image inspect --format '{{.Id}}'"));
+  assert.match(verify,/\$WEB_CONFIG/);
+  assert.match(verify,/\$CACHE_CONFIG/);
+  assert.doesNotMatch(verify,/docker login|secrets\.|GITHUB_TOKEN/);
+  assert.match(raw,/github\.rest\.repos\.getBranch/);
+  assert.ok(deploy.steps.slice(checks+1,mutate).some(s=>s.with?.script?.includes("github.rest.repos.getBranch")));
+  for(const image of ["WEB","CACHE"]){
+    assert.match(deploy.env[image+"_DIGEST"],/needs\.images\.outputs/);
+    assert.ok(raw.includes("$"+image+"_DIGEST"));
+  }
+  assert.match(raw,/sha256:\[a-f0-9\]/);
+  assert.doesNotMatch(deploy.steps[mutate].run,/jq '.*correlation_id,errors/);
 });
 
 test("Hostinger inline Compose payload fits the 8192 byte limit after revision pinning", async () => {
   const pinned = (await read("docker-compose.yml")).replaceAll("${SDR_BUILD_REF:?SDR_BUILD_REF is required}", "f".repeat(40));
-  const payload = JSON.stringify(load(pinned));
+  const pinnedImages = pinned.replace(/:(?:cache|web)-f{40}/g, "@sha256:" + "a".repeat(64));
+  assert.equal(pinnedImages.match(/@sha256:/g)?.length,3);
+  const payload = JSON.stringify(load(pinnedImages));
   const bytes = Buffer.byteLength(payload);
   assert.ok(bytes <= 8192, `Pinned Compose is ${bytes} bytes. Hostinger accepts at most 8192.`);
 });
@@ -88,8 +148,9 @@ test("Docker build persists npm and Next compilation caches", async () => {
 test("Maqsam worker reuses the application image instead of rebuilding it", async () => {
   const compose = await read("docker-compose.yml");
   const section = compose.slice(compose.indexOf("  maqsam-sync:"));
-  assert.match(section, /image: sdr-dashboard:\$\{SDR_BUILD_REF:\?SDR_BUILD_REF is required\}/);
-  assert.match(section, /pull_policy: never/);
+  const stack = load(compose).services;
+  assert.equal(stack["maqsam-sync"].image, stack["sdr-dashboard"].image);
+  assert.match(section, /pull_policy: missing/);
   assert.doesNotMatch(section, /\n\s+build:/);
 });
 
@@ -99,7 +160,7 @@ test("Hostinger workflow rejects stale CI candidates, retries reads, and queues 
   assert.match(workflow, /preflight:/);
   assert.match(workflow, /github\.rest\.repos\.getBranch/);
   assert.match(workflow, /candidate !== branch\.commit\.sha/);
-  assert.match(workflow, /needs: preflight/);
+  assert.deepEqual(load(workflow).jobs.images.needs, "preflight");
   assert.match(workflow, /needs\.preflight\.outputs\.should_deploy == 'true'/);
   assert.match(workflow, /api_get\(\)/);
   assert.match(workflow, /Hostinger GET retry/);
@@ -118,8 +179,8 @@ test("deployment requires the exact Hostinger images and exact public build", as
   assert.match(workflow, /success\|completed\|done/);
   assert.match(workflow, /\[ "\$ACTION_SUCCEEDED" = true \] && \[ "\$CORE_TOTAL" -ge 4 \] && \[ "\$CORE_UP" -eq "\$CORE_TOTAL" \]/);
   assert.match(workflow, /Hostinger deployment verified by action success and 4\/4 core containers/);
-  assert.match(workflow, /sdr-dashboard:\$DEPLOY_SHA/);
-  assert.match(workflow, /sdr-dashboard-cache:\$DEPLOY_SHA/);
+  assert.equal(workflow.match(/--arg image "\$REGISTRY@\$WEB_DIGEST"/g)?.length,2);
+  assert.equal(workflow.match(/--arg image "\$REGISTRY@\$CACHE_DIGEST"/g)?.length,2);
   assert.match(workflow, /docker\/\$PROJECT\/update/);
   assert.match(workflow, /docker\/\$PROJECT\/restart/);
   assert.match(workflow, /\[ "\$PUBLIC_BUILD" = "\$DEPLOY_SHA" \]/);

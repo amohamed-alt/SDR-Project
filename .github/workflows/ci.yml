@@ -10,6 +10,8 @@ on:
       - 'services/dashboard-cache/**'
       - 'scripts/**'
       - 'Dockerfile'
+      - '.dockerignore'
+      - '.github/workflows/deploy-hostinger.yml'
       - 'docker-compose.yml'
       - 'package.json'
       - 'package-lock.json'
@@ -25,6 +27,8 @@ on:
       - 'services/dashboard-cache/**'
       - 'scripts/**'
       - 'Dockerfile'
+      - '.dockerignore'
+      - '.github/workflows/deploy-hostinger.yml'
       - 'docker-compose.yml'
       - 'package.json'
       - 'package-lock.json'
@@ -93,6 +97,15 @@ jobs:
           SDR_BUILD_REF: ${{ github.sha }}
           HUBSPOT_PRIVATE_APP_TOKEN: ci-compose-validation-placeholder
         run: docker compose -f docker-compose.yml config >/tmp/sdr-compose.yml
+
+      - name: Smoke-test changes to the release images without publishing
+        if: github.event_name == 'pull_request'
+        env:
+          DEPLOY_SHA: ${{ github.sha }}
+        run: |
+          if ! git diff --quiet HEAD^ HEAD -- .github/workflows/deploy-hostinger.yml Dockerfile .dockerignore docker docker-compose.yml services/dashboard-cache scripts/release-images.sh; then
+            bash scripts/release-images.sh
+          fi
 
       # Slower quality/integration checks run on PRs only. Main receives the
       # same compiled code after a reviewed green PR without rebuilding Docker twice.
