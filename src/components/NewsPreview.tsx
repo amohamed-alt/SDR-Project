@@ -42,6 +42,8 @@ const explain={
  format:"Local copy used. The channel format or language did not pass review.",
  voice:"Local copy used. The generated text mixed the two products or speakers.",
  sample:"Local copy used. The two decisions or interview note did not form a usable example.",
+ role:"Local copy used. The draft put a hiring action or check with the wrong person.",
+ context:"Local copy used. This message needed context the recipient may not have.",
  quality:"Local copy used. Wording, context or evidence did not pass review.",
  question:"Kept the AI body. The reply version uses a reviewed question."
 };

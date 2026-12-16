@@ -40,8 +40,18 @@ async function acquireLease(lock: string, waitForActiveMs = 0) {
     if (!await owns()) throw new SalesNavPushAttemptError("The push lease changed. Refresh its saved checkpoints before retrying.");
     const temporary = path.join(lock, `${leaseId}.${randomUUID()}.renew`);
     await writeFile(temporary, JSON.stringify({ id: leaseId, expiresAt: Date.now() + LEASE_MS }), { mode: 0o600 });
-    if (!await owns()) throw new SalesNavPushAttemptError("The push lease changed. Refresh its saved checkpoints before retrying.");
-    await rename(temporary, ownerFile);
+    // Another local worker can briefly hold owner.json open for reading.
+    // Only retry publishing this renewal, never a CRM write. Recheck the
+    // owner after each delay so a reclaimed lease cannot resume here.
+    for (let retry = 0; ; retry++) {
+      if (!await owns()) throw new SalesNavPushAttemptError("The push lease changed. Refresh its saved checkpoints before retrying.");
+      try { await rename(temporary, ownerFile); return; }
+      catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (retry === 3 || (code !== "EPERM" && code !== "EBUSY")) throw error;
+        await new Promise(resolve => setTimeout(resolve, 12 * (2 ** retry)));
+      }
+    }
   };
   const waitUntil = Date.now() + waitForActiveMs;
   let staleClaims = 0;
@@ -51,7 +61,13 @@ async function acquireLease(lock: string, waitForActiveMs = 0) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
       let expiresAt = Infinity;
       try { expiresAt = Number(JSON.parse(await readFile(ownerFile, "utf8")).expiresAt); }
-      catch { expiresAt = (await stat(lock)).mtimeMs + LEASE_MS; }
+      catch {
+        try { expiresAt = (await stat(lock)).mtimeMs + LEASE_MS; }
+        catch (readError) {
+          if ((readError as NodeJS.ErrnoException).code === "ENOENT" && Date.now() < waitUntil) continue;
+          throw readError;
+        }
+      }
       if (Number.isFinite(expiresAt) && expiresAt > Date.now() && Date.now() < waitUntil) {
         await new Promise(resolve => setTimeout(resolve, 100));
         continue;

@@ -308,3 +308,41 @@ test("a failed channel restriction leaves the current card paused until a refres
  await expect(page.getByRole("button",{name:/Schedule meeting|Send email|Resume after reviewing reply/})).toHaveCount(0);
  expect(posts).toHaveLength(0);
 });
+
+test("keep a process description, a shared problem and an agreed meeting distinct, even on mobile",async({page})=>{
+ await page.setViewportSize({width:375,height:740});
+ const posts=await example(page,{connected:true});
+ const guide=page.getByRole("dialog",{name:"Conversation guide"});
+ const choose=(name:string)=>guide.getByRole("button",{name,exact:true}).click();
+ await page.getByRole("button",{name:"English",exact:true}).click();
+ await page.getByRole("button",{name:"Talk track",exact:true}).click();
+ await guide.getByLabel("Work example").selectOption("refund");
+ for(const name of ["Explained their process","Answered the exercise","Already covered","Shared a problem"]){
+   await choose(name);
+   const line=guide.getByLabel("Suggested reply",{exact:true});
+   await expect(line).toBeVisible();
+   await expect(guide.getByRole("button",{name:/Open scheduler|Copy example|Use in email/})).toHaveCount(0);
+   if(name==="Shared a problem"){
+    await expect(line).toContainText(/ten min/);
+    if(process.env.SDR_WALKTHROUGH_DIR)await page.screenshot({path:process.env.SDR_WALKTHROUGH_DIR+"/tour-problem-375.png",animations:"disabled"});
+   }
+   else await expect(line).not.toContainText(/\?|ten min/);
+ }
+ await choose("Wrong person");
+ const permission=guide.getByRole("checkbox",{name:/agreed to forward/});
+ const forward=guide.getByRole("button",{name:"Copy line to forward"});
+ await expect(forward).toHaveCount(0);
+ await permission.check();
+ await expect(forward).toBeEnabled();
+ if(process.env.SDR_WALKTHROUGH_DIR)await page.screenshot({path:process.env.SDR_WALKTHROUGH_DIR+"/tour-forward-375.png",animations:"disabled"});
+ await expect(guide.getByLabel("Line to forward",{exact:true})).toContainText("bilingual customer support");
+ await expect(guide.getByLabel("Line to forward",{exact:true})).not.toContainText(/Omar|PRIVATE|Nile|[?@]/);
+ await choose("Explained their process");
+ await choose("Wrong person");
+ await expect(permission).not.toBeChecked();
+ await expect(forward).toHaveCount(0);
+ await choose("Let’s meet");
+ await expect(guide.getByRole("button",{name:"Open scheduler"})).toBeEnabled();
+ expect(await guide.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBeTruthy();
+ expect(posts).toHaveLength(0);
+});

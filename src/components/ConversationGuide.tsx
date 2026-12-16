@@ -1,7 +1,7 @@
 "use client";
 import {useId,useImperativeHandle,useRef,useState,type Ref} from "react";
 import {CalendarDays,Copy,MessagesSquare,Sparkles,X} from "lucide-react";
-import {caseOptions,liveResponse,responses,sampleText,type BuyerReply,type ExampleId} from "@/lib/conversation-kit";
+import {caseOptions,forwardLine,liveResponse,responses,sampleText,type BuyerReply,type ExampleId} from "@/lib/conversation-kit";
 import type {WorkspaceTask} from "@/lib/workspace-task-types";
 import type {OutreachLanguage} from "@/lib/outreach-copy";
 import ui from "./OutreachHome.module.css";
@@ -25,9 +25,10 @@ export function ConversationGuide({task,language,example,onSelect,onLocal,onDraf
    setStatus("");setConfirmed(false);setResponse("stop");dialog.current?.showModal();
  },[onStop,pending]);
  const use=(action:()=>void)=>{dialog.current?.close();action();};
- async function copy(){
-   try{await navigator.clipboard.writeText(sample);setStatus("Example copied. Nothing sent.");}
-   catch{setStatus("Select the example to copy it.");}
+ async function copy(text:string,kind:string){
+   if(paused||pending||stop||!text)return;
+   try{await navigator.clipboard.writeText(text);setStatus(kind+" copied. Nothing sent.");}
+   catch{setStatus("Select the text to copy it.");}
  }
  return <>
   <button className={ui.secondary} type="button" disabled={pending} aria-haspopup="dialog" onClick={()=>{
@@ -47,8 +48,17 @@ export function ConversationGuide({task,language,example,onSelect,onLocal,onDraf
       </div>
      </div>
      {reply&&<div className={stop?s.stop:s.reply}>
-      {reply.line&&<p dir={dir} lang={language}>{reply.line}</p>}
+      {reply.line&&<p dir={dir} lang={language} aria-label="Suggested reply">{reply.line}</p>}
       <strong>{reply.next}</strong>
+      {response==="referral"&&!paused&&<>
+        <label className={s.check}><input type="checkbox" checked={confirmed} disabled={pending} onChange={e=>{setConfirmed(e.target.checked);setStatus("")}}/>
+         They agreed to forward a short description.</label>
+        {confirmed&&<>
+         <p aria-label="Line to forward" dir={dir} lang={language}>{forwardLine(task,example,language)}</p>
+         <button type="button" className={ui.secondary} disabled={pending}
+          onClick={()=>copy(forwardLine(task,example,language),"Line")}><Copy size={15} aria-hidden/>Copy line to forward</button>
+        </>}
+      </>}
       {response==="interested"&&onCalendar&&<button type="button" className={ui.primary} onClick={()=>use(onCalendar)}>
         <CalendarDays size={16} aria-hidden/>Open scheduler</button>}
       {response==="stop"&&onStop&&<>
@@ -59,20 +69,20 @@ export function ConversationGuide({task,language,example,onSelect,onLocal,onDraf
       {(stop||response==="answered")&&onPause&&!(response==="stop"&&onStop)&&<button className={ui.secondary} type="button" onClick={()=>use(onPause)}>Pause this contact</button>}
      </div>}
      {!reply&&<small>{connected?"A connected call does not confirm interest. Choose their response to rehearse the next step.":"Choose a reply or try an example. Selecting a response here never logs an activity."}</small>}
-     {(response===""||reply?.canShare||response==="interested"||response==="incumbent")&&<>
+     {(response===""||reply?.canShare||response==="interested"||response==="need"||response==="referral")&&<>
       <label>Work example
-       <select value={example} onChange={e=>{setStatus("");onSelect(e.target.value as ExampleId)}}>
+       <select value={example} onChange={e=>{setStatus("");setConfirmed(false);onSelect(e.target.value as ExampleId)}}>
         {caseOptions.map(({id,label})=><option key={id} value={id}>{label}</option>)}
        </select>
       </label>
-      <div className={s.sample}>
+      {response!=="referral"&&response!=="need"&&<div className={s.sample}>
        <div className={s.line}><strong>{task.owner==="daniel"?"Compare two answers":"Interview handover"}</strong><small>Illustration · no AI credits</small></div>
        <p lang={language} dir={dir}>{sample}</p>
-      </div>
+      </div>}
       {paused?<small>Outreach paused. Review the reply before resuming any contact.</small>:
        <div className={s.actions}>
         {reply?.canShare&&<>
-         <button className={ui.secondary} type="button" onClick={copy}><Copy size={15} aria-hidden/>Copy example</button>
+         <button className={ui.secondary} type="button" disabled={pending} onClick={()=>copy(sample,"Example")}><Copy size={15} aria-hidden/>Copy example</button>
          {onEmail&&<button className={ui.primary} type="button" onClick={()=>use(onEmail)}>Use in email</button>}
         </>}
         {!response&&onLocal&&<button type="button" className={ui.secondary} onClick={()=>use(onLocal)}>Use local drafts · free</button>}

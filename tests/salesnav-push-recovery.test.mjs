@@ -8,7 +8,7 @@ import path from 'node:path';
 import vm from 'node:vm';
 import test from 'node:test';
 import ts from 'typescript';
-import { createRequire } from 'node:module';
+import { createRequire, syncBuiltinESMExports } from 'node:module';
 import * as attempts from '../src/lib/salesnav-push-attempt.ts';
 import * as identity from '../src/lib/salesnav-identity.ts';
 import * as qualification from '../src/lib/ai-sdr-qualification.ts';
@@ -235,4 +235,44 @@ test('push preserves primary, explicit mobile and all additional phones before c
     assert.equal(stored.gtm_additional_phone_numbers,'+966501234567\n+966541234567');
     assert.equal(f.tasks.size,1);
   } finally { await f.cleanup(); }
+});
+
+test('a sharing conflict during lease renewal retries the rename only and never overwrites a new owner', async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'salesnav-renew-'));
+  const input = { identity: lead.linkedinUrl, prospect, ownerId: payload.taskOwnerId, dueAt: payload.taskDueAt, stateDirectory: directory };
+  const original = fs.promises.rename;
+  let renewals = 0, writes = 0, handover = false, target;
+  try {
+    fs.promises.rename = async (from, to) => {
+      if (path.dirname(path.dirname(from)) === directory && from.endsWith('.renew')) {
+        renewals++;
+        if (handover || renewals < 3) {
+          if (handover) {
+            target = to;
+            await writeFile(to, JSON.stringify({ id:'other-worker', expiresAt:Date.now()+60000 }));
+          }
+          throw Object.assign(new Error('open for reading'), { code:'EPERM' });
+        }
+      }
+      return original(from, to);
+    };
+    syncBuiltinESMExports();
+    const run = () => attempts.withSalesNavPushAttempt(input, async () => {
+      await attempts.checkpointSalesNavPush({ contactWriteStarted:true });
+      writes++;
+    });
+    await run();
+    assert.equal(writes, 1);
+    assert.ok(renewals >= 4);
+    handover = true;
+    const before = renewals;
+    await assert.rejects(run(), /lease changed/i);
+    assert.equal(writes, 1);
+    assert.equal(renewals, before+1);
+    assert.equal(JSON.parse(await fs.promises.readFile(target, 'utf8')).id, 'other-worker');
+  } finally {
+    fs.promises.rename = original;
+    syncBuiltinESMExports();
+    await rm(directory, { recursive:true, force:true });
+  }
 });
