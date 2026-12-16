@@ -120,6 +120,8 @@ Only label a reply you checked on the original channel. A price request calls fo
 
 - **Price only** and **Declined** block both resume and invitations. Correct a label only after checking the original reply. The **Example only** restriction keeps invitations out of reach while the request is being handled.
 - **Described process** has a short acknowledgment. **Named a need** offers an optional ten-minute exercise. Pick the point they actually raised, check the language and edit before sending. Rehearsals are local and never read an inbox. A copied line does not log an activity.
+- In **Named a need**, choose **Reviewers give different scores** for a scoring check or **Interviewers repeat questions** for an interview handover, when that is what the buyer actually told you. The suggestion uses one fictional answer from the displayed work example. Check the role and exercise first. A fictional line never describes a real applicant.
+- Managers can compare the two sample replies under **Assign → Preview without sending**. Clear company research, choose a work example and a language, click **Free preview** and expand **After a buyer names a need**. It needs no domain, contact, message, calendar action or model call. A named need is not permission to create a meeting.
 - **Asked to meet** can open **Check host calendars**. No slot or invite is created at this step. A label does not increment a booking or a positive reply.
 - Unmatched replies still pause the relevant tasks. Unreadable reply metadata requires a refresh before proceeding. A pause applies to the same owner, person and company. Different task phone numbers keep their own call history.
 

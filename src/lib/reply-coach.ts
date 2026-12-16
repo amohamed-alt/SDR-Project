@@ -1,18 +1,21 @@
 import {caseFor,type ExampleId} from "./conversation-examples.ts";
 import {marketCode,type OutreachLanguage} from "./outreach-copy.ts";
 import type {ReplyKind} from "./reply-options.ts";
+import {workedReply} from "./worked-reply.ts";
 
-export const choices=(owner:string)=>[
+export const choices=(owner:string,signal?:ReplyKind)=>[
  {id:"workflow",label:owner==="daniel"?"Existing exercise":"Existing hiring system"},
  {id:"policy",label:owner==="daniel"?"Their policy sets the answer":"A required interview step"},
  {id:"handover",label:owner==="daniel"?"Promise vs handover":"Missing notes for a manager"},
+ ...(signal==="need"?[{id:"worked",label:owner==="daniel"?"Reviewers give different scores":"Interviewers repeat questions"}]:[]),
 ] as const;
 
 // Only the rep chooses the subject and the buyer's signal. No inbox access,
 // candidate data, contact fields, observed ATS names or raw notes are needed.
 export function proposeLine(owner:string,signal:ReplyKind|undefined,topic:string,lang:OutreachLanguage,country:string,example:ExampleId){
  if((signal!=="need"&&signal!=="process")||!["daniel","marita"].includes(owner))return null;
- if(!choices(owner).some(v=>v.id===topic))return null;
+ if(!choices(owner,signal).some(v=>v.id===topic))return null;
+ if(topic==="worked")return workedReply(owner,example,lang,country);
  const assessment=owner==="daniel",market=marketCode(country),eg=market==="EG";
  const job=caseFor(example,lang,market).role;
  const handover=topic==="handover",policy=topic==="policy";

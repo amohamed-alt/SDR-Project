@@ -400,6 +400,39 @@ test("a price-only reply cannot be mistaken for permission to call, resume, pitc
  expect(posts.map(p=>p.data.action)).toEqual(["reply","label","label"]);
 });
 
+test("buyer-specific practice gives a usable example before a time offer and never resumes outreach",async({page})=>{
+ await page.setViewportSize({width:355,height:740});
+ await page.addInitScript(()=>Object.defineProperty(navigator,"clipboard",{configurable:true,value:{
+   writeText:async (s:string)=>{document.documentElement.dataset.copied=s;}
+ }}));
+ const posts=await example(page,{requested:true});
+ const labels=page.getByRole("group",{name:"Label this reply"});
+ const practice=page.getByRole("group",{name:"Reply rehearsal"});
+ const point=practice.getByLabel("Relevant point");
+ await labels.getByRole("button",{name:"Described process"}).click();
+ await expect(point.locator('option[value=worked]')).toHaveCount(0);
+ await labels.getByRole("button",{name:"Named a need"}).click();
+ await expect(point.locator('option[value=worked]')).toContainText("scores",{timeout:3500});
+ await point.selectOption("worked");
+ await expect(practice).toContainText("Fictional answer");
+ for(const lang of ["en","ar"]){
+  await practice.getByLabel("Reply language").selectOption(lang);
+  const line=practice.getByLabel("Suggested line",{exact:true});
+  await expect(line).toHaveAttribute("dir",lang==="ar"?"rtl":"ltr");
+  await expect(line).toContainText(lang==="ar"?"عشر دقايق":"ten minutes");
+  expect(await line.evaluate(el=>parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(lang==="ar"?17:15);
+  await practice.getByRole("button",{name:"Copy reply"}).click();
+  await expect(practice).toContainText("Copied for review");
+  expect(await page.locator("html").getAttribute("data-copied")).toBe(await line.innerText());
+  await expect(line).not.toContainText(/Omar|Nile Desk|PRIVATE DETAIL|Fictional answer|@/);
+  expect(await practice.evaluate(e=>e.scrollWidth<=e.clientWidth+1)).toBe(true);
+ }
+ await labels.getByRole("button",{name:"Price only"}).click();
+ await expect(practice).toHaveCount(0);
+ await expect(page.getByRole("button",{name:/Schedule meeting|Resume after|Copy reply/})).toHaveCount(0);
+ expect(posts.map(p=>p.data.action)).toEqual(["label","label","label"]);
+});
+
 test("after a reply the rep can rehearse one conditional line without changing the CRM or opening a channel",async({page})=>{
  await page.setViewportSize({width:375,height:812});
  const posts=await example(page,{requested:true});

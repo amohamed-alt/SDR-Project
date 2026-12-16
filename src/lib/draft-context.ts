@@ -58,6 +58,23 @@ export function practiceAfterNews(s:string,lang:"en"|"ar",market:string){
   return "Here’s a hiring example. "+s;
 }
 
+// A cold message can be read before the email. Give the applicant a role
+// when the generator started halfway through an exercise. Never prefix a
+// greeting, a quoted answer or text edited by the rep.
+export function introduceApplicant(s:string,id:ExampleId|undefined,lang:OutreachLanguage,market:string){
+ if(!id||!["service","retail","refund","analytics"].includes(id))return s;
+ if(lang==="en"){
+  if(!/^The (?:applicant|candidate) (?:offers?|promises?|waits?|sends?|suggests?|asks?|checks?|says?|proposes?|chooses?|notes?|decides?)\b/u.test(s)
+     ||/\b(?:exercise|interview|work sample|scenario)\b/iu.test(s))return s;
+  const role=id==="refund"?"bilingual support":id==="service"?"service adviser":id==="retail"?"store supervisor":"graduate analyst";
+  return "In a "+role+" exercise, one "+s.slice(4);
+ }
+ if(!/^(?:المرشّ?ح|المتقدّ?م|مرشّ?ح|متقدّ?م) (?:عرض|اقترح|فضّ?ل|قرر|قرّ?ر|قال|كتب|مستعد|وعد|سأل|طلب|اختار|تأكّ?د) /u.test(s)
+    ||/مقابلة|تمرين|اختبار|لوظيفة/u.test(s))return s;
+ const role=id==="refund"?"موظف دعم باللغتين":id==="service"?"مستشار خدمة سيارات":id==="retail"?"مشرف فرع":"محلل بيانات حديث التخرج";
+ return "في مقابلة "+role+"، "+s.replace(/^(?:ال)?(?:مرشّ?ح|متقدّ?م) /u,market==="EG"?"واحد من المرشحين ":"مرشّح ");
+}
+
 function assumesReturn(s:string){
  const accepted=s.match(/(?:the )?customer (?:has )?(?:agreed|confirmed|accepted) (?:to |a |the )?(?:return|come back|second trip)|(?:العميل (?:وافق|اكد) (?:انه |ان |علي |على )?(?:يرجع|الرجوع|العودة|رجعته|مشوار)|تم تاكيد رجع[ةه] العميل|اتفقوا على موعد تسليم السيارة)/u);
  if(!accepted)return false;
@@ -67,6 +84,12 @@ function assumesReturn(s:string){
 
 export function firstTouchIssue(key:keyof DraftSet,text:string,scenario?:ExampleId){
  const s=norm(text);
+ if(scenario==="graduates"){
+   // A contact record is not an invitation status. Preserve a concrete
+   // task or call reminder and replace only an ambiguous channel.
+   if(/\bcontact (?:is still|remains?|is left|stays?) open\b|(?:التواصل|الاتصال) (?:ما زال|لا يزال|يبقى|باقي) مفتوح/u.test(s))return "context" as const;
+   if(key==="subject"&&/^(?:(?:single|one|shared) )?interview (?:invitation|invite) owner(?:ship)?[.!]?$/u.test(s))return "context" as const;
+ }
  if(scenario==="service"&&(assumesReturn(s)||/من كيف عرف|من كيف تاكد|قبل تثبيت الترتيب/.test(s)))return "quality" as const;
  if(scenario==="service"&&/\b(?:roadworthy|safe to drive|guarantee[sd]? (?:a |the )?(?:free |same.day )?(?:pickup|polish)|(?:free|complimentary) polish)\b|تلميع مجان|صالح[ةه] للقياد|امن[ةه] للقياد/u.test(s))return "quality" as const;
  if(scenario==="catalogue"&&/\b(?:guessed|invented|estimated|made.up) sizes|مقاسات (?:تقديري|افتراضي|تخميني)/u.test(s))return "quality" as const;

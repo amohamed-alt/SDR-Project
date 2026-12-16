@@ -7,8 +7,8 @@ import type {OutreachLanguage} from "./outreach-copy.ts";
 type Lines=[subject:string,handOver:string,interview:string,assessment:string];
 const lines:Record<ExampleId,Record<OutreachLanguage,Lines>>={
  retail:{
-  en:["What the branch interview note missed","“Covered the till” leaves out who coached the new starter on opening day.","Would the branch manager see that detail before the interview?","Would you ask who coached the new starter in the first interview?"],
-  ar:["ملاحظة مقابلة عن تدريب الموظف الجديد","«غطّى الصندوق» ما توضّح لمدير الفرع مين كمّل تدريب الموظف الجديد.","يفيد مدير الفرع يشوف هالتفصيلة قبل المقابلة؟","تسألون عن تدريب الموظف الجديد من أول مقابلة؟"]},
+  en:["What the branch interview note missed","A branch interview note that says “Covered the till” leaves out who coached the new starter.","Would the branch manager see that detail before the interview?","Would you ask who coached the new starter in the first interview?"],
+  ar:["ملاحظة مقابلة عن تدريب الموظف الجديد","لو ملاحظة مقابلة مشرف فرع وقفت عند «غطّى الصندوق»، ما نعرف مين كمّل تدريب الموظف الجديد.","يفيد مدير الفرع يشوف هالتفصيلة قبل المقابلة؟","تسألون عن تدريب الموظف الجديد من أول مقابلة؟"]},
  refund:{
   en:["The refund promise in the interview note","“Fluent in both” leaves the next interviewer guessing what the customer heard about the refund.","Would the support lead see both replies before the next interview?","Is the timing part of your language assessment?"],
   ar:["ملاحظة المقابلة عن وعد الاسترداد","«ممتاز باللغتين» ما توضّح لمشرف الدعم وش فهم العميل عن استرداد المبلغ.","يفيد مشرف الدعم يشوف نص الردّين قبل المقابلة؟","تراجعون وقت الرد ضمن اختبار اللغة؟"]},
@@ -22,8 +22,8 @@ const lines:Record<ExampleId,Record<OutreachLanguage,Lines>>={
   en:["The rebooking detail for the next interviewer","A handover saying “found a flight” leaves seat confirmation open.","Would you keep the passenger’s options or the exact offer?","Is that distinction worth testing in a passenger role play?"],
   ar:["ملاحظة مقابلة عن المقعد البديل","«لقى رحلة بديلة» تترك للمقابلة التالية نقطة تأكيد المقعد.","تسجّلون البدائل أو نص العرض اللي سمعه المسافر؟","هل تفضّلون رصد وعد المقعد في محاكاة مع مسافر؟"]},
  graduates:{
-  en:["Same graduate, two shortlists","One line naming the invitation owner helps two interviewers coordinate.","Would the second panel need to see the first team’s questions too?","Would a sample invitation tell you enough about the coordinator?"],
-  ar:["خريج واحد في قائمتي ترشيح","سطر باسم مسؤول الدعوة يوضح للفريقين مين يتواصل مع الخريج.","يفيد الفريق الثاني يشوف أسئلة الفريق الأول عشان ما تتكرر؟","يهمّكم نص الدعوة، أو كيف نسّقها مع الفريقين؟"]},
+  en:["One graduate on two interview shortlists","Imagine two teams ready to invite the same graduate. One name in the interview note can prevent two calls.","Would the second team see when the invitation went out?","Would a sample invitation tell you enough about the coordinator?"],
+  ar:["خريج واحد في قائمتي ترشيح","لو فريقين اختاروا نفس الخريج، اسم المسؤول عن دعوة المقابلة يوضّح مين يتواصل معه.","يفيد الفريق الثاني يشوف أسئلة الفريق الأول عشان ما تتكرر؟","يهمّكم نص الدعوة، أو كيف نسّقها مع الفريقين؟"]},
  hospitality:{
   en:["A front desk interview note about rebooking","“Found a room” omits the one thing reception should check about the first booking.","Would you keep the original booking check on this note?","Would you check the booking steps alongside the greeting?"],
   ar:["ملاحظة مقابلة عن حجز الفندق","«وفّر غرفة» تترك للمشرف نقطة مهمة عن الحجز الأول.","تضيفون مراجعة الحجز الأول لنفس الملاحظة؟","تراجعون خطوات البحث عن الحجز مع أسلوب الترحيب؟"]},
@@ -93,7 +93,7 @@ const lines:Record<ExampleId,Record<OutreachLanguage,Lines>>={
 };
 
 const egypt:Record<ExampleId,Lines>={
- retail:["تدريب الموظف الجديد في ملاحظة المقابلة","«غطّى الكاشير» مش بتقول لمدير الفرع مين كمّل تدريب الموظف الجديد.","التفصيلة دي تفيد مدير الفرع قبل المقابلة؟","بتسألوا من أول مقابلة مين كمّل التدريب؟"],
+ retail:["تدريب الموظف الجديد في ملاحظة المقابلة","لو ملاحظة مقابلة مشرف فرع بتقول بس «غطّى الكاشير»، مش هنعرف مين كمّل تدريب الموظف الجديد.","التفصيلة دي تفيد مدير الفرع قبل المقابلة؟","بتسألوا من أول مقابلة مين كمّل التدريب؟"],
  refund:["وعد المرشح في ملاحظة المقابلة","«ممتاز في اللغتين» مش بتقول لمشرف الدعم العميل فهم إيه عن استرجاع فلوسه.","نص الردّين يفيد مشرف الدعم قبل المقابلة؟","بتراجعوا ميعاد الرد ضمن اختبار اللغة؟"],
  billing:["شرح زيادة الفاتورة في ملاحظة المقابلة","«الإنجليزي ممتاز» ما بتقولش للمشرف إزاي المرشح عرف سبب زيادة الفاتورة.","تضيفوا البندين اللي قارنهم المرشح؟","بتفصلوا بين إنه راجع الفاتورة وإنه شرحها كويس؟"],
  transfer:["المكالمة المحوّلة في ملاحظة المقابلة","«أسلوبه لطيف» ممكن تخبّي إنه خلّى العميل يحكي المشكلة للمرة التالتة.","تكتبوا أول جملة بالحرف ولا تكتفوا بملخص؟","بتسمعوا أول جملة بعد التحويل في تمرين المكالمة؟"],
@@ -125,5 +125,9 @@ const egypt:Record<ExampleId,Lines>={
 export function workLines(id:ExampleId,lang:OutreachLanguage,market=""){
  const [subject,handOver,interview,assessment]=lang==="ar"&&market==="EG"?egypt[id]:lines[id][lang];
  const local=(line:string)=>exampleWording(line,lang,market);
- return {subject:local(subject),handOver:local(handOver),interview:local(interview),assessment:local(assessment)};
+ // Give a short quote an owner before it appears in a first message.
+ // Only the curated example is framed. Contact notes are never used here.
+ const label=handOver.startsWith("“")?"An interview note saying ":
+   handOver.startsWith("«")?(market==="EG"?"ملاحظة مقابلة زي ":"ملاحظة مقابلة مثل "):"";
+ return {subject:local(subject),handOver:label+local(handOver),interview:local(interview),assessment:local(assessment)};
 }
