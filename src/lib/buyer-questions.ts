@@ -31,6 +31,26 @@ const operations:Partial<Record<ExampleId,Record<"en"|"ar"|"eg",FollowThrough>>>
   ar:["يهم مسؤول الشحن كم بقى للعميل عشان يقرّر؟","يفيد مسؤول الشحن تسجيل آخر وقت للتفريغ؟"],
   eg:["بيفرق مع مسؤول الشحن فاضل قد إيه للعميل يقرّر؟","يفيد مسؤول الشحن إن الملاحظة فيها آخر ميعاد للتفريغ؟"],
  },
+ service:{
+  en:["Would the service lead listen for the cost of a second trip?","Would the service lead want the pickup choice in the note?"],
+  ar:["يهم مسؤول الخدمة إذا المرشح سأل عن كلفة المشوار الثاني؟","يفيد مسؤول الخدمة يشوف اختيار العميل لموعد الاستلام؟"],
+  eg:["مسؤول الخدمة بيهتم إن المرشح سأل عن تكلفة المشوار التاني؟","مسؤول الخدمة محتاج يشوف اختيار العميل لمعاد التسليم؟"],
+ },
+ merchandising:{
+  en:["Would a field lead listen for when they ask for cover?","Does the field lead need the shop’s request in the note?"],
+  ar:["يهم المشرف متى طلب المرشح تغطية الزيارة؟","المشرف يحتاج يشوف طلب المحل في الملاحظة؟"],
+  eg:["بيفرق مع المشرف إمتى المرشح طلب تغطية الزيارة؟","المشرف محتاج يشوف طلب المحل في الملاحظة؟"],
+ },
+ tender:{
+  en:["Would the bid lead check who can confirm the date?","Does the bid lead need both draft dates in the note?"],
+  ar:["مسؤول العروض يهمّه مين يقدر يعتمد التاريخ؟","يفيد مسؤول العروض يعرف التاريخين من الملاحظة؟"],
+  eg:["بيهم مسؤول العروض مين يقدر يأكّد المعاد؟","مسؤول العروض محتاج يشوف المعادين في الملاحظة؟"],
+ },
+ catalogue:{
+  en:["Would a catalogue lead ask when waiting stops being helpful?","Should the lead see which products were left off the page?"],
+  ar:["يهم مسؤول الكتالوج متى ينتهي الانتظار؟","يحتاج مسؤول الكتالوج يعرف أي قطع ما انعرضت؟"],
+  eg:["بيفرق مع مسؤول الكتالوج إمتى المرشح يبطل يستنى؟","مسؤول الكتالوج محتاج يعرف أنهي قطع ما نزلتش؟"],
+ },
  sales:{
   en:["Does the sales lead check what the buyer can approve today?","Would the sales lead want to see both estimated prices?"],
   ar:["مدير المبيعات يراجع أي أسعار يقدر العميل يعتمدها اليوم؟","مدير المبيعات يحتاج يشوف السعرين التقديريين؟"],

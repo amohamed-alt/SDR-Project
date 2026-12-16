@@ -82,7 +82,8 @@ test("each market can say no to a demo or ask for details without adding an invi
    const a=pack(t,id,"ar");
    const all=Object.values(a).join(" ");
    if(country!=="EG")assert.doesNotMatch(all,/النهارده|إزاي|هتوصلك|ماحدّدش|هراجع الطلب/);
-   if(country==="EG")assert.doesNotMatch(all,/وش |وش\b|شنو|ودّك|هني|تفضّلون/);
+   // The Egyptian plural negation in نزلوش is part of a verb.
+   if(country==="EG")assert.doesNotMatch(all,/(?<!\p{L})وش(?!\p{L})|شنو|ودّك|هني|تفضّلون/u);
    assert.ok(a.email.split(/\s+/).length<=82,owner+id+country+a.email);
   }
  }
@@ -115,4 +116,12 @@ test("buyer title and employer stay local, and all first replies fit the channel
       assert.ok(!buyerMismatch(text)&&!buyerQuiz(text),context);
    }
  }
+});
+
+test("only the whole question word changes in a fixed example",async()=>{
+ const {exampleWording}=await import("../src/lib/example-wording.ts");
+ assert.equal(exampleWording("وش القرار لو ما نزلوش؟","ar","EG"),"إيه القرار لو ما نزلوش؟");
+ assert.equal(exampleWording("وش اتفقوا عليه؟","ar","QA"),"شنو اتفقوا عليه؟");
+ assert.equal(exampleWording("وش اتفقوا عليه؟","ar","AE"),"شو اتفقوا عليه؟");
+ assert.equal(exampleWording("وش اتفقوا عليه؟","ar","SA"),"وش اتفقوا عليه؟");
 });

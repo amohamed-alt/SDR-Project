@@ -456,3 +456,22 @@ test("live rehearsal respects what the buyer actually said without writing a rep
  await expect(line).toHaveCount(0);
  expect(posts).toHaveLength(0);
 });
+
+test("all four practical choices are readable on a small phone and local use stays free",async({page})=>{
+ await page.setViewportSize({width:360,height:740});
+ const posts=await example(page);
+ const talk=page.getByRole("button",{name:"Talk track",exact:true});
+ await talk.click();
+ const guide=page.getByRole("dialog",{name:"Conversation guide"});
+ const selector=guide.getByLabel("Work example");
+ for(const [role,signal] of [["service",/تلميع/],["merchandising",/الزيارتين/],["tender",/مش وعد للعميل/],["catalogue",/مقاس/]] as const){
+  await selector.selectOption(role);
+  await expect(guide).toContainText(signal);
+  await expect(guide).not.toContainText(/PRIVATE DETAIL|Nile Desk|@/);
+  expect(await guide.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBeTruthy();
+ }
+ await guide.getByRole("button",{name:/Use local drafts/}).click();
+ await expect(page.getByLabel("Draft",{exact:true})).toHaveValue(/كتالوج[\s\S]+إيفاليوفاي/);
+ await expect(page.getByLabel("Draft",{exact:true})).not.toHaveValue(/عشر دقايق|PRIVATE DETAIL/);
+ expect(posts).toHaveLength(0);
+});

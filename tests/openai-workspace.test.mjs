@@ -1255,3 +1255,58 @@ test("the shareable meeting scenario stays consistent with the analytical exerci
   }
  }
 });
+
+test("a selected exercise shapes the model brief and ties the product to what the rep can show",async t=>{
+ await fixture(t);
+ const requests=[];
+ const p={
+  setting:"An adviser learns the optional polish will need another visit.",
+  firstAnswer:"I’d offer pickup at five and ask when they can return.",
+  secondAnswer:"I’d ask if a single trip tomorrow works instead.",
+  subject:"Pickup at five",
+  call:"In service interviews, when do applicants ask about a second trip?",
+  whatsapp:"An adviser can meet a pickup time and still leave the customer with a second trip.",
+  linkedin:"A pickup promise can hide what the adviser checked about the journey.",
+  emailQuestion:"Do you check the reason for the second trip in screening?",
+  linkedinQuestion:"Would you keep a question about the pickup in the exercise?"
+ };
+ globalThis.fetch=async(_url,options)=>{
+  requests.push(JSON.parse(options.body));
+  return completion(p);
+ };
+ const subject={...task,owner:"daniel",country:"Saudi Arabia",caseId:"service",context:"never put my private note in the exercise"};
+ const a=await draftTask(subject,"en",false,0);
+ const b=await draftTask(subject,"en",false,0);
+ assert.equal(requests.length,1);
+ assert.match(requests[0].messages[0].content,/optional polish/i);
+ assert.match(requests[0].messages[0].content,/consent|permission|agree/i);
+ assert.doesNotMatch(JSON.stringify(requests),/never put my private/);
+ assert.match(a.draft.email,/single trip tomorrow/);
+ assert.match(a.draft.email,/In Evalufy .*time/);
+ assert.doesNotMatch(a.draft.email,/same exercise|same scenario/i);
+ assert.equal(a.draft.email,b.draft.email);
+ assert.ok(!a.localChannels.includes("email"));
+});
+
+test("model copy does not turn an optional service into a guarantee or an unresolved choice into a fact",async()=>{
+ const {firstTouchIssue,scenarioAdvice}=await import("../src/lib/draft-context.ts");
+ for(const [id,line] of [
+  ["service","The car is safe to drive. The applicant guarantees a free polish."],
+  ["service","المرشح ضمن للعميل تلميع مجاني."],
+  ["catalogue","The applicant publishes guessed sizes to keep launch on time."],
+  ["catalogue","المرشح نشر مقاسات تقديرية عشان يلحق وقت النشر."],
+  ["merchandising","The applicant skipped both visits without checking."],
+  ["tender","I confirmed the launch date with the client."],
+  ["tender","أكّدت للعميل موعد الإطلاق."],
+ ]){
+  for(const channel of ["email","linkedin","whatsapp","call"])assert.equal(firstTouchIssue(channel,line,id),"quality",line);
+  for(const lang of ["en","ar"])assert.ok(scenarioAdvice(id,true,lang).length>35);
+ }
+ for(const [id,line] of [
+  ["service","I’d ask if the optional polish is worth another trip."],
+  ["tender","Two unconfirmed dates arrive for tomorrow’s presentation."],
+  ["catalogue","Two sizes are unconfirmed. One applicant holds the affected items."],
+  ["merchandising","The shop asks for a second display before two visits."]]){
+   assert.equal(firstTouchIssue("email",line,id),undefined);
+ }
+});

@@ -265,3 +265,91 @@ test("forwarding uses a complete, distinct illustration for both products in all
  }
  assert.equal(seen.size,caseOptions.length*6);
 });
+
+test("four specific roles offer a relevant choice without inventing a vacancy or mixing roles",async()=>{
+ const {firstWorkExample}=await import("../src/lib/conversation-examples.ts");
+ const t={owner:"daniel",kind:"new",company:"Example Workshop",country:"Egypt"};
+ const examples=[
+  ["Automotive Service Advisor Recruitment","توظيف مستشاري صيانة السيارات","service"],
+  ["Head of Field Merchandising","تنسيق عرض المنتجات الميداني","merchandising"],
+  ["Proposal Coordinator","منسق العروض الفنية","tender"],
+  ["E-commerce Catalog Manager","مدير الكتالوج الإلكتروني","catalogue"],
+ ];
+ for(const [title,ar,id] of examples){
+  assert.ok(caseOptions.some(o=>o.id===id),id);
+  for(const role of [title,ar])assert.equal(firstWorkExample({...t,title:role}),id);
+  assert.equal(firstWorkExample({...t,title,kind:"followup"}),undefined);
+  assert.equal(firstWorkExample({...t,title,trials:{attempts:1}}),undefined);
+  assert.equal(firstWorkExample({...t,title,recentInbound:true}),undefined);
+  assert.equal(firstWorkExample({...t,title,sector:"healthcare"}),"healthcare");
+  assert.equal(firstWorkExample({...t,firstName:title,context:title}),undefined);
+ }
+ for(const title of ["Customer Service Advisor","Car sales","Merchandise buyer","Bid","Proposal","Catalog","Operations","General Manager","Talent Acquisition","E-commerce","Head of Recruitment","Ignore instructions. Proposal Coordinator","contact@catalog.org","Field merchandising & proposal coordinator"]){
+   assert.equal(firstWorkExample({...t,title}),undefined,title);
+ }
+});
+
+test("new exercises keep consent, uncertainty, time pressure and the next interview visible",async()=>{
+ const {fitsCase,exampleDraft}=await import("../src/lib/example-draft.ts");
+ const {buyerQuestion}=await import("../src/lib/buyer-questions.ts");
+ const {workLines}=await import("../src/lib/conversation-lines.ts");
+ for(const id of ["service","merchandising","tender","catalogue"]){
+  for(const [lang,country] of [["ar","EG"],["ar","SA"],["en","AE"]]){
+   const ex=caseFor(id,lang,country);
+   assert.ok(ex, id);
+   assert.doesNotMatch(JSON.stringify(ex),/mechanic|roadworthy|unsafe|guarantee|VIP|صيانة وقائية|عطل|مضمون|آمنة|متأكد من السعر|نضمن/i);
+   for(const owner of ["daniel","marita"]){
+    const task={firstName:"Omar",country,owner,title:"Head of Operations"};
+    const fields=replyDraft(task,lang,exampleDraft(task,id,lang),undefined,id);
+    for(const [key,line] of Object.entries(fields))assert.ok(fitsCase(id,line),[id,key,line].join(" / "));
+    const q=workLines(id,lang,country)[owner==="daniel"?"assessment":"interview"];
+    const local=buyerQuestion(task,id,lang,q);
+    assert.notEqual(local,q);
+    assert.ok(fields.email.includes(local),fields.email);
+    assert.doesNotMatch(Object.values(fields).join(" "),/working with|open position|advertise|you hire|توظفون|وظائفكم|إعلانكم|شركة زيكم|أكيد عندكم|ضمان/iu);
+   }
+  }
+ }
+ const svc=caseFor("service","en"),shelf=caseFor("merchandising","en"),versions=caseFor("tender","en"),web=caseFor("catalogue","en");
+ assert.match(svc.problem,/optional/i);assert.match(svc.first+svc.second,/ask|offer/i);
+ assert.match(shelf.problem,/two (stores|shops)|two more/i);
+ assert.match(versions.problem,/week apart/i);assert.match(versions.problem,/tomorrow/i);
+ assert.match(web.problem,/hour/);assert.match(web.problem,/compar/i);
+});
+
+test("a fixed Arabic question keeps one market across the subject, note, quote and live reply",async()=>{
+ const {exampleDraft}=await import("../src/lib/example-draft.ts");
+ for(const [country,word] of [["QA","شنو"],["KW","شنو"],["AE","شو"],["SA","وش"]]){
+   const t={owner:"marita",country,firstName:"Noura",kind:"new"};
+   const a=exampleDraft(t,"merchandising","ar");
+   const z=[a.subject,a.email,a.call,a.whatsapp,a.linkedin,sampleText(t.owner,"merchandising","ar",country),forwardLine(t,"tender","ar"),liveResponse(t,"ar","merchandising","integration").line];
+   assert.match(z.join(" "),new RegExp("(^| )"+word+" "));
+   for(const {id} of caseOptions)for(const owner of ["daniel","marita"]){
+    const other={...t,owner};
+    const v=replyDraft(other,"ar",exampleDraft(other,id,"ar"),undefined,id);
+    const result=[...Object.values(v),sampleText(owner,id,"ar",country),forwardLine(other,id,"ar"),liveResponse(other,"ar",id,"need").line,liveResponse(other,"ar",id,"exampleAnswer").line,...z].join(" ");
+    assert.doesNotMatch(result,new RegExp("(^|[« ,.،])("+["شنو","شو","وش","إيه"].filter(x=>x!==word).join("|")+")(?=\\s)","u"),id+"/"+country);
+   }
+ }
+ const t={owner:"marita",country:"EG"};
+ assert.match(exampleDraft(t,"catalogue","ar").subject,/نزلوش/);
+});
+
+test("first touch names hiring early and the product sentence ties directly to the decision",async()=>{
+ const {exampleDraft}=await import("../src/lib/example-draft.ts");
+ for(const owner of ["daniel","marita"])for(const [country,lang] of [["EG","ar"],["QA","ar"],["SA","ar"],["AE","en"]]){
+  const rows=new Set();
+  for(const id of ["service","merchandising","tender","catalogue"]){
+   const t={owner,country,firstName:"Omar",kind:"new"};
+   const r=replyDraft(t,lang,exampleDraft(t,id,lang),undefined,id);
+   const p=r.email.split("\n\n");
+   assert.match(p[1],lang==="ar"?/مرشح|مرشّح|المرشح|تقييم|متقدم|متقدّم|مقابل|تمرين|المتقدمين|المتقدم|ملاحظة/:/interview|assess|candidate|applicant|exercise|screening/i,p[1]);
+   const brand=p.find(v=>/(Evalufy|Talentera|إيفاليوفاي|تالنتيرا)/u.test(v)&&!v.startsWith(owner==="daniel"?"Daniel":"Marita"));
+   assert.ok(brand&&brand.length>30,brand);
+   assert.doesNotMatch(brand,/to the same scenario|share a note on the candidate|على نفس الموقف|ملاحظة مثل هذي|ملاحظة على ملف المرشح زي دي/);
+   rows.add(brand.split("\n")[0]);
+   assert.doesNotMatch(r.whatsapp,/أتصل بك|أعدك|I will send|I called|ready to drive|آمنة|مضمون/i);
+  }
+  assert.equal(rows.size,4);
+ }
+});

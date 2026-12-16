@@ -11,6 +11,10 @@ function norm(s:string){
 // person. The salesperson introducing a case is a different speaker.
 export function firstTouchIssue(key:keyof DraftSet,text:string,scenario?:ExampleId){
  const s=norm(text);
+ if(scenario==="service"&&/\b(?:roadworthy|safe to drive|guarantee[sd]? (?:a |the )?(?:free |same.day )?(?:pickup|polish)|(?:free|complimentary) polish)\b|تلميع مجان|صالح[ةه] للقياد|امن[ةه] للقياد/u.test(s))return "quality" as const;
+ if(scenario==="catalogue"&&/\b(?:guessed|invented|estimated|made.up) sizes|مقاسات (?:تقديري|افتراضي|تخميني)/u.test(s))return "quality" as const;
+ if(scenario==="merchandising"&&/\b(?:skip(?:s|ped)?|miss(?:es|ed)?) both (?:visits|stores)|الغي الزيارتين/u.test(s))return "quality" as const;
+ if(scenario==="tender"&&/(?:\bconfirmed the (?:launch )?date (?:with|to) (?:our |the )?(?:customer|client)\b|\bpromised a launch date\b|اكد(?:ت|نا)? للعميل (?:تاريخ|موعد) الاطلاق)/u.test(s))return "quality" as const;
  if(key==="subject")return;
  if(scenario==="refund"){
    if(/\bone (?:candidate|applicant|agent)\b.{0,95}\b(?:the other|another)\b|\btwo (?:candidates?|applicants?|agents?)\b|(?:مرشح|متقدم)(?:ين|ان) |(?:مرشح|متقدم) .{0,55}(?:مرشح|متقدم) (?:اخر|ثان)/u.test(s))return "role" as const;
@@ -49,6 +53,18 @@ export function echoesAnswer(body:string,ask:string){
 
 export function scenarioAdvice(scenario:ExampleId|undefined,assessment:boolean,lang:OutreachLanguage){
  const ar=lang==="ar";
+ if(scenario==="service")return ar?
+  "الاختيار بين الاستلام في الخامسة والرجوع للتلميع الاختياري، أو مشوار واحد في اليوم التالي بعد موافقة العميل. لا وعود أو أحكام فنية أو خدمات مجانية.":
+  "Pickup at five or one trip tomorrow. The optional polish must wait. Both options need the customer’s agreement. Never guarantee service, waive charges or make technical claims.";
+ if(scenario==="merchandising")return ar?
+  "الوقت المتاح يكفي زيارتين فقط. طلب المحل ركنًا إضافيًا. ركّز على ما اتفقوا عليه مع المحل أو وقت طلب تغطية الزيارة، ولا تفترض موافقة المشرف.":
+  "Two remaining visits fill the time available. A shop asks for another display. Compare a later display with asking the lead for cover. Assume no cover until approved.";
+ if(scenario==="tender")return ar?
+  "موعدان مقترحان للإطلاق بينهما أسبوع. المراجعة داخلية وعرض العميل غدًا. يمكن إظهار الموعدين للمراجعة أو ترك التاريخ مفتوحًا. لا موعد مؤكد للعميل.":
+  "Tomorrow’s presentation has two provisional dates a week apart. Compare flagging both in an internal review with holding the date open. Never confirm either to the client.";
+ if(scenario==="catalogue")return ar?
+  "المقارنة في المتجر تحتاج مقاس قطعتين. التأكيد متوقع خلال ساعة. قارِن نشر المؤكد بانتظار المقاسات. لا تخمين أو وعد مؤكد بوقت وصولها.":
+  "The missing sizes matter for comparison and may arrive in an hour. Publish verified items or wait for the set. No guessed sizes or guaranteed time.";
  if(scenario==="refund")return ar?
   "نفس المرشح يرد مرتين على طلب استرداد واحد، بالعربي وبالإنجليزي. الفرق في ميعاد تحديث العميل لو البنك ما رد. لا موعد لرد الفلوس ولا مقارنة أشخاص أو مستوى لغة. ثبّت المعنى في كل قناة.":
   "One bilingual applicant, one refund request, two languages. The reply in Arabic offers a same-day update. The reply in English offers a call once the bank confirms. Compare the expected follow-up, never fluency or people. No payout date in any channel.";
