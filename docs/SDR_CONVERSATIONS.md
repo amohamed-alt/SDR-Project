@@ -76,3 +76,15 @@ Manager decisions are revisioned under the workspace data volume and are checked
 - [Talentera team collaboration](https://www.talentera.com/en/team-collaboration/) documents candidate profile notes. [Public customer stories](https://www.talentera.com/en/customers/) support the curated examples.
 - [Evalufy assessment workflow](https://www.evalufy.com/platform/how-it-works/) describes multilingual questions and reviewer evaluation. [Published references](https://www.evalufy.com/) stay product-specific.
 - Real customer text, personally identifying records, deployment details and third-party review transcripts do not belong in this public guide.
+
+### Keeping the right speaker
+
+A note for the next interviewer can describe what an applicant said. Coordinating invitations, recording a panel’s decision and revisiting a shortlist are actions for the hiring team. The generator now selects the perspective before composing the fields. Channel checks flag recognisable actor mix-ups and references to unseen messages. Rejected wording uses the reviewed version of that channel. A rejected email also drops the generated subject and question. These checks catch specific patterns and cannot establish factual correctness. Review the result before sharing it.
+
+### After the buyer answers
+
+- **Explained their process** and **Already covered** acknowledge the reply without an invitation. **Answered the exercise** clarifies the example without quizzing the buyer again.
+- **Shared a problem** offers a ten-minute exercise with a concrete outcome. The rep must hear agreement before using **Let’s meet** to check a slot. Skip the timing question if they already named a time.
+- **Send an example** provides a standalone illustration. Check that it matches the conversation. The guide does not read the inbox.
+- **Wrong person** offers one line to forward. Copy is available only after the rep confirms the buyer agreed. Changing example or response clears the confirmation. This never creates a contact, sends anything, or records a referral.
+- **Not interested** and **Do not contact** continue to take priority over copy and scheduling. Choosing a practice response does not change the CRM.

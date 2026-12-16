@@ -217,3 +217,34 @@ test("copy guard leaves buyer evidence questions alone and rejects buyer-as-appl
   assert.equal(buyerQuiz(text)||buyerMismatch(text),false,text);
  }
 });
+
+test("describing a process or answering an exercise is not an invitation, and sample requests need no extra ask",async()=>{
+ const {responses}=await import("../src/lib/conversation-kit.ts");
+ for(const key of ["process","exampleAnswer","need","information","interested","incumbent"]){
+  assert.ok(responses.some(([v])=>v===key),key);
+  for(const recipient of [client,shop,{...client,country:"Qatar"},{...shop,country:"Jordan"}])for(const lang of ["en","ar"]){
+   const r=liveResponse(recipient,lang,"retail",key);
+   assert.ok(r.line.length>10);
+   assert.doesNotMatch(r.line,lang==="ar"?/[a-z]/i:/[\u0600-\u06ff]/);
+   if(["process","exampleAnswer","information","incumbent"].includes(key)){
+    assert.doesNotMatch(r.line,/\?|؟|10 min|ten min|ten-min|meeting|عشر دقايق|معاد|اجتماع|دقائق/i);
+    assert.equal(r.canShare,key==="information");
+   }
+   if(key==="need")assert.match(r.line,/ten min|عشر دقايق|عشر دقائق/i);
+   if(key==="interested"){
+    assert.doesNotMatch(r.line,/could we take|ينفع ناخد|يناسبكم نأخذ/i);
+    assert.match(r.next,/time|slot/i);
+   }
+  }
+ }
+});
+test("the optional forwardable line stays role-specific, with no personal info, intro or meeting request",async()=>{
+ const {forwardLine}=await import("../src/lib/conversation-kit.ts");
+ for(const {id} of caseOptions)for(const t of [shop,client])for(const lang of ["en","ar"]){
+  const s=forwardLine(t,id,lang);
+  assert.ok(s.includes(caseFor(id,lang).role));
+  assert.match(s,t===shop?/Talentera|تالنتيرا/:/Evalufy|إيفاليوفاي/);
+  assert.doesNotMatch(s,/\?|؟|never repeat|Omar|Nile Desk|مدار|@|https:|referr|introduced|contact me|book|meeting|احجز|مكالمة|اجتماع/i);
+  assert.ok(s.length<216);
+ }
+});

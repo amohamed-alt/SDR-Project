@@ -1024,3 +1024,93 @@ test("a claim or injected link in a broken opening still rejects the email witho
    assert.match(a.draft.call,/exactly what the applicant/);
  }
 });
+
+test("a graduate on the shortlist cannot assign interviewers, coordinate their invite or record the panels’ decisions",async t=>{
+ await fixture(t);
+ let calls=0;
+ globalThis.fetch=async(_,options)=>{
+  calls++;
+  const req=JSON.parse(options.body);
+  assert.match(req.response_format.json_schema.schema.properties.observed.description,/team|recruiter/i);
+  assert.doesNotMatch(req.messages[0].content,/one applicant actually|one specific action by a single applicant|applicant actually says/i);
+  return completion({
+    setting:"Two teams shortlist one graduate for interview.",
+    observed:"The applicant assigned one invitation owner and logged both teams’ decisions.",
+    nextCheck:"A recruiter checks how the second panel hears back.",
+    subject:"A graduate’s invitation plan",
+    call:"Two teams want one graduate. Would you name a single sender?",
+    whatsapp:"The graduate’s interview plan named one invitation sender and recorded both teams’ decisions.",
+    linkedin:"Two teams can both like a graduate and send conflicting interview times.",
+    emailQuestion:"How would the second team receive confirmation?",
+    linkedinQuestion:"Which invitation note would the second team see?"
+  });
+ };
+ const a={...task,owner:"marita",caseId:"graduates"};
+ const first=await draftTask(a,"en",false),cached=await draftTask(a,"en",false);
+ assert.equal(calls,1);assert.ok(cached.cached);
+ assert.equal(first.checks.email,"role");
+ assert.equal(first.checks.whatsapp,"role");
+ assert.doesNotMatch(JSON.stringify(first.draft),/applicant assigned|graduate.s interview plan|A graduate.s invitation plan/i);
+ assert.match(first.draft.email,/programme coordinator/i);
+ assert.match(first.draft.linkedin,/conflicting interview times/);
+ assert.deepEqual(cached.draft,first.draft);
+ assert.equal(first.questions.email,undefined);
+});
+
+test("a Gulf graduate invitation belongs to the hiring teams, never the graduate",async t=>{
+ await fixture(t);
+ const base={...task,owner:"marita",caseId:"graduates",country:"UAE"};
+ let runs=0;
+ globalThis.fetch=async(_,opts)=>{
+  const props=JSON.parse(opts.body).response_format.json_schema.schema.properties;
+  assert.match(props.observed.description,/فريق|قسم/);
+  return completion({setting:"فريقان مهتمان بنفس الخريج.",subject:"موعد واحد للخريج",
+   observed:++runs===1?"اختار الخريج من يرسل الدعوة وسجّل قرار الفريقين.":"الفريقان طلبا مقابلة الخريج.",
+   nextCheck:"منسق البرنامج يتأكد من الموعد قبل إرسال الدعوة.",
+   call:"لو فريقين اختاروا نفس الخريج، يفيدكم تسجيل اسم المسؤول عن الدعوة؟",
+   whatsapp:"الخريج حدد من يرسل الدعوة لكل فريق.",
+   linkedin:"فريقان ممكن يختارون نفس الخريج ويعرضون عليه موعدين مختلفين.",
+   emailQuestion:"يفيدكم تسجيل موعد الدعوة على ملف الخريج؟",linkedinQuestion:"تفضّلون جمع الفريقين في مقابلة الخريج؟"});
+ };
+ const r=await draftTask(base,"ar",false);
+ assert.ok(r.checks);
+ assert.equal(r.checks.email,"role");assert.equal(r.checks.whatsapp,"role");
+ assert.doesNotMatch(JSON.stringify(r.draft),/اختار الخريج من يرسل|الخريج حدد/);
+ const ok=await draftTask(base,"ar",false,undefined,2);
+ assert.match(ok.draft.email,/الفريقان طلبا مقابلة الخريج/);
+ assert.ok(!ok.localChannels.includes("email"));
+});
+
+test("every opening must work as the first contact, without a dangling reference or a question about an absent note",async t=>{
+ await fixture(t);
+ globalThis.fetch=async()=>completion({...fictionalDraft(),
+   linkedin:"For graduate analysts, that distinction can shape whether weekly totals are trustworthy.",
+   whatsapp:"In the hypothetical refund exchange, the applicant promised repayment tomorrow in both languages.",
+   call:"What detail should a second reviewer verify in an interview note?",
+   linkedinQuestion:"Which data detail would you check before an interview?",
+ });
+ const r=await draftTask({...task,caseId:"refund"},"en",false);
+ assert.deepEqual([r.checks.linkedin,r.checks.whatsapp,r.checks.call],["context","context","context"]);
+ assert.doesNotMatch(JSON.stringify(r.draft),/that distinction|hypothetical refund exchange|second reviewer verify/);
+ assert.ok(!r.localChannels.includes("email"));
+ assert.equal(r.questions.linkedin,undefined);
+});
+test("the promise is spoken directly and the next reviewer checks the evidence in the reply, not the bank",async t=>{
+ await fixture(t);
+ let n=0;
+ globalThis.fetch=async()=>completion(++n===1?{...fictionalDraft(),
+   firstAnswer:"I’ll promise the refund arrives tomorrow, then reply in Arabic and English.",
+   secondAnswer:"I’ll check the bank status before giving a date, then reply in both languages."}:
+   {...fictionalDraft(false),
+    nextCheck:"The support lead should verify whether the bank had confirmed that date.",
+    emailQuestion:"Would a support lead check whether the bank confirmed that date?"
+   });
+ const who={...task,caseId:"refund",country:"Egypt"};
+ const d=await draftTask(who,"en",false),m=await draftTask({...who,owner:"marita"},"en",false);
+ assert.equal(n,2);
+ assert.doesNotMatch(d.draft.email,/I’ll promise|reply in (?:both languages|Arabic)/);
+ assert.doesNotMatch(m.draft.email,/verify whether the bank|check whether the bank had confirmed/i);
+ assert.equal(m.questions.email,undefined);
+ assert.match(m.draft.email,/support lead/i);
+ assert.ok(!m.localChannels.includes("linkedin"));
+});

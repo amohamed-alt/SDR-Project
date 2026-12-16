@@ -31,9 +31,22 @@ export function meetingAgenda(owner:string,id:ExampleId,lang:OutreachLanguage){
 export const responses=[
  ["information","Send an example"],["incumbent","Already covered"],["timing","Call me later"],
  ["pricing","Pricing"],["integration","Integration"],["answered","Already replied"],
- ["referral","Wrong person"],["curious","Interesting idea"],["interested","Let’s meet"],["declined","Not interested"],["stop","Do not contact"],
+ ["referral","Wrong person"],["curious","Interesting idea"],["interested","Let’s meet"],
+ ["process","Explained their process"],["exampleAnswer","Answered the exercise"],["need","Shared a problem"],
+ ["declined","Not interested"],["stop","Do not contact"],
 ] as const;
 export type BuyerReply=typeof responses[number][0];
+
+// The rep asks for permission first. No recipient, introducer, contact
+// details, private text or tracking link in the line someone might forward.
+export function forwardLine(task:OutreachRecipient,id:ExampleId,lang:OutreachLanguage){
+ const assessment=task.owner==="daniel",role=caseFor(id,lang).role;
+ if(lang==="ar")return assessment?
+  "عند إيفاليوفاي مثال قصير عن "+role+" فيه ردّين على نفس الموقف ونقطة ممكن تتراجع في المقابلة.":
+  "عند تالنتيرا مثال لملاحظة مقابلة تخص "+role+(marketCode(task.country)==="EG"?" توضح للي هيكمّل إيه اللي اتراجع وإيه اللي لسه محتاج سؤال.":" توضح للفريق ما تأكّد وما يستحق سؤالًا في المقابلة التالية.");
+ return assessment?"Evalufy has a short exercise on "+role+" with two replies and one detail to explore at interview.":
+  "Talentera has a sample interview note for "+role+" showing the next interviewer what was checked and what is still open.";
+}
 
 export function liveResponse(task:OutreachRecipient,lang:OutreachLanguage,id:ExampleId,reply:BuyerReply){
  const market=marketCode(task.country),ar=lang==="ar",eg=market==="EG",evaluation=task.owner==="daniel";
@@ -61,15 +74,28 @@ export function liveResponse(task:OutreachRecipient,lang:OutreachLanguage,id:Exa
   case "timing":return advice(ar?(eg?"أنهي يوم وساعة يناسبوا حضرتك؟":"أي يوم ووقت يناسبكم؟"):
     "What day and time would work for you?",
     "Confirm their time zone. Use Reschedule only for a time they asked for. Leave a vague ‘later’ paused.");
-  case "information":return advice(ar?(eg?"أبعت المثال على الإيميل ولا هنا؟":"تفضّلون المثال على البريد أو هنا؟"):
-    "Where would you like the example?",
-    "If they already chose a channel, skip the question. Share just the requested example. Check permission and the exact text first.",true);
-  case "incumbent":return advice(evaluation?
-   (ar?(eg?"في المقابلة، إيه اللي بتحبوا تكتشفوه في أول رد للمرشح؟":"في المقابلة، وش أهم شيء تلاحظونه في أول رد للمرشح؟"):
-    "What do you listen for in the candidate’s first answer during the interview?"):
-   (ar?(eg?"لما رأي المدير بيتسجل في النظام، بيبقى واضح مين عليه الخطوة الجاية؟":"لما تنسجل ملاحظة المدير في النظام، يبان مين عليه الخطوة الجاية؟"):
-    "When a manager adds feedback to the system, can the next interviewer see what still needs checking?"),
-    "Only ask if they want to discuss it. If their current process covers it, thank them and stop.");
+  case "information":return advice(ar?(eg?"أكيد، ده المثال لوحده زي ما طلبتم.":"أكيد، هذا المثال مثل ما طلبتم."):"Of course. Here’s just the example you asked for.",
+    "Share only the requested example on the agreed channel. Check it matches the one you discussed. Skip any extra question or invitation.",true);
+  case "process":return advice(ar?(eg?"كده فهمت الخطوة دي، شكرًا على التوضيح.":"وضحت لي الطريقة، شكرًا على التوضيح."):
+    "Thanks, that helps me understand how that step works.",
+    "A process description alone gives no reason to pitch. Listen for what they would change, if anything.");
+  case "exampleAnswer":return advice(ar?(evaluation?
+    (eg?"خلّيني أوضّح قصدي. كنت بسأل عن اللي يبان للمقيّم في رد المرشّح.":"يمكن سؤالي ما كان واضح. أقصد وش يبان لكم من رد المرشّح على هالمثال."):
+    (eg?"خلّيني أوضّح قصدي. كنت بتكلم عن المعلومة اللي توصل للي هيكمّل المقابلة.":"يمكن سؤالي ما كان واضح. أقصد المعلومة اللي يحتاجها الشخص اللي بيكمّل المقابلة.")):
+    evaluation?"I phrased that badly. I meant what the answer tells a reviewer about a candidate.":
+    "I phrased that badly. I meant the detail the next interviewer would need to see.",
+    "Thank them and give them room to respond. An answer to the exercise tells you nothing about their hiring plans.");
+  case "incumbent":return advice(ar?(evaluation?
+    (eg?"تمام، كده مش هطوّل عليكم في مثال المقابلة. شكرًا للتوضيح.":"واضح إنكم مغطّين النقطة هذي، ما راح أطوّل عليكم في مثال المقابلة."):
+    (eg?"تمام، شكرًا للتوضيح. نكتفي بكده بخصوص النظام.":"شكرًا على التوضيح، ما راح أطوّل عليكم في موضوع النظام.")):
+    "Good to hear you have that covered. Thanks for letting me know.",
+    "If they are satisfied, leave it there. Don’t challenge their current system or assume a need to switch.");
+  case "need":return advice(ar?(evaluation?
+    (eg?"ينفع ناخد عشر دقايق على موقف من "+role+" ونطلع بسؤال واحد يبيّن الفرق اللي يهمكم؟":"يناسبكم نأخذ عشر دقايق على موقف من "+role+" ونطلع بسؤال يوضح الفرق اللي يهمكم؟"):
+    (eg?"ينفع ناخد عشر دقايق نكتب سوا ملاحظة عن "+role+" توضح للي هيكمّل إيه اللي ناقص؟":"يناسبكم نأخذ عشر دقايق نكتب فيها ملاحظة تخص "+role+" توضح للي بيكمّل وش باقي عليه؟")):
+    evaluation?"Could we take ten minutes to write one question for "+role+" that tests the difference you mentioned?":
+    "Could we take ten minutes to write one note on "+role+" that covers the handover gap you mentioned?",
+    "Use their exact concern and a matching example. Offer this only when it fits. Wait for agreement before discussing times or guests.");
   case "curious":{
    const levant=market==="JO"||market==="LB",gulf=["SA","AE","QA","KW","BH","OM"].includes(market);
    const line=evaluation?
@@ -83,11 +109,10 @@ export function liveResponse(task:OutreachRecipient,lang:OutreachLanguage,id:Exa
      "If someone else took the next interview, what would you want them to know?",
      "A compliment alone doesn’t confirm buying interest. Let them name a real need. If they don’t have one, leave it there.");
   }
-  case "interested":return advice(ar?(evaluation?
-     (eg?"ينفع ناخد عشر دقايق نقارن ردّين على موقف من "+role+" ونشوف إيه اللي يستاهل نسأل عنه في المقابلة؟":"يناسبكم نأخذ عشر دقايق نقارن ردّين على موقف من "+role+" ونحدد نقطة للمقابلة؟"):
-     (eg?"ينفع ناخد عشر دقايق نجرب ملاحظة مقابلة تخص "+role+" ونحدد مين عليه الخطوة الجاية؟":"يناسبكم نشوف في عشر دقايق مثال لملاحظة مقابلة تخص "+role+" ومين يتابعها؟")):
-    evaluation?"Could we take ten minutes to compare two answers on "+role+" and pick one point to test at interview?":
-    "Could we take ten minutes to try a handover for "+role+" and agree who owns the next step?",
-    "Confirm the goal and guests. Check both sales calendars, the buyer’s local time and the final invite. Interest alone is not a booking.");
+  case "interested":return advice(ar?(eg?
+    "تمام، أنهي يوم ووقت يناسبكم عشان نراجع مثال "+role+" سوا؟":
+    "أكيد، أي يوم ووقت يناسبكم نراجع فيه مثال عن "+role+"؟"):
+    "Of course. What time would suit you to look at the example on "+role+" together?",
+    "Skip this question if they gave a time. Check both sales calendars, the buyer’s local time and guests. Propose a checked slot. Invite only after agreement.");
  }
 }

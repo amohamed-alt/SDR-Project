@@ -1,3 +1,4 @@
+import {coordinationBrief,perspectiveFor,perspectiveIssue,repeatsOperation,type Perspective} from "./draft-perspective.ts";
 import {buyerMismatch,buyerQuiz,buyerInstruction} from "./draft-buyer.ts";
 import {writingBrief,productFields,structureProduct,fieldGuide,type Pack,type DraftChecks} from "./draft-structure.ts";
 import {analyticsCase,officialDetail,signalExample,storyDrift,suggestedCase} from "./draft-evidence.ts";
@@ -137,7 +138,7 @@ function questionsFor(task:DraftContext,lang:OutreachLanguage,source:News|null,r
    if(placeholder.test(q)||/talentera|evalufy|تالنتيرا|[اإ]يفاليوفاي|اجتماع|تواصل|دقايق|دقائق|نحجز|نتقابل|أرسل|أبعت|نعرض|نتكلم|اتفقنا|وعدنا|موافقت|عرض أسعار|تجربة|وقتكم|\b(?:demo|discuss|free|try our|schedule|book|send you|sign up|meet|meeting|minutes?|next week|chat|presentation|connect|introduce|promise you|quick call|can i|could i|will you|could we|would you like)\b/i.test(q))continue;
    if(k==="email"&&task.owner==="marita"&&/^(?:who (?:should|would|will|checks?|can|owns?|is responsible)|مين (?:ي|ب|ه)|من (?:ي|سيت))/iu.test(q))continue;
    if(k==="linkedin"&&/(?:these|those|following) (?:two )?(?:answers|replies|responses)|which (?:reply|answer|response)|أي (?:ردّ?|إجابة) (?:من|ي|ت)|من الردّ?ين|من الإجابتين/iu.test(q))continue;
-   if(buyerQuiz(q)||needsReview(k,q,source,task.owner,task.caseId))continue;
+   if(repeatsOperation(q,task.owner)||buyerQuiz(q)||needsReview(k,q,source,task.owner,task.caseId))continue;
    const context=analyticsCase(task.owner,source);
    if(context&&!fitsCase("analytics",q))continue;
    if(k==="linkedin"&&q===questions.email)continue;
@@ -202,7 +203,7 @@ function badField(s:unknown,ar:boolean){
 // A bad field cannot discard good neighbours. Screen each raw part before
 // trimming a surplus question or replacing a malformed setting. Keep only
 // accepted text and fixed reason codes, never provider error bodies.
-function preparePack(task:DraftContext,lang:OutreachLanguage,source:News|null,raw:Pack,example?:ExampleId){
+function preparePack(task:DraftContext,lang:OutreachLanguage,source:News|null,raw:Pack,mode:Perspective,example?:ExampleId){
  const assessment=task.owner==="daniel",ar=lang==="ar";
  if(!raw||typeof raw!=="object"||Array.isArray(raw))throw Error("format");
  const checks:DraftChecks={};
@@ -228,6 +229,8 @@ function preparePack(task:DraftContext,lang:OutreachLanguage,source:News|null,ra
  const invalid=structureProduct(raw,assessment,lang,reasons,opening);
  if(structured){
    for(const k of ["subject","call","whatsapp","linkedin","email"] as const){
+     const issue=typeof raw[k]==="string"&&perspectiveIssue(mode,k,raw[k],lang);
+     if(issue){checks[k]=issue;reject.add(k)}
      if(reject.has(k))continue;
      if(reasons[k])checks[k]=reasons[k];
      if(invalid.includes(k))reject.add(k);
@@ -438,8 +441,9 @@ function priorSignal(task:DraftContext){
  return task.kind==="followup"?"follow_up":"first_touch";
 }
 
-function personalInstruction(task:DraftContext,lang:OutreachLanguage,source:News|null,angle:number){
- const market=marketCode(task.country),focus=copyAngle(task.owner,angle)[lang];
+function personalInstruction(task:DraftContext,lang:OutreachLanguage,source:News|null,angle:number,mode:Perspective){
+ const market=marketCode(task.country),focus=mode==="invitation"&&angle===0?
+  (lang==="ar"?"اذكر قرار الفريقين ومن يتابع الدعوة.":"Name the teams’ decision and who follows up on the invitation."):copyAngle(task.owner,angle)[lang];
  const first=priorSignal(task)==="first_touch";
  if(lang==="ar")return [
    dialects[market]??"اكتب عربية محادثة مهنية سهلة.",
@@ -487,20 +491,24 @@ async function compose(task:DraftContext,lang:OutreachLanguage,evidence?:NewsRes
  try {
    const assessment=task.owner==="daniel";
    const {angle,angleLabel,angleCount}=copyAngle(task.owner,selection);
-   const fields=productFields(assessment),fieldDescriptions=fieldGuide(lang);
-   const system=[writingBrief(assessment,lang),personalInstruction(task,lang,source,angle),buyerInstruction(assessment,lang)].join(" ");
+   const scenario=brief(task,lang,source);
+   const mode=perspectiveFor(task.owner,task.caseId??suggestedExample,"decisionCheck" in scenario,angle);
+   const coordination=coordinationBrief(mode,lang);
+   const fields=productFields(assessment),fieldDescriptions={...fieldGuide(lang),...coordination?.fields};
+   const system=[writingBrief(assessment,lang,coordination?.instruction),personalInstruction(task,lang,source,angle,mode),
+     coordination?"":buyerInstruction(assessment,lang)].filter(Boolean).join(" ");
    const topic=lang==="ar"?(assessment?"تقييم مهارات المرشحين قبل المقابلات":"تنظيم التوظيف ومتابعة المرشحين"):
      (assessment?"assessing candidates' skills before interviews":"coordinating recruitment and tracking applicants");
    const user=JSON.stringify({
      lang,market:marketCode(task.country),topic,signal:priorSignal(task),focus:angleLabel,
      ...(source?{verifiedEvent:source.kind,publication:source.publisher,published:source.date}:{}),
-     ...(task.caseId?{}:outreachProfile(task.company,task.title)),...brief(task,lang,source),headline:headlineForCopy(source,lang),
+     ...(task.caseId?{}:outreachProfile(task.company,task.title)),...scenario,headline:headlineForCopy(source,lang),
    });
    const {value:stored,cached}=await outreachMemo(selection===undefined?"draft":"workspace",[cfg.model,task.owner,newsDomain(task.domain||""),system,user,source?.url,task.caseId??suggestedExample,fieldDescriptions],async()=>{
      const {content}=await openAIChat({model:cfg.model,system,user,json:true,fields,fieldDescriptions,maxOutputTokens:1050,timeoutMs:22_000});
      if(content.length>5000)throw Error("format");
      const raw=JSON.parse(content) as Pack;
-     return preparePack(task,lang,source,raw,angle===0?(task.caseId??suggestedExample):undefined);
+     return preparePack(task,lang,source,raw,mode,angle===0?(task.caseId??suggestedExample):undefined);
    });
    const {value,invalid}=stored;
    const checks:DraftChecks={...stored.checks};

@@ -27,15 +27,15 @@ export function buyerInstruction(assessment:boolean,lang:OutreachLanguage){
  if(lang==="ar")return [
    "الطرف الآخر يشارك في التوظيف. لا تخاطبه بمسمى أو جنس ولا تجعله يؤدي عمل المرشح.",
    assessment?
-   "في المكالمة سمِّ الوظيفة وفرقًا محددًا في ردود المتقدمين، واسأل إن كان يبان وقت الفرز. في emailQuestion اسأل عن أهمية التفصيلة في تقييمهم دون إجابة بديهية أو حكم على شخص.":
-   "في المكالمة اذكر ملاحظة مقابلة واقعية واقترح تفصيلة قد يحتاجها المقابل التالي. في emailQuestion اسأل عن المعلومة التي تستاهل تنتقل. لا تختبر القارئ ولا تطلب منه حل الموقف.",
+   "في المكالمة سمِّ الوظيفة وفرقًا محددًا في ردود المتقدمين، واسأل إن كان يبان وقت الفرز. اسأل في emailQuestion إمتى يهمّهم يلاحظوا الفرق. اكتب خيارين معقولين بنفس اللباقة وأثر واضح على شخص واحد.":
+   "في المكالمة اذكر ملاحظة مقابلة واقعية واقترح تفصيلة قد يحتاجها المقابل التالي. في emailQuestion اسأل عن المعلومة التي تستاهل تنتقل. المطلوب من المقابل فهم رد المرشح، مش مراجعة بيانات عميل أو بنك. لا تختبر القارئ ولا تطلب منه حل الموقف.",
    "اكتب واتساب كأنك تتكلم مع شخص واحد. اذكر مثالًا محتملاً واضحًا في نفس مجال الشغل. اكتب تفصيلة مختلفة عن التوظيف في linkedin والسؤال منفصل في linkedinQuestion. احذف أي فائدة عامة تنفع لأي شركة."
  ].join(" ");
  return [
    "Write to someone involved in hiring. Never address them by an assumed title, quiz them on the job, or ask them to judge an applicant.",
    assessment?
-   "For the call, name a candidate role and one concrete response difference. Ask if that difference surfaces in screening. Use emailQuestion for a low-effort choice, such as when the recruiter would look for that detail. Avoid a right answer.":
-   "For the call name an interview note and the specific detail a second reviewer may need. Use emailQuestion for the detail the next interviewer would want to see. Anchor observed in what an applicant actually says or does in the fictional exercise.",
-   "WhatsApp is a conversational teaser for one specific example. LinkedIn adds a different hiring insight. No abstract lesson. Each sentence must be meaningful without the other channels."
+   "For the call, name a candidate role and one concrete response difference. Ask if that difference surfaces in screening. Use emailQuestion for a low-effort choice, such as when the recruiter would look for that detail. Each reply could be defensible. Let the reader see a consequence for one person.":
+   "For the call name an interview note and the specific detail a second reviewer may need. Use emailQuestion for the detail the next interviewer would want to see. Anchor observed in what an applicant actually says or does in the fictional exercise. The next reviewer checks what the candidate said, never a real bank or customer.",
+   "WhatsApp is a conversational teaser for one specific example. LinkedIn adds a different hiring insight. No abstract lesson. Start each channel with the specific detail itself. No 'that distinction', 'the hypothetical' or references to unseen examples."
  ].join(" ");
 }

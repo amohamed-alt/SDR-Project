@@ -5,7 +5,7 @@ const assessment=["firstAnswer","secondAnswer"] as const;
 const handover=["observed","nextCheck"] as const;
 export const productFields=(isAssessment:boolean)=>["setting",...(isAssessment?assessment:handover),...common] as const;
 export type Pack=DraftSet&Partial<Record<"setting"|"emailQuestion"|"linkedinQuestion"|typeof assessment[number]|typeof handover[number],string>>;
-export type DraftChecks=Partial<Record<keyof DraftSet,"setting"|"trimmed"|"format"|"voice"|"sample"|"quality"|"question">>;
+export type DraftChecks=Partial<Record<keyof DraftSet,"setting"|"trimmed"|"format"|"voice"|"sample"|"quality"|"role"|"context"|"question">>;
 
 const finish=(text:string)=>text.replace(/[.\s:،؛;]+$/u,"")+".";
 const inner=(text:string)=>text.trim().replace(/^[“"«]\s*|\s*[”"»]$/gu,"").trim();
@@ -15,7 +15,7 @@ const inner=(text:string)=>text.trim().replace(/^[“"«]\s*|\s*[”"»]$/gu,"")
 export function fieldGuide(lang:OutreachLanguage){
  return lang==="ar"?{
   setting:"جملة خبرية قصيرة تحدّد موقف التوظيف قبل أي تصرف. سطر واحد من اثنتي عشرة كلمة أو أقل. لا مثال ولا سؤال.",
-  firstAnswer:"رد أول بصوت المتقدّم عن قراره في الموقف، من غير اقتباس أو شرح أو سؤال.",
+  firstAnswer:"قول الكلام اللي هيسمعه الطرف الآخر مباشرة. ما توصفش الرد ولا تسمي اللغة. بدون اقتباس أو سؤال.",
   secondAnswer:"رد متقدّم آخر بنفس اللباقة، مع تغيير قرار واحد يمكن ملاحظته. بلا اقتباس أو سؤال.",
   observed:"فعل محدد من مرشح واحد في المقابلة بصيغة الغائب. اثنتا عشرة كلمة، بلا اقتباس أو حوار.",
   nextCheck:"ابدأ بدور المقابل التالي ثم ما عليه التحقق منه، في جملة خبرية قصيرة.",
@@ -27,7 +27,7 @@ export function fieldGuide(lang:OutreachLanguage){
   linkedinQuestion:"سؤال واحد مختلف عن سؤال الإيميل يرتبط بملاحظة لينكدإن. لا تفترض أن القارئ شاف مثالًا."
  }:{
   setting:"One declarative hiring setup, at most 12 words. Stop before any action, quote, instruction or question.",
-  firstAnswer:"One applicant's first-person decision. No outer quotes, explanation or question.",
+  firstAnswer:"The exact words an applicant would say on the job. Never narrate replying or name a language. No quotes or question.",
   secondAnswer:"A different applicant's equally plausible decision. Change one observable choice. No quotes or question.",
   observed:"One specific action by a single applicant in the interview, third person. Up to 12 words. No quotes or dialogue.",
   nextCheck:"Start with the next interviewer's role and state one remaining check in a short declarative sentence.",
@@ -40,7 +40,7 @@ export function fieldGuide(lang:OutreachLanguage){
  };
 }
 
-export function writingBrief(isAssessment:boolean,lang:OutreachLanguage){
+export function writingBrief(isAssessment:boolean,lang:OutreachLanguage,coordination?:string){
  const ar=lang==="ar";
  const product=ar?isAssessment?
    "اكتب تمرين شغل صغير. firstAnswer وsecondAnswer ردّان من متقدمين على نفس الموقف. كل رد أقل من أربع عشرة كلمة. لا تحكم على الشخص ولا تقرر من يستحق المقابلة.":
@@ -59,7 +59,7 @@ export function writingBrief(isAssessment:boolean,lang:OutreachLanguage){
    "Questions only in call, emailQuestion and linkedinQuestion. Each 5–14 words. No request for time. Never ask the buyer to solve or design the test.",
    "English only. No greeting, signature, numbers, names, links or formatting. Avoid 'at your company' and 'on your team'."
  ];
- return [shared[0],product,...shared.slice(1)].join(" ");
+ return [shared[0],coordination??product,...shared.slice(1)].join(" ");
 }
 
 const productMix=(s:string)=>/\bone (?:reply|answer|response|applicant|candidate)\b.{0,110}\bthe other\b|\b(?:compar\w*|contrast\w*) (?:the |two )?(?:replies|answers|responses|candidates)|(?:ردّ?ين|ردّ?ان|إجابتين|إجابتان|مرشحَ?ين).{0,80}(?:واحد|الثاني|الأول|بينهم)|(?:ردّ?|إجابة|مرشح) .{0,60}(?:والثاني|والآخر)/iu.test(s);
