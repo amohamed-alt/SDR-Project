@@ -1,12 +1,13 @@
 import {createHash} from "node:crypto";
 import {mkdir,readdir,readFile,writeFile} from "node:fs/promises";
 import {join} from "node:path";
+import {makeReviewTicket} from "./mail-review-ref.ts";
 import {SDR_OWNERS,type SdrKey} from "./sdr-owners.ts";
 
 const activityRoot="/app/data/workspace-activities";
 type External="whatsapp"|"linkedin";
 type Channel=External|"gmail";
-type Receipt={owner:SdrKey|"unknown";at:number;state:"logged"|"unconfirmed"|"uncertain"};
+type Receipt={check?:string;owner:SdrKey|"unknown";at:number;state:"logged"|"unconfirmed"|"uncertain"};
 
 // Use the same one-way key as the CRM creation journal. Never save external
 // message text, destination, provider credentials or CRM IDs in this index.
@@ -44,12 +45,13 @@ export async function readQualityReceipts(start:number,end:number,directory=acti
   const rows:Record<Channel,Receipt[]>={gmail:[],whatsapp:[],linkedin:[]};
   const owner=(value:unknown)=>typeof value==="string"&&Object.hasOwn(SDR_OWNERS,value)?value as SdrKey:"unknown";
   const [mail,external]=await Promise.all([
-    scan(gmail,/^[\w-]{43}\.json$/,async(_,data)=>{
+    scan(gmail,/^[\w-]{43}\.json$/,async(name,data)=>{
       const at=Date.parse(String(data.sentAt||data.startedAt||""));
       if(!Number.isFinite(at)||typeof data.fingerprint!=="string")throw Error();
       if(at<start||at>end)return;
-      const sent=typeof data.messageId==="string"&&data.messageId&&data.sentAt;
-      rows.gmail.push({at,owner:owner(data.owner),state:!sent?"uncertain":data.logged===true?"logged":"unconfirmed"});
+      const sent=typeof data.messageId==="string"&&data.messageId.trim()&&typeof data.sentAt==="string"&&Number.isFinite(Date.parse(data.sentAt));
+      const check=sent&&data.logged!==true?makeReviewTicket(name,data):undefined;
+      rows.gmail.push({at,...(check&&{check}),owner:owner(data.owner),state:!sent?"uncertain":data.logged===true?"logged":"unconfirmed"});
     }),
     scan(join(directory,"confirmations"),/^[a-f0-9]{64}\.json$/,async(name,marker)=>{
       const channel=marker.channel;

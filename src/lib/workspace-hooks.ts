@@ -1,3 +1,4 @@
+import {companyWindows,emptyCompany,type CompanySummary,type SendStamp} from "./hook-company.ts";
 import {createHash} from "node:crypto";
 import path from "node:path";
 import {mkdir,readdir,readFile,writeFile} from "node:fs/promises";
@@ -14,11 +15,12 @@ import type {WorkspaceTask} from "./workspace-task-types.ts";
 const channels=["email","whatsapp","linkedin"] as const;
 type Channel=typeof channels[number];
 type Variant={example?:ExampleId;label:string;lang:string;market:string;sector:string;news:boolean};
-type Touch=Variant&{account?:string;operator?:"rep"|"manager";at:number;channel:Channel;person:string;owner:string};
+type Touch=Variant&SendStamp&{account?:string;operator?:"rep"|"manager";channel:Channel;person:string;owner:string};
 type MeetingLink={companyId?:string;id:string;ownerId:string;scheduledEnd?:number;operator?:MeetingRef["operator"]};
 type Crm=Pick<typeof import("./hubspot.ts"),"batchRead"|"readAssociations">;
 type Outcome="held"|"upcoming"|"changed"|"noShows"|"unverified";
-export type HookRow=Omit<Touch,"at"|"person"|"account">&Record<Outcome,number>&{
+export type HookRow=Omit<Touch,"at"|"person"|"account"|"firm">&Record<Outcome,number>&{
+  companies?:CompanySummary;
   evidence?:ReturnType<typeof emptyEvidence>;
   people:number;sent:number;replies:number;positive:number;meetings:number;fullWindow:number;qualified:number;notQualified:number;
 };
@@ -67,7 +69,10 @@ export async function trackTouch(owner:string,m:Message,root?:string,delegated=f
  const variant=await read<Variant>(path.join(base,"variants",k))||
   {label:"Edited or local",lang:/[\u0600-\u06ff]/.test(m.body)?"ar":"en",market:"",sector:"",news:false};
  const person=sha(owner,m.contactId),account=accountKey(owner,m.contactId,m.companyId);
- const row:Touch={...variant,account,operator:delegated?"manager":"rep",at:Date.now(),person,owner,channel:m.channel};
+ // A separate, server-only key can recognize repeated outreach across
+ // products and owners. It never participates in CRM reply attribution.
+ const firm=m.companyId&&/^[1-9]\d{0,19}$/.test(m.companyId)?sha("company-v1",m.companyId):undefined;
+ const row:Touch={...variant,account,firm,operator:delegated?"manager":"rep",at:Date.now(),person,owner,channel:m.channel};
  if(!await save(path.join(base,"sent",k),row,true))return;
  await save(path.join(base,"latest",account??person,m.channel),{k});
 }
@@ -156,21 +161,36 @@ async function verifyBookings(bookings:Booking[],crm:Crm,now:number,root?:string
     }
  }
 }
-export async function hookReport(root?:string,crm?:Crm,fullWindow=false){
+export async function hookReport(root?:string,crm?:Crm,fullWindow=false,singleOnly=false){
  const now=Date.now(),bookings:Booking[]=[];
  const base=folder(root),sent=path.join(base,"sent");
  const keys=await names(sent),outcomes=new Set(await names(path.join(base,"outcomes")));
- const group=new Map<string,HookRow>(),people=new Map<string,Set<string>>();
+ const group=new Map<string,HookRow>(),people=new Map<string,Set<string>>(),firms=new Map<string,Set<string>>();
+ const stamps:SendStamp[]=[],active:{k:string;row:Touch}[]=[];
  for(let i=0;i<keys.length;i+=48){
    await Promise.all(keys.slice(i,i+48).filter(k=>/^[a-f0-9]{64}$/.test(k)).map(async k=>{
     const row=await read<Touch>(path.join(sent,k));
-    if(!row||!Number.isFinite(row.at)||row.at<now-30*day||row.at>now)return;
+    if(!row||!Number.isFinite(row.at)||row.at>now)return;
+    stamps.push({at:row.at,firm:row.firm});
+    if(row.at>=now-30*day&&(!fullWindow||row.at<=now-14*day))active.push({k,row});
+   }));
+ }
+ const status=companyWindows(stamps,now);
+ for(let i=0;i<active.length;i+=48){
+   await Promise.all(active.slice(i,i+48).map(async ({k,row})=>{
+    const coverage=status(row);
+    if(singleOnly&&coverage!=="single")return;
     const mature=row.at<=now-14*day;
-    if(fullWindow&&!mature)return;
     const {label,lang,news,channel,owner,market,sector,example,operator}=row;
     const id=sha(label,lang,String(news),channel,owner,market,sector,example||"",operator||"");
     const stats:HookRow=group.get(id)??{evidence:emptyEvidence(),label,lang,news,channel,owner,market,sector,example,operator,people:0,sent:0,replies:0,positive:0,meetings:0,
       held:0,qualified:0,notQualified:0,upcoming:0,changed:0,noShows:0,unverified:0,fullWindow:0};
+    const accounts=firms.get(id)??new Set<string>();
+    if(row.firm&&/^[a-f0-9]{64}$/.test(row.firm))accounts.add(row.firm);
+    firms.set(id,accounts);
+    const summary=stats.companies??=emptyCompany();
+    summary.known=accounts.size;
+    summary[coverage]++;
     const recipients=people.get(id)??new Set<string>();
     if(row.person)recipients.add(row.person);
     people.set(id,recipients);
@@ -198,5 +218,8 @@ export async function hookReport(root?:string,crm?:Crm,fullWindow=false){
    }));
  }
  if(crm)await verifyBookings(bookings,crm,now,root);
- return Array.from(group.values()).sort((a,b)=>b.held-a.held||b.meetings-a.meetings||b.positive-a.positive||b.replies-a.replies||b.sent-a.sent);
+ return Array.from(group.values()).sort((a,b)=>a.owner.localeCompare(b.owner)||a.label.localeCompare(b.label)||
+   a.channel.localeCompare(b.channel)||a.lang.localeCompare(b.lang)||String(a.market).localeCompare(String(b.market))||
+   (a.example||"").localeCompare(b.example||"")||(a.operator||"").localeCompare(b.operator||"")||
+   String(a.sector).localeCompare(String(b.sector))||Number(a.news)-Number(b.news));
 }

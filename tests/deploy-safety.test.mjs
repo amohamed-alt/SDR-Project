@@ -182,9 +182,8 @@ test("deployment requires the exact Hostinger images and exact public build", as
   assert.equal(workflow.match(/--arg image "\$REGISTRY@\$WEB_DIGEST"/g)?.length,2);
   assert.equal(workflow.match(/--arg image "\$REGISTRY@\$CACHE_DIGEST"/g)?.length,2);
   assert.match(workflow, /docker\/\$PROJECT\/update/);
-  assert.match(workflow, /docker\/\$PROJECT\/restart/);
-  assert.match(workflow, /\[ "\$PUBLIC_BUILD" = "\$DEPLOY_SHA" \]/);
-  assert.match(workflow, /Public dashboard did not switch to exact build \$DEPLOY_SHA/);
+  assert.doesNotMatch(workflow, /docker\/\$PROJECT\/restart|route-refresh restart/);
+  assert.match(workflow, /verify-dashboard-release\.mjs/);
   assert.match(workflow, /docker\/\$PROJECT\/start/);
   assert.match(workflow, /Hostinger deploy succeeded but core containers are not all Up/);
   assert.match(workflow, /public-advisory:/);
@@ -254,4 +253,58 @@ test("HubSpot association reads prefer the stable v4 endpoint with a versioned f
   const fallback = hubspot.indexOf("/crm/associations/2026-03/${fromObjectType}/${toObjectType}/batch/read");
   assert.ok(stable >= 0);
   assert.ok(fallback > stable);
+});
+
+test("a failed public check is separately rerunnable without Hostinger changes or protected requests",async()=>{
+  const doc=load(await read(".github/workflows/deploy-hostinger.yml"));
+  const verify=doc.jobs["verify-live"];
+  assert.deepEqual(verify.needs,["preflight","deploy"]);
+  assert.match(verify.if,/needs\.deploy\.result == 'success'/);
+  assert.equal(verify.env.DEPLOY_SHA,"${{ needs.preflight.outputs.deploy_sha }}");
+  assert.doesNotMatch(JSON.stringify(verify),/HOSTINGER_API|docker\/\$PROJECT|restart|docker compose|OPENAI_API_KEY|OPEN_AI_API|ghcr\.io/);
+  const probe=verify.steps.findIndex(s=>s.run?.includes("verify-dashboard-release.mjs"));
+  const smoke=verify.steps.findIndex(s=>s.run?.includes("commandcode-live-smoke.mjs"));
+  const mark=verify.steps.findIndex(s=>s.name==="Mark deployment successful");
+  assert.ok(probe>0&&smoke>probe&&mark>smoke);
+  assert.equal(verify.steps[probe].env,undefined);
+  assert.equal(verify.steps[probe]["continue-on-error"],undefined);
+  assert.equal(verify.steps[smoke]["continue-on-error"],undefined);
+  assert.equal(verify.steps[mark].if,"success()");
+  const host=JSON.stringify(doc.jobs.deploy);
+  assert.match(host,/OPENAI_API_KEY/);
+  assert.match(host,/OPENAI_MODEL/);
+  assert.equal(verify.steps.filter(s=>s.env?.ACQUISITION_OWNER_TOKEN).length,1);
+  assert.doesNotMatch(host,/Mark deployment successful|commandcode-live-smoke|verify-dashboard-release/);
+  assert.match(host,/Mark deployment failed/);
+  assert.ok(doc.jobs["public-advisory"].needs.includes("verify-live"));
+});
+
+test("release health rejects an unreachable server, old revision, invalid JSON and a non-healthy exact response",async()=>{
+  const {verifyRelease}=await import("../scripts/verify-dashboard-release.mjs");
+  const sha="a".repeat(40),older="b".repeat(40);
+  const response=(buildRef=sha,status="ok",code=200)=>new Response(JSON.stringify({buildRef,status,service:"sdr-project"}),{status:code});
+  let requests=[],messages=[];
+  const opts={sleep:async()=>{},log:l=>messages.push(l),attempts:3};
+  for(const result of [()=>{throw Error("do not print network detail")},()=>response(older),()=>response(sha,"degraded"),
+    ()=>response(sha,"ok",503),()=>new Response(JSON.stringify({buildRef:sha,status:"ok",service:"other"})),()=>new Response("upstream detail"),()=>new Response("moved",{status:302})]){
+    let i=0;
+    assert.equal(await verifyRelease(sha,{...opts,request:async(url,init)=>{i++;requests.push([url,init]);return result();}}),false);
+    assert.equal(i,3);
+  }
+  let attempts=0;
+  assert.equal(await verifyRelease(sha,{...opts,request:async()=>++attempts===1?response(older):response()}),true);
+  assert.equal(attempts,2);
+  assert.equal(messages.join("").includes("detail"),false);
+  assert.ok(requests.length>0);
+  for(const [url,init] of requests){
+    const parsed=new URL(url);
+    assert.equal(parsed.origin,"https://sdr.dashboardtalentera.tech");
+    assert.equal(parsed.pathname,"/api/health");
+    assert.equal(parsed.searchParams.get("deploy"),sha);
+    assert.equal(init.method,"GET");
+    assert.equal(init.redirect,"error");
+    assert.ok(init.signal instanceof AbortSignal);
+    assert.deepEqual(init.headers,{"Cache-Control":"no-cache"});
+  }
+  await assert.rejects(verifyRelease("../"+sha,opts),/revision/);
 });

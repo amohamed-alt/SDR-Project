@@ -9,6 +9,8 @@ import { checkMailRecipient, requireVerifiedMailbox } from "./workspace-verifica
 import { FollowupTaskError } from "./rm-task-journal.ts";
 import { openWorkspace, sealWorkspace } from "./workspace-sealed.ts";
 import { SDR_OWNERS, type SdrKey } from "./sdr-owners.ts";
+import {mailFileName,readReviewTicket,sealReviewTarget} from "./mail-review-ref.ts";
+import type {EmailCheck} from "./workspace-email-log.ts";
 import { channelBlocked } from "./channel-preferences.ts";
 import type { WorkspaceTask, WorkspaceTasksResponse } from "./workspace-task-types.ts";
 
@@ -166,11 +168,11 @@ function rawMail(m:Message) {
     'Content-Type: text/plain; charset="UTF-8"',"Content-Transfer-Encoding: base64","",body,""].join("\r\n")).toString("base64url");
 }
 type Delivery = {fingerprint:string; contact?:string; trial?:string; messageId?:string; sentAt?:string; logged?:boolean; pendingLog?:string;
-  owner?:SdrKey; startedAt?:string};
+  owner?:SdrKey; reviewPointer?:string; startedAt?:string};
 type Target=Pick<Message,"taskId"|"contactId"|"companyId">;
 const logContext=(owner:SdrKey,taskId:string,r:Delivery)=>JSON.stringify(["gmail-log",owner,taskId,r.contact,r.fingerprint,r.messageId,r.sentAt]);
 const trialKey=(t:WorkspaceTask)=>sha([t.owner,t.id,t.contactId,t.companyId,t.phone].join("|"));
-const receiptPath=(owner:SdrKey,taskId:string)=>join(dir(),sha([owner,taskId].join("/"))+".json");
+const receiptPath=(owner:SdrKey,taskId:string)=>join(dir(),mailFileName(owner,taskId));
 export async function gmailSentAt(owner:SdrKey,taskId:string,contactId:string,companyId:string):Promise<string|null> {
   try {
     const receipt:Delivery=JSON.parse(await readFile(/* turbopackIgnore: true */ receiptPath(owner,taskId),"utf8"));
@@ -226,18 +228,41 @@ export async function withMailReceipts(page:WorkspaceTasksResponse):Promise<Work
   return {...page,tasks};
 }
 
+type CheckedMail=Parameters<MailDeps["log"]>[0];
+
+function openPending(owner:SdrKey,target:Target,row:Delivery):CheckedMail{
+  if(!row.messageId||!row.sentAt||receiptState(row)!=="retry"||!row.pendingLog)throw conflict();
+  const m=openWorkspace(logContext(owner,target.taskId,row),row.pendingLog) as Message;
+  if(m.taskId!==target.taskId||m.contactId!==target.contactId||m.companyId!==target.companyId||
+    sha([m.contactId,m.companyId,rawMail(m)].join("|"))!==row.fingerprint)throw conflict();
+  return {...m,owner,messageId:row.messageId,sentAt:row.sentAt};
+}
+
+const acknowledged=(result:Delivery)=>JSON.stringify({...result,logged:true,pendingLog:undefined,reviewPointer:undefined});
+
+export async function inspectGmailReceipt(ticket:string,inspect:(email:CheckedMail)=>Promise<EmailCheck>,now=Date.now()){
+  const {name,target}=readReviewTicket(ticket,now);
+  const path=join(dir(),name);
+  const raw=await readFile(/* turbopackIgnore: true */ path,"utf8");
+  const row:Delivery=JSON.parse(raw);
+  if(!row.owner)throw conflict();
+  const status=await inspect(openPending(row.owner,target(row),row));
+  if(status==="verified"){
+    // Never clobber another repair or acknowledge a changed file.
+    if(await readFile(/* turbopackIgnore: true */ path,"utf8")!==raw)throw conflict();
+    await atomicWrite(path,acknowledged(row));
+  }
+  return status;
+}
+
 // A log retry has no user-supplied content, access token or Gmail send path.
 // logSentEmail rechecks the original task, contact, company and owner in HubSpot.
 export async function retryGmailLog(owner:SdrKey,target:Target,log:MailDeps["log"]){
   const row=await receiptFor(owner,target);
   if(!row?.messageId||!row.sentAt)throw conflict();
   if(receiptState(row)==="logged")return {sent:true,logged:true,reused:true};
-  if(receiptState(row)!=="retry"||!row.pendingLog)throw conflict();
-  const m=openWorkspace(logContext(owner,target.taskId,row),row.pendingLog) as Message;
-  if(m.taskId!==target.taskId||m.contactId!==target.contactId||m.companyId!==target.companyId||
-    sha([m.contactId,m.companyId,rawMail(m)].join("|"))!==row.fingerprint)throw conflict();
-  const logged=await log({...m,owner,messageId:row.messageId,sentAt:row.sentAt}).catch(()=>false);
-  if(logged)await atomicWrite(receiptPath(owner,target.taskId),JSON.stringify({...row,logged:true,pendingLog:undefined}));
+  const logged=await log(openPending(owner,target,row)).catch(()=>false);
+  if(logged)await atomicWrite(receiptPath(owner,target.taskId),acknowledged(row));
   return {sent:true,logged,reused:true};
 }
 export async function sendGmail(owner:SdrKey, manager:boolean, m:Message, deps:MailDeps) {
@@ -285,6 +310,7 @@ export async function sendGmail(owner:SdrKey, manager:boolean, m:Message, deps:M
       result.messageId=data.id;
       result.sentAt=new Date().toISOString();
       result.pendingLog=sealWorkspace(logContext(owner,m.taskId,result),m);
+      result.reviewPointer=sealReviewTarget(owner,m,result);
       await atomicWrite(path,JSON.stringify(result));
     } catch { throw conflict(); }
   }
@@ -296,6 +322,6 @@ export async function sendGmail(owner:SdrKey, manager:boolean, m:Message, deps:M
   const {taskId,companyId,contactId,from,to,subject,body}=m;
   result.logged=await deps.log({owner,taskId,companyId,contactId,from,to,subject,body,
     messageId:result.messageId!,sentAt:result.sentAt!}).catch(()=>false);
-  if (result.logged) await atomicWrite(path,JSON.stringify({...result,pendingLog:undefined})).catch(()=>undefined);
+  if (result.logged) await atomicWrite(path,acknowledged(result)).catch(()=>undefined);
   return {sent:true,logged:result.logged,reused:!!prior};
 }

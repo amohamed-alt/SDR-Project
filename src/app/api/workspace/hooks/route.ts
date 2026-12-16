@@ -8,7 +8,7 @@ export const runtime="nodejs";
 export function GET(req:NextRequest){
  return taskApi(req,"manager",async()=>{
   if(workspaceManagerName(req)!=="Abdullah"||hasRepHeaders(req))return taskJson({error:"Manager access required."},403);
-  const [rows,unmatched]=await Promise.all([hookReport(undefined,crm,req.nextUrl.searchParams.get("window")==="full"),unmatchedReplies()]);
+  const [rows,unmatched]=await Promise.all([hookReport(undefined,crm,req.nextUrl.searchParams.get("window")==="full",req.nextUrl.searchParams.get("company")==="single"),unmatchedReplies()]);
   return taskJson({rows,unmatched});
  });
 }

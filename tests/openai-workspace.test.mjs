@@ -1406,3 +1406,36 @@ test("billing-style refund subjects and mislabeled translations cannot sneak int
  assert.equal(firstTouchIssue("whatsapp","English (translated) “I will call once the bank confirms.”","refund"),"quality");
  assert.equal(firstTouchIssue("email","Arabic (translated) “I’ll update you today.”\nEnglish “I’ll call when the bank confirms.”","refund"),undefined);
 });
+
+test("a saved draft gets today's subject review with no second model request",async t=>{
+  const {state}=await fixture(t);
+  let count=0;
+  globalThis.fetch=async()=>{
+    count++;
+    return completion({
+      setting:"Two graduate analysts see a missing figure in the report.",
+      firstAnswer:"I’d send totals through Thursday.",secondAnswer:"I’d wait for the source file before sending.",
+      subject:"Graduate interview on partial data",
+      call:"When Friday’s figure is missing, do you check how a graduate explains a partial total?",
+      whatsapp:"A graduate leaves Friday blank and gives the manager a subtotal.",
+      linkedin:"One graduate analyst explains the gap while the other waits for a full week."
+    });
+  };
+  const lead={...task,caseId:"analytics"};
+  const a=await draftTask(lead,"en",false);
+  assert.equal(a.cached,false);
+  assert.equal(a.draft.subject,"Graduate interview on partial data");
+  assert.match(a.draft.email,/wait for the source file/);
+  const dir=state+".drafts";
+  const bucket=join(dir,(await readdir(dir))[0]);
+  const data=JSON.parse(await readFile(bucket,"utf8"));
+  Object.values(data)[0].value.value.subject="Friday’s missing count";
+  await writeFile(bucket,JSON.stringify(data));
+  const b=await draftTask(lead,"en",false);
+  assert.equal(b.cached,true);
+  assert.match(b.draft.subject,/candidate|graduate.*(?:assessment|interview)|screening|work sample|hiring/i);
+  assert.equal(b.checks.subject,"quality");
+  assert.equal(b.draft.email,a.draft.email);
+  assert.equal(b.draft.call,a.draft.call);
+  assert.equal(count,1);
+});

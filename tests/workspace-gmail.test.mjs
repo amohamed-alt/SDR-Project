@@ -635,3 +635,94 @@ test("a task page includes Gmail receipt status for the rep and live manager onl
  assert.equal(x.raw.length,1);
  assert.equal(x.checks,1);
 });
+
+test("the manager gets a short-lived check for a sealed log, never a copy, sender, task or Gmail ID",async t=>{
+ const x=await fixture(t);await x.connect();x.failLog=true;await x.send();
+ const {readQualityReceipts}=await import("../src/lib/quality-receipts.ts");
+ const {inspectGmailReceipt}=await import("../src/lib/workspace-gmail.ts");
+ const file=(await readdir(x.dir)).find(f=>f.endsWith(".json"));
+ const path=join(x.dir,file),raw=await readFile(path,"utf8"),row=JSON.parse(raw);
+ const report=async()=> (await readQualityReceipts(Date.now()-60000,Date.now()+1000,x.dir,x.dir))[0];
+ const current=await report(),[gap]=current.gaps;
+ assert.equal(current.unconfirmed,1);
+ assert.equal(gap.owner,"daniel");
+ assert.ok(gap.check);
+ assert.ok(row.reviewPointer);
+ const checks=JSON.stringify(current);
+ for(const part of [message.to,message.subject,message.body,"mock-gmail-message-id",sender,file,row.reviewPointer,row.pendingLog,row.fingerprint,
+    '"taskId"','"companyId"','"contactId"'])assert.ok(!checks.includes(part));
+ let reads=0;
+ const inspect=async email=>{
+   reads++;assert.equal(email.taskId,"101");assert.equal(email.to,message.to);assert.equal(email.owner,"daniel");
+   assert.equal(email.messageId,"mock-gmail-message-id");assert.equal(email.body,message.body);
+   return "verified";
+ };
+ for(const token of [gap.check+"A","x",gap.check.slice(2)]){
+   await assert.rejects(inspectGmailReceipt(token,inspect));
+ }
+ await assert.rejects(inspectGmailReceipt(gap.check,inspect,Date.now()+16*60_000));
+ for(const patch of [{reviewPointer:undefined},{reviewPointer:"tampered"},{pendingLog:undefined},{pendingLog:"tampered"},
+   {messageId:"changed"},{sentAt:new Date(Date.now()+60000).toISOString()},{owner:"marita"},{fingerprint:"changed"},{contact:"changed"}]){
+   await writeFile(path,JSON.stringify({...row,...patch}));
+   await assert.rejects(inspectGmailReceipt(gap.check,inspect));
+ }
+ assert.equal(reads,0);
+ await writeFile(path,raw);
+ for(const outcome of ["changed","missing","pending","review"]){
+   assert.equal(await inspectGmailReceipt(gap.check,async()=>outcome),outcome);
+   assert.equal(await readFile(path,"utf8"),raw);
+ }
+ assert.equal(await inspectGmailReceipt(gap.check,inspect),"verified");
+ const closed=JSON.parse(await readFile(path,"utf8"));
+ assert.equal(closed.logged,true);
+ assert.equal(closed.pendingLog,undefined);
+ assert.equal(closed.reviewPointer,undefined);
+ assert.equal((await report()).gaps.length,0);
+ await assert.rejects(inspectGmailReceipt(gap.check,inspect));
+ assert.equal(reads,1);assert.equal(x.raw.length,1);assert.equal(x.checks,1);assert.equal(x.logs.length,1);
+});
+test("an unknown Gmail send, legacy or malformed receipt never exposes a check button",async t=>{
+ const x=await fixture(t);await x.connect();x.failDelivery=true;await assert.rejects(x.send());
+ const {readQualityReceipts}=await import("../src/lib/quality-receipts.ts");
+ const report=async()=> (await readQualityReceipts(Date.now()-60000,Date.now()+1000,x.dir,x.dir))[0];
+ const [{state,check}]=(await report()).gaps;
+ assert.equal(state,"uncertain");assert.equal(check,undefined);
+ const file=(await readdir(x.dir)).find(f=>f.endsWith(".json"));
+ const path=join(x.dir,file),row=JSON.parse(await readFile(path,"utf8"));
+ const accepted={...row,messageId:"old-receipt",sentAt:new Date().toISOString()};
+ for(const patch of [{},{pendingLog:"bad"},{reviewPointer:"bad",pendingLog:"also-bad"},{messageId:"  "},{sentAt:""}]){
+   await writeFile(path,JSON.stringify({...accepted,...patch}));
+   const item=await report();
+   assert.equal(item.gaps[0]?.check,undefined);
+   if(patch.messageId||patch.sentAt==="")assert.equal(item.uncertain,1);
+ }
+});
+test("the receipt check only accepts a manager session and an opaque reference without delegated headers",async t=>{
+ const x=await fixture(t);rotateCode("daniel");rotateCode("marita");setPinsPaused(true);
+ const hooks=registerHooks({resolve(id,context,next){
+   if(id==="@/lib/hubspot")return {url:"data:text/javascript,export default {}",shortCircuit:true};
+   if(id.startsWith("@/lib/"))return next("../src/"+id.slice(2)+".ts",{...context,parentURL:import.meta.url});
+   return next(id==="next/server"?"next/server.js":id,context);
+ }});
+ t.after(()=>hooks.deregister());
+ const {POST}=await import("../src/app/api/workspace/quality/receipt/route.ts");
+ const origin=new URL(callback).origin;
+ const request=(actor,body,extra={})=>POST(new NextRequest(origin+"/api/workspace/quality/receipt",{
+   method:"POST",headers:{origin,"content-type":"application/json","sec-fetch-site":"same-origin",
+     cookie:SESSION+"="+issueVerifiedSession(actor),...extra},body:JSON.stringify(body)
+ }));
+ const token={check:"x".repeat(150)};
+ for(const actor of ["marita","daniel","bassam"])assert.ok([401,403].includes((await request(actor,token)).status));
+ assert.equal((await request("manager",token,{"x-workspace-mode":"live","x-workspace-owner":"daniel"})).status,403);
+ assert.equal((await request("manager",token,{"sec-fetch-site":"cross-site"})).status,403);
+ for(const body of [{...token,taskId:"101"},{...token,action:"send"},message,{check:"a".repeat(2100)}]){
+   assert.ok((await request("manager",body)).status>=400);
+ }
+ await x.connect();x.failLog=true;await x.send();
+ const {readQualityReceipts}=await import("../src/lib/quality-receipts.ts");
+ const [mail]=await readQualityReceipts(Date.now()-60000,Date.now()+1000,x.dir,x.dir);
+ const result=await request("manager",{check:mail.gaps[0].check});
+ assert.equal(result.headers.get("cache-control"),"private, no-store");
+ assert.deepEqual(await result.json(),{result:"review"});
+ assert.equal(x.raw.length,1);assert.equal(x.checks,1);
+});

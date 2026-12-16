@@ -141,11 +141,14 @@ function matchCalls(calls:Call[],logs:HubSpotRecord[],links:Links|null){
   const candidates=calls.map(c=>{
     const number=phone(c.phone),contact=c.matchStatus==="matched"?digits(c.hubspotContactId):"";
     const minuteId=Math.floor(at(c)/minute);
-    let incomplete=false;
+    let incomplete=false,differentNumber=false;
     const choices=[-2,-1,0,1,2].flatMap(delta=>byMinute.get(minuteId+delta)||[]).filter(row=>{
       if(Math.abs(crmAt(row)-at(c))>windowMs)return false;
       const to=phone(row.properties.hs_call_to_number);
-      if(number&&to)return number===to;
+      if(number&&to){
+        if(number!==to&&contact&&linked(links,row)===contact)differentNumber=true;
+        return number===to;
+      }
       const id=linked(links,row);
       if(!id||!contact)incomplete=true;
       return !!contact&&id===contact;
@@ -153,9 +156,9 @@ function matchCalls(calls:Call[],logs:HubSpotRecord[],links:Links|null){
     for(const row of choices)used.set(row.id,(used.get(row.id)||0)+1);
     const date=riyadhDay(at(c));
     const sameDay=!!contact&&!!byContactDay.get(date+"/"+contact)?.length;
-    return {choices,number,contact,sameDay,incomplete:incomplete||incompleteDays.has(date)};
+    return {choices,number,contact,sameDay,differentNumber,incomplete:incomplete||incompleteDays.has(date)};
   });
-  return candidates.map(({choices,number,contact,incomplete,sameDay},i)=>{
+  return candidates.map(({choices,number,contact,incomplete,sameDay,differentNumber},i)=>{
     // Both the Maqsam call and the CRM activity need exactly one candidate.
     // A manual log elsewhere that day is a reason to review, never a timed match.
     const candidate=choices.length===1?choices[0]:undefined;
@@ -163,25 +166,58 @@ function matchCalls(calls:Call[],logs:HubSpotRecord[],links:Links|null){
     const conflict=!!(candidate&&((contact&&link&&contact!==link)||(links?.get(candidate.id)?.length??0)>1));
     const row=candidate&&!conflict&&used.get(candidate.id)===1?candidate:undefined;
     const confirmed=!!row&&direction(row)==="OUTBOUND"&&!!number&&phone(row.properties.hs_call_to_number)===number;
-    const reason=choices.length>1?"several-records":conflict?"contact-conflict":candidate&&!row?"record-reused":undefined;
+    const reason=choices.length>1?"several-records":conflict?"contact-conflict":candidate&&!row?"record-reused":
+      !candidate&&differentNumber?"different-number":undefined;
     return {match:row?matchingEvidence(row,at(calls[i]),number):undefined,conflict:reason,
       row:confirmed?row:undefined,probable:!!row&&!confirmed,number,contact:conflict?"":contact||linked(links,row),
-      ambiguous:!!choices.length&&!row,incomplete,sameDay};
+      ambiguous:!!reason,incomplete,sameDay};
   });
+}
+// An otherwise unaccounted outbound log to the same number may be owned
+// by the other rep. It is a clue to check, never evidence for a match.
+// Keep the other record, its contact, notes and disposition out of the row.
+function unclaimedTimes(rep:Rep,provider:Call[],records:HubSpotRecord[],end:number){
+  const other=reps.find(r=>r!==rep)!;
+  const dialed=new Map<string,number[]>(),unclaimed=new Map<string,number[]>();
+  const uncertain:number[]=[];
+  function add(index:Map<string,number[]>,number:string,ms:number){
+    const dates=index.get(number)||[];
+    dates.push(ms);index.set(number,dates);
+  }
+  for(const call of provider){
+    if(identity(call)!==other)continue;
+    const number=phone(call.phone);
+    if(number)add(dialed,number,at(call));
+    else uncertain.push(at(call));
+  }
+  for(const log of records){
+    if(log.archived||direction(log)!=="OUTBOUND"||log.properties.hubspot_owner_id!==SDR_OWNERS[other].ownerId)continue;
+    const ms=crmAt(log),number=phone(log.properties.hs_call_to_number);
+    if(!number||!Number.isFinite(ms)||ms>end||dialed.get(number)?.some(ts=>Math.abs(ts-ms)<=windowMs))continue;
+    // It may still be that rep's own call if a nearby dial has no number.
+    if(!uncertain.some(ts=>Math.abs(ts-ms)<=windowMs))add(unclaimed,number,ms);
+  }
+  return unclaimed;
 }
 function qualityForRep(rep:Rep,provider:Call[]|null,records:HubSpotRecord[]|null,links:Links|null,
   bookings:Map<string,number[]>|null,creatorMapped:boolean,start:number,end:number){
-  const calls=(provider||[]).filter(c=>identity(c)===rep);
+  const context=(provider||[]).filter(c=>identity(c)===rep);
+  const calls=context.filter(c=>at(c)>=start);
+  const otherTimes=unclaimedTimes(rep,provider||[],records||[],end);
   const owner=SDR_OWNERS[rep].ownerId;
   const owned=records?.filter(r=>!r.archived&&r.properties.hubspot_owner_id===owner);
   const invalidTime=owned?.some(r=>!Number.isFinite(crmAt(r))&&direction(r)!=="INBOUND");
   const logs=owned?.filter(r=>crmAt(r)<=end);
   const period=logs?.filter(row=>crmAt(row)>=start);
-  const matched=matchCalls(calls,logs||[],links);
+  // A log may fall 90s before midnight and belong to a provider call
+  // another 90s earlier. Evaluate uniqueness before trimming the day.
+  const matched=matchCalls(context,logs||[],links).filter((_,i)=>at(context[i])>=start);
   const rows=calls.map((call,index)=>{
     const {row,probable,number,contact,ambiguous,incomplete,sameDay}=matched[index];
     const date=at(call),duration=call.durationSeconds??null;
-    const sync=!logs?"unknown":row?"logged":probable?"probable":ambiguous?"ambiguous":
+    const rival=!row&&!probable&&!ambiguous&&otherTimes.get(number)?.some(ms=>Math.abs(ms-date)<=windowMs);
+    const conflict=rival?"other-owner":matched[index].conflict;
+    const sync=!logs?"unknown":row?"logged":probable?"probable":ambiguous||rival?"ambiguous":
       (invalidTime||incomplete||!number&&(!contact||!links))?"unknown":
       date+(duration||0)*1000+10*minute>end?"pending":sameDay?"review":"missing";
     const disposition=row?.properties.hs_call_disposition;
@@ -192,7 +228,7 @@ function qualityForRep(rep:Rep,provider:Call[]|null,records:HubSpotRecord[]|null
     const meetingAt=contact&&bookings?(bookings.get(contact)||[]).find(ts=>ts>date):undefined;
     const meeting=meetingAt?"booked":!contact||!bookings||!creatorMapped?"unknown":"none";
     const localDay=new Date(date+180*minute).toISOString().slice(0,10);
-    return {id:key(call),basis,lines,localDay,match:matched[index].match,conflict:matched[index].conflict,
+    return {id:key(call),basis,lines,localDay,match:matched[index].match,conflict,
       review:undefined as ReviewState|undefined,at:date,rep,contact:excerpt(call.contactName,70)||"Contact unknown",last4:number.slice(-4),
       contactUrl:contact?hubspotRecordUrl("contact",contact):undefined,status,answered,duration,sync,
       disposition:disposition&&Object.hasOwn(CALL_DISPOSITION_LABELS,disposition)?CALL_DISPOSITION_LABELS[disposition]:undefined,
@@ -240,7 +276,7 @@ export async function qualityReport(days:Span,{crm,calls,status,receipts=readQua
     read(()=>receipts(start,end),"Message receipts unavailable."),
   ]);
   if(stored&&!stored.length)warnings.push("Maqsam has no stored records. Check the import before relying on totals.");
-  const provider=stored?.length?providerCalls(stored,start,end):null;
+  const provider=stored?.length?providerCalls(stored,start-2*windowMs,end):null;
   const checkpointTime=time(checkpoint?.updatedAt);
   if(!checkpoint?.caughtUp||!Number.isFinite(checkpointTime)||now-checkpointTime>30*minute||checkpoint.from>from)
     warnings.push("Maqsam import is incomplete or delayed. Only stored calls are included.");
