@@ -74,11 +74,8 @@ services:
     logging: *default-logging
 
   dashboard-cache-api:
-    image: sdr-dashboard-cache:${SDR_BUILD_REF:?SDR_BUILD_REF is required}
-    pull_policy: build
-    build:
-      context: "https://github.com/amohamed-alt/SDR-Project.git#${SDR_BUILD_REF:?SDR_BUILD_REF is required}:services/dashboard-cache"
-      dockerfile: Dockerfile
+    image: ghcr.io/amohamed-alt/sdr-project:cache-${SDR_BUILD_REF:?SDR_BUILD_REF is required}
+    pull_policy: missing
     restart: unless-stopped
     depends_on:
       postgres:
@@ -109,11 +106,8 @@ services:
     logging: *default-logging
 
   sdr-dashboard:
-    image: sdr-dashboard:${SDR_BUILD_REF:?SDR_BUILD_REF is required}
-    pull_policy: build
-    build:
-      context: "https://github.com/amohamed-alt/SDR-Project.git#${SDR_BUILD_REF:?SDR_BUILD_REF is required}"
-      dockerfile: Dockerfile
+    image: ghcr.io/amohamed-alt/sdr-project:web-${SDR_BUILD_REF:?SDR_BUILD_REF is required}
+    pull_policy: missing
     restart: unless-stopped
     init: true
     depends_on:
@@ -197,8 +191,8 @@ services:
     logging: *default-logging
 
   maqsam-sync:
-    image: sdr-dashboard:${SDR_BUILD_REF:?SDR_BUILD_REF is required}
-    pull_policy: never
+    image: ghcr.io/amohamed-alt/sdr-project:web-${SDR_BUILD_REF:?SDR_BUILD_REF is required}
+    pull_policy: missing
     restart: unless-stopped
     init: true
     depends_on:
