@@ -79,6 +79,46 @@ function firm(r: HubSpotRecord, url: string): Profile {
     url,
   }
 }
+// These are candidates for a read, never prospects. Only qualifyPortfolio can
+// promote them after HubSpot confirms that there is no deal history.
+export function orderDealChecks(candidates: HubSpotRecord[], clients: Customer[]) {
+  const groups = new Map<string, HubSpotRecord[]>()
+  const remaining: HubSpotRecord[] = []
+  for (const row of candidates) {
+    const p = firm(row, '')
+    const seed = clients.find(
+      (s) =>
+        s.market &&
+        s.market === p.market &&
+        s.industry &&
+        s.industry === p.industry &&
+        p.domain &&
+        s.domain !== p.domain,
+    )
+    if (!seed) {
+      remaining.push(row)
+      continue
+    }
+    const group = groups.get(seed.id) || []
+    if (p.size && p.size === seed.size) group.unshift(row)
+    else group.push(row)
+    groups.set(seed.id, group)
+  }
+  const queue: HubSpotRecord[] = []
+  for (let i = 0; queue.length + remaining.length < candidates.length; i++) {
+    for (const group of groups.values()) if (group[i]) queue.push(group[i])
+  }
+  return [...queue, ...remaining]
+}
+export function renewalChecks(customers: Customer[], at: string) {
+  const start = Date.parse(at.slice(0, 10))
+  return customers
+    .filter((c) => {
+      const left = Date.parse(c.renewal) - start
+      return left >= 0 && left <= 90 * 86400000 && !c.hypothesis
+    })
+    .sort((a, b) => a.renewal.localeCompare(b.renewal))
+}
 export function qualifyPortfolio(
   rows: HubSpotRecord[],
   owners: Map<string, string>,

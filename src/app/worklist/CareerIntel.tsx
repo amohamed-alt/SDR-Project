@@ -72,7 +72,12 @@ export function CareerCoverage({
   today: string
   partial: boolean
 }) {
-  const [group, select] = useState<CoverageStatus | QualityKey | 'all'>('all')
+  const [group, setGroup] = useState<CoverageStatus | QualityKey | 'channelHooks' | 'all'>('all')
+  const [detail, narrow] = useState('')
+  const select = (v: typeof group | ((g: typeof group) => typeof group)) => {
+    setGroup(v)
+    narrow('')
+  }
   const [limit, setLimit] = useState(6)
   const { companies: linked, unlinked } = careerCoverage(tasks)
   const companies = hiringQualityRows(linked)
@@ -87,11 +92,18 @@ export function CareerCoverage({
   }, [historyKey, today, partial, total, complete, previous])
   const trend = partial ? '' : qualityTrend({ date: today, complete, total }, previous[0])
   const counts = Object.fromEntries(groups.map((k) => [k, companies.filter((x) => x.status === k).length]))
-  const flag = flags.find((k) => k === group)
+  const flag = group === 'channelHooks' ? group : flags.find((k) => k === group)
   const matched = companies.filter((x) => (flag ? x.quality?.[flag] : group === 'all' || group === x.status))
+  const hookCount = companies.filter((c) => c.quality?.channelHooks).length
+  const detailsFor = (c: (typeof companies)[number]) =>
+    group === 'review' ? [c.reason] : group === 'fields' ? c.quality?.gaps || [] : []
+  const reasons = [...new Set(matched.flatMap(detailsFor))]
+  const narrowed = matched.filter(
+    (c) => !detail || !reasons.includes(detail) || detailsFor(c).includes(detail),
+  )
   const checked = counts.jobs + counts.empty + counts.route
   const [term, query] = useState('')
-  const visible = matched.filter(({ task }) =>
+  const visible = narrowed.filter(({ task }) =>
     [task.raw.company, task.raw.domain].join(' ').toLowerCase().includes(term.toLowerCase().trim()),
   )
   return (
@@ -125,6 +137,22 @@ export function CareerCoverage({
               </button>
             ))}
           </div>
+          {hookCount > 0 && (
+            <div className={s.head}>
+              <button
+                className={s.clear}
+                type="button"
+                aria-pressed={group === 'channelHooks'}
+                onClick={() => {
+                  select((g) => (g === 'channelHooks' ? 'all' : 'channelHooks'))
+                  setLimit(6)
+                }}
+              >
+                Documented hiring channels or ATS · {hookCount}
+              </button>
+              <small>Ask how applications are handled, even without a verified opening.</small>
+            </div>
+          )}
           {total > 0 && (
             <>
               <div className={s.head}>
@@ -181,6 +209,24 @@ export function CareerCoverage({
               All companies ({companies.length})
             </button>
           </div>
+          {!!reasons.length && (
+            <div className={s.metrics} role="group" aria-label="Filter by reason">
+              {reasons.map((reason) => (
+                <button
+                  type="button"
+                  key={reason}
+                  aria-pressed={reason === detail}
+                  onClick={() => {
+                    narrow(reason === detail ? '' : reason)
+                    setLimit(6)
+                  }}
+                >
+                  <span>{reason}</span>
+                  <b>{matched.filter((c) => detailsFor(c).includes(reason)).length}</b>
+                </button>
+              ))}
+            </div>
+          )}
           <div className={s.records}>
             {visible.slice(0, limit).map(({ task, status, reason, quality }) => {
               const t = task.raw,
@@ -201,6 +247,12 @@ export function CareerCoverage({
                     ) : (
                       <span>Not checked</span>
                     )}
+                    {usableCareer(t) &&
+                      status === 'review' &&
+                      t.ats?.careerUrl &&
+                      h?.sourceUrl !== t.ats.careerUrl && (
+                        <Proof label="Careers link in CRM" url={t.ats.careerUrl} />
+                      )}
                   </div>
                 </div>
               )

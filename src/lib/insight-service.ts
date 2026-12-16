@@ -3,7 +3,7 @@ import { CONNECTED_CALL_DISPOSITION, hubspotRecordUrl } from './config.ts'
 import { type SdrKey, SDR_OWNERS } from './sdr-owners.ts'
 import { type HubSpotRecord } from './types.ts'
 import { callBins, type Outcome, type Timing } from './insight-plan.ts'
-import { qualifyPortfolio } from './insight-opportunities.ts'
+import { qualifyPortfolio, orderDealChecks } from './insight-opportunities.ts'
 
 async function sample(
   type: 'calls' | 'companies',
@@ -79,6 +79,10 @@ async function portfolio() {
     ),
     crm.listOwners(),
   ])
+  const ownerMap = new Map(owners.filter((o) => !o.name.includes('@')).map((o) => [o.id, o.name]))
+  const all = [...clients.rows, ...market.rows]
+  const now = Date.now()
+  const reference = qualifyPortfolio(all, ownerMap, () => '', now).customers
   // The deal rollup is often empty for records with no history. Require direct confirmation.
   const check = market.rows.filter(
     (r) =>
@@ -101,7 +105,10 @@ async function portfolio() {
         { complete: true, allowMissingSources: true },
       )
       for (const r of check) if (associations.get(r.id)?.length === 0) r.properties.num_associated_deals = '0'
-      const missing = check.filter((r) => !associations.has(r.id))
+      const missing = orderDealChecks(
+        check.filter((r) => !associations.has(r.id)),
+        reference,
+      )
       unverified = missing.length
       // Limit follow-up reads and keep every unresolved company out of the shortlist.
       for (let i = 0; i < Math.min(24, missing.length); i += 3) {
@@ -119,10 +126,10 @@ async function portfolio() {
     }
   }
   const result = qualifyPortfolio(
-    [...clients.rows, ...market.rows],
-    new Map(owners.filter((o) => !o.name.includes('@')).map((o) => [o.id, o.name])),
+    all,
+    ownerMap,
     (id) => hubspotRecordUrl('company', id),
-    Date.now(),
+    now,
     clients.partial || market.partial,
   )
   return { ...result, unverified }

@@ -7,6 +7,8 @@ import {
   eventFit,
   qualifyPortfolio,
   similarAccounts,
+  orderDealChecks,
+  renewalChecks,
 } from '../src/lib/insight-opportunities.ts'
 import { hiringBrief, hiringDraft } from '../src/lib/recruiting-brief.ts'
 import { recruitingQuality, qualityTrend } from '../src/lib/recruiting-quality.ts'
@@ -142,6 +144,44 @@ test('portfolio requires a single active product, owner, no open deals and a uni
   assert.deepEqual(ids(result.prospects), ['d', 'h'])
   assert.deepEqual(ids(similarAccounts(result.customers, result.prospects)), ['d'])
   assert.deepEqual(similarAccounts([], result.prospects), [])
+})
+test('bounded checks prioritize diverse matching markets and do not approve unknown deals', () => {
+  const make = (id, industry) => ({
+    id,
+    properties: { name: id, country: 'Egypt', industry, domain: id + '.org', hs_num_open_deals: '0' },
+  })
+  const records = [make('other', 'banking'), make('local', 'it'), make('one', 'it'), make('two', 'retail')]
+  const customers = ['it', 'retail'].map((industry) => ({
+    industry,
+    market: 'Egypt',
+    id: industry,
+    domain: industry + '.org',
+  }))
+  const ranked = orderDealChecks(records, customers)
+  assert.deepEqual(ids(ranked), ['local', 'two', 'one', 'other'])
+  assert.deepEqual(qualifyPortfolio(ranked, new Map(), () => '', now).prospects, [])
+  assert.deepEqual(orderDealChecks(records, []), records)
+})
+test('renewals are internal prompts only, apart from accounts with expansion signals', () => {
+  const records = ['2026-11-02', '2026-10-09', '2026-10-10', '2027-02-01', '', '2026-10-23'].map(
+    (renewal, id) => ({ renewal, id, hypothesis: id === 5 ? 'fit' : '' }),
+  )
+  assert.deepEqual(ids(renewalChecks(records, today)), [2, 0])
+})
+test('documented channel filters show evidence during job-source outages and respect holds', () => {
+  const row = {
+    ...base,
+    recruiting: {
+      posting: ['linkedin'],
+      methods: [],
+      links: [{ channel: 'linkedin', url: 'https://www.linkedin.com/company/sample/jobs/' }],
+      observed: today,
+    },
+    hiring: { status: 'unavailable' },
+  }
+  assert.equal(recruitingQuality(row, now).channelHooks, 'LinkedIn posting')
+  assert.equal(recruitingQuality(row, now + 31 * 86400000).channelHooks, '')
+  assert.equal(recruitingQuality({ ...row, hiringReview: { status: 'open' } }, now), null)
 })
 test('events deduplicate bilingual agendas and route assessment topics to Evalufy', () => {
   const line = 'منى | مديرة الموارد البشرية | الشركة | تقييم مهارات الخريجين | company.org'

@@ -1,4 +1,5 @@
 import { scanBoard } from "./hiring-board.ts";
+import { jobMicrodata } from "./job-microdata.ts";
 import { detectHiringSource, parseJobPostingJsonLd, type DiscoveredJob, type HiringSource } from "./hiring-signals-core.ts";
 import { readEmployerHome, readPublicCareerResource } from "./workspace-ats-home.ts";
 import { publicAtsLink } from "./workspace-ats-fields.ts";
@@ -246,8 +247,11 @@ export async function scanTaskHiring(s: HiringSubject, checkedAt: string, read: 
       rootBody=body;
       const empty = /(?:no (?:current |open )?(?:vacancies|openings|jobs|positions) (?:available|at this time|right now)|لا توجد (?:وظائف|شواغر) (?:حالياً|حاليا|متاحة))/iu.test(body);
       // Discard inactive examples hidden in HTML comments or templates.
-      const structured = (raw:string,link:string) => parseJobPostingJsonLd(
-        raw.replace(/<!--[\s\S]*?-->|<template\b[^>]*>[\s\S]*?<\/template\s*>/gi, " "), link,true);
+      const structured = (raw:string,link:string) => {
+        const json = parseJobPostingJsonLd(
+          raw.replace(/<!--[\s\S]*?-->|<template\b[^>]*>[\s\S]*?<\/template\s*>/gi, " "), link,true);
+        return json.length ? json : jobMicrodata(markup(raw),link,s.domain);
+      };
       // A closed vacancy notice takes precedence over stale structured metadata.
       const roles = empty || closed.test(body) ? [] : structured(html,page);
       const methods = new Map<string,Pick<TaskHiring,"applyVia"|"applyUrl">>();

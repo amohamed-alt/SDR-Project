@@ -24,7 +24,7 @@
   white-space:normal;text-align:left;overflow-wrap:anywhere
 }
 .coverage .more{justify-self:start}
-.coverage .metrics button[aria-pressed=true]{background:#10543d;color:white}
+.coverage .metrics button[aria-pressed=true],.coverage .clear[aria-pressed=true]{background:#10543d;color:white}
 .coverage .metrics button:hover,.coverage .clear:hover,.coverage .more:hover{box-shadow:inset 0 0 0 1px #74ad96}
 .metrics b{font-size:15px;font-variant-numeric:tabular-nums}
 .coverage .head input{

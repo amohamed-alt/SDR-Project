@@ -7,6 +7,7 @@ import {
   corporateDomain,
   eventFit,
   similarAccounts,
+  renewalChecks,
   type Portfolio,
   type Brand,
   type Profile,
@@ -90,13 +91,15 @@ function Accounts({ data, tasks }: { data: Portfolio; tasks: Task[] }) {
     tasks.flatMap((t) => [t.raw.companyId, corporateDomain(t.raw.domain)]).filter(Boolean),
   )
   const buyers = active.filter((c) => c.hypothesis)
-  const similar = similarAccounts(
-    seeds,
-    data.prospects.filter((p) => !conflicts.has(p.domain) && !conflicts.has(p.id)),
-  )
-  const list = active.filter((c) =>
-    [c.company, c.industry, c.market, c.owner].join(' ').toLowerCase().includes(query.toLowerCase()),
-  )
+  const reviews = renewalChecks(active, data.asOf)
+  const candidates = data.prospects.filter((p) => !conflicts.has(p.domain) && !conflicts.has(p.id))
+  const similar = similarAccounts(seeds, candidates)
+  const available = new Map(active.map((c) => [c.id, similarAccounts([c], candidates).length]))
+  const list = active
+    .filter((c) =>
+      [c.company, c.industry, c.market, c.owner].join(' ').toLowerCase().includes(query.toLowerCase()),
+    )
+    .sort((a, b) => (available.get(b.id) || 0) - (available.get(a.id) || 0))
   const target = filter === 'Talentera' ? 'Evalufy' : 'Talentera'
   return (
     <>
@@ -128,7 +131,7 @@ function Accounts({ data, tasks }: { data: Portfolio; tasks: Task[] }) {
           {!!data.unverified &&
             ' Deal history could not be confirmed for ' +
               data.unverified +
-              ' companies. They were excluded from matching.'}
+              ' companies. They were excluded. Up to 24 extra checks prioritize clients’ markets and industries.'}
         </p>
         <p className={s.intro}>
           {active.length} active accounts with one recorded {filter} package and no recorded open deal.{' '}
@@ -166,6 +169,28 @@ function Accounts({ data, tasks }: { data: Portfolio; tasks: Task[] }) {
             data.
           </p>
         )}
+        {!!reviews.length && (
+          <>
+            <h3>Renewals in the next 90 days · {reviews.length}</h3>
+            <p>Questions for account owners. These renewals have no confirmed cross-sell signal.</p>
+            {reviews.map((c) => (
+              <details className={s.details} key={c.id}>
+                <summary>
+                  {c.renewal} · <bdi>{c.company}</bdi> · {c.owner}
+                </summary>
+                <Company record={c} />
+                <p>
+                  Current plan · {c.evidence}. Confirm contract and entitlements with {c.owner} first.
+                </p>
+                <p lang="ar" dir="rtl">
+                  {target === 'Evalufy'
+                    ? 'قبل التجديد، هل تقييم المتقدمين قبل المقابلات ضمن الباقة الحالية؟ ولو لأ، هل العميل طلب مساعدة في الخطوة دي؟'
+                    : 'قبل التجديد، هل عند العميل نظام بيجمع الطلبات ونتائج التقييم؟ وهل طلب ربطهم في مكان واحد؟'}
+                </p>
+              </details>
+            ))}
+          </>
+        )}
       </section>
       <section className={s.card}>
         <h3>Similar accounts · {filter}</h3>
@@ -197,7 +222,9 @@ function Accounts({ data, tasks }: { data: Portfolio; tasks: Task[] }) {
               />{' '}
               <bdi>{c.company}</bdi>
             </span>
-            <small>{[c.market, c.industry, c.size].filter(Boolean).join(' · ')}</small>
+            <small>
+              {[c.market, c.industry, c.size].filter(Boolean).join(' · ')} · {available.get(c.id)} similar
+            </small>
           </label>
         ))}
         {list.length === 0 && <p>No eligible reference customers.</p>}

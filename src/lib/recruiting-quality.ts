@@ -35,6 +35,17 @@ export function recruitingQuality(t: WorkspaceTask, now = Date.now()) {
   )
     conflict.push('HR email lacks a linked source')
   return {
+    channelHooks: [
+      b.hooks.includes('email') ? 'CVs by email' : '',
+      b.hooks.includes('emailPost') ? 'Email in a LinkedIn ad' : '',
+      b.hooks.includes('post') ? 'LinkedIn posting' : '',
+      b.hooks.includes('apply') ? 'LinkedIn Apply' : '',
+      b.hooks.includes('form') ? 'CV form' : '',
+      b.trusted ? b.named : '',
+    ]
+      .filter(Boolean)
+      .join(' · '),
+    gaps: fields,
     fields: fields.length ? 'Missing ' + fields.join(', ') : '',
     stale: stale.length ? 'Missing, future or over ' + evidenceDays + ' days old · ' + stale.join(', ') : '',
     conflict: conflict.join(' · '),
