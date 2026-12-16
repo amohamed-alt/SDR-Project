@@ -155,29 +155,72 @@
 .twApp .ownerTag:hover {
   border-color: #94d7b6;
 }
+.twApp .demoLabel {
+  display: none;
+}
 .twApp .hero {
+  --brand-ink: #24333b;
+  --mark-size: clamp(86px, 7.5vw, 114px);
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) auto minmax(max-content, 1fr);
   background:
-    radial-gradient(ellipse at 55% 128%, #feffe7 1%, #f4ffcf8a 21%, transparent 50%),
-    radial-gradient(ellipse at 65% -40%, #a8ead6, transparent 60%),
-    linear-gradient(110deg, #eefaf2 2%, #dff8eb 43%, #cff4df 77%, #e3f5ef);
-  border-color: #d2ebdc;
+    radial-gradient(ellipse at 48% 120%, #dfefe370, transparent 58%),
+    linear-gradient(110deg, #f9fcfa 5%, #fff9e8 54%, #eff8f2 84%);
+  border-color: #dce8df;
   min-height: 159px;
+}
+.twApp .heroMark {
+  position: relative;
+  width: var(--mark-size);
+  height: var(--mark-size);
+  pointer-events: none;
+  background: #fff;
+  border-radius: 50%;
+  box-shadow: 0 8px 18px #24333b12, 0 2px 4px #24333b0b;
+}
+.twApp .heroMark img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: left center;
+}
+.twApp .heroMark::before,
+.twApp .heroMark::after {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  border-radius: 50%;
+  pointer-events: none;
+}
+.twApp .heroMark::before {
+  inset: -150%;
+  background:
+    radial-gradient(circle, #02a54d14 0 22%, transparent 22.2% 32%, #00884b1c 32.1% 32.3%, transparent 32.5% 48%, #f8a51b2b 48.1% 48.3%, transparent 48.6%),
+    conic-gradient(from 218deg, transparent 0 9%, #ffc01529 9% 23%, transparent 23% 42%, #c9da2c24 42% 55%, transparent 55% 68%, #02a54d14 68% 84%, transparent 84%);
+  mask-image: radial-gradient(circle, black 0 38%, transparent 70%);
+}
+.twApp .heroMark::after {
+  inset: -23%;
+  border: 1px solid #fff;
+  box-shadow: 0 0 0 1px #00884b13, 0 0 0 16px #ffffff4d;
+}
+.twApp .greeting {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .twApp .greeting .date,
 .twApp .greeting p,
 .twApp .daily p {
-  color: #4d7163;
+  color: #435e56;
 }
 .twApp .greeting h1,
 .twApp .daily h3,
 .twApp .greeting p strong {
-  color: var(--ink);
+  color: var(--brand-ink);
 }
-.twApp .art {
-  filter: drop-shadow(2px 16px 12px #31765920);
-}
-.twApp .art img {
-  filter: hue-rotate(-110deg) saturate(1.21);
+.twApp .hero .daily {
+  justify-self: end;
 }
 .twApp .daily {
   padding-block: 14px;
@@ -185,9 +228,8 @@
 .twApp .greeting h1 {
   font-size: clamp(22px, 2.1vw, 35px);
 }
-.twApp .greeting h1 svg,
 .twApp .date svg {
-  color: #0a975e;
+  color: var(--green);
 }
 .twApp .btn.primary {
   background: linear-gradient(169deg, #13a66b, #058655 58%, #00734c);
@@ -548,6 +590,20 @@
   }
 }
 @media (max-width: 1119px) {
+  .twApp .tools .sync.preview:has(.demoLabel) {
+    width: auto;
+    flex: none;
+    padding: 5px 8px;
+  }
+  .twApp .tools .sync.preview .demoLabel {
+    display: inline;
+  }
+  .twApp .sync .demoLabel + svg {
+    display: none;
+  }
+  .twApp .hero {
+    --mark-size: 74px;
+  }
   .twApp .details {
     position: fixed;
     max-height: 100dvh;
@@ -637,7 +693,23 @@
 }
 @media (max-width: 750px) {
   .twApp .hero {
+    --mark-size: clamp(64px, 19vw, 90px);
+    grid-template-columns: minmax(0, 1fr) auto;
     min-height: 190px;
+  }
+  .twApp .heroMark::before {
+    inset: -86%;
+  }
+  .twApp .heroMark::after {
+    inset: -12%;
+    box-shadow: 0 0 0 7px #ffffff4d;
+  }
+  .twApp .hero .greeting p {
+    max-width: none;
+  }
+  .twApp .hero .daily {
+    grid-column: 1 / -1;
+    justify-self: stretch;
   }
   .twApp .daily {
     padding-block: 0;

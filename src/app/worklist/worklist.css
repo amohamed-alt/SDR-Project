@@ -500,90 +500,8 @@
   gap: 12px;
   padding: 22px 2.3% 22px 2.8%;
   margin-bottom: var(--gap);
-  background:
-    radial-gradient(ellipse at 59% 125%, #fff1eb 0%, #ffe6f29e 21%, transparent 50%),
-    radial-gradient(ellipse at 63% -40%, #c0fce4, transparent 52%),
-    linear-gradient(110deg, #ebfcf8 2%, #e1fcf3 43%, #d9fcef 77%, #e6fcf5);
   border: 1px solid #dbf8ed;
   box-shadow: 0 1px 3px #234f3c05;
-}
-.twApp .orbitLines,
-.twApp .orbitLines i {
-  position: absolute;
-  pointer-events: none;
-  z-index: -2;
-}
-.twApp .orbitLines {
-  inset: 0;
-  overflow: hidden;
-  mask-image: linear-gradient(90deg, transparent 14%, black 40%, black 92%, transparent);
-}
-.twApp .orbitLines i {
-  height: 137%;
-  width: 61%;
-  left: 26%;
-  top: -17%;
-  border-radius: 50%;
-  border: 1.3px solid #ffffffb0;
-  transform: rotate(-15deg);
-}
-.twApp .orbitLines i:nth-child(2) {
-  transform: rotate(-15deg) scale(1.12);
-  opacity: 0.7;
-}
-.twApp .orbitLines i:nth-child(3) {
-  transform: rotate(-15deg) scale(1.28);
-  opacity: 0.66;
-}
-.twApp .orbitLines i:nth-child(4) {
-  transform: rotate(-15deg) scale(1.44);
-  opacity: 0.47;
-}
-.twApp .orbitLines i:first-child:after,
-.twApp .orbitLines i:nth-child(2):before {
-  content: '';
-  position: absolute;
-  left: 24%;
-  top: 6%;
-  border-radius: 50%;
-  background: white;
-  box-shadow: 0 0 10px 3px #ffffff88;
-  width: 7px;
-  height: 7px;
-}
-.twApp .orbitLines i:nth-child(2):before {
-  left: auto;
-  right: 28%;
-  top: 94%;
-  width: 5px;
-  height: 5px;
-}
-.twApp .art {
-  position: absolute;
-  height: 116%;
-  aspect-ratio: 1.255;
-  left: 55%;
-  top: -7%;
-  translate: -50% 0;
-  z-index: -1;
-  pointer-events: none;
-  filter: drop-shadow(3px 14px 14px #08764e2b);
-}
-.twApp .art img {
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-  animation: tw-float 9s ease-in-out infinite;
-  transform-origin: center;
-}
-@keyframes tw-float {
-  0%,
-  100% {
-    transform: translateY(-1.2%) rotate(-5deg);
-  }
-  50% {
-    transform: translateY(1%) rotate(4deg);
-  }
 }
 .twApp .greeting {
   padding-bottom: 2px;
@@ -608,24 +526,6 @@
   margin: 11px 0 8px;
   line-height: 1.24;
 }
-.twApp h1 svg {
-  color: #13926a;
-  animation: tw-twinkle 5s infinite;
-  transform-origin: center;
-}
-@keyframes tw-twinkle {
-  0%,
-  70%,
-  100% {
-    transform: scale(1);
-  }
-  82% {
-    transform: scale(0.87) rotate(-6deg);
-  }
-  93% {
-    transform: scale(1.07) rotate(8deg);
-  }
-}
 .twApp .greeting p {
   color: #537064;
   font-size: 14px;
@@ -635,8 +535,9 @@
   color: #2b4f40;
 }
 .twApp .greeting p b {
+  white-space: nowrap;
   font-weight: 600;
-  color: #db4f64;
+  color: #af3041;
 }
 .twApp .daily {
   padding: 17px 25px 17px 20px;
@@ -2070,9 +1971,6 @@
   .twApp .columns:not(.single) {
     grid-template-columns: minmax(0, 1fr) 316px;
   }
-  .twApp .art {
-    left: 54%;
-  }
   .twApp .greeting p {
     font-size: 13.5px;
   }
@@ -2100,11 +1998,6 @@
   .twApp .hero {
     padding: 18px 2.1%;
     min-height: 154px;
-  }
-  .twApp .art {
-    height: 103%;
-    top: -1%;
-    left: 54%;
   }
   .twApp .profmain h2 {
     font-size: 17px;
@@ -2170,10 +2063,6 @@
     width: 56px;
     height: 56px;
   }
-  .twApp .art {
-    height: 95%;
-    top: 2.5%;
-  }
   .twApp .daily {
     gap: 10px;
   }
@@ -2193,11 +2082,6 @@
   }
 }
 @media (min-width: 901px) and (max-width: 1010px) {
-  .twApp .shell:not(.collapsed) .art {
-    height: 80%;
-    top: 10%;
-    left: 54%;
-  }
   .twApp .shell:not(.collapsed) .meter {
     width: 58px;
   }
@@ -2309,10 +2193,6 @@
   .twApp .content {
     padding-top: 17px;
   }
-  .twApp .art {
-    height: 88%;
-    top: 6%;
-  }
   .twApp .greeting h1 {
     font-size: 23px;
   }
@@ -2360,11 +2240,6 @@
   .twApp .greeting p {
     font-size: 13px;
   }
-  .twApp .art {
-    left: 80%;
-    top: 0;
-    height: 92%;
-  }
   .twApp .daily {
     padding: 0;
     gap: 10px;
@@ -2400,9 +2275,6 @@
   }
   .twApp .meter circle:first-child {
     stroke: #d2f5e8;
-  }
-  .twApp .art img {
-    object-fit: contain;
   }
 }
 @container (max-width:760px) {
@@ -2604,17 +2476,9 @@
     min-height: 178px;
     border-radius: 17px;
   }
-  .twApp .art {
-    height: 66%;
-    top: 0;
-    left: 87%;
-  }
   .twApp .greeting h1 {
     font-size: clamp(18px, 4.85vw, 23px);
     margin: 9px 0 6px;
-  }
-  .twApp .greeting h1 svg {
-    display: none;
   }
   .twApp .greeting p {
     font-size: 12px;
@@ -2693,10 +2557,6 @@
   .twApp .hero {
     padding: 14px;
   }
-  .twApp .art {
-    left: 90%;
-    height: 62%;
-  }
   .twApp .tableview .who .face {
     width: 28px;
     height: 28px;
@@ -2752,15 +2612,6 @@
 }
 
 /* Keep the worklist usable even with a short browser window. */
-@media (min-width: 1250px) {
-  .twApp .art {
-    height: 98%;
-    top: 1%;
-  }
-  .twApp .art img {
-    transform-origin: center;
-  }
-}
 @media (max-height: 840px) {
   .twApp .rail nav {
     padding: 19px 0;
@@ -2839,12 +2690,6 @@
   }
   .twApp .details {
     top: 8px;
-  }
-}
-@media (min-width: 751px) and (max-width: 1249px) {
-  .twApp .art {
-    height: 91%;
-    top: 4.5%;
   }
 }
 .twApp .railscroll {

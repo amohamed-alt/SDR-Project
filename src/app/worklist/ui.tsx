@@ -1,9 +1,8 @@
 import { useState, useRef, useEffect, useLayoutEffect, useId, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { motion, AnimatePresence, useReducedMotion, useMotionValue, useSpring } from 'motion/react'
+import { motion, AnimatePresence, useReducedMotion } from 'motion/react'
 import { CalendarDays, Mail, Phone, Play, Check, X, CheckCheck } from 'lucide-react'
 import { type Kind, type Person } from './queue'
-import knot from './helix.webp'
 import { Building2, MessageCircle } from 'lucide-react'
 import Link from 'next/link'
 import Image from 'next/image'
@@ -291,41 +290,9 @@ export function Hero({
   }, [done])
   const hour = new Date().getHours(),
     greet = hour < 12 ? 'morning' : hour < 17 ? 'afternoon' : 'evening'
-  const reduce = useReducedMotion(),
-    mx = useMotionValue(0),
-    my = useMotionValue(0)
-  const config = { stiffness: 90, damping: 14 },
-    x = useSpring(mx, config),
-    y = useSpring(my, config)
+  const reduce = useReducedMotion()
   return (
-    <section
-      className="hero"
-      onPointerMove={(e) => {
-        if (reduce || e.pointerType !== 'mouse') return
-        const b = e.currentTarget.getBoundingClientRect()
-        mx.set(23 * ((e.clientX - b.left) / b.width - 0.5))
-        my.set(13 * ((e.clientY - b.top) / b.height - 0.5))
-      }}
-      onPointerLeave={() => {
-        mx.set(0)
-        my.set(0)
-      }}
-    >
-      <div className="orbitLines">
-        <i />
-        <i />
-        <i />
-        <i />
-      </div>
-      <motion.div
-        className="art"
-        style={{ x, y }}
-        initial={{ opacity: 0, scale: 0.8, rotate: -15 }}
-        animate={{ opacity: 1, scale: 1, rotate: 0 }}
-        transition={{ ...spring, stiffness: 100, damping: 14 }}
-      >
-        <Image unoptimized priority src={knot} alt="" draggable="false" />
-      </motion.div>
+    <section className="hero">
       <div className="greeting">
         <div className="date">
           <CalendarDays size={15} />
@@ -338,7 +305,6 @@ export function Hero({
         </div>
         <h1>
           Good {greet}, {name.split(' ')[0]}
-          <Shine />
         </h1>
         <p>
           {total > done ? (
@@ -363,6 +329,10 @@ export function Hero({
           )}
         </p>
       </div>
+      <div className="heroMark" aria-hidden="true">
+        {/* The first 46 units of the original wordmark are the square Talentera symbol. */}
+        <Image unoptimized src="/talentera-logo-light.svg" alt="" width={170} height={46} draggable={false} />
+      </div>
       <div className="daily">
         <div className="meter">
           <svg viewBox="0 0 100 100">
@@ -373,9 +343,9 @@ export function Hero({
               r="43"
               stroke="url(#meter)"
               strokeLinecap="round"
-              initial={{ pathLength: 0 }}
+              initial={false}
               animate={{ pathLength: pending || partial ? 0 : pct / 100 }}
-              transition={{ duration: 0.86, ease: [0.22, 0.85, 0.35, 1] }}
+              transition={{ duration: reduce ? 0 : 0.6, ease: [0.22, 0.85, 0.35, 1] }}
             />
             <defs>
               <linearGradient id="meter">

@@ -846,10 +846,12 @@ export default function Desk({ session }: { session: WorkSession }) {
               <div className="tools">
                 <button
                   className={'sync ' + (demo || readOnly ? 'preview' : '')}
-                  title={stamp ? 'Last sync ' + stamp + ' · Refresh' : 'Refresh data'}
+                  aria-label={demo ? 'Local preview · Sample data only' : undefined}
+                  title={demo ? 'Local preview · Sample data only' : stamp ? 'Last sync ' + stamp + ' · Refresh' : 'Refresh data'}
                   onClick={refresh}
                   disabled={loading || demo}
                 >
+                  {demo && <span className="demoLabel">Demo</span>}
                   <RefreshCw className={loading ? 'turning' : ''} size={14} />
                   <span>
                     {demo
