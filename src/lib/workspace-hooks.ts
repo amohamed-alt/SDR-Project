@@ -7,26 +7,29 @@ import {replyDraft} from "./draft-asks.ts";
 import {checkMeetings,feedbackFor,rememberBooking,type MeetingRef} from "./meeting-feedback.ts";
 import {caseIds,type ExampleId} from "./conversation-examples.ts";
 import {bindReplyEvidence,readLabel} from "./reply-evidence.ts";
-import {emptyEvidence} from "./reply-options.ts";
+import {emptyEvidence,type ReplyEvidence} from "./reply-options.ts";
 import {copyAngle} from "./workspace-copy-angles.ts";
 import type {WorkspaceTask} from "./workspace-task-types.ts";
 
 const channels=["email","whatsapp","linkedin"] as const;
 type Channel=typeof channels[number];
 type Variant={example?:ExampleId;label:string;lang:string;market:string;sector:string;news:boolean};
-type Touch=Variant&{operator?:"rep"|"manager";at:number;channel:Channel;person:string;owner:string};
-type MeetingLink={id:string;ownerId:string;scheduledEnd?:number;operator?:MeetingRef["operator"]};
+type Touch=Variant&{account?:string;operator?:"rep"|"manager";at:number;channel:Channel;person:string;owner:string};
+type MeetingLink={companyId?:string;id:string;ownerId:string;scheduledEnd?:number;operator?:MeetingRef["operator"]};
 type Crm=Pick<typeof import("./hubspot.ts"),"batchRead"|"readAssociations">;
 type Outcome="held"|"upcoming"|"changed"|"noShows"|"unverified";
-export type HookRow=Omit<Touch,"at"|"person">&Record<Outcome,number>&{
+export type HookRow=Omit<Touch,"at"|"person"|"account">&Record<Outcome,number>&{
   evidence?:ReturnType<typeof emptyEvidence>;
   people:number;sent:number;replies:number;positive:number;meetings:number;fullWindow:number;qualified:number;notQualified:number;
 };
 const day=86400000;
 const sha=(...args:string[])=>createHash("sha256").update(JSON.stringify(args)).digest("hex");
 const folder=(root?:string)=>path.join(root??process.env.SDR_WORKSPACE_DIR??"/app/data/workspace","hooks-v1");
-const key=(owner:string,id:string,cid:string,c:Channel,body:string,subject?:string)=>
- sha(owner,id,cid,c,body.trim().replace(/\r\n/g,"\n"),c==="email"?subject?.trim()||"":"");
+// Index by company as well as contact where available. Keep the legacy
+// namespace readable only for equally unscoped events.
+const accountKey=(owner:string,cid:string,company?:string)=>company?sha("account",owner,cid,company):undefined;
+const key=(owner:string,id:string,cid:string,c:Channel,body:string,subject?:string,company?:string)=>
+ sha(owner,id,cid,...(company?["account",company]:[]),c,body.trim().replace(/\r\n/g,"\n"),c==="email"?subject?.trim()||"":"");
 async function save(file:string,data:object,once=false){
  await mkdir(path.dirname(file),{recursive:true,mode:0o700});
  try{await writeFile(file,JSON.stringify(data),{mode:0o600,flag:once?"wx":"w"});return true}
@@ -39,7 +42,7 @@ async function read<T>(file:string):Promise<T|null>{
 type Result={questions?:import("./draft-asks.ts").ReplyQuestions;caseId?:ExampleId;suggestedExample?:ExampleId;source?:unknown;draft:DraftSet;angle?:number;local?:boolean;localChannels?:readonly string[];newsChannels?:readonly string[]};
 // The key is bound to the actual text, including the subject, and to this recipient.
 // Never persist the message, recipient details, or the provider's raw response here.
-export async function rememberDraft(t:Pick<WorkspaceTask,"owner"|"id"|"contactId"|"country"|"sector">,lang:OutreachLanguage,r:Result,root?:string){
+export async function rememberDraft(t:Pick<WorkspaceTask,"owner"|"id"|"contactId"|"country"|"sector">&Partial<Pick<WorkspaceTask,"companyId">>,lang:OutreachLanguage,r:Result,root?:string){
  if(!t.contactId||r.local)return;
  const label=copyAngle(t.owner,r.angle).angleLabel;
  const hint=r.caseId??r.suggestedExample;
@@ -49,7 +52,7 @@ export async function rememberDraft(t:Pick<WorkspaceTask,"owner"|"id"|"contactId
  for(const option of [r.draft,reply])for(const draft of [option,withSender(option,t.owner,lang,"abdullah")]){
   for(const c of channels){
    if(!draft[c]||r.localChannels?.includes(c)||r.newsChannels?.includes(c))continue;
-   const k=key(t.owner,t.id,t.contactId,c,draft[c],draft.subject);
+   const k=key(t.owner,t.id,t.contactId,c,draft[c],draft.subject,t.companyId);
    if(done.has(k))continue;
    done.add(k);
    const goal=reply[c]===r.draft[c]?"":option===reply?" · Reply":" · Meeting";
@@ -58,15 +61,15 @@ export async function rememberDraft(t:Pick<WorkspaceTask,"owner"|"id"|"contactId
   }
  }
 }
-type Message={taskId:string;contactId:string;channel:Channel;body:string;subject?:string};
+type Message={companyId?:string;taskId:string;contactId:string;channel:Channel;body:string;subject?:string};
 export async function trackTouch(owner:string,m:Message,root?:string,delegated=false){
- const k=key(owner,m.taskId,m.contactId,m.channel,m.body,m.subject),base=folder(root);
+ const k=key(owner,m.taskId,m.contactId,m.channel,m.body,m.subject,m.companyId),base=folder(root);
  const variant=await read<Variant>(path.join(base,"variants",k))||
   {label:"Edited or local",lang:/[\u0600-\u06ff]/.test(m.body)?"ar":"en",market:"",sector:"",news:false};
- const person=sha(owner,m.contactId);
- const row:Touch={...variant,operator:delegated?"manager":"rep",at:Date.now(),person,owner,channel:m.channel};
+ const person=sha(owner,m.contactId),account=accountKey(owner,m.contactId,m.companyId);
+ const row:Touch={...variant,account,operator:delegated?"manager":"rep",at:Date.now(),person,owner,channel:m.channel};
  if(!await save(path.join(base,"sent",k),row,true))return;
- await save(path.join(base,"latest",person,m.channel),{k});
+ await save(path.join(base,"latest",account??person,m.channel),{k});
 }
 // A pause without a matched touch is not evidence for any angle. Keep
 // one flag per list/contact per day and no message or CRM IDs.
@@ -96,14 +99,18 @@ export async function trackOutcome(owner:string,contactId:string,outcome:"reply"
  if(outcome==="meeting"&&meeting&&validLink(meeting)){
    await rememberBooking({id:meeting.id,ownerId:meeting.ownerId,owner,person,at:Date.now(),scheduledEnd:meeting.scheduledEnd,operator:meeting.operator},root).catch(()=>{});
  }
+ const account=accountKey(owner,contactId,outcome==="meeting"?meeting?.companyId:reply?.companyId);
+ let pack:ReplyEvidence["pack"];
  const reported=outcome!=="meeting"&&reply?Math.min(Date.now(),reply.at):Date.now();
  let latest="",at=reported-14*day;
  for(const c of channel?[channel]:channels){
-  const link=await read<{k:string}>(path.join(base,"latest",person,c));
+  const link=await read<{k:string}>(path.join(base,"latest",account??person,c));
   if(!link||!/^[a-f0-9]{64}$/.test(link.k))continue;
   const row=await read<Touch>(path.join(base,"sent",link.k));
-  if(row&&row.person===person&&row.channel===c&&row.owner===owner&&row.at>at&&row.at<=reported){
+  if(row&&row.person===person&&row.account===account&&row.channel===c&&row.owner===owner&&row.at>at&&row.at<=reported){
     at=row.at;latest=link.k;
+    pack=row.example&&caseIds.includes(row.example)&&(row.lang==="en"||row.lang==="ar")
+      ?{example:row.example,language:row.lang}:undefined;
   }
  }
  // Freeze the first association even when there was no written message.
@@ -125,7 +132,7 @@ export async function trackOutcome(owner:string,contactId:string,outcome:"reply"
  }
  await save(path.join(base,"outcomes",latest+"."+outcome),event,true);
  if(outcome!=="meeting"&&channel&&reply){
-   await bindReplyEvidence({owner,contactId,companyId:reply.companyId},reply.at,{k:latest,channel},root).catch(()=>{});
+   await bindReplyEvidence({owner,contactId,companyId:reply.companyId},reply.at,{k:latest,channel,pack},root).catch(()=>{});
  }
  return true;
 }

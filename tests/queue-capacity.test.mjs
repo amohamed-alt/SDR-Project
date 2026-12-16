@@ -79,3 +79,44 @@ test("a shared-line warning reveals no related names or numbers and never equate
  assert.equal(sharedNumber(row(3,0),[row(2,0)]),false);
  assert.equal(sharedNumber(a,undefined),false);
 });
+
+test("a 105-task morning separates 66 distinct open numbers, seven later and the nine-stock top-up",async()=>{
+ const ready=Array.from({length:59},(_,i)=>row(100+i,100+i,{managedNew:true}));
+ const timed=Array.from({length:7},(_,i)=>row(300+i,300+i,{...later,due:new Date(now+60_000*(i+1)).toISOString()}));
+ const other=[
+  ...Array.from({length:12},(_,i)=>row(500+i,500+i,{type:"EMAIL"})),
+  ...Array.from({length:16},(_,i)=>row(600+i,100+i,{managedNew:true})),
+  ...Array.from({length:5},(_,i)=>row(700+i,700+i,{doNotContact:true})),
+  ...Array.from({length:6},(_,i)=>row(800+i,0))
+ ];
+ const original=[...ready,...timed,...other];
+ const saved=structuredClone(original);
+ const start=state(original);
+ assert.equal(start.total,105);assert.equal(start.numbers,66);
+ assert.equal(start.now,59);assert.equal(start.timed,7);assert.equal(start.held,0);
+ const extra=Array.from({length:9},(_,i)=>row(900+i,900+i,{managedNew:true,country:i<5?"SA":"AE"}));
+ const after=[...original,...extra],before=state(after,[],now+59999);
+ assert.deepEqual([before.total,before.numbers,before.now,before.timed,before.held],[114,75,68,7,0]);
+ assert.equal(before.nextTimed,now+60000);assert.equal(before.queue.has("300"),false);
+ const due=state(after,[],now+60000);
+ assert.equal([...due.queue][0],"300");
+ assert.equal(due.callbacks,1);assert.equal(due.timed,6);assert.equal(due.now,69);
+ assert.equal(due.nextTimed,now+120000);
+ for(let i=0;i<=75;i++){
+  const finished=state(after,Array.from(state(after,[],now+7*60000).queue).slice(0,i),now+7*60000);
+  assert.equal(finished.now,75-i);assert.equal(finished.numbers,75);assert.equal(finished.held,i);
+  assert.equal(finished.now+finished.timed+finished.held,finished.numbers);
+ }
+ assert.deepEqual(original,saved);
+});
+test("a number can belong to only one bucket even with duplicate callbacks and stopped shared lines",()=>{
+ const rows=[row(1,1,later),row(2,1,later),row(3,1),row(4,4,later),row(5,4,{doNotContact:true}),
+   row(6,6,{due:""}),row(7,7,{type:"EMAIL",...later}),row(8,8),row(9,9,{...later,contactId:"18"})];
+ const before=state(rows);
+ assert.deepEqual([before.numbers,before.now,before.timed,before.held],[5,0,2,3]);
+ assert.equal(before.nextTimed,now+60000);
+ const due=state(rows,[],now+60000);
+ assert.deepEqual([due.now,due.timed,due.held],[2,0,3]);
+ assert.equal(due.nextTimed,undefined);
+ assert.doesNotMatch(JSON.stringify(before),/966500|First touch/);
+});

@@ -16,7 +16,7 @@ import {MaqsamCallButton} from "./MaqsamCallButton";
 import {WorkspaceAts} from "./WorkspaceAts";
 import {FindPhone} from "./FindPhone";
 import {TrialRecovery} from "./TrialRecovery";
-import {replyKinds, replyLabels, type ReplyKind} from "@/lib/reply-options";
+import {invitationHeld,replyKinds, replyLabels, type ReplyKind} from "@/lib/reply-options";
 import {summarizeTrials,suggestedStep,type Trials} from "@/lib/trial-sequence";
 import {WorkspaceLog} from "./WorkspaceLog";
 import {safeLinkedInProfileUrl} from "@/lib/linkedin-profile";
@@ -28,6 +28,7 @@ import {WorkspaceGmail} from "./WorkspaceGmail";
 import {sharedNumber} from "@/lib/queue-capacity";
 import {relatedTasks} from "@/lib/workspace-queue";
 import {marketTime} from "@/lib/market-time";
+import {ReplyExample} from "./ReplyExample";
 import {ConversationGuide} from "./ConversationGuide";
 import {firstWorkExample,caseOptions} from "@/lib/conversation-examples";
 import {chooseCase,caseFor,meetingAgenda,sampleText,type ExampleId} from "@/lib/conversation-kit";
@@ -177,6 +178,7 @@ function Contact({task,siblings,onStop,ai,onComplete,onReschedule,canWork,onPend
  const returned=returns.find(t=>!channelBlocked(task,t.channel)&&!progress[t.channel]);
  const [paused,setPaused]=useState(progress.replied);
  const [uncertain,setUncertain]=useState<boolean|"review">(false);
+ const holdInvite=paused&&invitationHeld(progress.evidence?.value);
  const externalPending=!!returned&&!paused&&!uncertain&&!recovery;
  function discardReturns(keys?:StopKeys){
    for(const c of ["whatsapp","linkedin"] as const)if(!keys||keys[c])clearReview(task,managerMode,c);
@@ -444,7 +446,7 @@ function Contact({task,siblings,onStop,ai,onComplete,onReschedule,canWork,onPend
     {canWork&&!task.doNotContact&&!task.ownershipConflict&&!recovery&&!researchTask&&<div className={styles.row}>
       <ConversationGuide stopRef={stopDialog} task={task} language={language} example={example} onSelect={selectExample}
        paused={paused} connected={!!progress.connected} pending={busy}
-       onCalendar={!externalPending&&!task.emailOptOut&&task.email?()=>scheduler.current?.click():undefined}
+       onCalendar={!holdInvite&&!externalPending&&!channelBlocked(task,"email")&&task.email?()=>scheduler.current?.click():undefined}
        onStop={linked&&!simulate&&onStop?stopOutreach:undefined}
        onPause={linked&&!paused?()=>void pause(true,false):undefined}
        onLocal={allowed&&!blocked&&!writing&&!progress.connected&&!externalPending?localDrafts:undefined}
@@ -482,18 +484,13 @@ function Contact({task,siblings,onStop,ai,onComplete,onReschedule,canWork,onPend
       <div>{replyKinds.filter(k=>k!=="unknown").map(k=><button type="button" disabled={busy} key={k}
        aria-pressed={progress.evidence?.value===k} onClick={()=>labelReply(k)}>{replyLabels[k]}</button>)}</div>
       <small>{progress.evidence.value==="declined"?"Keep outreach paused. If they requested no further contact, use Talk track to record the stop.":
+       holdInvite?"Share only what they asked for. Review their reply before offering a time.":
        "Pick what they said. Select again to clear. A label never sends an invite or resumes outreach."}</small>
       {progress.evidence.value==="declined"&&onStop&&<div><button type="button" disabled={busy} onClick={()=>stopDialog.current?.()}>Asked for no further contact…</button></div>}
      </div>}
-     {progress.evidence?.value==="example"&&!channelBlocked(task,progress.evidence.channel)&&<div role="group" aria-label="Requested example" className={local.signals}>
-       <strong>Example only · {names[progress.evidence.channel]}</strong>
-       <p dir={language==="ar"?"rtl":"ltr"} lang={language} style={{whiteSpace:"pre-line"}}>{sampleText(task.owner,example,language)}</p>
-       <small>Check the request, language and work example. Outreach stays paused.</small>
-       <div><button type="button" disabled={busy} onClick={async()=>{
-         try{await navigator.clipboard.writeText(sampleText(task.owner,example,language));setMessage("Example copied. Nothing sent. Outreach remains paused.");}
-         catch{setMessage("Select the example to copy it manually.");}
-       }}>Copy example</button></div>
-     </div>}
+     {progress.evidence?.value==="example"&&!channelBlocked(task,progress.evidence.channel)&&
+       <ReplyExample key={progress.replyAt} owner={task.owner} channel={names[progress.evidence.channel]}
+         matched={progress.evidence.pack} suggested={example} language={language} busy={busy}/>}
      <button className={styles.secondary} disabled={busy} onClick={()=>pause(false)}>Resume after reviewing reply</button>
     </>:<>
     <div className={styles.row}><strong>{step==="call"?"Call opener":"Review draft"}</strong>
@@ -601,7 +598,7 @@ function Contact({task,siblings,onStop,ai,onComplete,onReschedule,canWork,onPend
     </>}
     </>}
     <div className={styles.row}>
-     {!uncertain&&!externalPending&&!channelBlocked(task,"email")&&!recovery&&!researchTask&&<WorkspaceScheduler actor={task.owner} task={task} managerMode={managerMode} triggerRef={scheduler}
+     {!holdInvite&&!uncertain&&!externalPending&&!channelBlocked(task,"email")&&!recovery&&!researchTask&&<WorkspaceScheduler actor={task.owner} task={{...task,trials:progress}} managerMode={managerMode} triggerRef={scheduler}
        suggestedAgenda={meetingAgenda(task.owner,example,language)}
        topic={task.owner==="daniel"||task.owner==="marita"?{owner:task.owner,example,country:task.country,language,evidence:progress.evidence}:undefined}/>}
      {!paused&&!recovery&&!researchTask&&!task.doNotContact&&<div className={styles.inline}>

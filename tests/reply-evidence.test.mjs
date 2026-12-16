@@ -12,7 +12,7 @@ async function setup(t){
  const task={owner:"marita",id:"1000",companyId:"6000195941",contactId:"9000366560",phone:"+966500000000"};
  let at=Date.now()-50000;
  t.mock.method(Date,"now",()=>at);
- const send=async(channel="email",body="private synthetic text")=>trackTouch(task.owner,{taskId:task.id,contactId:task.contactId,body,channel},root);
+ const send=async(channel="email",body="private synthetic text")=>trackTouch(task.owner,{taskId:task.id,companyId:task.companyId,contactId:task.contactId,body,channel},root);
  const bind=async(channel="email",outcome="reply")=>{
   at+=350;
   const event={companyId:task.companyId,at};
@@ -79,4 +79,51 @@ test("only one tab can change a label, old replies cannot be edited after resume
  assert.equal(resumed.evidence,undefined);assert.equal(resumed.replied,false);
  const [a]=await hookReport(root);assert.equal(a.replies,1);
  assert.equal(Object.values(a.evidence).reduce((n,x)=>n+x,0),1);
+});
+
+test("a matched send restores the specific agreed example and language without copying contact data",async t=>{
+ const {task,root,bind,set,advance}=await setup(t);
+ const {rememberDraft}=await import("../src/lib/workspace-hooks.ts");
+ const {exampleDraft}=await import("../src/lib/example-draft.ts");
+ const sendPack=async(example,lang,companyId,subjectSuffix="")=>{
+  const card={...task,companyId,country:"Egypt",company:"Synthetic Retail",firstName:"First"};
+  const draft=exampleDraft(card,example,lang);
+  await rememberDraft(card,lang,{draft,caseId:example},root);
+  await trackTouch(card.owner,{taskId:card.id,companyId:card.companyId,contactId:card.contactId,channel:"email",body:draft.email,subject:draft.subject+subjectSuffix},root);
+ };
+ await sendPack("retail","ar",task.companyId);
+ advance(20);
+ await sendPack("refund","en","455553333");
+ assert.equal(await bind(),true);
+ assert.equal(await set("example"),true);
+ const original=await getTrials(task,root);
+ assert.deepEqual(original.evidence,{channel:"email",value:"example",revision:1,pack:{example:"retail",language:"ar"}});
+ assert.equal((await hookReport(root)).find(r=>r.example==="retail").replies,1);
+ assert.equal((await hookReport(root)).find(r=>r.example==="refund").replies,0);
+ advance(100);
+ await sendPack("site","en",task.companyId," edited");
+ assert.deepEqual((await getTrials(task,root)).evidence.pack,original.evidence.pack);
+ assert.equal(await bind(),true);
+ assert.equal((await getTrials(task,root)).evidence.pack,undefined);
+ const dir=path.join(root,"hooks-v1");
+ const files=await readdir(dir,{recursive:true,withFileTypes:true});
+ const values=await Promise.all(files.filter(d=>d.isFile()).map(d=>readFile(path.join(d.parentPath,d.name),"utf8")));
+ assert.doesNotMatch(JSON.stringify([files.map(d=>d.name),values]),/9000366560|6000195941|455553333|966500000000|Synthetic Retail|First|edited"/);
+});
+test("a reply and meeting for another company cannot borrow a contact's latest send",async t=>{
+ const {task,root,bind}=await setup(t);
+ const msg={taskId:task.id,companyId:"6677",contactId:task.contactId,channel:"linkedin",body:"Other company only"};
+ await trackTouch(task.owner,msg,root);
+ assert.equal(await bind("linkedin"),false);
+ assert.equal((await getTrials(task,root)).evidence,undefined);
+ assert.equal(await trackOutcome(task.owner,task.contactId,"meeting",undefined,root,{id:"567",ownerId:"111",companyId:task.companyId}),false);
+ const [r]=await hookReport(root);
+ assert.equal(r.meetings,0);assert.equal(r.replies,0);
+ assert.equal(await trackOutcome(task.owner,task.contactId,"meeting",undefined,root,{id:"568",ownerId:"111",companyId:"6677"}),true);
+});
+test("an unscoped legacy message never supplies a fresh company-specific match", async t=>{
+ const {task,root,bind}=await setup(t);
+ await trackTouch(task.owner,{taskId:task.id,contactId:task.contactId,channel:"email",body:"Legacy"},root);
+ assert.equal(await bind(),false);
+ assert.equal((await getTrials(task,root)).evidence,undefined);
 });

@@ -49,7 +49,7 @@ test("scheduler checks both calendars, previews the exact guest and books only a
       expect(route.request().postDataJSON()).toMatchObject({
         organizerId: "daniel", salesOwnerId: sales.id, durationMinutes: 45, taskId: task.id, contactIds: [task.contactId],
         salesHostBooking: true, includeOrganizerAsAttendee: false, guestEmails,
-        reviewed: { previousInvitation:"a".repeat(64), invitationConfirmed: true, contactEmail: task.email, organizerEmail: email, salesEmail: sales.email,
+        reviewed: { previousInvitation:"a".repeat(64), invitationConfirmed: true, contactEmail: task.email, companyId:task.companyId, organizerEmail: email, salesEmail: sales.email,
           secondaryEmail: sales.secondaryEmail, bassamEmail, guestEmails, includeOrganizerAsAttendee: false },
       });
       bookings++;

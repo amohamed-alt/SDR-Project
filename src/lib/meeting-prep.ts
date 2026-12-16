@@ -3,7 +3,7 @@ import { marketZone } from "./market-time.ts";
 import { localDateTimeToUtc, meetingDurations } from "./meeting-time.ts";
 import { caseFor, type ExampleId } from "./conversation-examples.ts";
 import { marketCode, repBrand, repLabel, type OutreachLanguage } from "./outreach-copy.ts";
-import { replyLabels, type ReplyEvidence } from "./reply-options.ts";
+import { invitationHeld, replyLabels, type ReplyEvidence } from "./reply-options.ts";
 
 export type BuyerTopic = {
   owner:"daniel"|"marita";
@@ -108,7 +108,7 @@ export type ProposalCheck = {
 // rechecks on the server, including permissions, attendee and guest data.
 export function canPropose(state:ProposalCheck & {start:number},now:number){
   const {check,start,checkedAt}=state;
-  return !!check&&state.allowed&&state.invitation&&!state.simulate&&!state.busy&&state.paired&&state.reply!=="declined"&&
+  return !!check&&state.allowed&&state.invitation&&!state.simulate&&!state.busy&&state.paired&&!invitationHeld(state.reply)&&
    Number.isFinite(start)&&start>now&&checkedAt>0&&now>=checkedAt&&now-checkedAt<300_000&&
    !check.previousInvitation&&check.status==="available"&&check.salesStatus==="available"&&check.secondaryStatus==="available"&&
    (check.hostOnly===true||check.canHost===true);

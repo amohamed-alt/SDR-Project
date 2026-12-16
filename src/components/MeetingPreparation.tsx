@@ -3,6 +3,7 @@
 import {useEffect,useState} from "react";
 import {Copy,Clock3,LockKeyhole} from "lucide-react";
 import {canPropose,timeProposal,salesBrief,type BuyerTopic,type WindowChoice,type ProposalCheck} from "@/lib/meeting-prep";
+import {invitationHeld} from "@/lib/reply-options";
 import {marketZone} from "@/lib/market-time";
 import type {OutreachLanguage} from "@/lib/outreach-copy";
 import ui from "./OutreachHome.module.css";
@@ -34,7 +35,7 @@ export function TimeProposal({topic,slot,bookZone,state}:{
    const id=window.setInterval(()=>refresh(Date.now()),15000);
    return ()=>window.clearInterval(id);
  },[]);
- if(!when||!state.check||state.check.status!=="available"||state.check.previousInvitation||state.simulate||!state.paired||!state.allowed||state.reply==="declined")return null;
+ if(!when||!state.check||state.check.status!=="available"||state.check.previousInvitation||state.simulate||!state.paired||!state.allowed||invitationHeld(state.reply))return null;
  const gate={...state,start:when.start};
  if(!canPropose(gate,now)){
    return !state.busy&&(now-state.checkedAt>=300_000||when.start<=now)?

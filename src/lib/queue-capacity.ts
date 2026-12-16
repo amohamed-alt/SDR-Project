@@ -61,7 +61,22 @@ export function queueCapacity(ready:WorkspaceTask[],later:WorkspaceTask[],deferr
    seenPeople.add(person);seenNumbers.add(n);queue.add(id);
    if(callback)callbacks.add(id);
  }
- return {total:tasks.length,numbers:numbers.size,now:queue.size,handled,duplicates,repeats,reserved,skipped,missing,paused,review,other,
+ // Partition morning-eligible numbers once. A later time is a scheduled
+ // task, never evidence of a promise or permission to call.
+ const timedNumbers=new Set<string>();
+ let nextTimed:number|undefined;
+ for(const t of later){
+   const n=callableNumber(t),person=t.contactId,due=Date.parse(t.due);
+   if(!n||!person||!Number.isFinite(due)||due<=now||seenNumbers.has(n)||
+      avoidPeople.has(person)||avoidNumbers.has(n)||skipPeople.has(person)||skipNumbers.has(n))continue;
+   if(priorityReason(t)!=="Scheduled callback"&&
+      (handledPeople.has(person)||handledNumbers.has(n)||seenPeople.has(person)))continue;
+   timedNumbers.add(n);
+   if(nextTimed===undefined||due<nextTimed)nextTimed=due;
+ }
+ const held=numbers.size-queue.size-timedNumbers.size;
+ return {total:tasks.length,numbers:numbers.size,now:queue.size,timed:timedNumbers.size,held,nextTimed,
+    handled,duplicates,repeats,reserved,skipped,missing,paused,review,other,
     later:later.length,callbacks:callbacks.size,queue,replies,status};
 }
 export const numberStatus=(capacity:ReturnType<typeof queueCapacity>,id:string)=>capacity.status.get(id);

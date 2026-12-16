@@ -48,7 +48,7 @@ test("a proposal requires a fresh double calendar result and never upgrades an i
    check:{status:"available",salesStatus:"available",secondaryStatus:"available",canHost:true}};
  assert.ok(canPropose(fresh,now));
  assert.ok(canPropose({...fresh,check:{...fresh.check,hostOnly:true,canHost:undefined}},now));
- for(const change of [{checkedAt:now-300001},{checkedAt:now+1},{start:now},{start:NaN},{invitation:false},{simulate:true},{busy:true},{paired:false},{allowed:false},{check:undefined},{reply:"declined"}]){
+ for(const change of [{checkedAt:now-300001},{checkedAt:now+1},{start:now},{start:NaN},{invitation:false},{simulate:true},{busy:true},{paired:false},{allowed:false},{check:undefined},{reply:"declined"},{reply:"example"}]){
    assert.equal(canPropose({...fresh,...change},now),false,JSON.stringify(change));
  }
  for(const patch of [{status:"unknown"},{salesStatus:"busy"},{secondaryStatus:"busy"},{secondaryStatus:undefined},{canHost:false},{previousInvitation:{}}]){
