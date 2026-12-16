@@ -1,0 +1,234 @@
+.panel {
+  --edge: #dbe7e1;
+  --ink: #183c30;
+  --pine: #076e4b;
+  border: 1px solid var(--edge);
+  border-radius: 13px;
+  background: white;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+  min-width: 0;
+  font-size: 13px;
+  line-height: 1.48;
+  text-align: left;
+  direction: ltr;
+  width: 100%;
+  box-sizing: border-box;
+  container-type: inline-size;
+}
+.panel * {
+  box-sizing: border-box;
+}
+.panel summary,
+.heading,
+.actions,
+.heading > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.panel summary {
+  list-style: none;
+  padding: 11px 14px;
+  cursor: pointer;
+  color: var(--pine);
+  min-height: 44px;
+}
+.panel summary::-webkit-details-marker {
+  display: none;
+}
+.panel summary span {
+  margin-left: auto;
+  color: #516b61;
+  font-size: 12px;
+}
+.panel details[open] summary svg:last-child {
+  transform: rotate(180deg);
+}
+.panel summary:hover {
+  background: #f2faf6;
+  border-radius: 12px;
+}
+.panel :is(summary, button, select):focus-visible {
+  outline: 2px solid #098063;
+  outline-offset: -2px;
+}
+.inside {
+  padding: 0 14px 13px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+.preview {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  border-radius: 9px;
+  background: #f1f5f4;
+  padding: 9px 12px;
+  gap: 2px;
+}
+.panel .preview small,
+.panel .hint,
+.panel .change {
+  font-size: 12px;
+  line-height: 1.5;
+  color: #4e665d;
+  margin: 0;
+  white-space: normal;
+}
+.preview b,
+.preview div {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.panel [dir] {
+  text-align: start;
+  line-height: 1.55;
+  unicode-bidi: isolate;
+}
+.panel [dir='rtl'] {
+  font:
+    15px/1.65 Tahoma,
+    Arial,
+    sans-serif;
+}
+.panel b[dir='rtl'] {
+  font-weight: 700;
+}
+.readback {
+  display: grid;
+  gap: 7px 11px;
+  grid-template-columns: auto minmax(0, 1fr);
+  margin: 0;
+}
+.readback dt {
+  font-weight: 700;
+  color: var(--pine);
+  font-size: 12px;
+}
+.readback dd {
+  margin: 0;
+}
+.options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  border-top: 1px solid var(--edge);
+  padding-top: 10px;
+}
+.panel .options label {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--ink);
+}
+.panel .options select {
+  appearance: auto;
+  background: white;
+  border-radius: 9px;
+  border: 1px solid #c4d9ce;
+  width: 100%;
+  min-width: 0;
+  height: 38px;
+  padding: 0 7px;
+  font: inherit;
+  color: var(--ink);
+}
+.suggestion {
+  padding: 11px 12px;
+  background: #f0faf4;
+  border: 1px solid #c9e9d7;
+  border-radius: 11px;
+}
+.heading {
+  justify-content: space-between;
+  color: var(--pine);
+  font-size: 12px;
+  margin-bottom: 7px;
+}
+.heading > div {
+  gap: 3px;
+}
+.message {
+  white-space: pre-line;
+  margin-top: 5px;
+  font-size: 13px;
+}
+.panel .actions button,
+.panel .heading button {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 5px;
+  justify-content: center;
+  color: var(--pine);
+  border: 1px solid #bcd7ca;
+  background: white;
+  cursor: pointer;
+  border-radius: 9px;
+  font:
+    600 12px/1.32 var(--font-dm-sans, Arial),
+    sans-serif;
+  padding: 7px 10px;
+  min-height: 36px;
+  width: auto;
+}
+.panel .heading button {
+  min-height: 31px;
+  padding: 5px 8px;
+  font-size: 11px;
+}
+.panel button:not(:disabled):hover {
+  background: #dbf3e8;
+}
+.panel .heading button[aria-pressed='true'],
+.panel .actions .apply,
+.panel .actions .apply:hover:not(:disabled) {
+  background: var(--pine);
+  color: white;
+  border-color: var(--pine);
+}
+.panel button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.panel .change:empty {
+  display: none;
+}
+.panel .warnings {
+  border-top: 1px solid #f5dfb8;
+  padding: 8px 15px 8px 29px;
+  background: #fff8e9;
+  color: #77460d;
+  font-size: 12px;
+  margin: 0;
+  border-radius: 0 0 12px 12px;
+}
+@container (max-width: 390px) {
+  .inside {
+    padding-inline: 10px;
+  }
+  .options {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+  .panel summary {
+    gap: 5px;
+    padding-inline: 10px;
+  }
+  .actions {
+    gap: 6px;
+  }
+  .panel .actions button {
+    min-height: 40px;
+  }
+}
+@container (max-width: 270px) {
+  .panel summary span {
+    display: none;
+  }
+}

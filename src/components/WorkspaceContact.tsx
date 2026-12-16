@@ -5,6 +5,7 @@ import type {WorkspaceTask} from "@/lib/workspace-task-types";
 import {repHeaders,type ManagerMode} from "@/lib/rep-view";
 import {channelUrl,marketCode,templates,repLabel,repBrand,contactName,type Channel,type DraftSet,type OutreachLanguage} from "@/lib/outreach-copy";
 import {privateBriefText} from "@/lib/private-brief";
+import {MessageCoach} from "./MessageCoach";
 import {maqsamPhone} from "@/lib/maqsam-phone";
 import {localOpening} from "@/lib/local-opening";
 import {ChannelPreferences} from "./ChannelPreferences";
@@ -572,6 +573,16 @@ function Contact({task,siblings,demoReview,onStop,ai,onComplete,onReschedule,can
       <button className={styles.light} disabled={busy||preparing||privateText||!draft[step].trim()} onClick={copy}><Copy size={14}/>Copy</button>
       {ai?<><button className={styles.light} disabled={busy||writing||externalPending} onClick={()=>generate(false)}><Sparkles size={15}/>{generated&&(!generated.local||generated.angleCount)?"New angle":"AI draft"}</button><button className={styles.light} disabled={busy||writing||externalPending} onClick={()=>generate(true)}><Search size={15}/>Find news & draft</button></>:<small>Free local template</small>}
     </div>
+    {step!=="call"&&allowed&&!blocked&&!externalPending&&!privateText&&!(step==="email"&&task.mailReceipt)&&
+      <MessageCoach key={[task.id,task.contactId,step,language].join("/")} task={task}
+        lang={language} channel={step} body={draft[step]} subject={draft.subject}
+        disabled={busy||preparing} onApply={detail.name||detail.opening||conflict?undefined:({body,subject})=>{
+          if(busy||preparing)return;
+          edit(step,body);
+          if(step==="email"&&subject!==draft.subject)edit("subject",subject);
+          setRequestReplace(undefined);
+          setMessage("");
+        }}/>}
     {externalPending&&ai&&<small>Confirm or cancel the open message before drafting another set.</small>}
     {simulate&&ai&&<small>New AI requests use account credit. News search has a separate daily limit.</small>}
     {requestReplace!==undefined&&<div className={local.notice}>

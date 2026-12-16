@@ -510,8 +510,9 @@ async function compose(task:DraftContext,lang:OutreachLanguage,evidence?:NewsRes
    const fields=productFields(assessment),fieldDescriptions={...fieldGuide(lang),...(comparison?pairFields(lang):{}),...coordination?.fields};
    const system=[writingBrief(assessment,lang,coordination?.instruction,comparison),personalInstruction(task,lang,source,angle,mode),
      coordination||comparison?"":buyerInstruction(assessment,lang),detail,
-     lang==="ar"?"كل قناة أول تواصل بصوت المندوب. عرّف الدور والتفصيلة في نفس السطر. إذا ذكرت فرق وضّح الخيارين. واتساب ملاحظة عن مرشح بصيغة الغائب بدون اقتباس أو ترجمة. اربط العنوان بمقابلة أو تمرين. خَل السؤال يطلب معلومة ناقصة، من غير إعادة كلام الملاحظة.":
-      "Each channel stands alone. State the role and detail together. Explain both options before comparing. WhatsApp describes one action by an applicant in third person, no quotes or translation. Anchor the subject in an interview or work sample. Ask only for missing information. No process design or restating the note as a question."].filter(Boolean).join(" ");
+     lang==="ar"?
+      `كل قناة مفهومة وحدها بصوت المندوب. عرّف الدور والتفصيلة في نفس السطر. إذا ذكرت فرقًا وضّح الخيارين. في واتساب اذكر تصرّفًا واحدًا من ${coordination?"فريق التوظيف":"مرشح"} بصيغة الغائب بدون اقتباس أو ترجمة. اسأل عن نقطة مفتوحة في نفس القناة، بلا طلب شرح الإجراءات أو تكرار الملاحظة كسؤال.`:
+      `Each channel stands alone. State the role and detail together. Explain both options before comparing. WhatsApp describes one action by ${coordination?"the hiring team":"an applicant"} in third person, no quotes or translation. Ask about one unresolved detail from that channel. No process design or restating the note as a question.`].filter(Boolean).join(" ");
    const topic=lang==="ar"?(assessment?"تقييم مهارات المرشحين قبل المقابلات":"تنظيم التوظيف ومتابعة المرشحين"):
      (assessment?"assessing candidates' skills before interviews":"coordinating recruitment and tracking applicants");
    const user=JSON.stringify({

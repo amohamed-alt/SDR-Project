@@ -38,6 +38,8 @@ import { MaqsamCallButton } from '@/components/MaqsamCallButton'
 import { ReturnedMessage } from '@/components/ReturnedMessage'
 import { WorkspaceGmail } from '@/components/WorkspaceGmail'
 import { WorkspaceLog } from '@/components/WorkspaceLog'
+import { MessageCoach } from '@/components/MessageCoach'
+import { defaultOpening, messageOption } from '@/lib/message-options'
 import original from '@/components/OutreachHome.module.css'
 import type { WorkSession } from './Gate'
 import s from './Outreach.module.css'
@@ -123,7 +125,35 @@ export function readyForFocus(task: WorkspaceTask, session: WorkSession, kind: k
 }
 
 function fallback(task: WorkspaceTask, lang: OutreachLanguage): Draft {
-  return { text: replyDraft(task, lang, templates(task, lang)) }
+  const text = replyDraft(task, lang, templates(task, lang))
+  // Only start with a new opening on a fresh outbound task. Preserve the
+  // existing templates for inbound requests, follow-ups and uncertain history.
+  if (
+    task.kind === 'new' &&
+    task.lastContacted === '' &&
+    !task.onlineSource &&
+    !task.form &&
+    !task.recentInbound &&
+    !task.trials?.connected &&
+    !task.trials?.attempts &&
+    !task.trials?.email &&
+    !task.trials?.linkedin &&
+    !task.trials?.whatsapp
+  ) {
+    for (const channel of ['email', 'linkedin', 'whatsapp'] as const) {
+      const choice = messageOption(
+        task,
+        channel,
+        lang,
+        defaultOpening(task, channel),
+        channel === 'linkedin' ? 'process' : 'example',
+        channel === 'email',
+      )
+      text[channel] = choice.body
+      if (channel === 'email') text.subject = choice.subject
+    }
+  }
+  return { text }
 }
 
 export default function Outreach(props: Props) {
@@ -163,7 +193,9 @@ function PracticeCall({ complete }: { complete: () => void }) {
     const interval = window.setInterval(() => setElapsed(Math.floor((Date.now() - start) / 1000)), 500)
     return () => window.clearInterval(interval)
   }, [phase])
-  const timer = [Math.floor(elapsed / 60), elapsed % 60].map((n) => String(n).padStart(2, '0')).join(':')
+  const timer = [Math.floor(elapsed / 60), elapsed % 60]
+    .map((n) => String(n).padStart(2, '0'))
+    .join(':')
   return (
     <section className={s.practice} aria-label="Practice call">
       {phase === 'ready' && (
@@ -260,7 +292,8 @@ function OutreachDialog({ session, task, channel, close, onLogged, next }: Props
           ? 'Saved AI draft'
           : 'AI draft'
   const failure = previous?.fallbackReason
-  const fullName = [task.firstName, task.lastName].filter(Boolean).join(' ') || task.company || 'Contact'
+  const fullName =
+    [task.firstName, task.lastName].filter(Boolean).join(' ') || task.company || 'Contact'
   const initial = fullName
     .split(/\s+/)
     .slice(0, 2)
@@ -582,6 +615,22 @@ function OutreachDialog({ session, task, channel, close, onLogged, next }: Props
                   )}
                 </div>
               </div>
+              {step !== 'call' && !hasReceipt && !internal && (
+                <MessageCoach
+                  key={lang + step}
+                  task={task}
+                  channel={step}
+                  lang={lang}
+                  subject={draft.subject}
+                  body={draft[step]}
+                  disabled={locked}
+                  onApply={({ body, subject }) => {
+                    if (locked || hasReceipt) return
+                    edit(step, body)
+                    if (step === 'email' && subject !== draft.subject) edit('subject', subject)
+                  }}
+                />
+              )}
               {replace && (
                 <div className={s.replace}>
                   Replace your edits for all four {lang === 'ar' ? 'Arabic' : 'English'} drafts?
