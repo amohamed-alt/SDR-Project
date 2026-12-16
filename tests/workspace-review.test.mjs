@@ -263,3 +263,18 @@ test("legacy completed reports remain intact when owner or membership changed",a
   assert.deepEqual(result.latest.team,report.team);
   assert.equal((await fresh().step("restart")).progress.stage,"daniel");
 });
+
+test("a lifecycle value is decoded by object, and unresolved stages never clear an account for transfer",async t=>{
+ const {add,db,crm,finish}=await fixture(t);
+ for(const n of [1,2,3,4,5])add(String(n),String(100+n),String(200+n),{managed:true,subject:"First call"});
+ crm.getPropertyDefinitions=async type=>[{name:"lifecyclestage",options:[
+   {value:"91",label:type==="contacts"?"Unqualified":"Lead"},{value:"92",label:"Customer"}]}];
+ db.contacts[201].properties.lifecyclestage="91";
+ db.companies[102].properties.lifecyclestage="91";
+ db.companies[103].properties.lifecyclestage="92";
+ db.companies[104].properties.lifecyclestage="988";
+ Object.assign(db.contacts[205].properties,{recent_conversion_event_name:"Evalufy demo request",recent_conversion_date:new Date().toISOString()});
+ const report=await finish();
+ const ok=id=>report.rows.find(g=>g.companyId===id).eligible;
+ assert.equal(ok("102"),true);for(const key of ["101","103","104","105"])assert.equal(ok(key),false,key);
+});

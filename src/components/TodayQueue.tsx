@@ -21,7 +21,7 @@ const riyadh=(at:number)=>new Date(at).toLocaleTimeString("en-GB",{timeZone:"Asi
 const time=(t:WorkspaceTask)=>Number.isFinite(Date.parse(t.due))?riyadh(Date.parse(t.due)):"—";
 const label=(t:WorkspaceTask)=>t.company||[t.firstName,t.lastName].join(" ").trim()||t.subject;
 type Props={owner:SdrKey; managerMode?:ManagerMode; today:string; ai:boolean; refresh:()=>void;
-  openOnlineTask:(id:string)=>boolean;simulationDone:string[];simulateDone:(id:string)=>void;
+  openOnlineTask:import("@/lib/demo-reply").OpenOnlineTask;simulationDone:string[];simulateDone:(id:string)=>void;
   onDirty?:(dirty:boolean)=>void;onPending?:(pending:boolean)=>void};
 
 export function TodayQueue({owner,managerMode,today,ai,refresh,openOnlineTask,simulationDone,simulateDone,onDirty,onPending}:Props) {

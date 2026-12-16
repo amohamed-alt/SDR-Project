@@ -1,3 +1,4 @@
+import {stockGuard,type StageSource} from "./inbound-stock.ts";
 import {restrictedPeople} from "./workspace-contact-stop.ts";
 import type {HubSpotRecord} from "./types.ts";
 import {SDR_OWNERS} from "./sdr-owners.ts";
@@ -12,7 +13,7 @@ import {nextObjectId} from "./workspace-task-page.ts";
 import {combine,type DialLookup} from "./workspace-review-dial.ts";
 import type {CallEvidence,ReviewOwner,ReviewRow,ReviewSeed,Verdict} from "./workspace-review-types.ts";
 
-export type ReviewCrm=Pick<typeof import("./hubspot.ts"),
+export type ReviewCrm=StageSource & Pick<typeof import("./hubspot.ts"),
   "searchWorkspacePage"|"readAssociations"|"batchRead"|"confirmEmptyHistory">;
 export type Group={companyId:string;tasks:ReviewSeed[]};
 const unique=(ids:string[])=>[...new Set(ids.filter(Boolean))];
@@ -156,7 +157,8 @@ export async function reviewCompanies(crm:ReviewCrm,groups:Group[],dial:DialLook
     lookup("tasks","contacts",openIds),lookup("tasks","companies",openIds),
   ]);
   const [accountActivity,personActivity]=await Promise.all([otherActivity(lookup,"companies",ids),otherActivity(lookup,"contacts",contacts)]);
-  const stops=await restrictedPeople(contacts);
+  const [stops,protectCompany,protectPerson]=await Promise.all([
+    restrictedPeople(contacts),stockGuard(crm,"companies",companies.values()),stockGuard(crm,"contacts",people.values())]);
   const provisional=groups.map((group,position):ReviewRow=>{
     const id=group.companyId,account=companies.get(id),siblings=members.get(id);
     if(!account||!siblings?.length)return missingRow(group,"Company or contact membership unverified");
@@ -198,7 +200,8 @@ export async function reviewCompanies(crm:ReviewCrm,groups:Group[],dial:DialLook
     const followup=group.tasks.some(t=>t.kind==="followup")||open.some(t=>currentKind(t)==="followup");
     const conflict=group.tasks.some(t=>SDR_OWNERS[t.owner].ownerId!==owner)||
       records.some(r=>!!val(r,"sdr_owner")&&val(r,"sdr_owner")!==owner)||open.some(t=>val(t,"hubspot_owner_id")!==owner);
-    const blocked=records.some(client)||rows.some(protectedContact)||siblings.some(k=>stops.has(k));
+    const protection=protectCompany(account)||rows.map(protectPerson).find(Boolean);
+    const blocked=!!protection||records.some(client)||rows.some(protectedContact)||siblings.some(k=>stops.has(k));
     const incomplete=ambiguous||taskUnknown||activities.some(a=>!a||a.unknown);
     const verdict:Verdict=outcome==="connected"?"connected":outcome==="unknown"?"unknown":
       outcome==="attempt"?"attempted":activity?"activity":incomplete?"unknown":notes?"notes":followup?"followup":
@@ -217,7 +220,7 @@ export async function reviewCompanies(crm:ReviewCrm,groups:Group[],dial:DialLook
       }
     }
     const reasons=[
-      followup&&"Follow-up protected",conflict&&"Other SDR or split ownership",blocked&&"Suppression, client or active sequence",
+      followup&&"Follow-up protected",conflict&&"Other SDR or split ownership",protection||blocked&&"Suppression, client or active sequence",
       notes&&"Notes on file",activity&&"Sales activity or contact signal",!managed&&"Unverified task source",
       ambiguous&&"Unclear contact links",taskUnknown&&"Open task history incomplete or changed",
       activities.some(a=>!a||a.unknown)&&"Channel history incomplete",maqsam==="unknown"&&"Maqsam unverified",

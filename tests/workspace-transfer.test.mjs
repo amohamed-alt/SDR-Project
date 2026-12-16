@@ -200,3 +200,24 @@ test("a channel stop on a sibling invalidates a company transfer preview without
  assert.equal((await f.apply(token)).status,"blocked");
  assert.equal(f.writes.length,0);
 });
+
+test("numeric account status, another product request or unresolved stage on any sibling protects the entire portfolio",async t=>{
+ for(const edit of [
+   ({db})=>db.companies[1].lifecyclestage="210",
+   ({db})=>db.contacts[3].lifecyclestage="290",
+   ({db})=>db.contacts[3].lifecyclestage="106",
+   ({db})=>db.companies[1].account_type="Retention",
+   ({db})=>Object.assign(db.contacts[2],{recent_conversion_event_name:"Evalufy demo request",recent_conversion_date:new Date().toISOString()}),
+ ]){
+   const f=await fixture(t);
+   const read=f.crm.getPropertyDefinitions;
+   f.crm.getPropertyDefinitions=async(kind,props)=>props.includes("lifecyclestage")?
+     [{name:"lifecyclestage",options:[{value:"210",label:"Customer"},{value:"290",label:"Unqualified"}]}]:
+     read(kind,props);
+   const {token}=(await f.preview()).accounts[0];
+   edit(f);
+   assert.equal((await f.preview()).accounts.length,0);
+   assert.equal((await f.apply(token)).status,"blocked");
+   assert.equal(f.writes.length,0);
+ }
+});

@@ -92,3 +92,30 @@ test("a workspace restriction keeps the affected person out of untouched invento
  assert.equal(page.rows[1].bucket,"held");
  assert.equal(page.rows[4].bucket,"followup");
 });
+
+test("new stock is held if a contact or its company has a protected lifecycle or an active demo",async()=>{
+ const {crm}=setup();
+ const read=crm.batchRead;
+ crm.getPropertyDefinitions=async()=>[{name:"lifecyclestage",options:[{value:"71",label:"Unqualified"},{value:"79",label:"Lead"}]}];
+ crm.batchRead=async(kind,ids,props)=>(await read(kind,ids,props)).map(entry=>({...entry,
+  properties:{...entry.properties,lifecyclestage:kind==="contacts"?"71":"79"}}));
+ const page=await inventoryPage(crm,"marita");
+ // A company-only row and a contact-only row can arrive on separate pages.
+ // Eligibility is determined across all rows, never by an individual page.
+ assert.equal(page.rows[1].reason,"Protected lifecycle or account");
+ const result=summarizeInventory({marita:page.rows,daniel:[]}).marita;
+ assert.equal(result.candidates.length,0);
+ assert.equal(result.netNew,0);
+ assert.equal(result.followups,1);
+ for(const sample of [
+  {kind:"companies",values:{lifecyclestage:"71"},index:0},
+  {kind:"contacts",values:{recent_conversion_event_name:"Evalufy Demo Request",recent_conversion_date:new Date().toISOString()},index:1},
+ ]){
+  crm.batchRead=async(kind,ids,props)=>(await read(kind,ids,props)).map(entry=>({...entry,
+   properties:{...entry.properties,...(sample.kind===kind?sample.values:{})}}));
+  const {rows}=await inventoryPage(crm,"marita");
+  assert.equal(rows[sample.index].bucket,"held");
+  assert.equal(summarizeInventory({marita:rows,daniel:[]}).marita.candidates.length,0);
+  assert.equal(rows[4].bucket,"followup");
+ }
+});
