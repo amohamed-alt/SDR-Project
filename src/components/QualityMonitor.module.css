@@ -29,3 +29,9 @@
 .compare{display:grid;gap:5px;border-inline-start:3px solid #88bcaa;padding:6px 10px;background:#f4faf7;font-size:.92rem}
 .compare a{display:inline-flex;gap:5px;align-items:center}
 .hint{font-variant-numeric:tabular-nums;line-height:1.55;color:#38594f}
+
+.messages details[open]{min-width:0;flex:1 1 100%;padding-top:5px}
+.receipt{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;border-top:1px solid var(--line);padding:10px 0}
+.receipt strong{font-size:.94em;font-variant-numeric:tabular-nums}
+.receipt small{flex:1 1 220px;line-height:1.55;overflow-wrap:anywhere}
+.receipt button{min-height:38px}
