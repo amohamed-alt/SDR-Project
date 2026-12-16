@@ -19,3 +19,8 @@ small.note{padding:9px 12px;background:#fff5d7;color:#754409;border-radius:8px}
 .reviewRow .confirm input{width:17px;min-height:17px;margin:1px}
 .reviewRow a{font-size:13px;color:#066648}
 @media(max-width:710px){.reviewRow{grid-template-columns:minmax(0,1fr)}}
+
+.signals{display:flex;flex-wrap:wrap;gap:7px 16px;align-items:center;color:#1f5447;font-size:14px;font-variant-numeric:tabular-nums}
+.signals span{padding:5px 9px;border-radius:12px;background:#f1f6f5}
+.signals small{flex-basis:100%}
+.signal{display:block;margin-top:3px;color:#305b4f}

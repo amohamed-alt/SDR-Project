@@ -3,6 +3,12 @@ import type {WorkspaceCandidate,WorkspaceTasksResponse} from "./workspace-task-t
 export type NumberOwner="marita"|"daniel";
 export const isNumberOwner=(key:string):key is NumberOwner=>key==="marita"||key==="daniel";
 export const phoneKey=(phone:string)=>(phone||"").replace(/\D/g,"").replace(/^00/,"");
+// One definition for the morning count and the read-only daily breakdown.
+// Task assembly has already normalized the phone with maqsamPhone().
+export function callableNumber(row:Pick<WorkspaceTasksResponse["tasks"][number],"phone"|"type"|"doNotContact"|"ownershipConflict"|"trials">){
+  return !row.doNotContact&&!row.ownershipConflict&&!row.trials?.wrong&&!row.trials?.exhausted&&!row.trials?.replied&&
+    (!row.type||row.type==="CALL")?phoneKey(row.phone):"";
+}
 export type Coverage={numbers:Set<string>;companies:Set<string>;byOwner:Record<NumberOwner,{open:number;callable:number}>};
 
 export async function phoneCoverage(page:(owner:NumberOwner,after?:string)=>Promise<WorkspaceTasksResponse>):Promise<Coverage>{
@@ -23,8 +29,7 @@ export async function phoneCoverage(page:(owner:NumberOwner,after?:string)=>Prom
         const number=phoneKey(row.phone);
         if(!number)continue;
         numbers.add(number);
-        if(!row.doNotContact&&!row.ownershipConflict&&!row.trials?.wrong&&!row.trials?.exhausted&&!row.trials?.replied&&
-          (!row.type||row.type==="CALL"))callable.add(number);
+        if(callableNumber(row))callable.add(number);
       }
       after=result.after||undefined;
       if(after){

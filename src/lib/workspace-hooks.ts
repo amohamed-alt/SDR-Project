@@ -6,6 +6,8 @@ import {openWorkspace,sealWorkspace} from "./workspace-sealed.ts";
 import {replyDraft} from "./draft-asks.ts";
 import {checkMeetings,feedbackFor,rememberBooking,type MeetingRef} from "./meeting-feedback.ts";
 import {caseIds,type ExampleId} from "./conversation-examples.ts";
+import {bindReplyEvidence,readLabel} from "./reply-evidence.ts";
+import {emptyEvidence} from "./reply-options.ts";
 import {copyAngle} from "./workspace-copy-angles.ts";
 import type {WorkspaceTask} from "./workspace-task-types.ts";
 
@@ -17,6 +19,7 @@ type MeetingLink={id:string;ownerId:string;scheduledEnd?:number;operator?:Meetin
 type Crm=Pick<typeof import("./hubspot.ts"),"batchRead"|"readAssociations">;
 type Outcome="held"|"upcoming"|"changed"|"noShows"|"unverified";
 export type HookRow=Omit<Touch,"at"|"person">&Record<Outcome,number>&{
+  evidence?:ReturnType<typeof emptyEvidence>;
   people:number;sent:number;replies:number;positive:number;meetings:number;fullWindow:number;qualified:number;notQualified:number;
 };
 const day=86400000;
@@ -87,18 +90,19 @@ export async function unmatchedReplies(root?:string){
  const unknown=Array.from(people.values()).filter(x=>x.reason==="unknown").length;
  return {people:people.size,unknown,noSend:people.size-unknown};
 }
-export async function trackOutcome(owner:string,contactId:string,outcome:"reply"|"positive"|"meeting",channel?:Channel,root?:string,meeting?:MeetingLink){
+export async function trackOutcome(owner:string,contactId:string,outcome:"reply"|"positive"|"meeting",channel?:Channel,root?:string,meeting?:MeetingLink,reply?:{companyId:string;at:number}){
  const base=folder(root),person=sha(owner,contactId);
  if(outcome!=="meeting"&&!channel)return noteUnmatched(base,person);
  if(outcome==="meeting"&&meeting&&validLink(meeting)){
    await rememberBooking({id:meeting.id,ownerId:meeting.ownerId,owner,person,at:Date.now(),scheduledEnd:meeting.scheduledEnd,operator:meeting.operator},root).catch(()=>{});
  }
- let latest="",at=Date.now()-14*day;
+ const reported=outcome!=="meeting"&&reply?Math.min(Date.now(),reply.at):Date.now();
+ let latest="",at=reported-14*day;
  for(const c of channel?[channel]:channels){
   const link=await read<{k:string}>(path.join(base,"latest",person,c));
   if(!link||!/^[a-f0-9]{64}$/.test(link.k))continue;
   const row=await read<Touch>(path.join(base,"sent",link.k));
-  if(row&&row.person===person&&row.channel===c&&row.owner===owner&&row.at>at&&row.at<=Date.now()){
+  if(row&&row.person===person&&row.channel===c&&row.owner===owner&&row.at>at&&row.at<=reported){
     at=row.at;latest=link.k;
   }
  }
@@ -120,6 +124,9 @@ export async function trackOutcome(owner:string,contactId:string,outcome:"reply"
    catch{/* An unavailable storage key must never turn an issued invite into a retry. */}
  }
  await save(path.join(base,"outcomes",latest+"."+outcome),event,true);
+ if(outcome!=="meeting"&&channel&&reply){
+   await bindReplyEvidence({owner,contactId,companyId:reply.companyId},reply.at,{k:latest,channel},root).catch(()=>{});
+ }
  return true;
 }
 const names=(dir:string)=>readdir(dir).catch(e=>{if(e.code==="ENOENT")return [] as string[];throw e});
@@ -155,7 +162,7 @@ export async function hookReport(root?:string,crm?:Crm,fullWindow=false){
     if(fullWindow&&!mature)return;
     const {label,lang,news,channel,owner,market,sector,example,operator}=row;
     const id=sha(label,lang,String(news),channel,owner,market,sector,example||"",operator||"");
-    const stats=group.get(id)??{label,lang,news,channel,owner,market,sector,example,operator,people:0,sent:0,replies:0,positive:0,meetings:0,
+    const stats:HookRow=group.get(id)??{evidence:emptyEvidence(),label,lang,news,channel,owner,market,sector,example,operator,people:0,sent:0,replies:0,positive:0,meetings:0,
       held:0,qualified:0,notQualified:0,upcoming:0,changed:0,noShows:0,unverified:0,fullWindow:0};
     const recipients=people.get(id)??new Set<string>();
     if(row.person)recipients.add(row.person);
@@ -167,6 +174,10 @@ export async function hookReport(root?:string,crm?:Crm,fullWindow=false){
     if(positive||outcomes.has(k+".reply"))stats.replies++;
     if(positive)stats.positive++;
     group.set(id,stats);
+    if(positive||outcomes.has(k+".reply")){
+      const record=await readLabel(k,root).catch(()=>null);
+      (stats.evidence??=emptyEvidence())[record?.value??"unknown"]++;
+    }
     if(outcomes.has(k+".meeting")){
      stats.meetings++;stats.unverified++;
      if(!crm)return;

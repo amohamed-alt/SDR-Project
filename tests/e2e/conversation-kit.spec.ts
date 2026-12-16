@@ -17,6 +17,9 @@ async function example(page:Page,settings:{blocked?:boolean,connected?:boolean,a
     if(path.endsWith("/draft")&&settings.suggested&&!data.caseId)return json({draft:exampleDraft(task,"analytics",data.lang),suggestedExample:"analytics",angle:0,angleCount:6,source:null});
     if(path.endsWith("/draft"))return json({draft:exampleDraft(task,data.caseId||"unknown",data.lang),angle:0,angleCount:6,source:null});
     if(path.endsWith("/contact-stop"))return json({key:"e".repeat(32)});
+    if(path.endsWith("/trials")&&(data.action==="label"||data.action==="reply"&&data.channel==="email"))return json({
+     linked:true,trials:{attempts:0,replied:true,replyAt:151,
+       evidence:{channel:"email",value:data.value||"unknown",revision:data.action==="label"?data.revision+1:0}}});
     if(path.endsWith("/trials"))return json({trials:{attempts:0,replied:data.action==="reply",replyAt:151}});
     return route.fulfill({status:403});
    }
@@ -96,6 +99,7 @@ test("a selected brief costs one pack and pause on an email task survives return
  await page.getByRole("button",{name:"Reply received · pause"}).click();
  const resume=page.getByRole("button",{name:"Resume after reviewing reply"});
  await expect(resume).toBeVisible();
+ await expect(page.getByRole("group",{name:"Label this reply"})).toHaveCount(0);
  await expect(page.getByLabel("Draft",{exact:true})).toHaveCount(0);
  await resume.click();
  await expect(talk).toBeVisible();
@@ -211,4 +215,28 @@ test("a verified work example preselects the matching talk track without forcing
  await page.getByRole("button",{name:/New angle/}).click();
  await expect.poll(()=>posts.length).toBe(2);
  expect(posts[1].data.caseId).toBeUndefined();
+});
+
+test("label a matched reply without sending, unpausing or treating meeting interest as a booking",async({page})=>{
+ const posts=await example(page);
+ await page.getByLabel("Reply channel and outcome").selectOption("email-reply");
+ await page.getByRole("button",{name:"Reply received · pause"}).click();
+ const picker=page.getByRole("group",{name:"Label this reply"});
+ const button=(name:string)=>picker.getByRole("button",{name});
+ await expect(picker).toContainText("Email");
+ await button("Example only").click();
+ await expect(button("Example only")).toHaveAttribute("aria-pressed","true");
+ await button("Asked to meet").click();
+ await expect(button("Example only")).toHaveAttribute("aria-pressed","false");
+ await expect(button("Asked to meet")).toHaveAttribute("aria-pressed","true");
+ await button("Asked to meet").click();
+ await expect(picker.locator('button[aria-pressed="true"]')).toHaveCount(0);
+ await button("Declined").click();
+ await expect(picker).toContainText(/no further contact/i);
+ await expect(page.getByLabel("Draft",{exact:true})).toHaveCount(0);
+ expect(posts.map(p=>p.data.action)).toEqual(["reply","label","label","label","label"]);
+ expect(posts[1].data).toEqual({taskId:"30",companyId:"45",contactId:"44",action:"label",revision:0,reviewedAt:151,value:"example"});
+ expect(posts[3].data).toMatchObject({value:"unknown",revision:2});
+ await page.getByRole("button",{name:"Resume after reviewing reply"}).click();
+ await expect(page.getByLabel("Reply channel and outcome")).toHaveValue("unknown");
 });

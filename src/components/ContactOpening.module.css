@@ -56,3 +56,11 @@
 .excerpt label.review { display: flex; align-items: center; gap: 7px; font-weight: 510; }
 .excerpt .review input { flex: 0 0 auto; }
 .excerpt p { font-size: 14px; }
+
+.signals { display:grid; gap:8px; padding:12px; background:#f5fbf9; border:1px solid #d2e9e1; border-radius:12px; }
+.signals strong { color:#164638; font-size:14px; }
+.signals>div { display:flex; flex-wrap:wrap; gap:6px; }
+.signals button { color:#09553e; background:white; font-size:13px; font-weight:600; border:1px solid #badccf; padding:8px 11px; border-radius:20px; cursor:pointer; }
+.signals button:hover { background:#d9f6ea; }
+.signals button[aria-pressed=true] { background:#07553d; color:white; border-color:#07553d; }
+.signals button:disabled { cursor:wait; opacity:.65; }

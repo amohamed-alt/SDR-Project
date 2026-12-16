@@ -155,7 +155,7 @@ test("one OpenAI request covers all channels, names stay local, and workspace an
   assert.equal(format.type,"json_schema");
   assert.equal(format.json_schema.strict,true);
   assert.equal(format.json_schema.schema.additionalProperties,false);
-  assert.deepEqual(format.json_schema.schema.required.sort(),[...Object.keys(ar),"emailQuestion","linkedinQuestion"].sort());
+  assert.deepEqual(format.json_schema.schema.required.sort(),[...Object.keys(ar),"emailQuestion","linkedinQuestion","firstAnswer","secondAnswer"].sort());
   assert.doesNotMatch(requests[0].body,/Saud|TestName|Omar|123456789|99887766|not-sent|966500000000|private-notes|Recruitment Leader/);
   assert.doesNotMatch(await readFile(state,"utf8"),/Saud|سعود|Omar|عمر|not-sent|test-secret/);
   assert.equal((await draftTask(task,"ar",false)).local,false);
@@ -740,4 +740,99 @@ test("a model outage keeps the verified graduate example, attributes local news 
    assert.match(pack.reply.email,who==="daniel"?/Friday|zero/i:/coordinator|invitation/i);
    assert.doesNotMatch(JSON.stringify(pack),/passenger|flight|booking/i);
  }
+});
+
+test("the JSON contract gives each product its own email structure with a single provider call",async t=>{
+ await fixture(t);
+ const seen=[];
+ const base={...task,caseId:"refund",company:"example.org"};
+ globalThis.fetch=async(_,options)=>{
+   const req=JSON.parse(options.body);
+   const fields=req.response_format.json_schema.schema.required;
+   seen.push({fields,system:req.messages[0].content});
+   const first=seen.length===1;
+   return completion({subject:"One promise about the refund",email:"Imagine an applicant handling a late refund before the bank confirms a date.",
+     ...(first?{firstAnswer:"I’ll have your money back tomorrow.",secondAnswer:"I’ll check with the bank and update you tomorrow."}:
+       {observed:"Explained the refund clearly.",nextCheck:"Support lead to check which date was promised."}),
+     call:"A bank hasn’t confirmed the refund. What detail would you check?",
+     whatsapp:"A refund can sound settled even when the date is still open.",
+     linkedin:"The refund date might change the interview note.",
+     emailQuestion:"Which refund promise would you question?",linkedinQuestion:"Would you check the refund date first?"});
+ };
+ const d=await draftTask(base,"en",false),m=await draftTask({...base,owner:"marita"},"en",false);
+ assert.equal(seen.length,2);
+ assert.ok(seen[0].fields.includes("firstAnswer")&&seen[0].fields.includes("secondAnswer"));
+ assert.ok(seen[1].fields.includes("observed")&&seen[1].fields.includes("nextCheck"));
+ assert.doesNotMatch(seen[0].system,/nextCheck|shortlistExample|earns an interview/i);
+ assert.doesNotMatch(seen[1].system,/secondAnswer|two first replies|one reply promises/i);
+ assert.ok(!seen[1].fields.includes("firstAnswer")&&!seen[0].fields.includes("nextCheck"));
+ assert.match(d.draft.email,/“I’ll have your money back tomorrow.”\n“I’ll check with the bank/);
+ assert.match(m.draft.email,/“Explained the refund clearly\. Support lead to check which date was promised\.”/);
+ assert.doesNotMatch(d.draft.email,/support lead/i);assert.doesNotMatch(m.draft.email,/I’ll have|Evalufy/);
+ assert.equal(m.draft.email.match(/“/g)?.length,1);
+ assert.equal(d.draft.email.match(/“/g)?.length,2);
+ assert.equal((await draftTask(base,"en",false)).cached,true);
+ assert.equal(seen.length,2);
+});
+
+test("questions, echoing the prompt or judging a person never consume a good neighbouring channel",async t=>{
+ await fixture(t);
+ globalThis.fetch=async()=>completion({
+   subject:"The better analyst earns an interview",email:"Imagine comparing two graduates with a missing figure.",
+   firstAnswer:"I’ll check Friday’s count.",secondAnswer:"I’ll check Friday’s count.",
+   call:"The weekly figure is missing. Who would you ask first?",
+   whatsapp:"One applicant checks Friday’s missing figure before adding up the week.",
+   linkedin:"For data analysis, the interview-worthy choice is checking the blank Friday count.",
+   emailQuestion:"Does this graduate deserve an interview?",linkedinQuestion:"What is a missing figure?"
+ });
+ const r=await draftTask({...task,caseId:"analytics"},"en",false);
+ assert.deepEqual(r.localChannels,["email","linkedin"]);
+ assert.doesNotMatch(JSON.stringify(r.draft),/earns an interview|interview-worthy|deserve an interview/i);
+ assert.match(r.draft.whatsapp,/checks Friday/);
+});
+
+test("a Saudi hiring handover remains one Arabic note with a specific question and no fabricated attachment",async t=>{
+ await fixture(t);
+ globalThis.fetch=async()=>completion({
+   subject:"مين يراجع خطة فتح الفرع",email:"لو مدير الفرع سأل عن آخر وردية أدارها المشرف.",
+   observed:"أدار وردية الإغلاق",nextCheck:"مدير الفرع يسأله عن تغطية الصندوق لو غاب الكاشير",
+   call:"في مقابلة مشرف الفرع، وش يهمكم تعرفون عن تغطية الوردية؟",
+   whatsapp:"لو اعتذر الكاشير قبل الافتتاح، أي رد يوضح تحقق المرشح من القدرة على فتح الصندوق؟",
+   linkedin:"في الملف المرفق تفاصيل غياب الكاشير.",
+   emailQuestion:"تفضّلون خطة الصندوق في ملاحظة أو مهمة؟",linkedinQuestion:"هل تفضلون مدير الفرع؟"
+ });
+ const r=await draftTask({...task,owner:"marita",caseId:"retail"},"ar",false);
+ assert.deepEqual(r.localChannels,["whatsapp","linkedin"]);
+ assert.match(r.draft.email,/«أدار وردية الإغلاق\. مدير الفرع يسأله عن تغطية الصندوق لو غاب الكاشير\.»/);
+ assert.equal(r.questions.email,"تفضّلون خطة الصندوق في ملاحظة أو مهمة؟");
+ assert.doesNotMatch(r.draft.linkedin,/المرفق/);
+});
+
+test("the manager handover never asks who checks when it already names the reviewer, and a post cannot point to absent answers",async t=>{
+ await fixture(t);
+ globalThis.fetch=async()=>completion({
+  subject:"A refund note for the supervisor",email:"A candidate handles a refund with no bank date.",
+  observed:"Promised a refund tomorrow.",nextCheck:"Support supervisor to check if the bank agreed.",
+  call:"When a refund has no date, what would you pass to the supervisor?",
+  whatsapp:"The refund answers above both sound polite.",linkedin:"The promise about the refund changes the interview note.",
+  emailQuestion:"Who should check the refund date?",linkedinQuestion:"Which of these replies mentions the bank?"
+ });
+ const r=await draftTask({...task,owner:"marita",caseId:"refund"},"en",false);
+ assert.equal(r.questions.email,undefined);assert.equal(r.questions.linkedin,undefined);
+ assert.match(r.draft.email,/Support supervisor to check/);
+ assert.doesNotMatch(r.draft.whatsapp,/above/);assert.deepEqual(r.localChannels,["whatsapp"]);
+});
+test("one first-person promise inside a third-person handover is rejected without a paid rewrite",async t=>{
+ await fixture(t);
+ let requests=0;
+ globalThis.fetch=async()=>{requests++;return completion({
+  subject:"One graduate invitation",email:"Two departments have shortlisted the same graduate.",
+  observed:"Both panels would like to meet the graduate.",nextCheck:"Tomorrow I will send the single invitation.",
+  call:"Two graduate panels agree. Who owns the invitation?",
+  whatsapp:"Two teams want to interview one graduate.",linkedin:"Shortlisting the same graduate can mean two invitations.",
+  emailQuestion:"Would you keep one graduate invitation?",linkedinQuestion:"Should the graduate hear from one team?"
+ })};
+ const r=await draftTask({...task,owner:"marita",caseId:"graduates"},"en",false);
+ assert.equal(requests,1);assert.deepEqual(r.localChannels,["email"]);
+ assert.doesNotMatch(r.draft.email,/Tomorrow I/);assert.match(r.draft.call,/Two graduate panels/);
 });

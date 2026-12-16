@@ -35,3 +35,12 @@
   .lanes button[aria-pressed]{min-height:36px}
 }
 @media(max-width:365px){.controls .request>button{flex-wrap:wrap}}
+
+.coverage{display:grid;gap:5px;min-width:0}
+.coverage .lanes button{padding:6px 2px}
+.coverage .lanes button:disabled{opacity:.72;cursor:default}
+.coverage details{font-variant-numeric:tabular-nums}
+.coverage summary{font-size:.82em;color:var(--green);cursor:pointer;font-weight:650}
+.coverage small{display:block;margin-top:6px}
+.coverage details[open]{border-top:1px solid var(--line);padding-block:6px}
+@media (max-width:370px){.coverage .lanes{grid-template-columns:1fr}}

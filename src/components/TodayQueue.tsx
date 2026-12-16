@@ -6,6 +6,7 @@ import {WorkspaceContact} from "./WorkspaceContact";
 import {WorkspaceAssign} from "./WorkspaceAssign";
 import {OnlineLeads} from "./OnlineLeads";
 import {useTaskStream} from "./useTaskStream";
+import {queueCapacity,numberStatus} from "@/lib/queue-capacity";
 import {queueLane,orderQueue,priorityReason} from "@/lib/workspace-queue";
 import type {WorkspaceTask} from "@/lib/workspace-task-types";
 import type {SdrKey} from "@/lib/sdr-owners";
@@ -14,7 +15,8 @@ import ui from "./OutreachHome.module.css";
 import s from "./TodayQueue.module.css";
 
 const lanes={all:"Ready",followup:"Follow-up",stock:"Managed new",other:"Other"};
-type Lane=keyof typeof lanes;
+type Lane=keyof typeof lanes|"numbers"|"replies";
+const quantity=(n:number,noun:string)=>n+" "+noun+(n===1?"":"s");
 const time=(t:WorkspaceTask)=>t.due?new Date(t.due).toLocaleTimeString("en-GB",{timeZone:"Asia/Riyadh",hour:"2-digit",minute:"2-digit"}):"—";
 const label=(t:WorkspaceTask)=>t.company||[t.firstName,t.lastName].join(" ").trim()||t.subject;
 type Props={owner:SdrKey; managerMode?:ManagerMode; today:string; ai:boolean; refresh:()=>void;
@@ -27,6 +29,7 @@ export function TodayQueue({owner,managerMode,today,ai,refresh,openOnlineTask,si
   const {data,scan}=stream;
   const [clock,setClock]=useState(()=>Date.now()), [lane,setLane]=useState<Lane>("all");
   const [focus,setFocus]=useState(""), [skipped,skip]=useState<string[]>([]);
+  const [handled,remember]=useState<Pick<WorkspaceTask,"phone"|"contactId">[]>([]);
   const [scheduled,schedule]=useState<Record<string,string>>({});
   const [notice,setNotice]=useState(""),[dirty,setDirty]=useState(false),[pending,setPending]=useState(false);
   const top=useRef<HTMLDivElement>(null),list=useRef<HTMLDivElement>(null);
@@ -49,12 +52,17 @@ export function TodayQueue({owner,managerMode,today,ai,refresh,openOnlineTask,si
   const done=stream.completed+simulated;
   const remaining=Math.max(0,(data?.total??0)-simulated);
   const total=remaining+done+stream.moved;
-  const matches=(t:WorkspaceTask)=>lane==="all"||queueLane(t)===lane;
   const deferred=new Set(skipped);
+  const cap=queueCapacity(ready,later,deferred,clock,handled);
+  const shortcut=lane==="numbers"||lane==="replies";
+  const matches=(t:WorkspaceTask)=>lane==="numbers"?cap.queue.has(t.id):lane==="replies"?cap.replies.has(t.id):lane==="all"||queueLane(t)===lane;
   const available=ready.filter(t=>!deferred.has(t.id));
   const queue=available.filter(matches);
   const parked=ready.filter(t=>matches(t)&&deferred.has(t.id));
-  const current=queue.find(t=>t.id===focus)??queue[0];
+  // A newly due task, reply hold or submitted outcome must never replace
+  // the current card while a rep is still writing or logging.
+  const active=shortcut?available.find(t=>t.id===focus):undefined;
+  const current=active??queue.find(t=>t.id===focus)??queue[0];
   // Incoming pages and scheduled tasks should never replace an active draft.
   if(current&&current.id!==focus)setFocus(current.id);
   const resetFocus=(to:string)=>{
@@ -69,6 +77,7 @@ export function TodayQueue({owner,managerMode,today,ai,refresh,openOnlineTask,si
   };
   const finish=(due?:string)=>{
     if(!current)return;
+    if(current.type==="CALL"&&current.phone)remember(list=>[...list,{contactId:current.contactId,phone:current.phone}]);
     resetFocus("");setPending(false);onPending?.(false);
     if(simulate&&!due)simulateDone(current.id);
     else if(due){
@@ -78,6 +87,9 @@ export function TodayQueue({owner,managerMode,today,ai,refresh,openOnlineTask,si
     const action=due?"reschedule":"completion";
     setNotice((simulate?"Simulated ":"HubSpot confirmed ")+action+" · "+label(current));
   };
+  function choose(next:Lane){
+    if(next!==lane&&move(""))setLane(next);
+  }
   return <div className={s.layout} ref={top}>
     <section className={s.controls} aria-label="Queue controls">
       <div className={ui.row}>
@@ -94,11 +106,26 @@ export function TodayQueue({owner,managerMode,today,ai,refresh,openOnlineTask,si
         <progress aria-label={simulate?"Simulated this session":"Completed this session"} max={total||1} value={done}/>
       </div>}
       {data&&<div className={s.lanes} role="group" aria-label="Queue type">
-        {(Object.keys(lanes) as Lane[]).map(key=>
-          <button key={key} type="button" aria-pressed={key===lane} disabled={pending} onClick={()=>{if(key!==lane&&move(""))setLane(key)}}>
+        {(Object.keys(lanes) as (keyof typeof lanes)[]).map(key=>
+          <button key={key} type="button" aria-pressed={key===lane} disabled={pending} onClick={()=>choose(key)}>
             {lanes[key]} · {key==="all"?available.length:available.filter(t=>queueLane(t)===key).length}
           </button>)}
       </div>}
+      {data&&<section aria-label="Call coverage" className={s.coverage}>
+        <div className={s.lanes}>
+          <button type="button" aria-pressed={lane==="numbers"} disabled={pending||scan!=="ready"||!cap.now} onClick={()=>choose("numbers")}>
+            Distinct calls · {scan==="ready"?cap.now:"–"}</button>
+          <button type="button" aria-pressed={lane==="replies"} disabled={pending||scan!=="ready"||!cap.replies.size} onClick={()=>choose("replies")}>
+            Review replies · {scan==="ready"?cap.replies.size:"–"}</button>
+        </div>
+        <details>
+          <summary>{scan==="ready"?quantity(cap.numbers,"distinct number")+" on open calls · "+cap.now+" now":"Partial list · wait for all tasks"}</summary>
+          <small>Across all lanes. Today’s open call tasks use the morning eligibility rules. This count falls as work closes. It excludes completed tasks and does not measure calls logged.</small>
+          <small>{cap.callbacks} callbacks in the shortcut · {cap.later} tasks for later · {quantity(cap.missing,"missing number")} · {quantity(cap.duplicates,"duplicate number")}</small>
+          <small>{cap.paused} paused · {cap.review} to review · {cap.reserved} reserved for review · {cap.repeats} same buyer · {cap.handled} handled here · {cap.skipped} parked · {cap.other} other tasks</small>
+          <small>Distinct calls takes one task per person and number. Check the name on a shared line. Future follow-ups, holds and skipped contacts stay out of this shortcut. Review replies shows one card per person and company. Your original tasks stay open.</small>
+        </details>
+      </section>}
       <div className={s.request}>
         <OnlineLeads owner={owner} openTask={openOnlineTask} disabled={pending}/>
         <WorkspaceAssign owner={owner} manager={false} managerMode={managerMode} today={today} onChanged={()=>setNotice(simulate?"Simulated request · No request sent.":"Request updated. Your current tasks are unchanged.")} lang="en"/>
@@ -125,11 +152,11 @@ export function TodayQueue({owner,managerMode,today,ai,refresh,openOnlineTask,si
     </div>
     {data&&<aside className={s.rail}>
       <section className={s.upNext}>
-        <div className={ui.row}><h2>Up next</h2><small>Riyadh time</small></div>
+        <div className={ui.row}><h2>{lane==="numbers"?"Distinct calls":lane==="replies"?"Replies to review":"Up next"}</h2><small>Riyadh time</small></div>
         <div className={s.cards} ref={list}>
           {(current?[current,...queue.filter(t=>t.id!==current.id)]:queue).map(t=><button type="button" key={t.id} className={s.item} disabled={pending} aria-current={current?.id===t.id?"step":undefined}
             onClick={()=>{if(current?.id!==t.id)move(t.id)}}>
-            <strong dir="auto">{label(t)}</strong><small>{priorityReason(t)} · {time(t)} · {lanes[queueLane(t)]} · {t.country||"No market"}</small>
+            <strong dir="auto">{label(t)}</strong><small>{priorityReason(t)}{numberStatus(cap,t.id)?" · "+numberStatus(cap,t.id):""} · {time(t)} · {lanes[queueLane(t)]} · {t.country||"No market"}</small>
           </button>)}
           {!queue.length&&scan==="ready"&&<small>No tasks ready in this view.</small>}
         </div>
