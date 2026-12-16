@@ -9,11 +9,11 @@ import { greeting, invitation, marketCode, repBrand, repLabel, type DraftSet, ty
 type Hook=[subject:string,observation:string];
 const hooks:Record<ExampleId,Record<OutreachLanguage,Hook>>={
  retail:{
-  en:["Two ways to open a till","Two supervisors cover the till. One runs it themselves. The other takes over coaching a new starter."],
+  en:["Two ways to open a till","Two supervisor applicants cover the till. One runs it themselves. The other keeps coaching a trainee."],
   ar:["الصندوق أو تدريب الموظف الجديد","اعتذر الكاشير. مشرف غطّى الصندوق بنفسه، والثاني اختار زميل مدرّب عشان يكمّل تدريب الموظف الجديد."]},
  refund:{
-  en:["One refund request, two replies","Same refund request. In Arabic you hear “today”. In English it’s “when the bank confirms”."],
-  ar:["متى ينتظر العميل الاتصال؟","نفس طلب الاسترداد. بالعربي وعد بتحديث اليوم، وبالإنجليزي باتصال بعد تأكيد البنك."]},
+  en:["One applicant, two refund promises","One applicant promises a refund update “today” in Arabic and “once the bank confirms” in English."],
+  ar:["وعد المرشح في تمرين الاسترداد","بخصوص استرداد المبلغ، نفس المرشح وعد بتحديث اليوم بالعربي وباتصال بعد تأكيد البنك بالإنجليزي."]},
  healthcare:{
   en:["A ride today or the same clinician tomorrow","One scheduler saves the patient’s ride. The other keeps their usual clinician. Both found an appointment."],
   ar:["موعد اليوم أو نفس الطبيب بكرة","موعد اليوم يحفظ للمراجع مشواره، وموعد بكرة مع طبيبه المعتاد. الاثنين لقوا له موعد."]},
@@ -95,7 +95,7 @@ const hooks:Record<ExampleId,Record<OutreachLanguage,Hook>>={
 };
 const egypt:Record<ExampleId,Hook>={
  retail:["مين وقف على الكاشير؟","اتنين غطّوا الكاشير. واحد وقف بنفسه والتاني كمّل تدريب الموظف الجديد."],
- refund:["العميل مستني مكالمة إمتى؟","نفس طلب الاسترداد. بالعربي «هرجع لك النهارده»، وفي الإنجليزي «هكلّمك أول ما البنك يأكد»."],
+ refund:["مرشح واحد ووعدين في طلب استرداد","في طلب استرداد، نفس المرشح وعد بتحديث النهارده بالعربي وبمكالمة لما البنك يأكد بالإنجليزي."],
  healthcare:["المشوار النهارده ولا نفس الدكتور بكرة؟","الاتنين لقوا ميعاد. واحد حافظ على مشوار النهارده، والتاني على ميعاد مع نفس الدكتور."],
  site:["فاضل ساعة على رد المورّد","المورّد هيرد كمان ساعة. مرشح يستنى مع الفريق، والتاني يبدأ شغل تاني متوافق عليه."],
  logistics:["قبل ما فريق التفريغ يمشي","العربية اتأخرت. مرشح يخلّي السواق يتصل بدري، والتاني يشوف مين من الفريق يقدر يستنى."],

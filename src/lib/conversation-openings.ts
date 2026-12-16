@@ -18,8 +18,8 @@ const openings: Record<ExampleId, Record<OutreachLanguage,Opening>> = {
  },
  refund:{
   en:["In a bilingual refund test, do you check what the customer expects if the bank stays silent?",
-    "Would a support lead see both promises about the refund before interviewing the applicant?",
-    "The refund reply says “today” in Arabic and “when the bank confirms” in English. Both read well.",
+    "Would your support lead see what a bilingual applicant promised about a refund in each language?",
+    "One applicant’s refund update is due today in Arabic and after bank confirmation in English.",
     "A note saying “fluent” loses the change in timing between two replies about a refund."],
   ar:["في اختبار خدمة العملاء، تراجعون وش يتوقع العميل لو ما ردّ البنك؟",
     "مشرف الدعم يشوف موعد الاتصال في ردّ الاسترداد باللغتين قبل المقابلة؟",
@@ -219,7 +219,7 @@ const openings: Record<ExampleId, Record<OutreachLanguage,Opening>> = {
  analytics:{
   en:["In a graduate exercise, do you check how candidates explain a partial total?",
     "If the graduate spotted a missing figure, which question would you leave for the data lead?",
-    "Two graduates spot the blank. One sends a subtotal. The other waits for the full report.",
+    "Friday’s count is missing. One graduate sends a subtotal. Another waits for confirmation.",
     "A note can separate spotting missing data from explaining it to another team."],
   ar:["لو خريج أرسل مجموع مبدئي ورقم الجمعة ناقص، تسألون عن السبب في الفرز؟",
     "لو الخريج انتبه للرقم الناقص، أي نقطة تتركونها لمسؤول التحليل في المقابلة؟",
@@ -239,11 +239,11 @@ const openings: Record<ExampleId, Record<OutreachLanguage,Opening>> = {
  service:{
   en:["In a service adviser interview, do you listen for a question about the second trip?",
     "If the adviser offered pickup at five, what would the next interviewer check about the journey?",
-    "Two applicants can keep the pickup time and disagree on the second trip.",
-    "The note says five. It doesn’t say if the customer could return for the polish."],
+    "One applicant offers pickup at five. Another checks if one trip tomorrow suits the customer.",
+    "A pickup note says five. It leaves out whether the customer could return for the polish."],
   ar:["بمقابلة مستشار الخدمة، يهمكم إذا سأل عن مشوار ثاني للعميل؟",
     "لو المرشح عرض تسليم السيارة الساعة خمس، وش يراجع مسؤول الخدمة بالمقابلة الثانية؟",
-    "اثنين اتفقوا على موعد تسليم السيارة. الفرق في سؤال واحد عن المشوار الثاني.",
+    "مرشح يعرض استلام السيارة الساعة خمس، والثاني يسأل إذا يناسب العميل مشوار واحد بكرة.",
     "الملاحظة فيها موعد استلام السيارة. باقي نعرف إذا العميل يقدر يرجع للتلميع."]},
  merchandising:{
   en:["When screening merchandisers, do you check when they ask for cover for a store visit?",
@@ -285,7 +285,7 @@ const openings: Record<ExampleId, Record<OutreachLanguage,Opening>> = {
 };
 const egypt:Record<ExampleId,Opening> = {
  refund:["في تقييم خدمة العملاء، بتراجعوا العميل مستني إيه لو البنك ما ردّش؟",
-    "مشرف الدعم بيشوف ميعاد المكالمة في الردّين قبل ما يقابل المرشح؟",
+    "مشرف الدعم بيشوف المرشح وعد العميل بإيه باللغتين لو البنك اتأخر؟",
     "في ردّ الاسترداد بالعربي قال «النهارده»، وفي الإنجليزي «لما البنك يأكد». الاتنين بذوق.",
     "لو الملاحظة «ممتاز في اللغتين»، مش هيبان للمشرف ميعاد المكالمة لو البنك اتأخر."],
  billing:["في مقابلة خدمة العملاء، بتقيّموا إزاي المرشح عرف سبب الزيادة ولا بتكتفوا بشرحه للفاتورة؟",
@@ -318,7 +318,7 @@ const egypt:Record<ExampleId,Opening> = {
   "الخريج لاحظ الرقم الناقص، ولسه محتاجين نعرف هيشرحه للفريق إزاي."],
  service:["في مقابلة مستشار الخدمة، بتاخدوا بالكم لو سأل عن المشوار التاني؟",
     "لو المرشح عرض تسليم العربية الساعة خمسة، إيه اللي يراجعه مسؤول الخدمة في المقابلة التانية؟",
-    "اتنين متفقين على معاد تسليم العربية. الفرق في سؤال واحد عن المشوار التاني.",
+    "مرشح عرض تسليم العربية خمسة، والتاني سأل لو مشوار واحد بكرة يناسب العميل.",
     "الملاحظة فيها معاد استلام العربية. لسه ما نعرفش العميل يقدر يرجع للتلميع ولا لأ."],
  merchandising:["في مقابلة مسؤول عرض المنتجات، بيفرق معاكم إمتى طلب حد يغطّي زيارة؟",
     "لو المرشح خلّص الزيارتين، إيه اللي يسأله المشرف عن الركن التاني في المقابلة؟",

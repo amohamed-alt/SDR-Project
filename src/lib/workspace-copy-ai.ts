@@ -506,8 +506,8 @@ async function compose(task:DraftContext,lang:OutreachLanguage,evidence?:NewsRes
    const fields=productFields(assessment),fieldDescriptions={...fieldGuide(lang),...(comparison?pairFields(lang):{}),...coordination?.fields};
    const system=[writingBrief(assessment,lang,coordination?.instruction,comparison),personalInstruction(task,lang,source,angle,mode),
      coordination||comparison?"":buyerInstruction(assessment,lang),detail,
-     lang==="ar"?"كل قناة بداية مستقلة. سمّ التفصيلة قبل الإشارة لها. لا تقل الردين أو في هالموقف دون سياق، ولا تتكلم كأنك المرشح في واتساب. خل السؤال يضيف معلومة لم تذكر بعد.":
-      "Each channel stands alone. Give a concrete detail before referring to it. No unquoted candidate voice on chat. The closing question must invite new information. No process design or restating the note as a question."].filter(Boolean).join(" ");
+     lang==="ar"?"كل قناة أول تواصل بصوت المندوب. عرّف الدور والتفصيلة في نفس السطر. إذا ذكرت فرق وضّح الخيارين. واتساب ملاحظة عن مرشح بصيغة الغائب بدون اقتباس أو ترجمة. اربط العنوان بمقابلة أو تمرين. خَل السؤال يطلب معلومة ناقصة، من غير إعادة كلام الملاحظة.":
+      "Each channel stands alone. State the role and detail together. Explain both options before comparing. WhatsApp describes one action by an applicant in third person, no quotes or translation. Anchor the subject in an interview or work sample. Ask only for missing information. No process design or restating the note as a question."].filter(Boolean).join(" ");
    const topic=lang==="ar"?(assessment?"تقييم مهارات المرشحين قبل المقابلات":"تنظيم التوظيف ومتابعة المرشحين"):
      (assessment?"assessing candidates' skills before interviews":"coordinating recruitment and tracking applicants");
    const user=JSON.stringify({
