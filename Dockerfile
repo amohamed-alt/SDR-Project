@@ -11,9 +11,7 @@ WORKDIR /app
 ENV NEXT_TELEMETRY_DISABLED=1
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
-# Keep Turbopack/Next incremental artifacts in the BuildKit cache. Hostinger
-# uses buildx, so source-only deploys can reuse expensive compilation work
-# instead of burning several CPU cores on a cold build every time.
+# Keep temporary Next compilation artifacts out of the runtime image.
 RUN --mount=type=cache,id=sdr-next-cache,target=/app/.next/cache \
     npm run build
 

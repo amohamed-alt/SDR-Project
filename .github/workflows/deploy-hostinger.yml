@@ -10,9 +10,8 @@ permissions:
   contents: read
   statuses: write
 
-# Hostinger is the authoritative deployment control plane. GitHub-hosted runners
-# have intermittently timed out to the VPS public 443 even while the site is
-# healthy, so public HTTPS is advisory and never blocks a successful deployment.
+# One workflow builds credential-free images and hands immutable references to
+# Hostinger. Release success requires the exact running images and public build.
 concurrency:
   group: hostinger-sdr-production
   cancel-in-progress: false
@@ -20,8 +19,10 @@ concurrency:
 jobs:
   preflight:
     if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main')
+      github.repository == 'amohamed-alt/SDR-Project' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.event == 'push' && github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main'))
     runs-on: ubuntu-latest
     outputs:
       should_deploy: ${{ steps.freshness.outputs.should_deploy }}
@@ -65,12 +66,61 @@ jobs:
 
             core.setOutput('should_deploy', 'true');
 
-  deploy:
+  images:
     needs: preflight
     if: needs.preflight.outputs.should_deploy == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 18
+    permissions:
+      contents: read
+      packages: write
     env:
+      DEPLOY_SHA: ${{ needs.preflight.outputs.deploy_sha }}
+      REGISTRY: ghcr.io/amohamed-alt/sdr-project
+    outputs:
+      web_digest: ${{ steps.publish.outputs.web_digest }}
+      cache_digest: ${{ steps.publish.outputs.cache_digest }}
+      web_config: ${{ steps.publish.outputs.web_config }}
+      cache_config: ${{ steps.publish.outputs.cache_config }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.DEPLOY_SHA }}
+          persist-credentials: false
+      - name: Build and verify the release with no runtime secrets
+        run: bash scripts/release-images.sh
+      - name: Publish the tested web and cache images
+        id: publish
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          export DOCKER_CONFIG="$(mktemp -d)"
+          trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          unset GHCR_TOKEN
+          for service in web cache; do
+            image="$REGISTRY:$service-$DEPLOY_SHA"
+            docker push "$image" | tee "$RUNNER_TEMP/$service-push.log"
+            digest=$(awk '/digest: sha256:/ {print $3}' "$RUNNER_TEMP/$service-push.log" | tail -1)
+            [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+            config=$(docker image inspect --format '{{.Id}}' "$image")
+            [[ "$config" =~ ^sha256:[a-f0-9]{64}$ ]]
+            echo "${service}_config=$config" >> "$GITHUB_OUTPUT"
+            echo "${service}_digest=$digest" >> "$GITHUB_OUTPUT"
+          done
+
+  deploy:
+    needs: [preflight, images]
+    if: needs.preflight.outputs.should_deploy == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    env:
+      REGISTRY: ghcr.io/amohamed-alt/sdr-project
+      WEB_DIGEST: ${{ needs.images.outputs.web_digest }}
+      CACHE_DIGEST: ${{ needs.images.outputs.cache_digest }}
+      WEB_CONFIG: ${{ needs.images.outputs.web_config }}
+      CACHE_CONFIG: ${{ needs.images.outputs.cache_config }}
       DEPLOY_SHA: ${{ needs.preflight.outputs.deploy_sha }}
       DEPLOY_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
@@ -93,6 +143,39 @@ jobs:
         uses: actions/checkout@v5
         with:
           ref: ${{ env.DEPLOY_SHA }}
+          persist-credentials: false
+
+      - name: Require anonymous access and the exact source revision before changing production
+        run: |
+          set -euo pipefail
+          export DOCKER_CONFIG="$(mktemp -d)"
+          [[ "$DEPLOY_SHA" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$WEB_DIGEST" != "$CACHE_DIGEST" ]]
+          for digest in "$WEB_DIGEST" "$CACHE_DIGEST"; do
+            [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+            image="$REGISTRY@$digest"
+            config="$WEB_CONFIG"
+            if [ "$digest" = "$CACHE_DIGEST" ]; then config="$CACHE_CONFIG"; fi
+            [[ "$config" =~ ^sha256:[a-f0-9]{64}$ ]]
+            for attempt in 1 2 3; do
+              if docker pull --platform linux/amd64 "$image" >/dev/null; then break; fi
+              if [ "$attempt" = 3 ]; then
+                echo "::error::Release image unavailable to Hostinger. Check public pull access before retrying. Production has not been changed."
+                exit 1
+              fi
+              sleep 10
+            done
+            test "$(docker image inspect --format '{{.Id}}' "$image")" = "$config"
+            test "$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$image")" = "$DEPLOY_SHA"
+          done
+
+      - name: Reject a release superseded during packaging
+        uses: actions/github-script@v7
+        with:
+          retries: 3
+          script: |
+            const { data: branch } = await github.rest.repos.getBranch({ ...context.repo, branch: 'main' });
+            if (branch.commit.sha !== process.env.DEPLOY_SHA) core.setFailed('Main changed. This release will not change production.');
 
       - name: Validate canonical compose and required secrets
         env:
@@ -103,12 +186,18 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$SDR_BUILD_REF" =~ ^[0-9a-f]{40}$ ]]
-          # Pin the image tags and build contexts before Hostinger loads the project.
+          # The Compose API requires ready-to-pull images. Use immutable registry
+          # digests for the worker, web and cache. Preserve all runtime references.
           sed 's/\${SDR_BUILD_REF:?SDR_BUILD_REF is required}/'"$SDR_BUILD_REF"'/g' docker-compose.yml >/tmp/sdr-compose-pinned.yml
+          sed -i "s|$REGISTRY:web-$SDR_BUILD_REF|$REGISTRY@$WEB_DIGEST|g;s|$REGISTRY:cache-$SDR_BUILD_REF|$REGISTRY@$CACHE_DIGEST|g" /tmp/sdr-compose-pinned.yml
           # Compact JSON is valid Compose YAML and fits Hostinger's inline size cap.
           ruby -ryaml -rjson -e 'print JSON.generate(YAML.safe_load_file(ARGV.fetch(0), aliases: true))' \
             /tmp/sdr-compose-pinned.yml >/tmp/sdr-compose-hostinger.json
           [ "$(wc -c </tmp/sdr-compose-hostinger.json)" -le 8192 ]
+          jq -e --arg web "$REGISTRY@$WEB_DIGEST" --arg cache "$REGISTRY@$CACHE_DIGEST" \
+            '(.services | all(.[]; has("build") | not)) and
+            .services["sdr-dashboard"].image == $web and .services["maqsam-sync"].image == $web and
+            .services["dashboard-cache-api"].image == $cache' /tmp/sdr-compose-hostinger.json >/dev/null
           docker compose --project-directory "$GITHUB_WORKSPACE" -f /tmp/sdr-compose-hostinger.json config --quiet
           test -n "$HOSTINGER_API_KEY" || { echo "::error::Hostinger API token is missing."; exit 1; }
           test -n "$SDR_ADMIN_PASSWORD" || { echo "::error::SDR admin password is missing."; exit 1; }
@@ -253,7 +342,7 @@ jobs:
             -o /tmp/deploy.json -w '%{http_code}' "$VM/docker" || true)
           echo "Hostinger deploy request: HTTP=${DEPLOY_CODE:-000}"
           if [ -z "$DEPLOY_CODE" ] || [ "$DEPLOY_CODE" -lt 200 ] || [ "$DEPLOY_CODE" -ge 300 ]; then
-            jq '{message,correlation_id,errors}' /tmp/deploy.json 2>/dev/null || true
+            echo "::error::Hostinger request rejected. See the project activity for details."
             exit 1
           fi
 
@@ -319,7 +408,7 @@ jobs:
               if [ -n "$START_CODE" ] && [ "$START_CODE" -ge 200 ] && [ "$START_CODE" -lt 300 ]; then
                 START_ACTION_ID=$(jq -r '.id // .action.id // empty' /tmp/start.json 2>/dev/null || true)
               else
-                jq '{message,correlation_id,errors}' /tmp/start.json 2>/dev/null || true
+                echo "::error::Hostinger request rejected. See the project activity for details."
                 exit 1
               fi
             fi
@@ -346,8 +435,8 @@ jobs:
           # if they are stale, use the documented project update operation to
           # recreate them from the newly saved Compose configuration.
           CONTAINERS_CODE=$(api_get "$VM/docker/$PROJECT/containers" /tmp/containers.json 3 15) || true
-          DASHBOARD_IMAGES=$(jq --arg image "sdr-dashboard:$DEPLOY_SHA" '[.[] | select((.name // "") | IN("sdr-project-sdr-dashboard-1","sdr-project-maqsam-sync-1")) | select(.image == $image)] | length' /tmp/containers.json 2>/dev/null || echo 0)
-          CACHE_IMAGES=$(jq --arg image "sdr-dashboard-cache:$DEPLOY_SHA" '[.[] | select((.name // "") == "sdr-project-dashboard-cache-api-1") | select(.image == $image)] | length' /tmp/containers.json 2>/dev/null || echo 0)
+          DASHBOARD_IMAGES=$(jq --arg image "$REGISTRY@$WEB_DIGEST" '[.[] | select((.name // "") | IN("sdr-project-sdr-dashboard-1","sdr-project-maqsam-sync-1")) | select(.image == $image)] | length' /tmp/containers.json 2>/dev/null || echo 0)
+          CACHE_IMAGES=$(jq --arg image "$REGISTRY@$CACHE_DIGEST" '[.[] | select((.name // "") == "sdr-project-dashboard-cache-api-1") | select(.image == $image)] | length' /tmp/containers.json 2>/dev/null || echo 0)
           echo "Exact image gate: dashboard=$DASHBOARD_IMAGES/2 cache=$CACHE_IMAGES/1 containers_http=$CONTAINERS_CODE"
 
           if [ "$CONTAINERS_CODE" != 200 ] || [ "$DASHBOARD_IMAGES" -ne 2 ] || [ "$CACHE_IMAGES" -ne 1 ]; then
@@ -364,8 +453,8 @@ jobs:
               UPDATE_ACTION_CODE=$(api_get "$VM/actions/$UPDATE_ACTION_ID" /tmp/update-action.json 1 10) || true
               UPDATE_STATE=$(jq -r '.state // "unknown"' /tmp/update-action.json 2>/dev/null || echo unknown)
               CONTAINERS_CODE=$(api_get "$VM/docker/$PROJECT/containers" /tmp/containers.json 1 12) || true
-              DASHBOARD_IMAGES=$(jq --arg image "sdr-dashboard:$DEPLOY_SHA" '[.[] | select((.name // "") | IN("sdr-project-sdr-dashboard-1","sdr-project-maqsam-sync-1")) | select(.image == $image and ((.status // "") | startswith("Up ")))] | length' /tmp/containers.json 2>/dev/null || echo 0)
-              CACHE_IMAGES=$(jq --arg image "sdr-dashboard-cache:$DEPLOY_SHA" '[.[] | select((.name // "") == "sdr-project-dashboard-cache-api-1") | select(.image == $image and ((.status // "") | startswith("Up ")))] | length' /tmp/containers.json 2>/dev/null || echo 0)
+              DASHBOARD_IMAGES=$(jq --arg image "$REGISTRY@$WEB_DIGEST" '[.[] | select((.name // "") | IN("sdr-project-sdr-dashboard-1","sdr-project-maqsam-sync-1")) | select(.image == $image and ((.status // "") | startswith("Up ")))] | length' /tmp/containers.json 2>/dev/null || echo 0)
+              CACHE_IMAGES=$(jq --arg image "$REGISTRY@$CACHE_DIGEST" '[.[] | select((.name // "") == "sdr-project-dashboard-cache-api-1") | select(.image == $image and ((.status // "") | startswith("Up ")))] | length' /tmp/containers.json 2>/dev/null || echo 0)
               echo "Hostinger update gate $ATTEMPT/72: action=$UPDATE_STATE dashboard=$DASHBOARD_IMAGES/2 cache=$CACHE_IMAGES/1"
               case "$UPDATE_STATE" in failed|error|cancelled|canceled) exit 1 ;; esac
               if [[ "$UPDATE_STATE" =~ ^(success|completed|done)$ ]] && [ "$DASHBOARD_IMAGES" -eq 2 ] && [ "$CACHE_IMAGES" -eq 1 ]; then UPDATE_READY=true; break; fi
