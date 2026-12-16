@@ -1,11 +1,15 @@
 import { marketCode, type OutreachLanguage } from "./outreach-copy.ts";
 import type { OutreachRecipient } from "./outreach-personal.ts";
 import {forwardExamples} from "./forward-examples.ts";
-import { caseFor, type ExampleId } from "./conversation-examples.ts";
+import { answerPair, caseFor, type ExampleId } from "./conversation-examples.ts";
 export { caseFor, caseOptions, chooseCase, type ExampleId } from "./conversation-examples.ts";
 
-export function sampleText(owner:string,id:ExampleId,lang:OutreachLanguage){
- const c=caseFor(id,lang),ar=lang==="ar";
+export function sampleText(owner:string,id:ExampleId,lang:OutreachLanguage,country?:string){
+ const c=caseFor(id,lang,marketCode(country)),ar=lang==="ar";
+ if(owner==="daniel"&&id==="refund")return [
+  (ar?"تمرين قصير في ":"A short exercise in ")+c.role,c.problem,answerPair(id,lang,c),
+  (ar?"نقطة المقارنة — ":"Compare ")+c.check+"."
+ ].join("\n");
  if(owner==="daniel")return (ar?
    ["تمرين قصير في "+c.role,c.problem,"رد أول «"+c.first+"»","رد ثانٍ «"+c.second+"»","نقطة المقارنة — "+c.check+"."]:
    ["A short exercise in "+c.role,c.problem,"A — “"+c.first+"”","B — “"+c.second+"”","Compare "+c.check+"."]).join("\n");
@@ -15,8 +19,8 @@ export function sampleText(owner:string,id:ExampleId,lang:OutreachLanguage){
 }
 
 // Entirely synthetic. A buyer's words, contact data and private notes never go into the agenda.
-export function meetingAgenda(owner:string,id:ExampleId,lang:OutreachLanguage){
- const {role,problem}=caseFor(id,lang),evaluation=owner==="daniel";
+export function meetingAgenda(owner:string,id:ExampleId,lang:OutreachLanguage,country?:string){
+ const {role,problem}=caseFor(id,lang,marketCode(country)),evaluation=owner==="daniel";
  if(lang==="ar")return [
   "دقيقتان · نختار مثالًا من "+role+".",problem,
   evaluation?"أربع دقائق · نقارن ردّين ونحدد ما يستحق السؤال عنه في المقابلة.":"أربع دقائق · نكتب ملاحظة مقابلة توضح ما تأكد وما يحتاج إلى مراجعة.",
@@ -41,7 +45,7 @@ export type BuyerReply=typeof responses[number][0];
 // The rep asks for permission first. No recipient, introducer, contact
 // details, private text or tracking link in the line someone might forward.
 export function forwardLine(task:OutreachRecipient,id:ExampleId,lang:OutreachLanguage){
- const assessment=task.owner==="daniel",role=caseFor(id,lang).role;
+ const assessment=task.owner==="daniel",role=caseFor(id,lang,marketCode(task.country)).role;
  const brand=lang==="en"?(assessment?"Evalufy exercise":"Talentera sample note"):(assessment?"تمرين من إيفاليوفاي":"مثال من ملف مرشح في تالنتيرا");
  const locale=lang==="en"?"en":marketCode(task.country)==="EG"?"eg":"ar";
  return brand+" · "+role+"\n"+forwardExamples[id][assessment?"assessment":"hiring"][locale];
@@ -49,7 +53,7 @@ export function forwardLine(task:OutreachRecipient,id:ExampleId,lang:OutreachLan
 
 export function liveResponse(task:OutreachRecipient,lang:OutreachLanguage,id:ExampleId,reply:BuyerReply){
  const market=marketCode(task.country),ar=lang==="ar",eg=market==="EG",evaluation=task.owner==="daniel";
- const role=caseFor(id,lang).role;
+ const role=caseFor(id,lang,marketCode(task.country)).role;
  const advice=(line:string,next:string,canShare=false)=>({line,next,canShare});
  switch(reply){
   case "pricing":return advice(ar?(evaluation?

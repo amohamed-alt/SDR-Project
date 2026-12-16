@@ -18,7 +18,7 @@ export function ConversationGuide({task,language,example,onSelect,onLocal,onDraf
  const [confirmed,setConfirmed]=useState(false);
  const [status,setStatus]=useState("");
  const reply=response?liveResponse(task,language,example,response):null;
- const sample=sampleText(task.owner,example,language),dir=language==="ar"?"rtl":"ltr";
+ const sample=sampleText(task.owner,example,language,task.country),dir=language==="ar"?"rtl":"ltr";
  const stop=response==="stop"||response==="declined";
  useImperativeHandle(stopRef,()=>()=>{
    if(!onStop||pending)return;

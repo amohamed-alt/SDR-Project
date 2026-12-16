@@ -66,12 +66,12 @@ test("a buyer-selected example becomes a local email or a reviewed ten-minute ag
  await talk.click();
  await guide.getByLabel("Work example").selectOption("refund");
  await guide.getByRole("button",{name:"Send an example"}).click();
- await expect(guide).toContainText("tomorrow");
+ await expect(guide).toContainText("today");
  await expect(guide).toContainText("refund");
  expect(await guide.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBeTruthy();
  await guide.getByRole("button",{name:"Use in email"}).click();
  const draft=page.getByLabel("Draft",{exact:true});
- await expect(draft).toHaveValue(/tomorrow[\s\S]*Daniel\nEvalufy$/);
+ await expect(draft).toHaveValue(/today[\s\S]*Daniel\nEvalufy$/);
  await expect(draft).not.toHaveValue(/PRIVATE DETAIL|10 min/);
  await talk.click();
  await guide.getByRole("button",{name:"Let’s meet"}).click();
@@ -95,7 +95,7 @@ test("a selected brief costs one pack and pause on an email task survives return
  const guide=page.getByRole("dialog",{name:"Conversation guide"});
  await guide.getByLabel("Work example").selectOption("refund");
  await guide.getByRole("button",{name:"Draft this case"}).click();
- await expect(page.getByLabel("Draft",{exact:true})).toHaveValue(/الفلوس هتوصلك بكرة[\s\S]+هراجع الطلب وأرجع لك النهارده/);
+ await expect(page.getByLabel("Draft",{exact:true})).toHaveValue(/هرجع لك النهارده[\s\S]+هتابع مع البنك وأكلّمك أول ما يأكد/);
  expect(posts[1].data).toMatchObject({taskId:"30",caseId:"refund",research:false});
  await page.getByRole("button",{name:"Reply received · pause"}).click();
  const resume=page.getByRole("button",{name:"Resume after reviewing reply"});
@@ -179,7 +179,7 @@ test("use an example pack offline, protect my edits and rehearse commercial ques
  }
  await guide.getByLabel("Work example").selectOption("refund");
  await guide.getByRole("button",{name:/Use local drafts/}).click();
- await expect(body).toHaveValue(/الفلوس هتوصلك بكرة/);
+ await expect(body).toHaveValue(/هرجع لك النهارده/);
  await body.fill("Keep my edits");
  await talk.click();
  await guide.getByLabel("Work example").selectOption("teaching");
@@ -276,7 +276,7 @@ test("a requested sample is available while paused but a channel stop never resu
  await page.getByRole("button",{name:"Reply received · pause"}).click();
  await page.getByRole("button",{name:"Example only",exact:true}).click();
  const sample=page.getByRole("group",{name:"Requested example"});
- await expect(sample).toContainText("tomorrow");
+ await expect(sample).toContainText("today");
  await expect(sample).not.toContainText(/PRIVATE DETAIL|10 min|meeting/);
  await expect(sample.getByRole("button",{name:"Copy example"})).toBeEnabled();
  const history=page.getByLabel("Contact history",{exact:true});

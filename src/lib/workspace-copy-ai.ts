@@ -354,7 +354,7 @@ function brief(task:DraftContext,lang:OutreachLanguage,source:News|null){
  const ar=lang==="ar",assessment=task.owner==="daniel";
  const {job,prompt}=outreachExample(task,lang);
  if(task.caseId){
-   const exercise=caseFor(task.caseId,lang);
+   const exercise=caseFor(task.caseId,lang,marketCode(task.country));
    return {
     example:exercise.role,scene:exercise.problem,roleLens:roleLens(task.title,lang),decisionCheck:exercise.check,
     ...(assessment?{workSample:exercise.problem,exampleAnswers:[exercise.first,exercise.second]}:{shortlistExample:exercise.note}),
@@ -363,7 +363,7 @@ function brief(task:DraftContext,lang:OutreachLanguage,source:News|null){
  const graduate=source?.kind==="graduates";
  const analytics=source?.topics?.includes("analytics");
  if(analyticsCase(task.owner,source)){
-   const ex=caseFor("analytics",lang);
+   const ex=caseFor("analytics",lang,marketCode(task.country));
    return {
     example:ex.role,scene:ex.problem,roleLens:roleLens(task.title,lang),decisionCheck:ex.check,
     workSample:ex.problem,exampleAnswers:[ex.first,ex.second],exampleTopics:["analytics"],
@@ -382,7 +382,7 @@ function brief(task:DraftContext,lang:OutreachLanguage,source:News|null){
  };
  const selected=chooseCase(task),industry=industryExample(task);
  if(!graduate&&!analytics&&selected!=="unknown"){
-   const ex=caseFor(selected,lang);
+   const ex=caseFor(selected,lang,marketCode(task.country));
    // Never mix a teaching interview with an admissions exercise, or a
    // nursing interview with a patient service case.
    const sectorNote=!assessment&&industry&&selected!=="nursing"&&(source||!firstWorkExample(task));

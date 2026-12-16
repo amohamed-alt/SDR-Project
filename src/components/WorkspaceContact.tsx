@@ -387,8 +387,8 @@ function Contact({task,siblings,onStop,ai,onComplete,onReschedule,canWork,onPend
  }
  function useSample(){
    if((manual.email||manual.subject)&&!window.confirm("Replace your edited email with this example?"))return;
-   const ar=language==="ar",role=caseFor(example,language).role;
-   const sample=[greeting(task,language,"email"),sampleText(task.owner,example,language),
+   const ar=language==="ar",role=caseFor(example,language,marketCode(task.country)).role;
+   const sample=[greeting(task,language,"email"),sampleText(task.owner,example,language,task.country),
      repLabel(task.owner,language)+"\n"+repBrand(task.owner,language)].join("\n\n");
    markDirty();
    setEdited(x=>({...x,[language]:{...x[language],
@@ -489,7 +489,7 @@ function Contact({task,siblings,onStop,ai,onComplete,onReschedule,canWork,onPend
       {progress.evidence.value==="declined"&&onStop&&<div><button type="button" disabled={busy} onClick={()=>stopDialog.current?.()}>Asked for no further contact…</button></div>}
      </div>}
      {progress.evidence?.value==="example"&&!channelBlocked(task,progress.evidence.channel)&&
-       <ReplyExample key={progress.replyAt} owner={task.owner} channel={names[progress.evidence.channel]}
+       <ReplyExample key={progress.replyAt} owner={task.owner} country={task.country} channel={names[progress.evidence.channel]}
          matched={progress.evidence.pack} suggested={example} language={language} busy={busy}/>}
      <button className={styles.secondary} disabled={busy} onClick={()=>pause(false)}>Resume after reviewing reply</button>
     </>:<>
@@ -599,7 +599,7 @@ function Contact({task,siblings,onStop,ai,onComplete,onReschedule,canWork,onPend
     </>}
     <div className={styles.row}>
      {!holdInvite&&!uncertain&&!externalPending&&!channelBlocked(task,"email")&&!recovery&&!researchTask&&<WorkspaceScheduler actor={task.owner} task={{...task,trials:progress}} managerMode={managerMode} triggerRef={scheduler}
-       suggestedAgenda={meetingAgenda(task.owner,example,language)}
+       suggestedAgenda={meetingAgenda(task.owner,example,language,task.country)}
        topic={task.owner==="daniel"||task.owner==="marita"?{owner:task.owner,example,country:task.country,language,evidence:progress.evidence}:undefined}/>}
      {!paused&&!recovery&&!researchTask&&!task.doNotContact&&<div className={styles.inline}>
       {linked&&!simulate&&(task.insights||onStop)&&<select aria-label="Reply channel and outcome" value={response} disabled={busy} onChange={e=>{
