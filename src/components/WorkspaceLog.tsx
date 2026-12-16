@@ -1,5 +1,6 @@
 "use client";
 import {useEffect,useEffectEvent,useRef,useState} from "react";
+import {privateBriefText} from "@/lib/private-brief";
 import {CheckCircle2,BookCheck} from "lucide-react";
 import type {Channel} from "@/lib/outreach-copy";
 import type {WorkspaceTask} from "@/lib/workspace-task-types";
@@ -8,9 +9,9 @@ import ui from "./OutreachHome.module.css";
 import s from "./WorkspaceLog.module.css";
 
 const names={whatsapp:"WhatsApp",linkedin:"LinkedIn",call:"call"};
-export function WorkspaceLog({task,channel,body,consent,disabled,lock,logged,mark,managerMode,dialedAt=0,handoff,expiresAt,cancel}:{
+export function WorkspaceLog({task,channel,body,consent,disabled,lock,logged,mark,managerMode,dialedAt=0,handoff,expiresAt,cancel,reviewing=false}:{
   task:WorkspaceTask;channel:Exclude<Channel,"email">;body:string;consent:boolean;
-  managerMode?:ManagerMode;dialedAt?:number;handoff?:string;expiresAt?:number;cancel?:()=>void;
+  managerMode?:ManagerMode;dialedAt?:number;handoff?:string;expiresAt?:number;cancel?:()=>void;reviewing?:boolean;
   disabled:boolean;lock:(pending:boolean)=>void;logged:boolean;mark:(outcome?:string,reused?:boolean)=>void;
 }){
   const [outcome,choose]=useState(""),[error,report]=useState("");
@@ -57,11 +58,12 @@ export function WorkspaceLog({task,channel,body,consent,disabled,lock,logged,mar
   },[reconcile,dialedAt,task.id,task.owner,managerMode,retry]);
   if(!task.companyId||!task.contactId||(call&&(task.type!=="CALL"||!task.phone)))return null;
   if(logged)return <div className={s.box} role="status"><CheckCircle2 size={16}/> {call?"Call":names[channel]} {simulate?"log simulated. HubSpot is unchanged.":"logged in HubSpot"}{call&&provider&&<strong> · Maqsam · {provider}</strong>}</div>;
-  const ready=call?!!outcome&&sync!=="checking":(simulate||!!handoff)&&!!sentText.trim()&&sentText.length<=5000&&(channel!=="whatsapp"||consent);
+  const internal=!call&&privateBriefText(sentText);
+  const ready=call?!!outcome&&sync!=="checking":(simulate||!!handoff)&&!internal&&!!sentText.trim()&&sentText.length<=5000&&(channel!=="whatsapp"||consent);
   async function submit(){
     if(pending.current||disabled||!ready)return;
     if(simulate){mark(outcome);return;}
-    if(!call&&(!expiresAt||expiresAt<=Date.now())){report("Confirmation expired. Open the conversation again to verify the message.");return;}
+    if(!call&&(!expiresAt||expiresAt<=Date.now())){report("Confirmation expired. Check the conversation and HubSpot timeline before continuing.");return;}
     pending.current=true;
     lock(true);report("");
     const payload={taskId:task.id,companyId:task.companyId,contactId:task.contactId,channel,confirm:true,
@@ -93,11 +95,12 @@ export function WorkspaceLog({task,channel,body,consent,disabled,lock,logged,mar
       </button>
       {!call&&!simulate&&<button type="button" className={ui.light} disabled={disabled} onClick={cancel}>Not sent</button>}
     </div>
-    {!call&&!simulate&&<details><summary>Review or edit the sent text</summary>
+    {!call&&!simulate&&<details open={reviewing||undefined}><summary>Review or edit the sent text</summary>
       <textarea aria-label="Sent text" value={sentText} disabled={disabled} maxLength={5000} rows={4}
         dir="auto" onChange={event=>editSent(event.target.value)}/>
     </details>}
     <small>{simulate?"Practice only. No activity will be saved to HubSpot.":call?"After the call, log the outcome only if Maqsam hasn’t logged it.":"Only your confirmation logs this message. The task stays open."}</small>
+    {internal&&<p role="alert" className={ui.warning}>Remove the private sales brief. Include only what you actually sent.</p>}
     {error&&<p className={ui.warning} role="alert">{error}</p>}
   </div>;
 }

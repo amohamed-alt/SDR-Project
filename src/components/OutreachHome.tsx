@@ -30,6 +30,7 @@ import {ManagerView,RepShortcuts} from "./ManagerView";
 import type {ManagerMode} from "@/lib/rep-view";
 import {useTaskStream} from "./useTaskStream";
 import {OnlineLeads} from "./OnlineLeads";
+import {clearTabReviews} from "@/lib/channel-review";
 import {TodayQueue} from "./TodayQueue";
 import {NewsPreview} from "./NewsPreview";
 import styles from "./OutreachHome.module.css";
@@ -292,6 +293,7 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
   setBusy(true);setError("");
   try{
    const data=await request("/api/workspace/session",{action,actor:loginAs,code});
+   if(action==="logout")clearTabReviews();
    clear();resetSimulation();ask(false);setCheck("idle");setWorkMode(managerModeFor(data));setSession({...data,ai:data.ai??session.ai,demo:data.demo??session.demo,pinsPaused:data.pinsPaused??session.pinsPaused});
    if(data.actor&&data.actor!=="manager")setOwner(data.actor);
    const dest=data.actor&&returnTab!=="assign"?returnTab:data.actor==="manager"?(data.managerName==="Bassam"?"performance":"assign"):"today";

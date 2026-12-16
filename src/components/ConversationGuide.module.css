@@ -17,9 +17,12 @@
 .dialog header{padding:14px 20px;border-bottom:1px solid #dbebe6;background:white;position:sticky;top:0;z-index:1}
 .dialog header h2{font-size:1.23em;font-weight:750;color:#073d32;margin:2px 0}
 .content{padding:16px 20px 10px;display:grid;grid-template-columns:minmax(0,1fr);gap:14px}
-.choices{margin-top:8px;gap:6px}
-.choices button{border-radius:20px;background:#fff;color:#184f41;border:1px solid #bbd8cd;min-height:35px;padding:6px 12px;font-size:.86em}
+.choices{display:grid;margin-top:8px;gap:6px;grid-template-columns:repeat(6,minmax(0,1fr));align-items:stretch}
+.choices button{grid-column:span 2;line-height:1.22;overflow-wrap:anywhere;text-wrap:balance;border-radius:11px;background:#fff;color:#184f41;border:1px solid #bbd8cd;min-height:35px;padding:6px 12px;font-size:.86em}
 .choices button[aria-pressed=true]{color:white;background:#075c42;border-color:#075c42}
+.choices button[data-response="declined"],.choices button[data-response="stop"]{grid-column:span 3}
+.choices button[data-response="stop"]{border-color:#dfad9a;color:#943513;background:#fff9f6}
+.choices button[aria-pressed=true][data-response="stop"]{background:#943513;border-color:#943513;color:#fff}
 .choices button:hover{box-shadow:0 0 0 2px #7ec2a9}
 .content label{display:grid;grid-template-columns:minmax(0,1fr);gap:5px;font-size:.9em;font-weight:650}
 .content select{width:100%;min-height:42px;color:inherit;border-radius:10px;background:white;border:1px solid #accebf;padding:8px}
@@ -32,7 +35,18 @@
 .reply strong,.stop strong{font-weight:600;font-size:.9em;line-height:1.5}
 .sample{border:1px solid #d2e7df;background:#f9fcfb;justify-items:stretch}
 .actions:empty{display:none}
-@media(max-width:520px){.dialog header{padding:12px}.content{padding:14px;gap:12px}.sample,.reply,.stop{padding:10px}.choices button{min-height:40px}}
+@media(max-width:520px){
+  .dialog header{padding:8px 12px}
+  .content{padding:10px;gap:10px}
+  .sample,.reply,.stop{padding:10px;gap:6px}
+  .choices{gap:4px;margin-top:6px}
+  .choices button{min-height:43px;padding:4px 3px;font-size:.8em}
+  .content p{line-height:1.45}
+  .content p[lang=ar]{font-size:16px;line-height:1.6}
+}
+@media(max-width:359px){
+  .choices button{font-size:.76em}
+}
 
 .content label.check {display:flex; align-items:flex-start; gap:8px; font-size:.9em; font-weight:550;}
 .content label.check input {flex:none; margin-top:3px;}

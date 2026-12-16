@@ -1,5 +1,6 @@
 import { marketCode, type OutreachLanguage } from "./outreach-copy.ts";
 import type { OutreachRecipient } from "./outreach-personal.ts";
+import {forwardExamples} from "./forward-examples.ts";
 import { caseFor, type ExampleId } from "./conversation-examples.ts";
 export { caseFor, caseOptions, chooseCase, type ExampleId } from "./conversation-examples.ts";
 
@@ -41,11 +42,9 @@ export type BuyerReply=typeof responses[number][0];
 // details, private text or tracking link in the line someone might forward.
 export function forwardLine(task:OutreachRecipient,id:ExampleId,lang:OutreachLanguage){
  const assessment=task.owner==="daniel",role=caseFor(id,lang).role;
- if(lang==="ar")return assessment?
-  "عند إيفاليوفاي مثال قصير عن "+role+" فيه ردّين على نفس الموقف ونقطة ممكن تتراجع في المقابلة.":
-  "عند تالنتيرا مثال لملاحظة مقابلة تخص "+role+(marketCode(task.country)==="EG"?" توضح للي هيكمّل إيه اللي اتراجع وإيه اللي لسه محتاج سؤال.":" توضح للفريق ما تأكّد وما يستحق سؤالًا في المقابلة التالية.");
- return assessment?"Evalufy has a short exercise on "+role+" with two replies and one detail to explore at interview.":
-  "Talentera has a sample interview note for "+role+" showing the next interviewer what was checked and what is still open.";
+ const brand=lang==="en"?(assessment?"Evalufy exercise":"Talentera sample note"):(assessment?"تمرين من إيفاليوفاي":"مثال من ملف مرشح في تالنتيرا");
+ const locale=lang==="en"?"en":marketCode(task.country)==="EG"?"eg":"ar";
+ return brand+" · "+role+"\n"+forwardExamples[id][assessment?"assessment":"hiring"][locale];
 }
 
 export function liveResponse(task:OutreachRecipient,lang:OutreachLanguage,id:ExampleId,reply:BuyerReply){

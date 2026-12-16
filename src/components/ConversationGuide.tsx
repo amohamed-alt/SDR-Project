@@ -43,13 +43,13 @@ export function ConversationGuide({task,language,example,onSelect,onLocal,onDraf
      <div>
       <strong>What did they say?</strong>
       <div className={s.choices} role="group" aria-label="Buyer response">
-        {responses.map(([key,label])=><button key={key} type="button" aria-pressed={response===key}
+        {responses.map(([key,label])=><button key={key} type="button" data-response={key} aria-pressed={response===key}
          onClick={()=>{setStatus("");setConfirmed(false);setResponse(key===response?"":key)}}>{label}</button>)}
       </div>
      </div>
      {reply&&<div className={stop?s.stop:s.reply}>
-      {reply.line&&<p dir={dir} lang={language} aria-label="Suggested reply">{reply.line}</p>}
-      <strong>{reply.next}</strong>
+      {reply.line&&!(response==="referral"&&confirmed)&&<p dir={dir} lang={language} aria-label="Suggested reply">{reply.line}</p>}
+      <strong>{response==="referral"&&confirmed?"Copy only the example they requested.":reply.next}</strong>
       {response==="referral"&&!paused&&<>
         <label className={s.check}><input type="checkbox" checked={confirmed} disabled={pending} onChange={e=>{setConfirmed(e.target.checked);setStatus("")}}/>
          They agreed to forward a short description.</label>
