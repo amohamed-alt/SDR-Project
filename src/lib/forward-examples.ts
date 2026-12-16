@@ -259,14 +259,14 @@ export const forwardExamples={
   },
   analytics:{
     assessment:{
-      en:"Friday’s cell is blank. One graduate reports zero applications. Another flags a missing figure and checks it before adding up the week.",
-      eg:"خانة الجمعة فاضية. خريج كتب إن مفيش طلبات، والتاني سجّل إن الرقم ناقص وهيراجعه قبل ما يجمع الأسبوع.",
-      ar:"خانة الجمعة فارغة. سجّل خريج صفر طلبات، وأشار الآخر إلى أن الرقم ناقص ويحتاج لمراجعة قبل حساب مجموع الأسبوع.",
+      en:"Friday’s count is missing. One graduate sends a subtotal through Thursday. Another waits for Friday to send the full report.",
+      eg:"رقم الجمعة لسه ما وصلش. خريج بعت مجموع مبدئي لحد الخميس والتاني استنى عشان يبعت التقرير كامل.",
+      ar:"رقم الجمعة ناقص. خريج أرسل مجموعًا مبدئيًا حتى الخميس والثاني انتظر تأكيد الرقم عشان يرسل التقرير كامل.",
     },
     hiring:{
-      en:"The graduate spotted a blank Friday entry. The next interviewer can ask how they would explain a four-day figure in a weekly report.",
-      eg:"الخريج لاحظ إن خانة الجمعة فاضية. اللي هيكمّل المقابلة يسأله هيوضّح إزاي في التقرير الأسبوعي إن المجموع لأربع أيام بس.",
-      ar:"انتبه الخريج إلى خانة الجمعة الفارغة. بقي أن يشرح كيف سيوضّح في التقرير الأسبوعي أن المجموع لأربعة أيام فقط.",
+      en:"The graduate spotted a blank Friday entry. The next interviewer can ask how they would label the subtotal until the figure arrives.",
+      eg:"الخريج لاحظ إن خانة الجمعة فاضية. اللي هيكمّل المقابلة يسأله هيوضّح إزاي إن مجموع الأسبوع لسه مبدئي.",
+      ar:"انتبه الخريج إلى خانة الجمعة الفارغة. بقي أن يوضّح كيف يعرف الفريق إن مجموع الأسبوع لسه مبدئي.",
     },
   },
   handover:{

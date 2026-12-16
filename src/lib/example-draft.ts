@@ -8,7 +8,7 @@ type Hook=[subject:string,observation:string];
 const hooks:Record<ExampleId,Record<OutreachLanguage,Hook>>={
  retail:{
   en:["Two ways to open a till","Two supervisors cover the till. One runs it themselves. The other takes over coaching a new starter."],
-  ar:["الصندوق أو تدريب الموظف الجديد","مشرفين مدرّبين على الصندوق. واحد مسكه بنفسه والثاني تولّى تدريب الموظف الجديد."]},
+  ar:["الصندوق أو تدريب الموظف الجديد","اعتذر الكاشير. مشرف غطّى الصندوق بنفسه، والثاني اختار زميل مدرّب عشان يكمّل تدريب الموظف الجديد."]},
  refund:{
   en:["One refund request, two replies","Same refund request. In Arabic you hear “today”. In English it’s “when the bank confirms”."],
   ar:["متى ينتظر العميل الاتصال؟","نفس طلب الاسترداد. بالعربي وعد بتحديث اليوم، وبالإنجليزي باتصال بعد تأكيد البنك."]},
@@ -70,8 +70,8 @@ const hooks:Record<ExampleId,Record<OutreachLanguage,Hook>>={
   en:["Why the bill went up","A fluent reply can still guess why a bill changed."],
   ar:["سبب الزيادة في الفاتورة","ممكن الشرح يكون ممتاز والسبب اللي قاله المرشح مجرد تخمين."]},
  analytics:{
-  en:["Zero, or no figure yet?","A blank in Friday’s report can change what a graduate should say about the week."],
-  ar:["خانة فاضية أو صفر","لو خانة الجمعة فاضية، كتابة صفر مكانها ممكن تغيّر معنى تقرير الأسبوع."]},
+  en:["The report without Friday","Friday’s count is missing. One graduate sends a subtotal. Another waits to confirm the full week."],
+  ar:["تقرير الأسبوع من غير الجمعة","رقم الجمعة ناقص. خريج أرسل مجموع لحد الخميس والثاني انتظر تأكيد الرقم."]},
  handover:{
   en:["Who went back to the passenger?","A teammate can get the answer right while the passenger is still waiting."],
   ar:["مين رجع للمسافر","ممكن الجواب يوصل للزميل ويظل المسافر ينتظر."]},
@@ -89,7 +89,7 @@ const egypt:Record<ExampleId,Hook>={
  teaching:["الشرح ولا محاولة التلميذ؟","مدرّس قسّم تمن قطع بالنص، والتاني خلّى التلميذ يقسّمهم ويورّيه كل نص."],
  transfer:["تالت مرة يشرح المشكلة؟","العميل حكى المشكلة مرتين. واحد طلب يسمعها، والتاني لخص اللي فهمه وسأله لو فيه حاجة ناقصة."],
  billing:["الفاتورة زادت ليه؟","العميل ما غيّرش الباقة. واحد شرح السعر الجديد والتاني قارن الفاتورتين قبل ما يقول سبب الزيادة."],
- analytics:["الخانة الفاضية مش دايمًا صفر","خانة الجمعة فاضية. خريج كتب إن الطلبات صفر والتاني قال إن الرقم لسه ما وصلش."],
+ analytics:["التقرير ناقصه يوم","رقم الجمعة لسه ما وصلش. خريج بعت مجموع لحد الخميس والتاني استنى تأكيد الرقم."],
  unknown:["تحديث واحد لفريقين","فريقين مستنيين تحديث. واحد رد على اللي طلب الأول، والتاني بدأ بالفريق اللي شغله واقف."],
  airline:["الكرسي لسه ما اتأكدش","المسافر فاتته رحلة الربط. فيه فرق بين «هدوّر لك على كرسي» و«هتسافر على الرحلة الجاية»."],
  graduates:["دعوتين ولا ميعاد واحد للخريج؟","فريقين اختاروا نفس الخريج. منسّق حجز لكل واحد ميعاد، والتاني جمعهم في دعوة واحدة."],
@@ -112,7 +112,6 @@ export function reviewedOpening(task:OutreachRecipient,id:ExampleId,lang:Outreac
  const market=marketCode(task.country),eg=market==="EG";
  if(task.owner!=="daniel")return workLines(id,lang,market).handOver;
  if(id==="billing"&&lang==="ar"&&eg)return "عميل بيسأل عن زيادة في الفاتورة مع إنه ما غيّرش الباقة.";
- if(id==="analytics")return lang==="ar"?"خانة الجمعة فاضية في جدول الأسبوع.":"Friday’s cell in a weekly report is blank.";
  return caseFor(id,lang,market).problem;
 }
 export function exampleDraft(task:OutreachRecipient,id:ExampleId,lang:OutreachLanguage):DraftSet{

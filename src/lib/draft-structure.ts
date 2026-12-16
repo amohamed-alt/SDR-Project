@@ -1,3 +1,4 @@
+import {answerPair} from "./conversation-examples.ts";
 import type {DraftSet,OutreachLanguage} from "./outreach-copy.ts";
 
 const common=["subject","emailQuestion","call","whatsapp","linkedin","linkedinQuestion"] as const;
@@ -12,6 +13,15 @@ const inner=(text:string)=>text.trim().replace(/^[“"«]\s*|\s*[”"»]$/gu,"")
 
 // Keep questions out of the scene. The app owns assembly and swaps the ask
 // after generation. The model never needs to compose or repeat a full email.
+export function pairFields(lang:OutreachLanguage){
+ return lang==="ar"?{
+  firstAnswer:"نص المرشح بالعربي للعميل عن تحديث اليوم. لا وعد بمبلغ. بلا سؤال أو اقتباس أو اسم اللغة.",
+  secondAnswer:"ترجمة كلام نفس المرشح بالإنجليزية إلى العربية عن اتصال بعد تأكيد البنك. لا تكتب اسم اللغة أو اقتباسًا أو سؤالًا."
+ }:{
+  firstAnswer:"English translation of one applicant’s Arabic reply, offering an update today. No payout promise, language label, quote or question.",
+  secondAnswer:"The same applicant’s English reply, offering to call after bank confirmation. No language label, quote or question."
+ };
+}
 export function fieldGuide(lang:OutreachLanguage){
  return lang==="ar"?{
   setting:"جملة خبرية قصيرة تحدّد موقف التوظيف قبل أي تصرف. سطر واحد من اثنتي عشرة كلمة أو أقل. لا مثال ولا سؤال.",
@@ -40,7 +50,7 @@ export function fieldGuide(lang:OutreachLanguage){
  };
 }
 
-export function writingBrief(isAssessment:boolean,lang:OutreachLanguage,coordination?:string){
+export function writingBrief(isAssessment:boolean,lang:OutreachLanguage,coordination?:string,bilingual=false){
  const ar=lang==="ar";
  const product=ar?isAssessment?
    "اكتب تمرين شغل صغير. firstAnswer وsecondAnswer ردّان من متقدمين على نفس الموقف. كل رد أقل من أربع عشرة كلمة. لا تحكم على الشخص ولا تقرر من يستحق المقابلة.":
@@ -59,7 +69,9 @@ export function writingBrief(isAssessment:boolean,lang:OutreachLanguage,coordina
    "Questions only in call, emailQuestion and linkedinQuestion. Each 5–14 words. No request for time. Never ask the buyer to solve or design the test.",
    "English only. No greeting, signature, numbers, names, links or formatting. Avoid 'at your company' and 'on your team'."
  ];
- return [shared[0],coordination??product,...shared.slice(1)].join(" ");
+ const single=ar?"مرشح واحد ليه ردّين على نفس الطلب. اكتب كلامه في كل رد بدون اقتباس أو ذكر اللغة. التطبيق يضيف تسمية اللغة والترجمة.":
+   "One applicant gives two replies in different languages. Render both in English. The app labels the translated line. Quote only the words they would say.";
+ return [shared[0],coordination??(bilingual&&isAssessment?single:product),...shared.slice(1)].join(" ");
 }
 
 const productMix=(s:string)=>/\bone (?:reply|answer|response|applicant|candidate)\b.{0,110}\bthe other\b|\b(?:compar\w*|contrast\w*) (?:the |two )?(?:replies|answers|responses|candidates)|(?:ردّ?ين|ردّ?ان|إجابتين|إجابتان|مرشحَ?ين).{0,80}(?:واحد|الثاني|الأول|بينهم)|(?:ردّ?|إجابة|مرشح) .{0,60}(?:والثاني|والآخر)/iu.test(s);
@@ -69,7 +81,7 @@ const sameDecision=(s:string)=>s.normalize("NFKC").replace(/[\s\p{P}\u0640\u064b
 
 // Reassemble only intact decisions. A locally supplied opening must be a
 // known, matching scenario. A rejected claim or link is never repaired here.
-export function structureProduct(pack:Pack,isAssessment:boolean,lang:OutreachLanguage,checks:DraftChecks={},reviewedSetting=""){
+export function structureProduct(pack:Pack,isAssessment:boolean,lang:OutreachLanguage,checks:DraftChecks={},reviewedSetting="",bilingual=false){
  const [a,b]=isAssessment?assessment:handover;
  const invalid:(keyof DraftSet)[]=[];
  const structured="setting" in pack;
@@ -94,7 +106,7 @@ export function structureProduct(pack:Pack,isAssessment:boolean,lang:OutreachLan
    invalid.push("email");
    checks.email=wrongVoice?"voice":"sample";
  }
- const lines=isAssessment?quote(finish(first))+"\n"+quote(finish(second)):quote(finish(first)+" "+finish(second));
+ const lines=isAssessment?(bilingual?answerPair("refund",lang,{first:finish(first),second:finish(second)}):quote(finish(first))+"\n"+quote(finish(second))):quote(finish(first)+" "+finish(second));
  pack.email=finish(opening)+"\n\n"+lines;
  for(const k of ["whatsapp","linkedin"] as const){
    let s=pack[k];

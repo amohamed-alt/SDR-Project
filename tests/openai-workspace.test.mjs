@@ -649,7 +649,9 @@ test("a verified graduate analytics story drives one exercise across the four ch
  const input=inputs[0];
  assert.doesNotMatch(JSON.stringify(input),/passenger|rebook|connection flight|boarding pass|missed flight/i);
  assert.match(input.workSample,/missing|blank/i);
- assert.match(input.exampleAnswers.join(" "),/zero/i);
+ assert.match(input.exampleAnswers[0],/subtotal through Thursday/i);
+ assert.match(input.exampleAnswers[1],/check Friday/i);
+ assert.doesNotMatch(input.exampleAnswers.join(" "),/fell to zero/i);
  assert.match(a.draft.email,/Bedayati.*[Aa]nalytics/s);
  assert.match(a.draft.email,/In Evalufy/);
  assert.match(a.draft.whatsapp,/Bedayati/);
@@ -660,11 +662,11 @@ test("a verified graduate analytics story drives one exercise across the four ch
    whatsapp:"Before moving a passenger, check the table for missing sales figures.",linkedin:"The graduate should book the passenger a seat."};
  const local=applyCopy(recipient,"en",wrong,a.source);
  assert.doesNotMatch(JSON.stringify(local),/passenger|flight|rebook/i);
- assert.match(local.email,/Bedayati.*zero/s);
+ assert.match(local.email,/Bedayati.*subtotal.*Friday/s);
  assert.match(local.email,/Evalufy/);
  const arLocal=applyCopy(recipient,"ar",{...ar,subject:"تأخير الرحلة",email:"خريج يشوف جدول ناقص ويراجع الرحلة البديلة للمسافر."},a.source);
  assert.doesNotMatch(JSON.stringify(arLocal),/مسافر|رحل|حجز|[A-Za-z]{3,} /);
- assert.match(arLocal.email,/بدايتي.*صفر/s);
+ assert.match(arLocal.email,/بدايتي.*مجموع.*الخميس/s);
 });
 
 test("model questions stay tied to the approved body and never add a second pitch or promise",async t=>{
@@ -753,7 +755,7 @@ test("the JSON contract gives each product its own email structure with a single
    seen.push({fields,system:req.messages[0].content});
    const first=seen.length===1;
    return completion({subject:"One promise about the refund",email:"Imagine an applicant handling a late refund before the bank confirms a date.",
-     ...(first?{firstAnswer:"I’ll have your money back tomorrow.",secondAnswer:"I’ll check with the bank and update you tomorrow."}:
+     ...(first?{firstAnswer:"I’ll have an update today.",secondAnswer:"I’ll check with the bank and call when they confirm."}:
        {observed:"Explained the refund clearly.",nextCheck:"Support lead to check which date was promised."}),
      call:"A bank hasn’t confirmed the refund. What detail would you check?",
      whatsapp:"A refund can sound settled even when the date is still open.",
@@ -767,7 +769,7 @@ test("the JSON contract gives each product its own email structure with a single
  assert.doesNotMatch(seen[0].system,/nextCheck|shortlistExample|earns an interview/i);
  assert.doesNotMatch(seen[1].system,/secondAnswer|two first replies|one reply promises/i);
  assert.ok(!seen[1].fields.includes("firstAnswer")&&!seen[0].fields.includes("nextCheck"));
- assert.match(d.draft.email,/“I’ll have your money back tomorrow.”\n“I’ll check with the bank/);
+ assert.match(d.draft.email,/Arabic \(translated\) “I’ll have an update today.”\nEnglish “I’ll check with the bank/);
  assert.match(m.draft.email,/“Explained the refund clearly\. Support lead to check which date was promised\.”/);
  assert.doesNotMatch(d.draft.email,/support lead/i);assert.doesNotMatch(m.draft.email,/I’ll have|Evalufy/);
  assert.equal(m.draft.email.match(/“/g)?.length,1);
@@ -918,7 +920,7 @@ test("an unambiguous fresh role survives a provider failure without misattributi
 
 const fictionalDraft=(isAssessment=true)=>({
  setting:"An applicant takes a refund call before the bank confirms a date.",
- ...(isAssessment?{firstAnswer:"I’ll return the money tomorrow.",secondAnswer:"I’ll have an update from our side tomorrow."}:
+ ...(isAssessment?{firstAnswer:"I’ll give you an update today.",secondAnswer:"I’ll call when the bank confirms."}:
    {observed:"Promised the refund would arrive tomorrow.",nextCheck:"Support lead to ask which date the bank had confirmed."}),
  subject:"A date for the refund",
  call:"In a support interview, would you record exactly what the applicant promised about the refund?",
@@ -940,7 +942,7 @@ test("one declarative setting field replaces a second email writer and all field
  assert.equal(a.local,false);
  assert.match(a.draft.email,/takes a refund call/);
  assert.equal(a.draft.email.split("takes a refund call").length,2);
- assert.match(a.draft.email,/I’ll return the money tomorrow/);
+ assert.match(a.draft.email,/I’ll give you an update today/);
  assert.equal(a.draft.email.match(/\?/g)?.length,1);
 });
 test("an Arabic question leaking into the setting gets a reviewed opening and retains both AI decisions",async t=>{
@@ -979,7 +981,7 @@ test("the English exercise is not repeated, a separate social ask is removed, an
   assert.equal(a.checks.email,"setting");
   assert.equal(a.checks.whatsapp,"trimmed");
   assert.doesNotMatch(a.draft.email,/Reply once|Imagine|undefined/);
-  assert.match(a.draft.email,/I’ll return the money tomorrow/);
+  assert.match(a.draft.email,/I’ll give you an update today/);
   assert.match(a.draft.whatsapp,/checks the bank status first/);
   assert.equal(a.draft.whatsapp.match(/\?/g)?.length,1);
   assert.equal(a.reply.email.match(/\?/g)?.length,1);
@@ -1008,7 +1010,7 @@ test("a bad field in the structured provider response never wipes its siblings o
  const p={...task,caseId:"refund"};
  const a=await draftTask(p,"en",false);
  assert.deepEqual(a.localChannels,["whatsapp"]);assert.equal(a.checks.whatsapp,"format");
- assert.match(a.draft.email,/I’ll return the money tomorrow/);assert.doesNotMatch(JSON.stringify(a),/pasted-draft/);
+ assert.match(a.draft.email,/I’ll give you an update today/);assert.doesNotMatch(JSON.stringify(a),/pasted-draft/);
  const b=await draftTask(p,"en",false);
  assert.equal(b.cached,true);assert.deepEqual(a.draft,b.draft);assert.equal(n,1);
  for(const bucket of await readdir(state+".drafts"))assert.doesNotMatch(await readFile(join(state+".drafts",bucket),"utf8"),/pasted-draft/);
@@ -1114,4 +1116,142 @@ test("the promise is spoken directly and the next reviewer checks the evidence i
  assert.equal(m.questions.email,undefined);
  assert.match(m.draft.email,/support lead/i);
  assert.ok(!m.localChannels.includes("linkedin"));
+});
+
+
+test("a Saudi retail opener can be heard without seeing the email or guessing who runs the till",async t=>{
+ await fixture(t);
+ let n=0;
+ globalThis.fetch=async()=>{n++;return completion({
+  setting:"قبل الافتتاح، يعتذر الكاشير عن الوردية.",
+  firstAnswer:"أمسك الصندوق وزميلي يكمل تدريب الموظف الجديد.",
+  secondAnswer:"أنقل زميلي المدرّب للصندوق وآخذ التدريب عنه.",
+  subject:"مين يكمّل التدريب في الفرع",
+  call:"لو الوظيفة إشراف فرع، وش يفرق معك بين الردين، ويبان الفرق وقت الفرز؟",
+  whatsapp:"لو جاك اعتذار الكاشير قبل الافتتاح، استلامي للصندوق يخلي زميلي يكمل تدريب الجديد.",
+  linkedin:"في هالموقف، توزيع مسؤولية فتح الصندوق يوضح كيف يتعامل المتقدم مع تدريب الموظف الجديد.",
+  emailQuestion:"تفيدكم خطة التدريب قبل مقابلة مدير الفرع؟",linkedinQuestion:"وش يفرق عندكم في تشغيل الصندوق؟"
+ })};
+ for(const cached of [false,true]){
+  const a=await draftTask({...task,caseId:"retail"},"ar",false);
+  assert.equal(a.cached,cached);
+  assert.deepEqual([a.checks.call,a.checks.whatsapp,a.checks.linkedin],["context","voice","context"]);
+  assert.doesNotMatch(JSON.stringify(a.draft),/بين الردين|استلامي للصندوق|في هالموقف/);
+  assert.match(a.draft.call,/تدريب الموظف الجديد/);
+  assert.match(a.draft.email,/آخذ التدريب عنه/);
+  assert.equal(a.questions.email,"تفيدكم خطة التدريب قبل مقابلة مدير الفرع؟");
+  assert.equal(a.questions.linkedin,undefined);
+ }
+ assert.equal(n,1);
+});
+
+test("a shortlist note earns one follow-up question that adds information instead of repeating the decision",async t=>{
+ await fixture(t);
+ const model={
+  setting:"Imagine two teams shortlist one graduate for a shared interview.",
+  observed:"One team decides who owns the invitation.",nextCheck:"The recruitment coordinator records which team sends it.",
+  call:"For one graduate shortlisted by two teams, which team should send the single invitation?",
+  subject:"One graduate invitation",whatsapp:"Two teams could accidentally invite the same graduate twice.",
+  linkedin:"The coordinator needs a clear record of which team owns the graduate invitation.",
+  emailQuestion:"Would one team own the invitation, with the coordinator recording the decision?",
+  linkedinQuestion:"How should the coordinator note the team responsible for the graduate invitation?"
+ };
+ let req=0;
+ globalThis.fetch=async()=>completion(++req===1?model:{...model,
+   emailQuestion:"Should both graduate interview panels see the open questions before the meeting?",
+   linkedinQuestion:"Would the graduate need to know both panel names in advance?"});
+ const lead={...task,owner:"marita",caseId:"graduates"};
+ const a=await draftTask(lead,"en",false);
+ assert.equal(a.checks.email,"question");assert.equal(a.checks.linkedin,"question");
+ assert.deepEqual(a.questions,{});
+ assert.ok(!a.localChannels.includes("email"));
+ assert.match(a.draft.email,/recruitment coordinator/);
+ const b=await draftTask(lead,"en",false,undefined,1);
+ assert.equal(b.questions.linkedin,"Would the graduate need to know both panel names in advance?");
+});
+
+test("both language lines in a single refund exercise belong to one support applicant",async t=>{
+ await fixture(t);
+ let request;
+ globalThis.fetch=async(_,options)=>{request=JSON.parse(options.body);return completion({...fictionalDraft(),
+  setting:"A bilingual applicant answers a refund request. The bank has not confirmed a date.",
+  firstAnswer:"I’ll update you today, even if the bank hasn’t replied.",
+  secondAnswer:"I’ll keep checking and call as soon as the bank confirms.",
+  call:"When hiring bilingual support, would your first screen catch a change in the refund update?",
+  whatsapp:"One candidate promises a same-day refund update. Another waits for bank confirmation.",
+  linkedin:"A fluent answer can change the expected time for a refund update.",
+  emailQuestion:"Would a change in timing matter in your refund exercise?"
+ })};
+ const a=await draftTask({...task,caseId:"refund",country:"Egypt"},"en",false);
+ assert.match(a.draft.email,/Arabic \(translated\) “I’ll update you today/);
+ assert.match(a.draft.email,/English “I’ll keep checking/);
+ assert.match(a.draft.email,/one|applicant/i);
+ assert.doesNotMatch(a.draft.whatsapp,/another waits/i);
+ assert.doesNotMatch(request.messages[0].content,/two applicant replies/i);
+ const fields=request.response_format.json_schema.schema.properties;
+ assert.match(fields.secondAnswer.description,/same (?:applicant|candidate)/i);
+ assert.doesNotMatch(fields.secondAnswer.description,/different applicant/i);
+});
+
+test("a missing figure gives two defensible choices that keep uncertainty visible",async()=>{
+ const {caseFor}=await import("../src/lib/conversation-examples.ts");
+ const {exampleDraft}=await import("../src/lib/example-draft.ts");
+ const ex=caseFor("analytics","en","AE");
+ assert.doesNotMatch(ex.first+ex.second,/fell to zero|count is zero/);
+ assert.match(ex.first,/subtotal|partial total|excluding Friday|through Thursday/i);
+ assert.match(ex.second,/wait|hold|confirm|check/i);
+ for(const [country,lang] of [["UAE","en"],["Egypt","ar"],["Saudi Arabia","ar"]]){
+  const d=exampleDraft({...task,country},"analytics",lang);
+  assert.doesNotMatch(JSON.stringify(d),/fell to zero|as zero|نزلت? للصفر|نزلت? لصفر|طلبات الجمعة صفر|الطلبات صفر|صفر/);
+  assert.match(d.call,/partial|subtotal|missing|incomplete|ناقص|جزئي|مبدئي|فاضية/);
+ }
+});
+
+
+test("a short channel can show an applicant speaking but never relies on a previous channel",async()=>{
+ const {firstTouchIssue,echoesAnswer}=await import("../src/lib/draft-context.ts");
+ for(const line of ["Which of the two replies matters for a branch lead?","في فرز مشرف الفرع، وش يفرق بين الردّين؟","في هالموقف، من يفتح الصندوق؟"]){
+   assert.equal(firstTouchIssue("call",line,"retail"),"context",line);
+ }
+ for(const line of ["One says “I run the till.” The other coaches the trainee. What is visible in screening?",
+   "لو سمعنا «أمسك الصندوق» و«أكمل التدريب»، يهمكم الفرق بين الردّين؟",
+   "The bank has no date yet. The applicant offers an update by lunchtime."]){
+   assert.equal(firstTouchIssue("call",line,"retail"),undefined,line);
+ }
+ for(const [body,q] of [
+   ["A coordinator records the invitation owner.","Would a coordinator record the invitation owner?"],
+   ["منسق التوظيف يسجل قرار الفريق الثاني.","هل منسق التوظيف يسجل قرار الفريق الثاني؟"],
+ ])assert.equal(echoesAnswer(body,q),true,q);
+ assert.equal(echoesAnswer("The recruiter records the owner.","Would the recruiter record the owner or the last update?"),false);
+ assert.equal(echoesAnswer("Both teams selected one graduate.","Would you ask them to share their interview questions?"),false);
+});
+
+test("a tempting but unconfirmed payout or a guessed count cannot displace a supported local example",async t=>{
+ await fixture(t);
+ let i=0;
+ globalThis.fetch=async()=>completion(i++===0?{...fictionalDraft(),firstAnswer:"I’ll have your money back tomorrow."}:
+  {setting:"Two graduates see a blank in a weekly report.",firstAnswer:"Friday’s applications fell to zero.",
+   secondAnswer:"I’ll confirm the count before totaling.",call:"Do you check how a graduate marks a missing figure?",
+   subject:"Friday’s count",whatsapp:"A blank cell needs an explanation in a graduate report.",
+   linkedin:"A missing figure changes the report a graduate can offer.",
+   emailQuestion:"When would you ask for the missing figure?",linkedinQuestion:"Would you ask the graduate to explain?"});
+ const d=await draftTask({...task,caseId:"refund"},"en",false);
+ const a=await draftTask({...task,caseId:"analytics"},"en",false);
+ assert.match(d.draft.email,/Arabic \(translated\)/);assert.doesNotMatch(d.draft.email,/your money back/);
+ assert.ok(d.localChannels.includes("email"));
+ assert.doesNotMatch(a.draft.email,/to zero/);assert.match(a.draft.email,/subtotal/);
+ assert.deepEqual(a.localChannels,["email"]);
+ assert.equal(i,2);
+});
+
+test("the shareable meeting scenario stays consistent with the analytical exercise",async()=>{
+ const {forwardLine,sampleText}=await import("../src/lib/conversation-kit.ts");
+ for(const [country,lang] of [["UAE","en"],["Egypt","ar"],["Saudi Arabia","ar"]]){
+  const message=forwardLine({...task,country},"analytics",lang);
+  const exercise=sampleText("daniel","analytics",lang,country);
+  for(const text of [message,exercise]){
+   assert.match(text,/Thursday|الخميس/);
+   assert.doesNotMatch(text,/zero|صفر/);
+  }
+ }
 });

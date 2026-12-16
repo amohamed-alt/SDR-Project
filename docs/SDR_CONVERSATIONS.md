@@ -104,3 +104,12 @@ A note for the next interviewer can describe what an applicant said. Coordinatin
 - A reported reply uses the last recorded message on that channel for the same SDR list, contact and company within 14 days. Meetings use the latest eligible channel for that same contact and company. Old messages without a verified company stay in historical counts but cannot claim a new company-specific outcome. A message match is an association. It does not establish why someone replied.
 - When the buyer asks for an example only, pause and label the reply. **Matched draft** recalls the example and language attached to an exact eligible draft. Check the actual conversation first. An edited or unverified message may have no matching example. Changing the example or language here is local. **Copy example** copies just the sample, keeps the pause, and never sends or logs it. Respect any more recent channel restrictions.
 - A paused **Example only** or **Declined** reply prevents task-based invitations and time proposals. If the buyer changes their request, review the conversation and update the label or the pause. A separate team availability check remains available. A changed CRM company requires a fresh invitation review.
+
+
+## First-contact checks
+
+Treat the four channels as independent openings. A reader who hasn't seen the other messages needs the situation before a reference to a pair of answers. Keep the salesperson's voice distinct from the fictional applicant. An example may quote an applicant. A closing question should leave a decision open, such as whether a panel needs the questions the other interviewer already asked.
+
+In the bilingual support exercise there is one applicant and one delayed refund. The language labels identify the translated example. Compare the expected next update. A promised update doesn't establish a repayment date. In graduate analytics, two people notice the missing Friday figure. Compare the case for a clearly labelled subtotal with the case for waiting for a complete weekly report. The work situation is fictional even when a public programme announcement prompted it.
+
+The manager preview reports channel-level checks. A weak optional ask can be replaced while the rest of the email stays. An unsupported fragment can fall back to a local line without requesting another paid generation. Automatic checks are selective and cannot establish that a draft is accurate or appropriate. Read each message in isolation before using it. No check rewrites the rep's manual edits.
