@@ -1,3 +1,4 @@
+import {restrictedPeople} from "./workspace-contact-stop.ts";
 import { SDR_OWNERS } from "./sdr-owners.ts";
 import { OPEN } from "./workspace-task-store.ts";
 import { managedNew, SOURCE_FIELDS } from "./workspace-stock.ts";
@@ -40,6 +41,7 @@ export async function inventoryPage(crm:Crm,owner:NumberOwner,after?:string):Pro
     crm.readAssociations("contacts","companies",members,accounted),
     crm.readAssociations("contacts","calls",members,accounted),
   ]);
+  const stops=await restrictedPeople(members);
   const accountIds=unique([...flatten(direct),...flatten(reverse)]);
   const [companies,companyCalls]=await Promise.all([
     crm.batchRead("companies",accountIds,["name","country","gtm_country","sdr_owner",...activity]).then(index),
@@ -64,7 +66,7 @@ export async function inventoryPage(crm:Crm,owner:NumberOwner,after?:string):Pro
     else for(const id of people) {
       const person=contacts.get(id);
       if(!person||reverse.get(id)?.length!==1||["associatedcompanyid","company_id"].some(k=>val(person,k)&&val(person,k)!==companyId))reason="Unverified contact";
-      else if(conflict(person)||protectedContact(person))reason="Protected contact or different SDR";
+      else if(conflict(person)||protectedContact(person)||stops.has(id))reason="Protected contact or different SDR";
       else if(personCalls.get(id)?.length||hasTouchSignal(person))reason="Previous call or sales activity";
       if(reason)break;
     }

@@ -1,3 +1,4 @@
+import {restrictedPeople} from "./workspace-contact-stop.ts";
 import type {HubSpotRecord} from "./types.ts";
 import {SDR_OWNERS} from "./sdr-owners.ts";
 import {ATTEMPT_DISPOSITIONS,CONNECTED_DISPOSITIONS} from "./meeting-creator-queue.ts";
@@ -155,6 +156,7 @@ export async function reviewCompanies(crm:ReviewCrm,groups:Group[],dial:DialLook
     lookup("tasks","contacts",openIds),lookup("tasks","companies",openIds),
   ]);
   const [accountActivity,personActivity]=await Promise.all([otherActivity(lookup,"companies",ids),otherActivity(lookup,"contacts",contacts)]);
+  const stops=await restrictedPeople(contacts);
   const provisional=groups.map((group,position):ReviewRow=>{
     const id=group.companyId,account=companies.get(id),siblings=members.get(id);
     if(!account||!siblings?.length)return missingRow(group,"Company or contact membership unverified");
@@ -196,7 +198,7 @@ export async function reviewCompanies(crm:ReviewCrm,groups:Group[],dial:DialLook
     const followup=group.tasks.some(t=>t.kind==="followup")||open.some(t=>currentKind(t)==="followup");
     const conflict=group.tasks.some(t=>SDR_OWNERS[t.owner].ownerId!==owner)||
       records.some(r=>!!val(r,"sdr_owner")&&val(r,"sdr_owner")!==owner)||open.some(t=>val(t,"hubspot_owner_id")!==owner);
-    const blocked=records.some(client)||rows.some(protectedContact);
+    const blocked=records.some(client)||rows.some(protectedContact)||siblings.some(k=>stops.has(k));
     const incomplete=ambiguous||taskUnknown||activities.some(a=>!a||a.unknown);
     const verdict:Verdict=outcome==="connected"?"connected":outcome==="unknown"?"unknown":
       outcome==="attempt"?"attempted":activity?"activity":incomplete?"unknown":notes?"notes":followup?"followup":

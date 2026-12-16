@@ -80,3 +80,15 @@ test("a recent pending dial blocks redistribution even before the activity sync"
   assert.equal(hasRecentDial(["+971500001234"],env,time),false);
   assert.equal(hasRecentDial([phone],env,time+31*60000),false);
 });
+
+test("a workspace restriction keeps the affected person out of untouched inventory",async t=>{
+ const {addStop}=await import("../src/lib/workspace-contact-stop.ts");
+ const prior=process.env,dir=await mkdtemp(join(tmpdir(),"stop-"));
+ process.env={...prior,SDR_WORKSPACE_DIR:dir};
+ t.after(async()=>{process.env=prior;await rm(dir,{recursive:true,force:true})});
+ const {crm}=setup();
+ await addStop("10","marita","linkedin");
+ const page=await inventoryPage(crm,"marita");
+ assert.equal(page.rows[1].bucket,"held");
+ assert.equal(page.rows[4].bucket,"followup");
+});

@@ -1,3 +1,5 @@
+import {contactStops} from "./workspace-contact-stop.ts";
+import {withChannelStops} from "./channel-preferences.ts";
 import { ATTEMPT_DISPOSITIONS, CONNECTED_DISPOSITIONS, WRONG_NUMBER_DISPOSITION } from "./meeting-creator-queue.ts";
 import { SDR_OWNERS, type SdrKey } from "./sdr-owners.ts";
 import { nextObjectId } from "./workspace-task-page.ts";
@@ -109,7 +111,10 @@ export async function onlineLeadsPage(
     const outcome = history ? callHistory(history,calls) : "unknown";
     if (outcome==="unknown") { output.unverified++; continue; }
     if (outcome==="connected") continue;
-    const candidate = describe(row,company);
+    const stops=await contactStops(row.id);
+    if(stops.all)continue;
+    const candidate = withChannelStops(describe(row,company),stops);
+    if(stops.call)candidate.phone="";
     if (outcome==="wrong") {
       candidate.phone="";
       candidate.whatsappOptIn=false;

@@ -378,7 +378,7 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
   <div ref={contact} className={styles.side}>
    {active?<WorkspaceContact key={[owner,active.id,mode,simulation].join(":")} task={active} siblings={tasks.data?.tasks} lang={lang} ai={session.ai} canWork={manager||actor===active.owner}
     managerMode={mode} onPending={setWorking} onDirty={setDraftDirty}
-    onStop={key=>tasks.update(data=>({...data,tasks:reflectStop(data.tasks,active.contactId,key)}))}
+    onStop={(key,channels)=>tasks.update(data=>({...data,tasks:reflectStop(data.tasks,active.contactId,key,channels)}))}
         onProgress={trials=>tasks.update(data=>({...data,tasks:reflectTrials(data.tasks,active,trials)}))}
     onComplete={()=>finishTask()} onReschedule={finishTask}/>:
     wanted&&tasks.scan==="loading"?<section className={styles.card} role="status">Finding the selected HubSpot task…</section>:

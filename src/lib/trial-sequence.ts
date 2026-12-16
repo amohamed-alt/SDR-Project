@@ -1,3 +1,4 @@
+import {withChannelStops,type StopKeys} from "./channel-preferences.ts";
 import type { TrialEvent } from "./workspace-trials.ts";
 import type { WorkspaceTask } from "./workspace-task-types.ts";
 import type { ReplyEvidence } from "./reply-options.ts";
@@ -38,7 +39,8 @@ export function suggestedStep(t:Trials) {
 
 // A confirmed opt-out covers this person, even if they have other phone numbers.
 // Caller-supplied identifiers alone cannot lift a hold. Refresh after a lead review.
-export function reflectStop(rows:WorkspaceTask[],contactId:string,key:string){
+export function reflectStop(rows:WorkspaceTask[],contactId:string,key:string,channels?:StopKeys){
+ if(channels)return rows.map(row=>row.contactId&&row.contactId===contactId?withChannelStops(row,channels):row);
  return rows.map(row=>row.contactId&&row.contactId===contactId?
   {...row,workspaceStop:{key,crmBlocked:row.workspaceStop?.crmBlocked??row.doNotContact},doNotContact:true}:row);
 }

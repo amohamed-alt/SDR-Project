@@ -3,7 +3,8 @@ import { mkdir, readdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import {cachedNews} from "./workspace-news.ts";
 import {planCall} from "./workspace-followups.ts";
-import { getStop } from "./workspace-contact-stop.ts";
+import { contactStops, restrictedPeople } from "./workspace-contact-stop.ts";
+import { withChannelStops } from "./channel-preferences.ts";
 import { getTrials } from "./workspace-trials.ts";
 import { SDR_OWNERS, type SdrKey } from "./sdr-owners.ts";
 import { CONTACT_LINKEDIN_PROPERTIES, contactLinkedInProfile } from "./linkedin-profile.ts";
@@ -185,14 +186,14 @@ export function createWorkspaceTaskStore(crm: Crm, directory = "/app/data/worksp
       const created=when(value(contact,"createdate"));
       const recentInbound=created<=Date.now()&&created>Date.now()-7*86400000&&
         /^(ORGANIC_SEARCH|PAID_SEARCH|EMAIL_MARKETING|SOCIAL_MEDIA|REFERRALS|OTHER_CAMPAIGNS|DIRECT_TRAFFIC|PAID_SOCIAL|AI_REFERRALS)$/.test(value(contact,"hs_analytics_source"));
-      const stop=await getStop(details.contactId);
+      const stops=await contactStops(details.contactId),stop=stops.all;
       const workspaceStop=stop?{key:stop,crmBlocked:details.doNotContact}:undefined;
       if(stop)details.doNotContact=true;
       const trials = details.contactId && details.companyId
         ? await getTrials({...details,id:task.id,owner}) : undefined;
       return {
         ...(trials && (trials.attempts||trials.wrong||trials.connected||trials.replied||trials.email||trials.linkedin||trials.whatsapp) ? {trials}:{}),
-        ...details,...(workspaceStop?{workspaceStop}:{}),...(linked&&!ownershipConflict?{insights:true}:{}),...(recentInbound?{recentInbound:true}:{}), ownershipConflict, owner, id: task.id, subject, due: Number.isFinite(due) ? new Date(due).toISOString() : "",
+        ...withChannelStops(details,stops),...(workspaceStop?{workspaceStop}:{}),...(linked&&!ownershipConflict?{insights:true}:{}),...(recentInbound?{recentInbound:true}:{}), ownershipConflict, owner, id: task.id, subject, due: Number.isFinite(due) ? new Date(due).toISOString() : "",
         ats: company ? workspaceAtsInfo(company.properties, linked) : undefined,
         type: value(task, "hs_task_type"), priority: value(task, "hs_task_priority"), status: value(task, "hs_task_status"),
         assignedByAbdullah: subject.startsWith(MARKER + " "),
@@ -313,6 +314,14 @@ export function createWorkspaceTaskStore(crm: Crm, directory = "/app/data/worksp
       const task = await owned(owner,taskId);
       if (!task) throw new FollowupTaskError("Task not found or reassigned.",404);
       if (!isOpen(task)) throw new FollowupTaskError("Only open tasks can be rescheduled.");
+      const kind=value(task,"hs_task_type");
+      const channel=kind==="CALL"?"call":kind==="EMAIL"?"email":kind==="LINKED_IN_MESSAGE"?"linkedin":undefined;
+      if(channel){
+        const current=await get(owner,taskId);
+        if(!current||current.workspaceStop||current.workspaceChannels?.[channel])
+          throw new FollowupTaskError(channel==="call"?"Calls are stopped for this contact. Refresh the task and review preferences.":
+            "This channel is stopped for this contact. Refresh the task and review preferences.");
+      }
       const previous = value(task,"hs_timestamp");
       if (when(previous) === target) return {rescheduled:true,taskId,due,reused:true};
       if (previous ? when(previous) !== Date.parse(expectedDue) : expectedDue !== "") {
@@ -378,7 +387,7 @@ export function createWorkspaceTaskStore(crm: Crm, directory = "/app/data/worksp
       crm.batchRead("tasks", unique([...idsOf(companyTasks), ...idsOf(contactTasks)]), ["hs_task_status"]).then(byId),
     ]);
 
-    const blocked=new Set((await Promise.all(ids.map(async cid=>await getStop(cid)?cid:""))).filter(Boolean));
+    const blocked=await restrictedPeople(ids,"call");
     const checked = ids.map(contactId => {
       const contact = contacts.get(contactId);
       const company = companies.get(companyOf(contact));

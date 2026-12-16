@@ -5,8 +5,8 @@ export const isNumberOwner=(key:string):key is NumberOwner=>key==="marita"||key=
 export const phoneKey=(phone:string)=>(phone||"").replace(/\D/g,"").replace(/^00/,"");
 // One definition for the morning count and the read-only daily breakdown.
 // Task assembly has already normalized the phone with maqsamPhone().
-export function callableNumber(row:Pick<WorkspaceTasksResponse["tasks"][number],"phone"|"type"|"doNotContact"|"ownershipConflict"|"trials">){
-  return !row.doNotContact&&!row.ownershipConflict&&!row.trials?.wrong&&!row.trials?.exhausted&&!row.trials?.replied&&
+export function callableNumber(row:Pick<WorkspaceTasksResponse["tasks"][number],"phone"|"type"|"doNotContact"|"ownershipConflict"|"trials"|"workspaceChannels">){
+  return !row.doNotContact&&!row.workspaceChannels?.call&&!row.ownershipConflict&&!row.trials?.wrong&&!row.trials?.exhausted&&!row.trials?.replied&&
     (!row.type||row.type==="CALL")?phoneKey(row.phone):"";
 }
 export type Coverage={numbers:Set<string>;companies:Set<string>;byOwner:Record<NumberOwner,{open:number;callable:number}>};
@@ -47,7 +47,7 @@ export function newPhones(coverage:Coverage,options:WorkspaceCandidate[]){
   const companies=new Set(coverage.companies),numbers=new Set(coverage.numbers);
   return options.filter(c=>{
     const phone=phoneKey(c.phone);
-    if(!c.companyId||!c.contactId||c.doNotContact||!/^\d{8,15}$/.test(phone)||companies.has(c.companyId)||numbers.has(phone))return false;
+    if(!c.companyId||!c.contactId||c.doNotContact||c.workspaceChannels?.call||!/^\d{8,15}$/.test(phone)||companies.has(c.companyId)||numbers.has(phone))return false;
     companies.add(c.companyId);numbers.add(phone);
     return true;
   });

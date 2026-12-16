@@ -53,7 +53,7 @@ export async function planCall({crm,get,directory,trialDirectory,done}:Deps,owne
     const t=await get(owner,taskId);
     if(!t||t.owner!==owner||t.id!==taskId||t.companyId!==companyId||t.contactId!==contactId||
       !open.includes(t.status)||
-      t.due!==expectedDue||t.doNotContact!==false||t.ownershipConflict||t.trials?.wrong||t.trials?.exhausted||
+      t.due!==expectedDue||t.doNotContact!==false||t.workspaceChannels?.call||t.ownershipConflict||t.trials?.wrong||t.trials?.exhausted||
       t.trials?.replied||!t.phone||t.type!=="CALL")throw new FollowupTaskError("Task, owner or contact changed. Refresh before scheduling.");
     return t;
   };
@@ -74,7 +74,7 @@ export async function planCall({crm,get,directory,trialDirectory,done}:Deps,owne
     const t=await get(owner,id);
     if(!t||id===taskId||t.id!==id||t.owner!==owner||t.type!=="CALL"||t.subject!==title||
       !open.includes(t.status)||
-      t.contactId!==contactId||t.companyId!==companyId||t.due!==due||t.ownershipConflict||t.doNotContact!==false||t.phone!==original.phone)
+      t.contactId!==contactId||t.companyId!==companyId||t.due!==due||t.ownershipConflict||t.doNotContact!==false||t.workspaceChannels?.call||t.phone!==original.phone)
       throw new FollowupTaskError("Could not verify the next call. The current task stays open.",502);
     return {id};
   };

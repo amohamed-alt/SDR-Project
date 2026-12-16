@@ -32,6 +32,7 @@ const dispositions={
 function assertTask(owner:SdrKey,input:Input,t:WorkspaceTask|null): asserts t is WorkspaceTask {
   if (!t || t.owner!==owner || t.id!==input.taskId || t.contactId!==input.contactId || t.companyId!==input.companyId ||
       !["NOT_STARTED","IN_PROGRESS","WAITING","DEFERRED"].includes(t.status) || t.doNotContact || t.ownershipConflict ||
+      (input.channel!=="call"&&t.workspaceChannels?.[input.channel]) ||
       (input.channel==="linkedin"&&!t.linkedin) ||
       (input.channel==="call"&&(t.type!=="CALL"||!t.phone)) ||
       (input.channel==="whatsapp"&&(!t.phone||t.whatsappDeclined||(!t.whatsappOptIn&&!input.consent)))) {

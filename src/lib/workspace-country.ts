@@ -1,3 +1,4 @@
+import {restrictedPeople} from "./workspace-contact-stop.ts";
 import { normalizeCountry } from "./country-normalization.ts";
 import { CONTACT_REVIEW_FIELDS, contactDisposition } from "./rm-review-core.ts";
 import type { HubSpotRecord } from "./types.ts";
@@ -52,13 +53,14 @@ export async function stockMarkets(crm:Crm,ids:string[],ownerId:string) {
   const fields=["associatedcompanyid","company_id","sdr_owner","country",...STOCK_CONTACT_FIELDS];
   const index=(rows:HubSpotRecord[])=>new Map(rows.filter(r=>!r.archived).map(r=>[r.id,r]));
   const people=index(await crm.batchRead("contacts",allIds,fields));
+  const stops=await restrictedPeople(allIds,"call");
   const candidates=new Map<string,string>();
   for(const id of ids){
     const person=people.get(single(contacts.get(id)));
     if(!person||(companies.get(id)?.length||0)>1)continue;
     const company=unique([field(person,"associatedcompanyid"),field(person,"company_id"),single(companies.get(id))]);
     if(company.length!==1)continue;
-    if(protectedContact(person))continue;
+    if(protectedContact(person)||stops.has(person.id))continue;
     candidates.set(id,company[0]);
   }
   const companyIds=unique([...candidates.values()]);

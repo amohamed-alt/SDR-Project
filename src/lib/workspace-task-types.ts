@@ -19,6 +19,7 @@ export interface WorkspaceCandidate {
   doNotContact: boolean;
   whatsappOptIn: boolean;
   whatsappDeclined?: boolean;
+  workspaceChannels?: import("./channel-preferences").ChannelStops;
 }
 
 export type WorkspaceScope = "today" | "overdue" | "all";

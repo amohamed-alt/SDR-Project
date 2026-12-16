@@ -344,3 +344,24 @@ test("contact stop requires an explicit choice, only the live lead can release t
  assert.equal((await call(manager,live,release)).status,409);
  assert.equal(calls.length,0);
 });
+
+test("one team preference change can only add restrictions and the lead can review them one at a time",async t=>{
+ const {manager,rep,calls}=await setup(t);
+ const stop={taskId:"1",contactId:"3",companyId:"8",action:"restrict",confirm:true,channels:["call","whatsapp","linkedin"]};
+ const call=(a,h,p)=>stopApi.POST(request(a,h,p));
+ assert.equal((await call(manager,sim,stop)).status,403);
+ for (const channels of [["call","other"],["call","call"],[],[...stop.channels,"email"],["all"],["../"]])
+   assert.equal((await call(rep,{}, {...stop,channels})).status,400);
+ assert.equal((await call(rep,{}, {...stop,contactId:"88"})).status,403);
+ const r=await call(rep,{},stop);
+ assert.equal(r.status,200);
+ const {keys}=await r.json();assert.deepEqual(Object.keys(keys).sort(),stop.channels.sort());
+ const release={taskId:"1",contactId:"3",companyId:"8",action:"release",key:keys.call,confirm:true,channel:"call",permissionVerified:true};
+ assert.equal((await call(rep,{},release)).status,403);
+ assert.equal((await call(manager,live,{...release,channel:"email"})).status,409);
+ assert.equal((await call(manager,live,{...release,permissionVerified:false})).status,400);
+ assert.equal((await call(manager,live,release)).status,200);
+ assert.equal((await call(manager,live,release)).status,409);
+ assert.equal((await call(manager,live,{...release,channel:"linkedin"})).status,200);
+ assert.equal(calls.length,0);
+});

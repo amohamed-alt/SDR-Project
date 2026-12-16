@@ -187,3 +187,16 @@ test("if rollback cannot be verified the company is locked and immediate review 
   assert.equal((await apply(token)).status,"unconfirmed");
   await assert.rejects(apply(token),{status:409});
 });
+
+test("a channel stop on a sibling invalidates a company transfer preview without touching the account",async t=>{
+ const {addStop}=await import("../src/lib/workspace-contact-stop.ts");
+ const prior=process.env,dir=await mkdtemp(join(tmpdir(),"stop-"));
+ process.env={...prior,SDR_WORKSPACE_DIR:dir};
+ t.after(async()=>{process.env=prior;await rm(dir,{recursive:true,force:true})});
+ const f=await fixture(t);
+ const {token}=(await f.preview()).accounts[0];
+ await addStop("3","marita","whatsapp");
+ assert.equal((await f.preview()).accounts.length,0);
+ assert.equal((await f.apply(token)).status,"blocked");
+ assert.equal(f.writes.length,0);
+});

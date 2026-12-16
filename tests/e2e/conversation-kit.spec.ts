@@ -16,6 +16,7 @@ async function example(page:Page,settings:{blocked?:boolean,connected?:boolean,a
     const data=request.postDataJSON();posts.push({path,data});
     if(path.endsWith("/draft")&&settings.suggested&&!data.caseId)return json({draft:exampleDraft(task,"analytics",data.lang),suggestedExample:"analytics",angle:0,angleCount:6,source:null});
     if(path.endsWith("/draft"))return json({draft:exampleDraft(task,data.caseId||"unknown",data.lang),angle:0,angleCount:6,source:null});
+    if(path.endsWith("/contact-stop")&&data.action==="restrict")return json({keys:Object.fromEntries(data.channels.map((c:string)=>[c,"b".repeat(32)]))});
     if(path.endsWith("/contact-stop"))return json({key:"e".repeat(32)});
     if(path.endsWith("/trials")&&(data.action==="label"||data.action==="reply"&&data.channel==="email"))return json({
      linked:true,trials:{attempts:0,replied:true,replyAt:151,
@@ -239,4 +240,67 @@ test("label a matched reply without sending, unpausing or treating meeting inter
  expect(posts[3].data).toMatchObject({value:"unknown",revision:2});
  await page.getByRole("button",{name:"Resume after reviewing reply"}).click();
  await expect(page.getByLabel("Reply channel and outcome")).toHaveValue("unknown");
+});
+
+test("email only removes other channels across the contact and never sends or marks a task done",async({page})=>{
+ await page.setViewportSize({width:375,height:812});
+ const posts=await example(page,{linked:true});
+ const preferences=page.getByRole("button",{name:"Channel preferences",exact:true});
+ await preferences.click();
+ const dialog=page.getByRole("dialog",{name:"Channel preferences"});
+ await dialog.getByLabel("Buyer request").selectOption({label:"Email only"});
+ const save=dialog.getByRole("button",{name:"Save restrictions"});
+ await expect(save).toBeDisabled();
+ await expect(dialog).toContainText("Calls, WhatsApp, LinkedIn");
+ expect(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBeTruthy();
+ await dialog.getByRole("checkbox").check();
+ await save.click();
+ await expect(dialog).not.toBeVisible();
+ const steps=page.getByRole("list",{name:"Outreach sequence"});
+ await expect(steps.getByRole("button")).toHaveCount(1);
+ await expect(steps.getByRole("button",{name:/Email/})).toBeEnabled();
+ await expect(page.getByLabel("Draft",{exact:true})).toBeVisible();
+ await expect(page.getByText(/Stopped here · Calls, WhatsApp, LinkedIn/)).toBeVisible();
+ await expect(page.getByRole("button",{name:/Call via Maqsam|Next · WhatsApp|Find phone/})).toHaveCount(0);
+ await expect(page.getByRole("button",{name:"Reschedule",exact:true})).toBeEnabled();
+ expect(posts.map(p=>p.data)).toEqual([{action:"restrict",confirm:true,taskId:"30",contactId:"44",companyId:"45",channels:["call","whatsapp","linkedin"]}]);
+});
+test("a requested sample is available while paused but a channel stop never resumes or schedules it",async({page})=>{
+ const posts=await example(page);
+ await page.getByRole("button",{name:"English",exact:true}).click();
+ await page.getByRole("button",{name:"Talk track",exact:true}).click();
+ await page.getByLabel("Work example").selectOption("refund");
+ await page.keyboard.press("Escape");
+ await page.getByLabel("Reply channel and outcome").selectOption("email-reply");
+ await page.getByRole("button",{name:"Reply received · pause"}).click();
+ await page.getByRole("button",{name:"Example only",exact:true}).click();
+ const sample=page.getByRole("group",{name:"Requested example"});
+ await expect(sample).toContainText("tomorrow");
+ await expect(sample).not.toContainText(/PRIVATE DETAIL|10 min|meeting/);
+ await expect(sample.getByRole("button",{name:"Copy example"})).toBeEnabled();
+ await page.getByRole("button",{name:"Channel preferences",exact:true}).click();
+ const dialog=page.getByRole("dialog",{name:"Channel preferences"});
+ await dialog.getByLabel("Buyer request").selectOption({label:"No email"});
+ await dialog.getByRole("checkbox").check();
+ await dialog.getByRole("button",{name:"Save restrictions"}).click();
+ await expect(page.getByText(/Stopped here · Email/)).toBeVisible();
+ await expect(sample).toHaveCount(0);
+ await expect(page.getByRole("button",{name:"Resume after reviewing reply"})).toBeVisible();
+ await expect(page.getByRole("button",{name:/Schedule meeting|Send email/})).toHaveCount(0);
+ expect(posts.map(p=>p.data.action)).toEqual(["reply","label","restrict"]);
+});
+
+test("a failed channel restriction leaves the current card paused until a refresh",async({page})=>{
+ const posts=await example(page);
+ await page.route("**/api/workspace/contact-stop",route=>route.fulfill({status:503,json:{}}));
+ await page.getByRole("button",{name:"Channel preferences",exact:true}).click();
+ const dialog=page.getByRole("dialog",{name:"Channel preferences"});
+ await dialog.getByLabel("Buyer request").selectOption({label:"No email"});
+ await dialog.getByRole("checkbox").check();
+ await dialog.getByRole("button",{name:"Save restrictions"}).click();
+ await expect(dialog.getByRole("alert")).toContainText("Could not verify");
+ await page.keyboard.press("Escape");
+ await expect(page.getByLabel("Draft",{exact:true})).toHaveCount(0);
+ await expect(page.getByRole("button",{name:/Schedule meeting|Send email|Resume after reviewing reply/})).toHaveCount(0);
+ expect(posts).toHaveLength(0);
 });

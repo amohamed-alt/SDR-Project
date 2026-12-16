@@ -18,7 +18,7 @@ export function queueCapacity(ready:WorkspaceTask[],later:WorkspaceTask[],deferr
  for(const t of tasks){
    const n=phoneKey(t.phone);
    if(callableNumber(t))numbers.add(n);
-   if(t.doNotContact||t.ownershipConflict||t.trials?.wrong||t.trials?.exhausted||t.trials?.replied){
+   if(t.doNotContact||t.workspaceChannels?.call||t.ownershipConflict||t.trials?.wrong||t.trials?.exhausted||t.trials?.replied){
      if(t.contactId)avoidPeople.add(t.contactId);
      if(n)avoidNumbers.add(n);
    }
@@ -43,6 +43,7 @@ export function queueCapacity(ready:WorkspaceTask[],later:WorkspaceTask[],deferr
      paused++;continue;
    }
    if(t.type&&t.type!=="CALL"){other++;continue;}
+   if(t.workspaceChannels?.call){review++;continue;}
    if(!n){missing++;continue;}
    if(deferred.has(id)||skipNumbers.has(n)||skipPeople.has(person)){skipped++;status.set(id,"Skipped this session");continue;}
    if(!person||avoidPeople.has(person)||avoidNumbers.has(n)){

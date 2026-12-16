@@ -146,3 +146,10 @@ test("actor sessions are isolated, including simultaneous legacy and workspace c
   assert.equal(calendarAccess(rep, "daniel"), null);
   assert.equal(verifyCalendarGrant(state, state), null);
 });
+
+test("an email preference also protects the Gmail composer and the invitation screen",()=>{
+ const row={...task,workspaceChannels:{email:{key:"x"}}};
+ assert.equal(canInvite(row,actor,task.contactId,task.email),false);
+ assert.equal(gmailCompose(row,draft,account),"");
+ assert.equal(canInvite({...task,workspaceChannels:{call:{key:"x"}}},actor,task.contactId,task.email),true);
+});
