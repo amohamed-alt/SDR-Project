@@ -1,0 +1,11 @@
+.toolbar{display:flex;gap:10px;flex-wrap:wrap;align-items:center;justify-content:space-between;margin:6px 0}
+.toolbar>div{display:flex;gap:3px;padding:4px;background:#edf6f2;border-radius:10px;max-width:100%}
+.toolbar button,.toolbar select{font:inherit;font-weight:650;font-size:.9rem;color:var(--green);border-radius:8px;border:0;background:transparent;min-height:36px;padding:6px 10px;cursor:pointer}
+.toolbar button[aria-pressed=true]{background:#fff;box-shadow:0 2px 5px #092a2014}
+.toolbar button:disabled{cursor:progress;opacity:.72}
+.toolbar select{max-width:100%;min-width:0;border:1px solid var(--line);background:white}
+.badges{display:flex;flex-wrap:wrap;gap:5px;margin:6px 0}
+.badges span{font-weight:630;font-size:.82rem;background:#e5f6ef;color:#07523f;padding:3px 7px;border-radius:6px;line-height:1.4}
+.badges span[data-check],.caution{background:#fff2d8;color:#724407}
+.caution{display:block;padding:6px 10px;border-radius:8px;line-height:1.4}
+@media(max-width:500px){.toolbar{gap:5px}.toolbar>div,.toolbar select{width:100%}.toolbar button{flex:1 auto;padding-inline:5px}}

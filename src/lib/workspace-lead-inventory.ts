@@ -1,3 +1,4 @@
+import {accountFields,stockGuard,type StageSource} from "./inbound-stock.ts";
 import {restrictedPeople} from "./workspace-contact-stop.ts";
 import { SDR_OWNERS } from "./sdr-owners.ts";
 import { OPEN } from "./workspace-task-store.ts";
@@ -9,7 +10,7 @@ import type { HubSpotRecord } from "./types.ts";
 import type { NumberOwner } from "./workspace-numbers.ts";
 import type { LeadPage, LeadRow } from "./workspace-lead-summary.ts";
 
-type Crm=Pick<typeof import("./hubspot.ts"),"searchWorkspacePage"|"readAssociations"|"batchRead">;
+type Crm=StageSource & Pick<typeof import("./hubspot.ts"),"searchWorkspacePage"|"readAssociations"|"batchRead">;
 const val=(r:HubSpotRecord|undefined,k:string)=>String(r?.properties[k]??"").trim();
 const unique=(ids:string[])=>[...new Set(ids.filter(Boolean))];
 const flatten=(m:Map<string,string[]>)=>unique([...m.values()].flat());
@@ -44,9 +45,11 @@ export async function inventoryPage(crm:Crm,owner:NumberOwner,after?:string):Pro
   const stops=await restrictedPeople(members);
   const accountIds=unique([...flatten(direct),...flatten(reverse)]);
   const [companies,companyCalls]=await Promise.all([
-    crm.batchRead("companies",accountIds,["name","country","gtm_country","sdr_owner",...activity]).then(index),
+    crm.batchRead("companies",accountIds,unique(["name","country","gtm_country","sdr_owner",...activity,...accountFields])).then(index),
     crm.readAssociations("companies","calls",accountIds,accounted),
   ]);
+  const [protectCompany,protectPerson]=await Promise.all([
+    stockGuard(crm,"companies",companies.values()),stockGuard(crm,"contacts",contacts.values())]);
   const conflict=(r:HubSpotRecord)=>!!val(r,"sdr_owner")&&val(r,"sdr_owner")!==ownerId;
   const rows=page.results.map((row):LeadRow=>{
     const people=linked.get(row.id)||[];
@@ -62,11 +65,13 @@ export async function inventoryPage(crm:Crm,owner:NumberOwner,after?:string):Pro
     if(!managedNew(row))reason="Rep-created or unverified task";
     else if(!company)reason="Unverified company";
     else if(conflict(company))reason="Another SDR owns the company";
+    else if(protectCompany(company))reason=protectCompany(company);
     else if(companyCalls.get(companyId)?.length||hasTouchSignal(company))reason="Previous call or sales activity";
     else for(const id of people) {
       const person=contacts.get(id);
       if(!person||reverse.get(id)?.length!==1||["associatedcompanyid","company_id"].some(k=>val(person,k)&&val(person,k)!==companyId))reason="Unverified contact";
       else if(conflict(person)||protectedContact(person)||stops.has(id))reason="Protected contact or different SDR";
+      else if(protectPerson(person))reason=protectPerson(person);
       else if(personCalls.get(id)?.length||hasTouchSignal(person))reason="Previous call or sales activity";
       if(reason)break;
     }

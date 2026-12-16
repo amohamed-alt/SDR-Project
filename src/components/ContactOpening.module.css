@@ -64,3 +64,8 @@
 .signals button:hover { background:#d9f6ea; }
 .signals button[aria-pressed=true] { background:#07553d; color:white; border-color:#07553d; }
 .signals button:disabled { cursor:wait; opacity:.65; }
+
+.signals .picker { min-width:0; gap:8px; }
+.picker label { display:grid; min-width:0; gap:4px; flex:1 1 130px; color:#345d51; font-size:12px; font-weight:600; }
+.picker label:first-child { flex:2 1 215px; }
+.picker select { min-width:0; width:100%; text-overflow:ellipsis; font:inherit; color:#14483b; padding:8px; border:1px solid #badccf; border-radius:8px; background:white; }

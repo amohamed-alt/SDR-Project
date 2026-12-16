@@ -2,7 +2,8 @@
 
 import {useEffect,useState} from "react";
 import {Copy,Clock3,LockKeyhole} from "lucide-react";
-import {canPropose,timeProposal,salesBrief,type BuyerTopic,type WindowChoice,type ProposalCheck} from "@/lib/meeting-prep";
+import {canPropose,timeProposal,salesBrief,salesChecks,type BuyerTopic,type WindowChoice,type ProposalCheck} from "@/lib/meeting-prep";
+import {invitationHeld} from "@/lib/reply-options";
 import {marketZone} from "@/lib/market-time";
 import type {OutreachLanguage} from "@/lib/outreach-copy";
 import ui from "./OutreachHome.module.css";
@@ -34,7 +35,7 @@ export function TimeProposal({topic,slot,bookZone,state}:{
    const id=window.setInterval(()=>refresh(Date.now()),15000);
    return ()=>window.clearInterval(id);
  },[]);
- if(!when||!state.check||state.check.status!=="available"||state.check.previousInvitation||state.simulate||!state.paired||!state.allowed||state.reply==="declined")return null;
+ if(!when||!state.check||state.check.status!=="available"||state.check.previousInvitation||state.simulate||!state.paired||!state.allowed||invitationHeld(state.reply))return null;
  const gate={...state,start:when.start};
  if(!canPropose(gate,now)){
    return !state.busy&&(now-state.checkedAt>=300_000||when.start<=now)?
@@ -62,11 +63,20 @@ export function TimeProposal({topic,slot,bookZone,state}:{
 }
 
 export function PrivateBrief({topic,host}:{topic:BuyerTopic;host:string}){
- const brief=salesBrief(topic,host);
+ const [check,choose]=useState("");
+ const brief=salesBrief(topic,host,check);
  return <details className={styles.box}>
    <summary><span><LockKeyhole size={16} aria-hidden/>Private sales brief</span><small>Outside the invitation</small></summary>
    <div className={styles.inside}>
      <small>Check this illustration with Sales. Leave it out of the guest agenda. Change the example in Talk track.</small>
+     {topic.evidence?.value!=="declined"&&<label className={styles.followup}>
+       <span>Question for Sales</span>
+       <select aria-label="Question for Sales" value={check} onChange={e=>choose(e.currentTarget.value)}>
+         <option value="">Use the example question</option>
+         {salesChecks.map(([key,label])=><option key={key} value={key}>{label}</option>)}
+       </select>
+       <small>Use only if it came up. Sales can check what the buyer meant.</small>
+     </label>}
      <p className={styles.line} dir="ltr">{brief}</p>
      <CopyText key={brief} value={brief} label="Copy private brief"/>
    </div>

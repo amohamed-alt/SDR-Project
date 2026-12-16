@@ -6,17 +6,17 @@ import type {OutreachLanguage} from "./outreach-copy.ts";
 type Lines=[subject:string,handOver:string,interview:string,assessment:string];
 const lines:Record<ExampleId,Record<OutreachLanguage,Lines>>={
  retail:{
-  en:["The opening shift interview note","“Ran a shift” leaves the next interviewer guessing who could open the till.","Would you leave floor coverage in the note or flag it for interview?","Is checking who’s trained something you’d listen for in the first interview?"],
-  ar:["سؤال مدير الفرع بعد المقابلة","«أدار الوردية» ما توضح لمدير الفرع مين بيغطي الصندوق لو غاب الكاشير.","تفضّلون تكتبون عن تغطية الصالة أو تخلّونها سؤال للمقابلة؟","يهمّكم يذكر المشرف تدريب البديل من أول مقابلة؟"]},
+  en:["A question for the branch manager","“Covered the till” leaves out who coached the new starter on opening day.","Would the branch manager see that detail before the interview?","Would you ask who coached the new starter in the first interview?"],
+  ar:["مين درّب الموظف الجديد؟","«غطّى الصندوق» ما توضّح لمدير الفرع مين كمّل تدريب الموظف الجديد.","يفيد مدير الفرع يشوف هالتفصيلة قبل المقابلة؟","تسألون عن تدريب الموظف الجديد من أول مقابلة؟"]},
  refund:{
-  en:["What the support lead still needs","“Fluent in both languages” leaves out what the candidate promised about the refund.","Would you keep the exact promise or a summary?","Where do you check for that promise, in the language test or separately?"],
-  ar:["آخر سطر في ملاحظة المشرف","«اللغة ممتازة» ما توضّح للمشرف إذا المرشح وعد بموعد استرداد مؤكد.","تفضّلون نص الوعد نفسه أو ملخّصه؟","تراجعون وعد الاسترداد مع اللغة أو في تمرين مستقل؟"]},
+  en:["What “fluent” leaves out","“Fluent in both” leaves the next interviewer guessing what the customer heard about the refund.","Would the support lead see both replies before the next interview?","Is the timing part of your language assessment?"],
+  ar:["موعد الرد في اللغتين","«ممتاز باللغتين» ما توضّح لمشرف الدعم وش فهم العميل عن استرداد المبلغ.","يفيد مشرف الدعم يشوف نص الردّين قبل المقابلة؟","تراجعون وقت الرد ضمن اختبار اللغة؟"]},
  healthcare:{
-  en:["The detail missing from a booking note","“Found a new slot” leaves the next interviewer a question about transport.","Would you flag transport before the next interview?","Is the transport question worth including in a first screen?"],
-  ar:["النقطة اللي تنقص ملاحظة الموعد","«حصل موعد بديل» تترك للمقابلة التالية نقطة مهمة عن مواصلات المراجع.","تفضّلون تظهر نقطة المواصلات قبل المقابلة التالية؟","يهمّكم سؤال المواصلات من أول فرز؟"]},
+  en:["What the scheduler asked the patient","“Found another slot” leaves the next interviewer guessing whether the patient agreed to switch clinicians.","Would you leave the patient’s preference as the next interview question?","Do you listen for how the applicant checks which matters more?"],
+  ar:["قبل تأكيد موعد العيادة","«رتّب موعد بديل» ما توضّح إذا المراجع وافق يغيّر طبيبه عشان المواصلات.","تخلّون موافقة المراجع سؤال للمقابلة التالية؟","تسألون كيف يعرف المرشح وش الأهم للمراجع؟"]},
  site:{
-  en:["A question for the site manager","“Moved the crew” leaves the site manager one check about the missing delivery.","Would you add the revised job or just the delivery delay?","Would you want a revised crew plan or a short explanation?"],
-  ar:["سؤال لمقابلة مدير الموقع","«نقل الفريق» تترك لمدير الموقع سؤال عن المواد اللازمة للمهمة الثانية.","تكتبون المهمة البديلة أو يكفي ذكر تأخّر التوريد؟","تفضّلون تشوفون خطة الفريق مكتوبة أو تسمعون شرح المشرف؟"]},
+  en:["The hour before the supplier calls","“Handled a late delivery” skips the moment the candidate chose to keep a crew waiting.","Would you flag that hour for the project lead to ask about?","Would you test when a candidate would switch jobs?"],
+  ar:["الساعة اللي انتظرها الفريق","«تصرّف في تأخّر التوريد» ما تبيّن لمدير المشروع ليه اختار المرشح ينتظر ساعة.","تفيد مدير المشروع ملاحظة عن وقت الانتظار؟","يهمّكم متى يغيّر المرشح قراره وينقل الفريق؟"]},
  airline:{
   en:["One detail for the next interviewer","A handover saying “found a flight” leaves seat confirmation open.","Would you keep the passenger’s options or the exact offer?","Is that distinction worth testing in a passenger role play?"],
   ar:["ملاحظة مقابلة عن المقعد البديل","«لقى رحلة بديلة» تترك للمقابلة التالية نقطة تأكيد المقعد.","تسجّلون البدائل أو نص العرض اللي سمعه المسافر؟","هل تفضّلون رصد وعد المقعد في محاكاة مع مسافر؟"]},
@@ -30,8 +30,8 @@ const lines:Record<ExampleId,Record<OutreachLanguage,Lines>>={
   en:["What the gate supervisor should ask","“Resolved the ticket” leaves the gate supervisor a question about the rest of the queue.","Would the queue or the fan come first in the note?","Would you want to hear what the steward tells the waiting fan?"],
   ar:["سؤال مشرف البوابة","«حل مشكلة التذكرة» ما توضّح للمشرف كيف تحرك باقي الطابور.","تبدأ الملاحظة بالطابور أو بالمشجع اللي تعطلت تذكرته؟","يفيدكم تسمعون كلام المشرف للمشجع نفسه؟"]},
  logistics:{
-  en:["The dispatch lead’s next question","“Called the buyer” leaves out what the buyer was told about unloading.","Would you add the proposed callback time?","Would a written delay update help you screen dispatchers?"],
-  ar:["بعد ما عرف العميل بالتأخير","«بلّغ العميل» تترك سؤال عن موعد فريق التفريغ.","تضيفون موعد التحديث المقترح للعميل؟","تطلبون من المرشح تحديث مكتوب عن تأخير الشحنة؟"]},
+  en:["What the buyer could still decide","“Kept the buyer updated” skips whether the call came before the unloading crew had to leave.","Would you flag the crew deadline for the dispatch lead?","Would you test for that deadline in the first screen?"],
+  ar:["اتصال السائق ووقت خروج الفريق","«حدّث العميل» ما توضّح إذا اتصل قبل ما يمشي فريق التفريغ.","تنفع ملاحظة عن وقت خروج الفريق لمسؤول الشحن؟","يهمّكم المرشح يسأل عن وقت خروج الفريق من البداية؟"]},
  education:{
   en:["An admissions note with a next step","“Explained the deadline” leaves the admissions lead one check about the missing document.","Would you include the reminder itself for review?","Is that level of detail useful in an admissions screen?"],
   ar:["ملاحظة مسؤول القبول","«شرح الموعد» ما توضّح لمسؤول القبول إذا المتقدم عرف أي مستند يرفع.","تضيفون نص التذكير نفسه للمراجعة؟","تبغون تشوفون صياغة التنبيه قبل مقابلة موظف القبول؟"]},
@@ -60,8 +60,8 @@ const lines:Record<ExampleId,Record<OutreachLanguage,Lines>>={
   en:["One check for the purchasing lead","“Compared both suppliers” misses the key detail if only one quote includes delivery.","Would you name the missing cost or leave the comparison open?","Would you ask for the calculation or the supplier email?"],
   ar:["سعر التوصيل في ملاحظة المقابلة","«قارن الموردين» ما توضّح إذا حَسَب تكلفة التوصيل في العرضين.","تذكرون تكلفة التوصيل أو تتركون المقارنة للمقابلة؟","تفضّلون تشوفون الحسبة أو رسالة المرشح للمورّد؟"]},
  sales:{
-  en:["Before the manager reviews the proposal","“Sent a revised proposal” skips the buyer’s reason for asking for it.","Would you include the buyer’s request in their own words?","Does that gap come up in sales role plays?"],
-  ar:["قرار العميل بعد تعديل العرض","«عدّل العرض» ما تشرح للمدير القرار اللي ينتظره العميل.","هل تضيفون طلب التعديل بكلام العميل نفسه؟","هل موقف تعديل العرض يتكرر في تمارين المبيعات عندكم؟"]},
+  en:["The two estimates in the proposal","“Sent the quote on time” leaves out which prices the buyer can approve today.","Would the sales lead ask about those estimates in the next interview?","Do you test how the applicant separates estimates from firm prices?"],
+  ar:["سعر الموقعين في العرض","«أرسل العرض في وقته» ما توضّح أي أسعار يقدر العميل يعتمدها اليوم.","يفيد مدير المبيعات يعرف أي الأسعار تقديرية قبل المقابلة؟","تختبرون كيف يفرّق المرشح بين السعر التقديري والنهائي؟"]},
  coaching:{
   en:["What the area manager can check","“Opened the store” leaves out how a supervisor teaches someone else to do it.","Would you record who opened on the second morning?","Is the second day worth including in a coaching exercise?"],
   ar:["أول افتتاح للموظف الجديد","«فتح الفرع» تبيّن خبرة المشرف وتترك للمدير سؤال عن تدريب زميل جديد.","تضيفون مين فتح الفرع في ثاني يوم؟","يفيدكم تضيفون اليوم الثاني لتمرين التدريب؟"]},
@@ -79,18 +79,33 @@ const lines:Record<ExampleId,Record<OutreachLanguage,Lines>>={
   ar:["سؤال واحد عن ترتيب الأولويات","«يعرف يرتب الأولويات» ما توضّح مين كان شغله متوقف على الرد.","تسجّلون سبب الأولوية أو يكفي ترتيب الفريقين؟","وقت الفرز، يهمّكم السبب أو ترتيب الأولوية يكفي؟"]},
 };
 
-const egypt:Partial<Record<ExampleId,Lines>>={
- retail:["ملاحظة لمدير الفرع قبل الفتح","«مسك الوردية» ما بتقولش للمدير مين هيقف على الكاشير لو حد غاب.","تكتبوا تغطية الصالة هنا ولا تسيبوها سؤال للمقابلة؟","بتسألوا عن تدريب اللي هيقف على الكاشير في أول مقابلة؟"],
- refund:["اللي ناقص بعد تقييم اللغة","«الإنجليزي ممتاز» ما بتقولش للمشرف إيه الوعد اللي اتقال للعميل عن فلوسه.","تسجّلوا كلامه للعميل بالحرف ولا ملخّصه؟","وعد زي ده بيتراجع مع اللغة ولا في تمرين خدمة عملاء؟"],
+const egypt:Record<ExampleId,Lines>={
+ retail:["مين كمّل تدريب الموظف الجديد؟","«غطّى الكاشير» مش بتقول لمدير الفرع مين كمّل تدريب الموظف الجديد.","التفصيلة دي تفيد مدير الفرع قبل المقابلة؟","بتسألوا من أول مقابلة مين كمّل التدريب؟"],
+ refund:["ميعاد المكالمة في الردّين","«ممتاز في اللغتين» مش بتقول لمشرف الدعم العميل فهم إيه عن استرجاع فلوسه.","نص الردّين يفيد مشرف الدعم قبل المقابلة؟","بتراجعوا ميعاد الرد ضمن اختبار اللغة؟"],
  billing:["الإنجليزي اتقيّم، والفاتورة؟","«الإنجليزي ممتاز» ما بتقولش للمشرف إزاي المرشح عرف سبب زيادة الفاتورة.","تضيفوا البندين اللي قارنهم المرشح؟","بتفصلوا بين إنه راجع الفاتورة وإنه شرحها كويس؟"],
  transfer:["بعد ما المكالمة اتحوّلت","«أسلوبه لطيف» ممكن تخبّي إنه خلّى العميل يحكي المشكلة للمرة التالتة.","تكتبوا أول جملة بالحرف ولا تكتفوا بملخص؟","بتسمعوا أول جملة بعد التحويل في تمرين المكالمة؟"],
- sales:["العميل عايز يغيّر العرض ليه؟","«بعت عرض جديد» ما بتوضحش القرار اللي العميل محتاج ياخده.","تكتبوا طلب التعديل بكلام العميل نفسه؟","بتجرّبوا موقف تعديل العرض ده في مقابلة المبيعات؟"],
+ sales:["سعر الموقعين في العرض","«بعت العرض في معاده» مش بتوضح أنهي أسعار يقدر العميل يعتمدها النهارده.","يفيد مدير المبيعات يعرف أنهي أسعار تقديرية قبل المقابلة؟","بتشوفوا إزاي المرشح بيفرّق بين السعر المبدئي والنهائي؟"],
  teaching:["الطالب عمل إيه بعد الشرح؟","«شرح النصف بوضوح» تصف المدرّس. اللي هيقابله بعدها محتاج يعرف الطالب عمل إيه.","إجابة التلميذ تتحط مع الملاحظة ولا الشرح كفاية؟","بتشوفوا محاولة التلميذ مع شرح المدرّس؟"],
- site:["سؤال مدير المشروع","«نقل الفريق» ما بتقولش لو المهمة التانية مستنية نفس الشحنة.","تكتبوا الشغل البديل في ملاحظة المقابلة؟","تحبوا تشوفوا جدول بديل ولا تسمعوا شرح المشرف؟"],
+ site:["الساعة اللي الفريق استناها","«حل مشكلة التوريد» مش بتوضح لمدير المشروع ليه المرشح خلّى الفريق يستنى ساعة.","تسيبوا لمدير المشروع سؤال عن الساعة دي؟","بتسألوا المرشح إمتى يغيّر قراره وينقل الفريق؟"],
  analytics:["معنى الخانة الفاضية","«راجع الأرقام» ما بتقولش إذا الخريج حسب الخانة الفاضية بصفر.","تسجّلوا إزاي الخريج اتعامل مع الرقم الناقص؟","في فرز الخريجين بيفرق معاكم التمييز بين الصفر والرقم الناقص؟"],
  unknown:["مين مستني التحديث؟","«رتب الأولويات» ما بتقولش أنهي فريق شغله واقف.","يهمكم تكتبوا سبب اختيار الفريق الأول؟","بيهمكم تسمعوا سبب اختياره ولا ترتيب الفريقين كفاية؟"],
+ healthcare:["قبل تأكيد ميعاد العيادة","«لقاله ميعاد» مش بتقول إذا كان المريض وافق يغيّر الدكتور عشان المواصلات.","تسيبوا اختيار المريض سؤال للمقابلة اللي بعدها؟","بتسألوا المرشح إزاي هيعرف إيه الأهم للمريض؟"],
+ logistics:["اتصال السواق قبل ما الفريق يمشي","«بلّغ العميل» مش بتقول إذا كان لحق يكلّمه قبل ما فريق التفريغ يمشي.","تسيبوا سؤال عن وقت خروج الفريق لمسؤول الشحن؟","بتشوفوا المرشح سأل عن ميعاد خروج الفريق من الأول؟"],
+ airline:["المسافر فهم إن فيه كرسي؟","«اتصرف في رحلة الربط» مش بتقول للمشرف إذا المسافر افتكر إن الكرسي اتأكد.","تكتبوا كلام المرشح عن الكرسي زي ما اتقال؟","بتراجعوا وعد الكرسي في تجربة خدمة المسافرين؟"],
+ graduates:["دعوتين لنفس الخريج","«اتحددت مقابلة» مش بتوضح لمين من الفريقين دور إنه يكلّم الخريج.","تكتبوا قرار كل فريق في نفس الملاحظة؟","نموذج الدعوة يبيّن لكم المنسّق نسّق بين الفريقين إزاي؟"],
+ hospitality:["التأكيد موجود والاسم مش ظاهر","«حل مشكلة الحجز» مش بتوضح لمشرف الاستقبال المرشح راجع الحجز الأصلي إزاي.","تفيدهم خطوة مراجعة الحجز في الملاحظة؟","بتشوفوا مراجعة الحجز جنب طريقة الترحيب بالنزيل؟"],
+ sports:["التذكرة والطابور قبل الماتش","«حل مشكلة التذكرة» مش بتوضح لمشرف البوابة مين كمّل دخول باقي المشجّعين.","تسجّلوا مين كمّل دخول الطابور في الملاحظة؟","بتسمعوا المنظّم قال إيه للمشجّع اللي تذكرته مش بتتقري؟"],
+ education:["الطالب عارف الورقة الناقصة؟","«فكّر الطالب» مش بتقول لمسؤول القبول إذا الطالب عرف أنهي ورقة ناقصة.","تحطّوا نص التنبيه نفسه في الملاحظة؟","بتشوفوا من صياغة التنبيه إذا الطالب هيعرف يكمّل طلبه؟"],
+ banking:["العميل فهم إيه عن الخصم؟","«طَمّن العميل» مش بتقول لمدير الفرع المرشح وعده بإيه عن الخصم.","تسجّلوا نص الوعد في ملاحظة المقابلة؟","بتراجعوا وعد المرشح للعميل لوحده بعيد عن أسلوبه؟"],
+ technology:["بعد ما كلمة السر اتغيّرت","«حل مشكلة الدخول» مش بتقول لمشرف الدعم إيه اللي اتجرّب قبل كده.","تكتبوا الخطوة اللي ما نفعتش ولا السؤال اللي بعدها؟","بتشوفوا أول سؤال فني في مرحلة الفرز؟"],
+ property:["العميل اختار الوحدة دي ليه؟","«عرض بديل» مش بتوضح لمدير المبيعات إيه اللي شدّ العميل للوحدة المحجوزة.","تسجّلوا سبب اختيار العميل ولا تفاصيل البديل؟","بتسمعوا أول سؤال للمستشار قبل تجربة المعاينة؟"],
+ production:["طلب مستعجل قبل الشحن","«عدّل خطة الإنتاج» مش بتوضح إيه اللي هيحصل للطلب اللي عليه ميعاد شحن.","تحطّوا ميعاد الشحن الأصلي في الملاحظة؟","تعديل ترتيب الشحن يساعدكم تقارنوا مخططي الإنتاج؟"],
+ nursing:["مقابلة الفرع التاني","«نحوّلها لفرع تاني» مش بتقول لمسؤول التمريض إيه اللي اتراجع مع المرشحة أصلًا.","تنقلوا الملاحظة كلها ولا السؤال اللي لسه فاضل؟","بتراجعوا صيغة الكلام مع مرشحة التمريض لو العدد اكتمل؟"],
+ procurement:["سعر واحد وتكلفة مختلفة","«قارن عرضين» مش بتوضح لمدير المشتريات مين حاسب التوصيل.","تكتبوا تكلفة التوصيل الناقصة في الملاحظة؟","بتشوفوا حسبة المرشح ولا رسالته للمورّد؟"],
+ coaching:["تاني يوم في فتح الفرع","«درّب زميله» مش بتوضح لمشرف الفرع مين فتح بنفسه تاني يوم.","يهمّكم تسجّلوا مين فتح الفرع تاني يوم؟","بتدخلوا تاني يوم في تجربة تدريب الموظف؟"],
+ handover:["مين رجع للمسافر؟","«ساعد زميله» مش بتقول لمسؤول الطاقم مين رجع للمسافر بالإجابة.","تسجّلوا اسم اللي رجع للمسافر في الملاحظة؟","بتشوفوا تسليم الرد بين الزمايل في تمرين الطاقم؟"],
 };
 export function workLines(id:ExampleId,lang:OutreachLanguage,market=""){
- const [subject,handOver,interview,assessment]=lang==="ar"&&market==="EG"?egypt[id]??lines[id].ar:lines[id][lang];
+ const [subject,handOver,interview,assessment]=lang==="ar"&&market==="EG"?egypt[id]:lines[id][lang];
  return {subject,handOver,interview,assessment};
 }

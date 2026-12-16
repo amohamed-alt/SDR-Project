@@ -1,12 +1,12 @@
 import {test,expect,type Page} from "@playwright/test";
 import {exampleDraft} from "../../src/lib/example-draft";
 
-async function example(page:Page,settings:{blocked?:boolean,connected?:boolean,ai?:boolean,linked?:boolean,suggested?:boolean}={}){
+async function example(page:Page,settings:{requested?:boolean,blocked?:boolean,connected?:boolean,ai?:boolean,linked?:boolean,suggested?:boolean}={}){
  const posts:{path:string,data:Record<string,unknown>}[]=[];
  const task={owner:"daniel",id:"30",company:"Nile Desk",domain:"example.org",country:"Egypt",contactId:"44",companyId:"45",
   phone:"+201000000000",firstName:"Omar",email:"sample@example.org",context:"PRIVATE DETAIL",subject:"Email Omar",
   type:"EMAIL",kind:"new",due:"2026-12-15T06:00:00Z",doNotContact:!!settings.blocked,insights:true,
-  status:"NOT_STARTED",trials:settings.connected?{connected:true,attempts:0}:undefined};
+  status:"NOT_STARTED",trials:settings.requested?{attempts:0,replied:true,replyAt:415,evidence:{channel:"email",revision:1,value:"example",pack:{language:"en",example:"refund"}}}:settings.connected?{connected:true,attempts:0}:undefined};
  const tasks=settings.linked?[task,{...task,id:"46",kind:"followup",type:"CALL",phone:"+202000000000",
    subject:"Callback",trials:{attempts:1,email:true},due:"2031-12-15T12:00:00Z"}]:[task];
  await page.route("**/api/**",route=>{
@@ -66,12 +66,12 @@ test("a buyer-selected example becomes a local email or a reviewed ten-minute ag
  await talk.click();
  await guide.getByLabel("Work example").selectOption("refund");
  await guide.getByRole("button",{name:"Send an example"}).click();
- await expect(guide).toContainText("tomorrow");
+ await expect(guide).toContainText("today");
  await expect(guide).toContainText("refund");
  expect(await guide.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBeTruthy();
  await guide.getByRole("button",{name:"Use in email"}).click();
  const draft=page.getByLabel("Draft",{exact:true});
- await expect(draft).toHaveValue(/tomorrow[\s\S]*Daniel\nEvalufy$/);
+ await expect(draft).toHaveValue(/today[\s\S]*Daniel\nEvalufy$/);
  await expect(draft).not.toHaveValue(/PRIVATE DETAIL|10 min/);
  await talk.click();
  await guide.getByRole("button",{name:"Let’s meet"}).click();
@@ -95,7 +95,7 @@ test("a selected brief costs one pack and pause on an email task survives return
  const guide=page.getByRole("dialog",{name:"Conversation guide"});
  await guide.getByLabel("Work example").selectOption("refund");
  await guide.getByRole("button",{name:"Draft this case"}).click();
- await expect(page.getByLabel("Draft",{exact:true})).toHaveValue(/الفلوس هتوصلك بكرة[\s\S]+هراجع الطلب وأرجع لك النهارده/);
+ await expect(page.getByLabel("Draft",{exact:true})).toHaveValue(/هرجع لك النهارده[\s\S]+هتابع مع البنك وأكلّمك أول ما يأكد/);
  expect(posts[1].data).toMatchObject({taskId:"30",caseId:"refund",research:false});
  await page.getByRole("button",{name:"Reply received · pause"}).click();
  const resume=page.getByRole("button",{name:"Resume after reviewing reply"});
@@ -179,7 +179,7 @@ test("use an example pack offline, protect my edits and rehearse commercial ques
  }
  await guide.getByLabel("Work example").selectOption("refund");
  await guide.getByRole("button",{name:/Use local drafts/}).click();
- await expect(body).toHaveValue(/الفلوس هتوصلك بكرة/);
+ await expect(body).toHaveValue(/هرجع لك النهارده/);
  await body.fill("Keep my edits");
  await talk.click();
  await guide.getByLabel("Work example").selectOption("teaching");
@@ -276,7 +276,7 @@ test("a requested sample is available while paused but a channel stop never resu
  await page.getByRole("button",{name:"Reply received · pause"}).click();
  await page.getByRole("button",{name:"Example only",exact:true}).click();
  const sample=page.getByRole("group",{name:"Requested example"});
- await expect(sample).toContainText("tomorrow");
+ await expect(sample).toContainText("today");
  await expect(sample).not.toContainText(/PRIVATE DETAIL|10 min|meeting/);
  await expect(sample.getByRole("button",{name:"Copy example"})).toBeEnabled();
  const history=page.getByLabel("Contact history",{exact:true});
@@ -346,5 +346,30 @@ test("keep a process description, a shared problem and an agreed meeting distinc
  await choose("Let’s meet");
  await expect(guide.getByRole("button",{name:"Open scheduler"})).toBeEnabled();
  expect(await guide.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBeTruthy();
+ expect(posts).toHaveLength(0);
+});
+
+test("a paused contact reopens the matched example and language and lets the rep check alternatives locally",async({page})=>{
+ await page.setViewportSize({width:375,height:812});
+ const posts=await example(page,{requested:true,ai:true});
+ const sample=page.getByRole("group",{name:"Requested example"});
+ await expect(sample).toContainText("Matched draft");
+ const pick=sample.getByRole("combobox",{name:"Example to copy"});
+ const lang=sample.getByRole("combobox",{name:"Example language"});
+ await expect(pick).toHaveValue("refund");
+ await expect(lang).toHaveValue("en");
+ await expect(sample.locator("p")).toContainText(/refund/i);
+ await lang.selectOption("ar");
+ await pick.selectOption("retail");
+ await expect(sample.locator("p")).toHaveAttribute("dir","rtl");
+ await expect(sample.locator("p")).toContainText(/الكاشير|الصندوق|الفرع/);
+ await expect(sample).toContainText("Your selection");
+ await expect(sample).not.toContainText(/PRIVATE DETAIL|Nile Desk|10 min|meeting|Omar|@/);
+ expect(await sample.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBeTruthy();
+ await sample.getByRole("button",{name:"Restore matched draft"}).click();
+ await expect(pick).toHaveValue("refund");
+ await expect(lang).toHaveValue("en");
+ await expect(page.getByRole("button",{name:/Schedule meeting|Send email|Call via Maqsam/})).toHaveCount(0);
+ await expect(page.getByRole("button",{name:"Resume after reviewing reply"})).toBeVisible();
  expect(posts).toHaveLength(0);
 });

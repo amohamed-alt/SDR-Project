@@ -25,7 +25,7 @@ test("cases are possibilities, never inferred from a person's name, private data
  assert.equal(chooseCase({...client,context:"private refund, retail, site"}),"unknown");
  assert.equal(chooseCase({...client,company:"Example Airline Hospital"}),"unknown");
  assert.equal(chooseCase({...client,sector:"healthcare",company:"Test BPO"}),"healthcare");
- assert.match(sampleText("daniel","refund","en"),/tomorrow/);
+ assert.match(sampleText("daniel","refund","en"),/update you today/);
  assert.match(sampleText("marita","retail","ar"),/وردية/);
 });
 test("an objection is not intent, a brush-off or opt-out never produces a pitch",()=>{
@@ -73,7 +73,7 @@ test("every cold role pack fits the channel, has a useful signal and never treat
     assert.doesNotMatch(body,lang==="ar"?/[a-z]/i:/[\u0600-\u06ff]/);
   }
   if(id==="retail"&&t.owner==="marita")assert.match(p.email,lang==="ar"?/الصندوق/:/till/);
-  if(id==="refund"&&t.owner==="daniel")assert.match(p.email,lang==="ar"?/بكرة|غدًا/:/tomorrow/);
+  if(id==="refund"&&t.owner==="daniel")assert.match(p.email,lang==="ar"?/النهارده|اليوم/:/update you today/);
  }
 });
 
@@ -176,7 +176,7 @@ test("spoken and LinkedIn openings use a concrete decision unique to that channe
  const branch=exampleDraft({...shop,owner:"daniel"},"retail","ar");
  assert.match(branch.call,/مشرف/);
  assert.match(branch.whatsapp,/مدرّب|صلاحية|يقدر يفتح/);
- assert.match(exampleDraft(client,"refund","ar").linkedin,/بنك|بكرة|ميعاد/);
+ assert.match(exampleDraft(client,"refund","ar").linkedin,/بنك|النهارده|ميعاد/);
  assert.match(exampleDraft(shop,"retail","ar").whatsapp,/الصندوق/);
 });
 
@@ -199,7 +199,7 @@ test("a phone opener tells a hiring buyer what to listen for without asking them
  assert.match(exampleDraft(client,"refund","ar").call,/تقييم|مقابلة/);
  assert.match(exampleDraft(shop,"retail","ar").email,/نقل|ينقل/);
  const seen=exampleDraft({...client,owner:"marita"},"refund","en").email;
- assert.match(seen,/tomorrow/i);assert.match(seen,/support lead/i);
+ assert.match(seen,/today/i);assert.match(seen,/support lead/i);
  const grad=replyDraft(client,"ar",exampleDraft(client,"analytics","ar"),undefined,"analytics");
  assert.match(grad.email,/بيفرق معاكم|بيبان/);
 });

@@ -33,7 +33,7 @@ const input = {
   contactIds: ["21"], salesOwnerId: "76369995", title: "Introduction", agenda: "Coffee",
   meetingType: "google-meet", date: "2098-05-15", time: "14:00", durationMinutes: 30,
   salesHostBooking: true, includeOrganizerAsAttendee: true, guestEmails: [],
-  reviewed: { invitationConfirmed: true, contactEmail: guest, salesEmail: sales, organizerEmail: host,
+  reviewed: { invitationConfirmed: true, contactEmail: guest, companyId:"42", salesEmail: sales, organizerEmail: host,
     bassamEmail: bassam, guestEmails: [], includeOrganizerAsAttendee: true },
 };
 
@@ -88,7 +88,7 @@ test("Google and HubSpot booking flow verifies the contact, both calendars and t
   }
   const readerCalls = [];
   let domainStatus = "unavailable";
-  let recent,bookingReceipt,held=false,stopAfterAvailability=false;
+  let recent,bookingReceipt,replyKind,held=false,stopAfterAvailability=false;
   const modules = {
     "@/lib/work-google-client": { workGoogleClient: email => workGoogleClient(email, env) },
     "@/lib/domain-freebusy": { readHostFreeBusy: async (...args) => {
@@ -107,7 +107,8 @@ test("Google and HubSpot booking flow verifies the contact, both calendars and t
       holdInvitation:()=>held?null:()=>{}
     },
     "@/lib/workspace-tasks": { getWorkspaceTask: async () => ({
-      owner:"daniel", id:"77", contactId:"21", status:"NOT_STARTED", email:guest,
+      owner:"daniel", id:"77", contactId:"21", companyId:"42", status:"NOT_STARTED", email:guest,
+      trials:replyKind?{replied:true,evidence:{value:replyKind,channel:"email",revision:1}}:undefined,
     }) },
     "@/lib/hubspot": {
       HubSpotApiError: class extends Error {},
@@ -164,6 +165,15 @@ test("Google and HubSpot booking flow verifies the contact, both calendars and t
     {title:"Rep label · Asked to meet (email)."},
     {title:"Private\u200b  SALES  BRIEF"}
   ]) assert.equal((await post(leaked)).status, 400);
+  for (const companyId of ["43",undefined]) {
+    assert.equal((await post({ reviewed:{...input.reviewed,companyId} })).status,409);
+    assert.deepEqual(operations,[]);
+  }
+  for (replyKind of ["declined","example"]) {
+    assert.equal((await post()).status,409);
+    assert.deepEqual(operations,[]);
+  }
+  replyKind=undefined;
   assert.equal((await post({ contactIds:["22"] })).status, 409);
   assert.equal((await post({ salesHostBooking:false })).status, 403);
   assert.equal((await post({ reviewed:{...input.reviewed,bassamEmail:extraGuest} })).status, 409);
@@ -199,7 +209,7 @@ test("Google and HubSpot booking flow verifies the contact, both calendars and t
   skipSDR = true;
   expectedGuests = [extraGuest,bassam];
   assert.equal((await post({...extras, taskId:undefined,contactIds:[],includeOrganizerAsAttendee:false,
-    reviewed:{...extras.reviewed,contactEmail:undefined,includeOrganizerAsAttendee:false}})).status,200);
+    reviewed:{...extras.reviewed,contactEmail:undefined,companyId:undefined,includeOrganizerAsAttendee:false}})).status,200);
   skipSDR = false;
   hostCalendar = bassam;
   bassamHosts = true;
@@ -255,6 +265,7 @@ test("Google and HubSpot booking flow verifies the contact, both calendars and t
   assert.deepEqual(operations.splice(0),["freebusy","draft","create","verify","invite"]);
   assert.deepEqual(intervals.at(-1),["2098-05-15T11:00:00.000Z","2098-05-15T11:10:00.000Z"]);
   assert.equal(bookingReceipt.operator,"manager");
+  assert.equal(bookingReceipt.companyId,"42");
   assert.equal(bookingReceipt.scheduledEnd,Date.parse("2098-05-15T11:10:00.000Z"));
   recent={at:Date.now()-30000,end:Date.now()+3600000,key:"8".repeat(64),operator:"rep"};
   const warning=await (await calendarApi.POST(request("live"))).json();

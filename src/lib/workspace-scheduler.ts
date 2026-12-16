@@ -1,3 +1,4 @@
+import { invitationHeld } from "./reply-options.ts";
 import type { HubSpotOwner } from "./types.ts";
 import type { WorkspaceTask } from "./workspace-task-types.ts";
 import type { CalendarOrganizerId } from "./calendar-organizers.ts";
@@ -63,7 +64,8 @@ function sdr(actor: string): actor is SdrKey {
 }
 
 export function canInvite(task: WorkspaceTask | null, actor: string, contactId: string, email: string) {
-  return !!task && !task.ownershipConflict && sdr(actor) && task.owner === actor
+  return !!task && !task.ownershipConflict && !(task.trials?.replied && invitationHeld(task.trials.evidence?.value))
+    && sdr(actor) && task.owner === actor
     && ["NOT_STARTED", "IN_PROGRESS", "WAITING", "DEFERRED"].includes(task.status)
     && !!task.contactId && task.contactId === contactId && !task.doNotContact && !task.workspaceChannels?.email && !task.emailOptOut
     && validEmail.test(email) && task.email.trim().toLowerCase() === email.trim().toLowerCase();

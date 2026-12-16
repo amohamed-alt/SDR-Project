@@ -48,7 +48,7 @@ test("a proposal requires a fresh double calendar result and never upgrades an i
    check:{status:"available",salesStatus:"available",secondaryStatus:"available",canHost:true}};
  assert.ok(canPropose(fresh,now));
  assert.ok(canPropose({...fresh,check:{...fresh.check,hostOnly:true,canHost:undefined}},now));
- for(const change of [{checkedAt:now-300001},{checkedAt:now+1},{start:now},{start:NaN},{invitation:false},{simulate:true},{busy:true},{paired:false},{allowed:false},{check:undefined},{reply:"declined"}]){
+ for(const change of [{checkedAt:now-300001},{checkedAt:now+1},{start:now},{start:NaN},{invitation:false},{simulate:true},{busy:true},{paired:false},{allowed:false},{check:undefined},{reply:"declined"},{reply:"example"}]){
    assert.equal(canPropose({...fresh,...change},now),false,JSON.stringify(change));
  }
  for(const patch of [{status:"unknown"},{salesStatus:"busy"},{secondaryStatus:"busy"},{secondaryStatus:undefined},{canHost:false},{previousInvitation:{}}]){
@@ -70,13 +70,33 @@ test("warn about a late buyer time even when copying the host's clock, without p
 });
 test("a sales brief gives the host the promised material, buyer-specific next question and safe response context",()=>{
  const d=salesBrief({...first,example:"retail",evidence:{value:"example",channel:"whatsapp"}},"Host A");
- assert.match(d,/I’ll move someone from the floor/);
- assert.match(d,/I’ll check who can open/);
- assert.match(d,/Ask · .*trained/);
+ assert.match(d,/I’ll run the till myself/);
+ assert.match(d,/My trained colleague takes the till/);
+ assert.match(d,/Ask · .*coached the new starter/);
  assert.match(d,/Check what was requested/);
  assert.doesNotMatch(d,/Interview note ·/);
  const m=salesBrief({...second,evidence:{value:"process",channel:"email"}},"Host B");
- assert.match(m,/Ask · Would you keep the exact promise/);
+ assert.match(m,/Ask · Would the support lead see both replies/);
  assert.match(m,/Avoid assuming a problem/);
  assert.doesNotMatch(m,/I’ll check/);
+});
+
+test("internal sales follow-up questions are chosen locally, never taken from untrusted free text or included in the invitation",async()=>{
+ const {privateBriefText}=await import("../src/lib/private-brief.ts");
+ const {meetingAgenda}=await import("../src/lib/conversation-kit.ts");
+ const {salesChecks}=await import("../src/lib/meeting-prep.ts");
+ const questions={repeat:/same questions.*same stage|same stage.*same questions/i,scores:/same answer.*different scores/i,
+   late:/waiting.*feedback/i,handoff:/next interviewer.*see/i};
+ assert.deepEqual(salesChecks.map(([key])=>key).sort(),Object.keys(questions).sort());
+ for (const [check,re] of Object.entries(questions)){
+   for(const topic of [first,second]){
+     const b=salesBrief(topic,"Host A",check),line=b.split("\n").find(s=>s.startsWith("Check with buyer"));
+     assert.match(line,re);assert.ok(privateBriefText(line));assert.ok(privateBriefText(line.replace("·","\u200b:")));
+     assert.equal(privateBriefText(meetingAgenda(topic.owner,topic.example,topic.language,topic.country)),false);
+     assert.doesNotMatch(b,/PRIVATE|private@|SECRET|INTERNAL/);
+     assert.doesNotMatch(salesBrief({...topic,evidence:{value:"declined",channel:"email"}},"Host A",check),/Check with buyer|Ask ·/);
+   }
+ }
+ for(const bad of ["Fake title","__proto__","toString","constructor","<call me>","scores\nprivate"])assert.equal(salesBrief(first,"Host A",bad),salesBrief(first,"Host A"));
+ assert.equal(privateBriefText("Would the next interviewer see that note?"),false);
 });

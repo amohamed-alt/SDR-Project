@@ -49,7 +49,7 @@ test("scheduler checks both calendars, previews the exact guest and books only a
       expect(route.request().postDataJSON()).toMatchObject({
         organizerId: "daniel", salesOwnerId: sales.id, durationMinutes: 45, taskId: task.id, contactIds: [task.contactId],
         salesHostBooking: true, includeOrganizerAsAttendee: false, guestEmails,
-        reviewed: { previousInvitation:"a".repeat(64), invitationConfirmed: true, contactEmail: task.email, organizerEmail: email, salesEmail: sales.email,
+        reviewed: { previousInvitation:"a".repeat(64), invitationConfirmed: true, contactEmail: task.email, companyId:task.companyId, organizerEmail: email, salesEmail: sales.email,
           secondaryEmail: sales.secondaryEmail, bassamEmail, guestEmails, includeOrganizerAsAttendee: false },
       });
       bookings++;
@@ -242,10 +242,19 @@ test("two free host calendars give a proposal and a private brief, with no invit
  await d.getByRole("button",{name:"Riyadh",exact:true}).click();
  await expect(line).toContainText(/1 January 2030 at 23:45 Riyadh time/);
  await d.getByText("Private sales brief",{exact:true}).click();
+ const concern=d.getByLabel("Question for Sales",{exact:true});
+ await expect(concern).toHaveValue("");
+ await concern.selectOption("scores");
+ await expect(d.getByText(/Check with buyer · .*same answer.*different scores/)).toBeVisible();
+ await concern.selectOption("repeat");
  await d.getByRole("button",{name:"Copy private brief",exact:true}).click();
  await expect.poll(()=>page.evaluate(()=>navigator.clipboard.readText())).toContain("Host · Sales One");
  const copy=await page.evaluate(()=>navigator.clipboard.readText());
  expect(copy).toContain("Evalufy");
+ expect(copy).toContain("Check with buyer · ");
+ expect(copy).toMatch(/same questions.*same stage/);
+ expect(copy).not.toMatch(/different scores/);
+ await expect(line).not.toContainText("Check with buyer");
  expect(copy).not.toMatch(/PRIVATE CRM NOTE|sample@|Amir|@bayt/);
  await expect(agenda).toHaveValue(value);
  await agenda.fill(copy);

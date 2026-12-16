@@ -16,7 +16,7 @@ import {MaqsamCallButton} from "./MaqsamCallButton";
 import {WorkspaceAts} from "./WorkspaceAts";
 import {FindPhone} from "./FindPhone";
 import {TrialRecovery} from "./TrialRecovery";
-import {replyKinds, replyLabels, type ReplyKind} from "@/lib/reply-options";
+import {invitationHeld,replyKinds, replyLabels, type ReplyKind} from "@/lib/reply-options";
 import {summarizeTrials,suggestedStep,type Trials} from "@/lib/trial-sequence";
 import {WorkspaceLog} from "./WorkspaceLog";
 import {safeLinkedInProfileUrl} from "@/lib/linkedin-profile";
@@ -28,12 +28,15 @@ import {WorkspaceGmail} from "./WorkspaceGmail";
 import {sharedNumber} from "@/lib/queue-capacity";
 import {relatedTasks} from "@/lib/workspace-queue";
 import {marketTime} from "@/lib/market-time";
+import {ReplyExample} from "./ReplyExample";
 import {ConversationGuide} from "./ConversationGuide";
 import {firstWorkExample,caseOptions} from "@/lib/conversation-examples";
 import {chooseCase,caseFor,meetingAgenda,sampleText,type ExampleId} from "@/lib/conversation-kit";
 import {exampleDraft} from "@/lib/example-draft";
 import {replyDraft} from "@/lib/draft-asks";
 import {greeting} from "@/lib/outreach-copy";
+import {demoReply,type DemoReview} from "@/lib/demo-reply";
+import {formSummary,productReview,possibleRepeats} from "@/lib/inbound-evidence";
 import {WorkspaceScheduler} from "./WorkspaceScheduler";
 import {sectorHook} from "@/lib/sector-hooks";
 import {inferSector} from "@/lib/outreach-personal";
@@ -102,8 +105,19 @@ function MarketClock({country,now}:{country:string;now:number}){
  const label=marketTime(country,now);
  return label?<span title="Market time based on country. Confirm the buyer’s location."> · {label}</span>:null;
 }
+function DemoReplyButton({channel,disabled,edited,insert}:{
+ channel:"email"|"whatsapp";disabled:boolean;edited:boolean;insert:(channel:"email"|"whatsapp",at:number)=>void;
+}){
+ function prepare(){
+  if(edited&&!window.confirm("Replace your edits for this channel with the demo reply?"))return;
+  insert(channel,Date.now());
+ }
+ return <button type="button" className={styles.secondary} disabled={disabled}
+   onClick={prepare}>Draft {channel==="email"?"email":"WhatsApp"} reply</button>;
+}
+
 type ContactProps={
- task:WorkspaceTask;siblings?:WorkspaceTask[];lang?:OutreachLanguage;ai:boolean;canWork:boolean;managerMode?:ManagerMode;
+ task:WorkspaceTask;siblings?:WorkspaceTask[];demoReview?:DemoReview;lang?:OutreachLanguage;ai:boolean;canWork:boolean;managerMode?:ManagerMode;
  onStop?:(key:string,channels?:StopKeys)=>void;
  onProgress?:(value:NonNullable<WorkspaceTask["trials"]>)=>void;
  onComplete:()=>void;onReschedule?:(due:string)=>void;onPending?:(value:boolean)=>void;onDirty?:(value:boolean)=>void;
@@ -112,11 +126,13 @@ export function WorkspaceContact(props:ContactProps){
  // Consent, drafts, simulated logs and pending confirmations belong to one mode.
  return <Contact key={[props.task.owner,props.task.id,props.task.contactId,props.task.companyId,props.managerMode].join("/")} {...props}/>;
 }
-function Contact({task,siblings,onStop,ai,onComplete,onReschedule,canWork,onPending,onDirty,managerMode,onProgress}:ContactProps){
+function Contact({task,siblings,demoReview,onStop,ai,onComplete,onReschedule,canWork,onPending,onDirty,managerMode,onProgress}:ContactProps){
  const simulate=managerMode==="simulate";
  const headers={"Content-Type":"application/json",...repHeaders(task.owner,managerMode)};
  const [now,update]=useState(()=>Date.now());
  useEffect(()=>{const id=window.setInterval(()=>update(Date.now()),30000);return ()=>window.clearInterval(id)},[]);
+ const repeatForm=useMemo(()=>Boolean(task.form&&possibleRepeats(siblings??[]).has(task.contactId)),[task,siblings]);
+ const checkProduct=productReview(task.form,task.owner);
  const related=useMemo(()=>relatedTasks(task,siblings,now),[task,siblings,now]);
  const relatedTime=related?.scheduled?Date.parse(related.scheduled):NaN;
  const timeLabels=[...new Set([marketTime("SA",relatedTime),marketTime(task.country,relatedTime)].filter(Boolean))];
@@ -177,6 +193,7 @@ function Contact({task,siblings,onStop,ai,onComplete,onReschedule,canWork,onPend
  const returned=returns.find(t=>!channelBlocked(task,t.channel)&&!progress[t.channel]);
  const [paused,setPaused]=useState(progress.replied);
  const [uncertain,setUncertain]=useState<boolean|"review">(false);
+ const holdInvite=paused&&invitationHeld(progress.evidence?.value);
  const externalPending=!!returned&&!paused&&!uncertain&&!recovery;
  function discardReturns(keys?:StopKeys){
    for(const c of ["whatsapp","linkedin"] as const)if(!keys||keys[c])clearReview(task,managerMode,c);
@@ -333,7 +350,8 @@ function Contact({task,siblings,onStop,ai,onComplete,onReschedule,canWork,onPend
   finally{write(false);if(!background)setBusy(false)}
  }
  // One request covers all channels. Let fast navigation settle and never replace manual edits.
- const auto=Boolean(ai&&allowed&&step===selectedStep&&!related?.scheduled&&!related?.emailed&&!simulate&&!progress.connected&&history?.contact!=="connected"&&!blocked&&!writing&&task.company&&
+ const pendingDemo=task.form?.kind==="demo"&&Date.parse(task.form.at)>now-90*86400000;
+ const auto=Boolean(ai&&allowed&&!pendingDemo&&!repeatForm&&!checkProduct&&step===selectedStep&&!related?.scheduled&&!related?.emailed&&!simulate&&!progress.connected&&history?.contact!=="connected"&&!blocked&&!writing&&task.company&&
    (step==="call"?task.insights&&guided&&normalized&&!dialedAt:recipient)&&
    !busy&&!tried[language]&&!generated&&!input.name&&!input.opening&&!Object.values(manual).some(Boolean)&&
    !logged.includes(step)&&!externalPending&&!confirmDone);
@@ -385,8 +403,8 @@ function Contact({task,siblings,onStop,ai,onComplete,onReschedule,canWork,onPend
  }
  function useSample(){
    if((manual.email||manual.subject)&&!window.confirm("Replace your edited email with this example?"))return;
-   const ar=language==="ar",role=caseFor(example,language).role;
-   const sample=[greeting(task,language,"email"),sampleText(task.owner,example,language),
+   const ar=language==="ar",role=caseFor(example,language,marketCode(task.country)).role;
+   const sample=[greeting(task,language,"email"),sampleText(task.owner,example,language,task.country),
      repLabel(task.owner,language)+"\n"+repBrand(task.owner,language)].join("\n\n");
    markDirty();
    setEdited(x=>({...x,[language]:{...x[language],
@@ -395,6 +413,21 @@ function Contact({task,siblings,onStop,ai,onComplete,onReschedule,canWork,onPend
    chooseLanguage(true);setStep("email");setRequestReplace(undefined);
    setMessage("Example only · check the recipient, language and permission. Nothing sent.");
  }
+ const replyReady=allowed&&!!demoReview&&pendingDemo&&!repeatForm&&!checkProduct&&!externalPending&&!logged.length&&
+   !related&&!dialedAt&&!short&&(!task.insights||history?.contact==="none");
+ const replyFor=(via:"email"|"whatsapp",at:number)=>replyReady&&
+   (via==="email"||normalized&&!sharedNumber(task,siblings))?demoReply({...task,trials:progress},demoReview,at,language,via):undefined;
+ const insertDemoReply=(via:"email"|"whatsapp",at:number)=>{
+   if(busy||writing)return;
+   const answer=replyFor(via,at);
+   if(!answer){setMessage("Recheck the latest demo request in Online leads.");return}
+   markDirty();
+   setEdited(x=>({...x,[language]:{...x[language],
+     [via]:{text:localOpening(answer[via],language,detail.name,""),source:localOpening(base[via],language,detail.name,detail.opening)},
+     ...(via==="email"?{subject:{text:answer.subject}}:{})}}));
+   chooseLanguage(true);setStep(via);setRequestReplace(undefined);
+   setMessage("Demo reply · check the details and timing. Nothing sent.");
+ };
  const preferences=linked&&!simulate&&onStop&&!task.doNotContact&&!task.ownershipConflict?<>
       <ChannelPreferences task={task} mode={managerMode} busy={busy} lock={setBusy} onSaved={channelsSaved}
         onUncertain={()=>{version.current++;setUncertain(true);setPaused(true);setMessage("Preferences unconfirmed. Refresh before continuing.")}}/>
@@ -414,6 +447,16 @@ function Contact({task,siblings,onStop,ai,onComplete,onReschedule,canWork,onPend
   <div className={styles.inset}>
     <div className={styles.subject}><span dir="auto">{task.subject.replace(/^\[SDR · Abdullah\]\s*/,"")}</span>{task.assignedByAbdullah&&<small>Created by Abdullah</small>}</div>
     {task.context&&<details><summary>Task notes</summary><p dir="auto">{task.context}</p></details>}
+    {task.form&&!task.doNotContact&&<div role="note" aria-label="Online request" className={local.notice}>
+      <strong>{formSummary(task.form)} · {new Date(Date.parse(task.form.at)+10800000).toISOString().slice(0,10)}</strong>
+      {checkProduct&&<span>Check product and owner before using this seller’s draft.</span>}
+      {repeatForm&&<span>Possible repeat. Same name and company on another demo form within 15 minutes.</span>}
+      <span>Check the original request, prior replies and permission for this channel. Keep existing follow-ups.</span>
+      {replyFor("email",now)&&<DemoReplyButton channel="email" disabled={busy||writing}
+        edited={!!(manual.email||manual.subject)} insert={insertDemoReply}/>}
+      {replyFor("whatsapp",now)&&<DemoReplyButton channel="whatsapp" disabled={busy||writing}
+        edited={!!manual.whatsapp} insert={insertDemoReply}/>}
+    </div>}
     {!task.doNotContact&&sharedNumber(task,siblings)&&<div role="note" aria-label="Shared number" className={local.notice}>
       Another contact in this list has the same number. Verify the recipient before calling or using WhatsApp.
     </div>}
@@ -444,7 +487,7 @@ function Contact({task,siblings,onStop,ai,onComplete,onReschedule,canWork,onPend
     {canWork&&!task.doNotContact&&!task.ownershipConflict&&!recovery&&!researchTask&&<div className={styles.row}>
       <ConversationGuide stopRef={stopDialog} task={task} language={language} example={example} onSelect={selectExample}
        paused={paused} connected={!!progress.connected} pending={busy}
-       onCalendar={!externalPending&&!task.emailOptOut&&task.email?()=>scheduler.current?.click():undefined}
+       onCalendar={!holdInvite&&!externalPending&&!channelBlocked(task,"email")&&task.email?()=>scheduler.current?.click():undefined}
        onStop={linked&&!simulate&&onStop?stopOutreach:undefined}
        onPause={linked&&!paused?()=>void pause(true,false):undefined}
        onLocal={allowed&&!blocked&&!writing&&!progress.connected&&!externalPending?localDrafts:undefined}
@@ -482,18 +525,13 @@ function Contact({task,siblings,onStop,ai,onComplete,onReschedule,canWork,onPend
       <div>{replyKinds.filter(k=>k!=="unknown").map(k=><button type="button" disabled={busy} key={k}
        aria-pressed={progress.evidence?.value===k} onClick={()=>labelReply(k)}>{replyLabels[k]}</button>)}</div>
       <small>{progress.evidence.value==="declined"?"Keep outreach paused. If they requested no further contact, use Talk track to record the stop.":
+       holdInvite?"Share only what they asked for. Review their reply before offering a time.":
        "Pick what they said. Select again to clear. A label never sends an invite or resumes outreach."}</small>
       {progress.evidence.value==="declined"&&onStop&&<div><button type="button" disabled={busy} onClick={()=>stopDialog.current?.()}>Asked for no further contact…</button></div>}
      </div>}
-     {progress.evidence?.value==="example"&&!channelBlocked(task,progress.evidence.channel)&&<div role="group" aria-label="Requested example" className={local.signals}>
-       <strong>Example only · {names[progress.evidence.channel]}</strong>
-       <p dir={language==="ar"?"rtl":"ltr"} lang={language} style={{whiteSpace:"pre-line"}}>{sampleText(task.owner,example,language)}</p>
-       <small>Check the request, language and work example. Outreach stays paused.</small>
-       <div><button type="button" disabled={busy} onClick={async()=>{
-         try{await navigator.clipboard.writeText(sampleText(task.owner,example,language));setMessage("Example copied. Nothing sent. Outreach remains paused.");}
-         catch{setMessage("Select the example to copy it manually.");}
-       }}>Copy example</button></div>
-     </div>}
+     {progress.evidence?.value==="example"&&!channelBlocked(task,progress.evidence.channel)&&
+       <ReplyExample key={progress.replyAt} owner={task.owner} country={task.country} channel={names[progress.evidence.channel]}
+         matched={progress.evidence.pack} suggested={example} language={language} busy={busy}/>}
      <button className={styles.secondary} disabled={busy} onClick={()=>pause(false)}>Resume after reviewing reply</button>
     </>:<>
     <div className={styles.row}><strong>{step==="call"?"Call opener":"Review draft"}</strong>
@@ -601,8 +639,8 @@ function Contact({task,siblings,onStop,ai,onComplete,onReschedule,canWork,onPend
     </>}
     </>}
     <div className={styles.row}>
-     {!uncertain&&!externalPending&&!channelBlocked(task,"email")&&!recovery&&!researchTask&&<WorkspaceScheduler actor={task.owner} task={task} managerMode={managerMode} triggerRef={scheduler}
-       suggestedAgenda={meetingAgenda(task.owner,example,language)}
+     {!holdInvite&&!uncertain&&!externalPending&&!channelBlocked(task,"email")&&!recovery&&!researchTask&&<WorkspaceScheduler actor={task.owner} task={{...task,trials:progress}} managerMode={managerMode} triggerRef={scheduler}
+       suggestedAgenda={meetingAgenda(task.owner,example,language,task.country)}
        topic={task.owner==="daniel"||task.owner==="marita"?{owner:task.owner,example,country:task.country,language,evidence:progress.evidence}:undefined}/>}
      {!paused&&!recovery&&!researchTask&&!task.doNotContact&&<div className={styles.inline}>
       {linked&&!simulate&&(task.insights||onStop)&&<select aria-label="Reply channel and outcome" value={response} disabled={busy} onChange={e=>{

@@ -7,50 +7,50 @@ type ExampleLine=Record<"en"|"eg"|"ar",string>;
 export const forwardExamples={
   retail:{
     assessment:{
-      en:"Ten minutes to opening and the cashier is ill. One applicant moves a colleague to the till. The other checks who’s trained to open it first.",
-      eg:"قبل فتح الفرع بعشر دقايق، الكاشير اعتذر. مرشح نقل موظف من الصالة للصندوق. التاني سأل الأول مين متدرّب على فتحه.",
-      ar:"اعتذر أمين الصندوق قبل الافتتاح بعشر دقائق. نقل مرشح زميلًا من الصالة، وتحقّق الآخر أولًا ممن تدرّب على فتح الصندوق.",
+      en:"The cashier cancels. One supervisor runs the till. The other lets a trained colleague run it and takes over coaching a new starter.",
+      eg:"الكاشير اعتذر. مشرف وقف بنفسه على الكاشير، والتاني خلّى زميل متدرّب يقف مكانه وكمّل هو تدريب الموظف الجديد.",
+      ar:"اعتذر الكاشير. مشرف مسك الصندوق بنفسه، والثاني خلّاه لزميل مدرّب وتولّى هو تدريب الموظف الجديد.",
     },
     hiring:{
-      en:"Ten minutes before opening, the cashier calls in sick. The applicant moves a trained colleague from the floor. Follow up on who covers the floor.",
-      eg:"الكاشير اعتذر قبل الفتح بعشر دقايق، والمرشح نقل زميل متدرّب من الصالة للصندوق. نكمّل بسؤال عن مين هيغطّي مكانه في الصالة.",
-      ar:"اعتذر أمين الصندوق قبل الافتتاح بعشر دقائق. نقل المرشح زميلًا مدرّبًا من الصالة إلى الصندوق. بقي أن نعرف من سيغطّي مكانه في الصالة.",
+      en:"The applicant moved a trained colleague from coaching a new starter to the till. The next interview can cover who took over the training.",
+      eg:"المرشح نقل زميل متدرّب للكاشير. في المقابلة الجاية مدير الفرع يسأله مين كمّل تدريب الموظف الجديد.",
+      ar:"نقل المرشح زميلًا مدربًا إلى الصندوق. يسأله مدير الفرع في المقابلة التالية عمّن أكمل تدريب الموظف الجديد.",
     },
   },
   refund:{
     assessment:{
-      en:"The bank hasn’t set a refund date. In Arabic the applicant offers an update today. In English they say “I’ll chase it until it’s resolved.” Compare the promises.",
-      eg:"البنك لسه ماحدّدش ميعاد لردّ المبلغ. المرشح قال بالعربي «هردّ عليك النهارده». وفي النسخة الإنجليزي وعد يتابع لحد ما المشكلة تتحل. كل رد فيه التزام مختلف.",
-      ar:"لم يحدد البنك موعدًا لإرجاع المبلغ. وعد المرشح في الرد العربي «سأعود إليك اليوم»، وفي الإنجليزي التزم بالمتابعة حتى الحل. الفرق في الوعد نفسه.",
+      en:"Same refund request. In Arabic the applicant promises an update today. In English they’ll call when the bank confirms. Compare what happens if it doesn’t.",
+      eg:"نفس طلب الاسترداد. بالعربي «هرجع لك النهارده»، وفي الإنجليزي أول ما البنك يأكد. نقارن العميل مستني إيه لو البنك ما ردّش.",
+      ar:"لنفس طلب الاسترداد، بالعربي «أرجع لك اليوم»، وبالإنجليزي عند تأكيد البنك. نقارن توقّع العميل لو ما رد البنك.",
     },
     hiring:{
-      en:"The applicant said “tomorrow” in one reply about a late refund. Compare the other language to check if the promise was an update or the money itself.",
-      eg:"المرشح قال للعميل «بكرة» في رد من الاتنين. في اللغة التانية نراجع إذا كان وعده بمتابعة ولا برجوع المبلغ.",
-      ar:"قال المرشح «غدًا» في أحد الردّين. في اللغة الأخرى نراجع إن كان وعد بتحديث أم بإرجاع المبلغ.",
+      en:"Arabic reply to the refund request offers an update today. English offers a call on bank confirmation. The support lead can ask what happens if there is no news.",
+      eg:"في ردّ الاسترداد بالعربي قال «هرجع لك النهارده». في الإنجليزي هيتصل أول ما البنك يأكد. مشرف الدعم يسأله هيعمل إيه لو البنك ما ردّش.",
+      ar:"وعد في الرد العربي بتحديث اليوم، وفي الإنجليزي باتصال عند تأكيد البنك. يسأله مشرف الدعم عما يحدث إن لم يصل تأكيد.",
     },
   },
   healthcare:{
     assessment:{
-      en:"A clinic moves a visit. One applicant offers the first free slot. The other checks when the patient’s driver can get there before changing the time.",
-      eg:"العيادة غيّرت موعد الزيارة. مرشح اقترح أول وقت فاضي، والتاني اتأكد الأول إن المريض يقدر يوصل في المعاد الجديد.",
-      ar:"غيّرت العيادة موعد زيارة. عرض أحد المرشحين أقرب وقت شاغر، وتحقّق الآخر أولًا من توفّر وسيلة نقل للمريض في ذلك الوقت.",
+      en:"The patient has a ride today. One applicant offers another clinician today. One holds tomorrow with their usual clinician while they check transport.",
+      eg:"المريض مرتّب مشواره النهارده. مرشح اقترح دكتور تاني النهارده، والتاني حجز له مؤقتًا مع دكتوره بكرة لحد ما يشوف المواصلات.",
+      ar:"المراجع رتّب مواصلاته اليوم. مرشح اقترح طبيب ثاني اليوم، والثاني حجز له مبدئيًا مع طبيبه بكرة لين يرتّب المواصلات.",
     },
     hiring:{
-      en:"The applicant found an earlier slot. One detail for the scheduling lead to check is whether the patient can still get there.",
-      eg:"المرشح لقى موعد أقرب، وفاضل سؤال لمسؤول المواعيد عن إزاي اتأكد إن مواصلات المريض تسمح بالتغيير.",
-      ar:"وجد المرشح موعدًا أقرب. يمكن لمسؤول المواعيد متابعة نقطة واحدة تخص قدرة المريض على الوصول في الموعد البديل.",
+      en:"Offered another clinician today to keep the patient’s ride. At the next interview, ask how the applicant checked whether the patient wanted to switch.",
+      eg:"عرض دكتور تاني النهارده عشان المواصلات. في المقابلة الجاية نسأله إزاي اتأكد إن المريض موافق يغيّر الدكتور.",
+      ar:"عرض طبيبًا آخر اليوم مراعاةً لمواصلات المراجع. في المقابلة التالية نسأله كيف تأكد من موافقته على تغيير الطبيب.",
     },
   },
   site:{
     assessment:{
-      en:"The delivery is a day late. One applicant moves the crew upstairs. The other checks which approved work can start without the missing material.",
-      eg:"التوريد اتأخر يوم. مرشح نقل الفريق للدور اللي فوق، والتاني راجع الأول إيه من الشغل المعتمد ممكن يبدأ من غير التوريد.",
-      ar:"تأخّر التوريد يومًا. نقل مرشح الفريق إلى الدور الأعلى، وراجع الآخر أولًا الأعمال المعتمدة التي يمكن أن تبدأ من دون المواد المتأخرة.",
+      en:"The supplier calls back in an hour. One site supervisor keeps the crew there. The other starts the next approved job with the same crew.",
+      eg:"المورّد هيرد بعد ساعة. مشرف خلّى الفريق في الموقع، والتاني بدأ شغل تاني متوافق عليه بنفس الفريق.",
+      ar:"المورّد بيرد بعد ساعة. مشرف خلّى الفريق في الموقع، والثاني بدأ مهمة معتمدة ثانية بنفس الفريق.",
     },
     hiring:{
-      en:"The applicant moved the crew upstairs when a delivery slipped. The project lead can ask which job could start up there.",
-      eg:"المرشح نقل الفريق للدور اللي فوق لما التوريد اتأخر. مدير المشروع يكمّل من هنا ويسأله إيه اللي كان جاهز يبدأ هناك.",
-      ar:"نقل المرشح الفريق إلى الدور الأعلى بعد تأخر التوريد. يمكن لمدير المشروع سؤاله أي الأعمال كانت جاهزة للبدء هناك.",
+      en:"Waited an hour for a supplier’s call. The project lead can ask how long the other approved job could still be started that day.",
+      eg:"استنى ردّ المورّد ساعة. مدير المشروع يسأله إمتى كانت آخر فرصة يبدأ الشغل التاني في نفس اليوم.",
+      ar:"انتظر اتصال المورّد ساعة. يسأله مدير المشروع عن آخر فرصة كانت متاحة لبدء المهمة الثانية في اليوم نفسه.",
     },
   },
   airline:{
@@ -103,14 +103,14 @@ export const forwardExamples={
   },
   logistics:{
     assessment:{
-      en:"When a delivery slips, one applicant offers to call on arrival. The other calls before the buyer commits to an unloading crew.",
-      eg:"الشحنة اتأخرت. مرشح هيكلّم العميل لما توصل، والتاني هيرجع له قبل ما يأكد الحجز مع فريق التفريغ.",
-      ar:"تأخرت الشحنة. تعهّد مرشح بالاتصال عند وصولها، وتعهّد الآخر بالعودة للعميل قبل أن يؤكد حجز فريق التفريغ.",
+      en:"The unload crew may leave before the driver calls. One applicant asks the driver to call sooner. One checks if part of the crew can stay.",
+      eg:"فريق التفريغ ممكن يمشي قبل اتصال السواق. مرشح طلب منه يتصل بدري، والتاني شاف مين من الفريق يقدر يستنى.",
+      ar:"ممكن يمشي فريق التفريغ قبل اتصال السائق. مرشح طلب منه يتصل بدري، والثاني شاف إذا جزء من الفريق يقدر ينتظر.",
     },
     hiring:{
-      en:"The applicant traced the last scan. The dispatch lead can ask what the buyer knew before calling in a crew.",
-      eg:"المرشح راجع آخر نقطة للشحنة. مسؤول التوزيع يكمّل بسؤال عن اللي عرفه العميل قبل طلب فريق التفريغ.",
-      ar:"راجع المرشح آخر نقطة للشحنة. بقي لمسؤول التوزيع أن يسأله عن التحديث الذي وصل للعميل قبل طلب فريق التفريغ.",
+      en:"Asked the driver to call before the unloading crew leaves. The dispatch lead can ask what the buyer can still decide if the call comes late.",
+      eg:"طلب من السواق يتصل قبل ما فريق التفريغ يمشي. مسؤول الشحن يسأله العميل يقدر يعمل إيه لو الاتصال اتأخر.",
+      ar:"طلب من السائق الاتصال قبل مغادرة فريق التفريغ. يسأله مسؤول الشحن عن خيارات العميل إن تأخر الاتصال.",
     },
   },
   education:{
@@ -223,14 +223,14 @@ export const forwardExamples={
   },
   sales:{
     assessment:{
-      en:"A buyer asks for a revised proposal. One applicant offers to revise it. The other checks which decision the new version needs to help the buyer make.",
-      eg:"العميل طلب تعديل العرض. مرشح وافق يراجعه والتاني سأل الأول إيه القرار اللي التعديل هيساعد العميل ياخده.",
-      ar:"طلب عميل تعديل العرض. وافق مرشح على مراجعته وسأل الآخر أولًا عن القرار الذي سيساعد التعديل العميل على اتخاذه.",
+      en:"Two new sites on today’s proposal have no firm price until Wednesday. One applicant adds estimates. The other sends just the confirmed prices.",
+      eg:"الموقعين اللي اتضافوا لعرض النهارده سعرهم هيتأكد الأربعاء. مرشح حط تقديرات، والتاني بعت الأسعار المؤكدة بس.",
+      ar:"الموقعين اللي انضافوا لعرض اليوم سعرهم يتأكد الأربعاء. مرشح أضاف تقديرات والثاني أرسل الأسعار المؤكدة فقط.",
     },
     hiring:{
-      en:"The applicant explained the proposal clearly. Next, the sales lead can play a buyer asking for a revision without saying why.",
-      eg:"المرشح شرح العرض بوضوح. مدير المبيعات يكمّل بدور عميل طلب تعديل العرض من غير ما يقول السبب.",
-      ar:"شرح المرشح العرض بوضوح. يمكن لمدير المبيعات مواصلة الحوار بدور عميل يطلب تعديل العرض دون توضيح السبب.",
+      en:"Sent estimates for the two new sites in today’s quote. The sales lead can ask which part of the proposal the buyer can already approve.",
+      eg:"بعت سعر مبدئي للموقعين في عرض النهارده. مدير المبيعات يسأله أنهي جزء من العرض ممكن العميل يعتمده دلوقتي.",
+      ar:"أرسل سعرين تقديريين للموقعين الجديدين. يسأله مدير المبيعات عن الجزء الذي يمكن للعميل اعتماده اليوم.",
     },
   },
   coaching:{
