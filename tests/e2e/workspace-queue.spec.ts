@@ -52,12 +52,12 @@ for (const width of [1440,390])test("Queue protected timing, confirmed logging a
   await expect(page.getByLabel("Draft",{exact:true})).toHaveValue(/هلا سعود.*نادي الاتحاد/);
   const edited=(await draft.inputValue())+"\nموعد الأربعاء ٣؟ & الخميس";
   await draft.fill(edited);
-  await expect(page.getByRole("link",{name:"Open WhatsApp"})).toHaveAttribute("href",/^https:\/\/wa\.me\//);
+  await expect(button("Open WhatsApp")).toBeEnabled();
   expect(writes).toHaveLength(0);
-  await expect(button("I sent it · Log in HubSpot")).toHaveCount(0);
+  await expect(button("Log WhatsApp in HubSpot")).toHaveCount(0);
   const open=async()=>{
     const pending=page.waitForEvent("popup");
-    await page.getByRole("link",{name:"Open WhatsApp"}).click();
+    await button("Open WhatsApp").click();
     const tab=await pending;
     await tab.waitForURL(/^https:\/\/wa\.me\//);
     expect(new URL(tab.url()).searchParams.get("text")).toBe(edited);
@@ -65,12 +65,12 @@ for (const width of [1440,390])test("Queue protected timing, confirmed logging a
   };
   await open();
   await button("Not sent").click();
-  await expect(button("I sent it · Log in HubSpot")).toHaveCount(0);
+  await expect(button("Log WhatsApp in HubSpot")).toHaveCount(0);
   expect(writes).toHaveLength(0);
   await open();
   await page.getByText("Review or edit the sent text").click();
   await page.getByLabel("Sent text",{exact:true}).fill("Final sent message");
-  await button("I sent it · Log in HubSpot").click();
+  await button("Log WhatsApp in HubSpot").click();
   await expect(page.getByText("WhatsApp logged in HubSpot")).toBeVisible();
   expect(writes).toHaveLength(1);
   expect(writes[0]).toMatchObject({channel:"whatsapp",taskId:"101",confirm:true,handoff:"mock-receipt",body:"Final sent message"});

@@ -6,6 +6,7 @@ import {repHeaders,type ManagerMode} from "@/lib/rep-view";
 import {channelUrl,marketCode,templates,repLabel,repBrand,contactName,type Channel,type DraftSet,type OutreachLanguage} from "@/lib/outreach-copy";
 import {privateBriefText} from "@/lib/private-brief";
 import {MessageCoach} from "./MessageCoach";
+import {OutreachContext} from "./OutreachContext";
 import {maqsamPhone} from "@/lib/maqsam-phone";
 import {localOpening} from "@/lib/local-opening";
 import {ChannelPreferences} from "./ChannelPreferences";
@@ -23,7 +24,7 @@ import {WorkspaceLog} from "./WorkspaceLog";
 import {safeLinkedInProfileUrl} from "@/lib/linkedin-profile";
 import {clearReview,tabReviews,type ReturnTicket} from "@/lib/channel-review";
 import {ReturnedMessage} from "./ReturnedMessage";
-import {ExternalOutreach,type PendingMessage} from "./ExternalOutreach";
+import {ExternalAction,ExternalOutreach,type PendingMessage} from "./ExternalOutreach";
 import {TaskReschedule} from "./TaskReschedule";
 import {WorkspaceGmail} from "./WorkspaceGmail";
 import {sharedNumber} from "@/lib/queue-capacity";
@@ -269,7 +270,7 @@ function Contact({task,siblings,demoReview,onStop,ai,onComplete,onReschedule,can
  }
  function mark(channel:Channel,outcome?:string,reused?:boolean){
    record(prev=>prev.includes(channel)?prev:[...prev,channel]);
-   if(reused){setMessage("Already logged. Refresh the queue to check the latest progress.");return;}
+   if(reused){setMessage(names[channel]+" already logged. Refresh the queue to check the latest progress.");return;}
    if(channel!=="call"){updateProgress(prev=>({...prev,[channel]:true}));return;}
    if(!outcome)return;
    version.current++;
@@ -454,6 +455,7 @@ function Contact({task,siblings,demoReview,onStop,ai,onComplete,onReschedule,can
     {simulate?<strong>Simulation</strong>:(task.contactUrl||task.taskUrl)&&<a href={task.contactUrl||task.taskUrl} target="_blank" rel="noreferrer">HubSpot <ExternalLink size={14}/></a>}
   </div>
   <div className={styles.inset}>
+    <OutreachContext task={task}/>
     <div className={styles.subject}><span dir="auto">{task.subject.replace(/^\[SDR · Abdullah\]\s*/,"")}</span>{task.assignedByAbdullah&&<small>Created by Abdullah</small>}</div>
     {task.context&&<details><summary>Task notes</summary><p dir="auto">{task.context}</p></details>}
     {task.form&&!task.doNotContact&&<div role="note" aria-label="Online request" className={local.notice}>
@@ -599,11 +601,12 @@ function Contact({task,siblings,demoReview,onStop,ai,onComplete,onReschedule,can
       <small>{!normalized?"Check the phone number in HubSpot.":simulate?"Practice without calling the contact.":managerMode==="live"?
         "One click starts a live call on "+repLabel(task.owner,"en")+"’s open Maqsam dialer.":"Keep your Maqsam dialer open and signed in."}</small>
     </>:<small>Maqsam is available for call tasks.</small>}</div>:<>
-      {step==="whatsapp"&&!task.whatsappOptIn&&<label className={styles.inline}><input type="checkbox" checked={consent} onChange={e=>setConsent(e.target.checked)}/>Contact consented to WhatsApp messages</label>}
+      {step==="whatsapp"&&!task.whatsappOptIn&&!logged.includes(step)&&<label className={styles.inline}><input type="checkbox" disabled={busy} checked={consent} onChange={e=>setConsent(e.target.checked)}/>Contact consented to WhatsApp messages</label>}
       <div className={styles.row}><bdi dir="ltr">{recipient}</bdi>
+       {simulate&&step!=="email"&&<ExternalAction channel={step}/>}
        {step==="email"&&href&&!simulate?<WorkspaceGmail onReceipt={onReceipt} lang={language} task={task} onSent={()=>mark("email")} draft={draft} managerMode={managerMode} onPending={setBusy} disabled={busy||preparing}/>:
         href&&simulate&&!busy?<PreviewMessage task={task} step={step} recipient={recipient} draft={draft} language={language}/>:
-        href&&!simulate&&step!=="email"?<ExternalOutreach key={step} task={details} channel={step} href={href}
+        !simulate&&step!=="email"?<ExternalOutreach key={step} task={details} channel={step} href={href}
           body={draft[step]} managerMode={managerMode} disabled={busy||preparing} lock={setBusy}
           remember={value=>{
             version.current++;

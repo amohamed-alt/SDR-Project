@@ -1,7 +1,7 @@
 "use client";
 import {useEffect,useEffectEvent,useRef,useState} from "react";
 import {privateBriefText} from "@/lib/private-brief";
-import {CheckCircle2,BookCheck} from "lucide-react";
+import {CheckCircle2,BookCheck,Copy} from "lucide-react";
 import type {Channel} from "@/lib/outreach-copy";
 import type {WorkspaceTask} from "@/lib/workspace-task-types";
 import {repHeaders,type ManagerMode} from "@/lib/rep-view";
@@ -9,14 +9,16 @@ import ui from "./OutreachHome.module.css";
 import s from "./WorkspaceLog.module.css";
 
 const names={whatsapp:"WhatsApp",linkedin:"LinkedIn",call:"call"};
-export function WorkspaceLog({task,channel,body,consent,disabled,lock,logged,mark,managerMode,dialedAt=0,handoff,expiresAt,cancel,reviewing=false}:{
+export function WorkspaceLog({task,channel,body,consent,disabled,lock,logged,mark,managerMode,dialedAt=0,handoff,expiresAt,cancel,reviewing=false,copyFailed}:{
   task:WorkspaceTask;channel:Exclude<Channel,"email">;body:string;consent:boolean;
-  managerMode?:ManagerMode;dialedAt?:number;handoff?:string;expiresAt?:number;cancel?:()=>void;reviewing?:boolean;
+  managerMode?:ManagerMode;dialedAt?:number;handoff?:string;expiresAt?:number;cancel?:()=>void;reviewing?:boolean;copyFailed?:boolean;
   disabled:boolean;lock:(pending:boolean)=>void;logged:boolean;mark:(outcome?:string,reused?:boolean)=>void;
 }){
   const [outcome,choose]=useState(""),[error,report]=useState("");
   const pending=useRef(false);
   const [sentText,editSent]=useState(body);
+  const review=useRef<HTMLDetailsElement>(null);
+  const [copyState,setCopyState]=useState(copyFailed?"failed":copyFailed===false?"copied":"");
   const call=channel==="call";
   const simulate=managerMode==="simulate";
   const reconcile=call&&!simulate&&!logged&&!!dialedAt&&!!task.contactId&&!!task.companyId;
@@ -60,6 +62,16 @@ export function WorkspaceLog({task,channel,body,consent,disabled,lock,logged,mar
   if(logged)return <div className={s.box} role="status"><CheckCircle2 size={16}/> {call?"Call":names[channel]} {simulate?"log simulated. HubSpot is unchanged.":"logged in HubSpot"}{call&&provider&&<strong> · Maqsam · {provider}</strong>}</div>;
   const internal=!call&&privateBriefText(sentText);
   const ready=call?!!outcome&&sync!=="checking":(simulate||!!handoff)&&!internal&&!!sentText.trim()&&sentText.length<=5000&&(channel!=="whatsapp"||consent);
+  async function copyLinkedIn(){
+    if(!ready||disabled||pending.current||!expiresAt||expiresAt<=Date.now())return;
+    try{
+      await navigator.clipboard.writeText(sentText);
+      setCopyState("copied");
+    }catch{
+      if(review.current)review.current.open=true;
+      setCopyState("failed");
+    }
+  }
   async function submit(){
     if(pending.current||disabled||!ready)return;
     if(simulate){mark(outcome);return;}
@@ -83,6 +95,13 @@ export function WorkspaceLog({task,channel,body,consent,disabled,lock,logged,mar
         sync==="pending"?"No matching HubSpot call yet.":"Watching HubSpot for this call."}</small>
       <button className={ui.light} type="button" disabled={disabled||sync==="checking"} onClick={()=>recheck(n=>n+1)}>Check HubSpot</button>
     </div>}
+    {channel==="linkedin"&&!simulate&&handoff&&<div className={ui.row}>
+      <button className={ui.light} type="button" disabled={!ready||disabled} onClick={copyLinkedIn}>
+        <Copy size={16} aria-hidden/> Copy LinkedIn text
+      </button>
+      {copyState==="copied"&&<small role="status">Text copied. Paste it in LinkedIn.</small>}
+      {copyState==="failed"&&<small role="alert" className={ui.warning}>Couldn’t copy. Select and copy the text below.</small>}
+    </div>}
     <div className={ui.row}>
       {call?<label>Call outcome
         <select aria-label="Call outcome" disabled={disabled} value={outcome} onChange={e=>choose(e.target.value)}>
@@ -90,16 +109,16 @@ export function WorkspaceLog({task,channel,body,consent,disabled,lock,logged,mar
           <option value="no_answer">No answer</option><option value="busy">Busy</option>
           <option value="voicemail">Left voicemail</option><option value="wrong_number">Wrong number</option>
         </select></label>:<strong>{simulate?names[channel]+" activity":"Did you send this to "+(task.firstName||task.company)+" on "+names[channel]+"?"}</strong>}
-      <button className={ui.secondary} type="button" disabled={!ready||disabled} onClick={submit}><BookCheck size={16}/>
-        {simulate?"Simulate "+names[channel]+" log":call?"Log call in HubSpot":"I sent it · Log in HubSpot"}
+      <button className={call||simulate?ui.secondary:ui.primary} type="button" disabled={!ready||disabled} onClick={submit}><BookCheck size={16} aria-hidden/>
+        {simulate?"Simulate "+names[channel]+" log":"Log "+names[channel]+" in HubSpot"}
       </button>
       {!call&&!simulate&&<button type="button" className={ui.light} disabled={disabled} onClick={cancel}>Not sent</button>}
     </div>
-    {!call&&!simulate&&<details open={reviewing||undefined}><summary>Review or edit the sent text</summary>
+    {!call&&!simulate&&<details ref={review} open={reviewing||undefined}><summary>Review or edit the sent text</summary>
       <textarea aria-label="Sent text" value={sentText} disabled={disabled} maxLength={5000} rows={4}
-        dir="auto" onChange={event=>editSent(event.target.value)}/>
+        dir="auto" onChange={event=>{editSent(event.target.value);setCopyState("")}}/>
     </details>}
-    <small>{simulate?"Practice only. No activity will be saved to HubSpot.":call?"After the call, log the outcome only if Maqsam hasn’t logged it.":"Only your confirmation logs this message. The task stays open."}</small>
+    <small>{simulate?"Practice only. No activity will be saved to HubSpot.":call?"After the call, log the outcome only if Maqsam hasn’t logged it.":"If you edited the message, update the text here before logging it. The task stays open."}</small>
     {internal&&<p role="alert" className={ui.warning}>Remove the private sales brief. Include only what you actually sent.</p>}
     {error&&<p className={ui.warning} role="alert">{error}</p>}
   </div>;

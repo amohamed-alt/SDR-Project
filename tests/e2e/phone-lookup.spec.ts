@@ -95,7 +95,7 @@ test("a blocked LinkedIn window never offers confirmation, then a real handoff n
   const actions=await prepare(page);
   await page.context().route(/^https:\/\/www\.linkedin\.com\//,r=>r.fulfill({body:"Mock network"}));
   await page.getByRole("list",{name:"Outreach sequence"}).getByRole("button",{name:"LinkedIn",exact:true}).click();
-  const send=button(page,"I sent it · Log in HubSpot"),link=page.getByRole("link",{name:"Copy & open profile"});
+  const send=button(page,"Log LinkedIn in HubSpot"),link=button(page,"Copy & open LinkedIn");
   await expect(send).toHaveCount(0);
   await page.evaluate(()=>{
     const open=window.open;

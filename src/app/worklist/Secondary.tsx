@@ -4,7 +4,7 @@ import type { ActivityRow } from '@/lib/types'
 import type { SdrSummary } from '@/lib/sdr-comparison'
 import type { WorkSession } from './Gate'
 import { Modal, Face, Badge } from './ui'
-import { fetchCompleted, niceDate, type Task, type Person } from './queue'
+import { fetchCompleted, niceDate, type Task, type Person, type SessionActivity } from './queue'
 import { hubLink } from './model'
 export function Results({
   tasks,
@@ -91,7 +91,7 @@ export function Records({
   session: WorkSession
   report: SdrSummary | null
   activity: boolean
-  logged: { time: string; t: Task }[]
+  logged: SessionActivity[]
   localDone: Task[]
   error: string
   pending: boolean
@@ -125,7 +125,7 @@ export function Records({
           {logged.length === 0 && (
             <p className="noticeText">Your confirmed activity receipts will appear here.</p>
           )}
-          {logged.map(({ time, t }, i) => (
+          {logged.map(({ time, t, channel }, i) => (
             <div className="contact" key={i}>
               <CheckCircle2 color="#15855b" size={18} />
               <span>
@@ -133,7 +133,7 @@ export function Records({
                   {t.raw.firstName} {t.raw.lastName} · {t.raw.company}
                 </strong>
                 <small>
-                  {time} · {demo ? 'Practice session' : 'HubSpot activity logged'}
+                  {time} · {channel} · {demo ? 'Practice session' : 'Logged in HubSpot'}
                 </small>
               </span>
             </div>

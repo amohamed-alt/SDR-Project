@@ -33,11 +33,13 @@ test("the default landing keeps manual contact channels independent and confirms
  await expect(draft).toHaveAttribute("dir","rtl");
  await expect(page.getByRole("heading",{name:"Saud",exact:true})).toBeVisible();
  await channel("WhatsApp").click();
- await expect(page.getByRole("link",{name:"Open WhatsApp"})).toHaveAttribute("href",/^https:\/\/wa\.me\/966500000000/);
+ await expect(page.getByRole("button",{name:"Open WhatsApp"})).toBeEnabled();
+ await expect(page.getByText(task.phone,{exact:true}).first()).toBeVisible();
  await language.getByRole("button",{name:"English"}).click();
  await expect(draft).toHaveValue(/Hi Saud, Daniel here from Evalufy/);
  await channel("LinkedIn").click();
- await expect(page.getByRole("link",{name:"Copy & open profile"})).toHaveAttribute("href",task.linkedin);
+ await expect(page.getByRole("button",{name:"Copy & open LinkedIn"})).toBeEnabled();
+ await expect(page.getByText(task.linkedin,{exact:true}).first()).toBeVisible();
  await channel("Email").click();
  await page.getByRole("button",{name:"Verify email",exact:true}).click();
  await expect(page.getByRole("link",{name:"Open Gmail"})).toHaveAttribute("href",/^https:\/\/mail\.google\.com\/mail\/.*to=mock%40example\.invalid/);

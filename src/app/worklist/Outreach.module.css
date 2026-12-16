@@ -199,7 +199,9 @@
 .toolbar > div {
   padding: 3px;
 }
-.toolbar button {
+.surface .toolbar button {
+  padding: 0 10px;
+  font-weight: 600;
   font-size: 12px;
   min-height: 29px;
 }
@@ -313,6 +315,11 @@
   height: 16px;
   accent-color: var(--pine);
   flex-shrink: 0;
+}
+.external {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 9px;
 }
 .content .operations {
   color: #163e31;
@@ -488,7 +495,7 @@
     height: 51px;
     gap: 4px;
   }
-  .toolbar button {
+  .surface .toolbar button {
     padding: 0 8px;
   }
   .toolbar strong {

@@ -289,6 +289,37 @@ test("worklist loads verified contact and company details on existing page batch
   assert.equal((await store().get("marita","30")).companySize,"100 to 250");
 });
 
+test("outreach distinguishes the contact country, company fallbacks and approved industry labels",async t=>{
+  const {crm,records,store}=await fixture(t);
+  const person=records.contacts["10"].properties, company=records.companies["20"].properties;
+  Object.assign(person,{country:" KSA "});
+  Object.assign(company,{country:"Egypt",gtm_country:"UAE",industry:"RETAIL_TRADE",industry__tl_:"TL1",gtm_industry:"Computer Software"});
+  crm.availablePropertyNames=async(kind,labels)=>{
+    if(kind==="contacts")return new Set(Object.keys(person));
+    labels.set("industry",new Map([["RETAIL_TRADE","Retail trade"],["COMPUTER_SOFTWARE","Computer software"]]));
+    labels.set("industry__tl_",new Map([["TL1","Manufacturing"]]));
+    return new Set(Object.keys(company));
+  };
+  const fields=async()=>{
+    const {country,countrySource,industry,industrySource}=await store().get("marita","30");
+    return [country,countrySource,industry,industrySource];
+  };
+  assert.deepEqual(await fields(),["Saudi Arabia","contact.country","Retail trade","industry"]);
+  person.country=" ";
+  company.industry="NO_LABEL";
+  assert.deepEqual(await fields(),["Egypt","company.country","Manufacturing","industry__tl_"]);
+  company.country=null;
+  company.industry__tl_="";
+  assert.deepEqual(await fields(),["United Arab Emirates","company.gtm_country","Computer software","gtm_industry"]);
+  company.gtm_country="";
+  company.gtm_industry="Private CRM notes";
+  company.name="Cedar Hotels";
+  const row=(await store().list("marita","all")).tasks.find(task=>task.id==="30");
+  assert.deepEqual([row.country,row.countrySource,row.industry,row.industrySource],["",undefined,undefined,undefined]);
+  assert.equal(row.sector,"unknown");
+  assert.ok(!JSON.stringify(row).includes(company.gtm_industry));
+});
+
 test("authorized tasks expose a coarse company sector and never the raw industry metadata",async t=>{
   const {store,crm,records}=await fixture(t);
   const available=crm.availablePropertyNames;

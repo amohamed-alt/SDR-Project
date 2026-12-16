@@ -24,7 +24,7 @@ import {
 import type { ContactHistory } from '@/lib/workspace-history'
 import type { WorkSession } from './Gate'
 import { Face, Shine, spring, typeIcon } from './ui'
-import { due, actionLabel, kinds, niceTime, niceDate, type Kind, type Person, type Task } from './queue'
+import { due, actionLabel, kinds, niceTime, niceDate, type Kind, type Person, type Task, type SessionActivity } from './queue'
 import LastTouch from './LastTouch'
 import { sizeLabel } from './filters'
 import { hubLink } from './model'
@@ -37,6 +37,7 @@ type Props = {
   editStatus: () => void
   p: Person
   t: Task
+  receipts: SessionActivity[]
   starred: boolean
   star: () => void
   expand?: () => void
@@ -51,6 +52,7 @@ type Props = {
 export default function Profile({
   p,
   t,
+  receipts,
   others,
   partial,
   openTask,
@@ -376,11 +378,23 @@ export default function Profile({
           <>
             {tab === 'Activity' && (
               <div className="history">
+                {receipts.map(({ time, channel }, i) => {
+                  const Icon = typeIcon[channel]
+                  return (
+                    <div key={i}>
+                      <Icon />
+                      <span>
+                        <strong>{channel} · {time}</strong>
+                        <small>{demo ? 'Practice session' : 'Logged in HubSpot this session'}</small>
+                      </span>
+                    </div>
+                  )
+                })}
                 <div>
                   <CalendarDays />
                   <span>
                     <strong>
-                      {t.type} · {niceDate(t.day)} {niceTime(t.time)}
+                      Task · {t.type} · {niceDate(t.day)} {niceTime(t.time)}
                     </strong>
                     <small>{t.raw.subject}</small>
                   </span>

@@ -1,0 +1,36 @@
+.launch.launch[data-channel] {
+  --brand: #08754c;
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  padding: 10px 13px;
+  border: 1px solid var(--brand);
+  border-radius: 10px;
+  color: white;
+  background: var(--brand);
+  font-size: 14px;
+  line-height: 1.4;
+  font-weight: 650;
+  cursor: pointer;
+}
+.launch.launch[data-channel='linkedin'] {
+  --brand: #0a66aa;
+}
+.launch.launch[data-channel]:hover:not(:disabled) {
+  filter: brightness(0.92);
+}
+.launch.launch[data-channel]:disabled {
+  opacity: 1;
+  cursor: not-allowed;
+  background: color-mix(in srgb, var(--brand) 7%, white);
+  border-color: color-mix(in srgb, var(--brand) 24%, white);
+  color: color-mix(in srgb, var(--brand) 60%, #485955);
+}
+.launch:focus-visible {
+  outline: 3px solid var(--brand);
+  outline-offset: 2px;
+}

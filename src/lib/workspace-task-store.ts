@@ -99,9 +99,11 @@ function worklistDetails(contact: HubSpotRecord | undefined, company: HubSpotRec
   const employeeCount = ["numberofemployees", "gtm_employee_count"]
     .map(key => Number(value(company, key))).find(n => Number.isSafeInteger(n) && n > 0);
   // Only expose CRM labels. A free-text GTM field can contain arbitrary notes.
-  const industry = ["industry", "industry__tl_"].map(key =>
-    companyLabels.get(key)?.get(value(company, key))).find(Boolean)
-    || companyLabels.get("industry")?.get(value(company, "gtm_industry").toUpperCase().replace(/[^A-Z0-9]+/g, "_"));
+  const [industrySource, industry] = ([
+    ["industry", companyLabels.get("industry")?.get(value(company, "industry"))],
+    ["industry__tl_", companyLabels.get("industry__tl_")?.get(value(company, "industry__tl_"))],
+    ["gtm_industry", companyLabels.get("industry")?.get(value(company, "gtm_industry").toUpperCase().replace(/[^A-Z0-9]+/g, "_"))],
+  ] as const).find(([, label]) => label?.trim()) ?? [];
   return {
     leadStatus, companyLeadStatus: knownValue(company, "hs_lead_status"),
     inProgressReason: leadStatus === "IN_PROGRESS" && reason
@@ -109,7 +111,7 @@ function worklistDetails(contact: HubSpotRecord | undefined, company: HubSpotRec
     lastContacted: knownValue(contact, "notes_last_contacted"),
     onlineSource: source === undefined ? undefined :
       /^(ORGANIC_SEARCH|PAID_SEARCH|EMAIL_MARKETING|SOCIAL_MEDIA|REFERRALS|OTHER_CAMPAIGNS|DIRECT_TRAFFIC|PAID_SOCIAL|AI_REFERRALS)$/.test(source),
-    industry, employeeCount,
+    industry, industrySource, employeeCount,
     companySize: range || (employeeCount ? undefined : personLabels.get("numemployees")?.get(value(contact, "numemployees"))),
   };
 }
@@ -136,9 +138,18 @@ export function workspaceContactFlags(country:string,contact?: HubSpotRecord) {
   };
 }
 
+function countryDetails(contact?: HubSpotRecord, company?: HubSpotRecord): Pick<WorkspaceTask,"country"|"countrySource"> {
+  const [countrySource, raw] = ([
+    ["contact.country", value(contact, "country")],
+    ["company.country", value(company, "country")],
+    ["company.gtm_country", value(company, "gtm_country")],
+  ] as const).find(([, text]) => text) ?? [];
+  return { country: normalizeCountry(raw || ""), countrySource };
+}
+
 function describe(contact?: HubSpotRecord, company?: HubSpotRecord, selectedCountry?:string): WorkspaceCandidate {
   const get = (key: string) => value(contact, key);
-  const country=selectedCountry ?? normalizeCountry(get("country") || value(company, "country") || value(company, "gtm_country"));
+  const country=selectedCountry ?? countryDetails(contact, company).country;
   return {
     contactId: contact?.id || "", contactUrl: contact ? hubspotRecordUrl("contact", contact.id) : "",
     companyId: company?.id || "", company: value(company, "name") || get("company"), domain: value(company, "domain"),
@@ -207,7 +218,8 @@ export function createWorkspaceTaskStore(crm: Crm, directory = "/app/data/worksp
       const linked = !!company && !!contact && linkedCompanies.length <= 1 &&
         (linkedCompanies[0] || value(contact, "associatedcompanyid")) === company.id &&
         (!companyOf(contact) || companyOf(contact) === company.id);
-      const details = describe(contact, company);
+      const { country, countrySource } = countryDetails(contact, company);
+      const details = describe(contact, company, country);
       const worklist = worklistDetails(contact, company, personLabels, companyLabels);
       const subject = value(task, "hs_task_subject");
       const ownershipConflict=[contact,company].some(row=>value(row,"sdr_owner")&&value(row,"sdr_owner")!==SDR_OWNERS[owner].ownerId);
@@ -227,7 +239,7 @@ export function createWorkspaceTaskStore(crm: Crm, directory = "/app/data/worksp
       const trials = details.contactId && details.companyId
         ? await getTrials({...details,id:task.id,owner}) : undefined;
       return {
-        ...worklist,
+        ...worklist, countrySource,
         ...(form&&!stop?{form}:{}),
         ...(trials && (trials.attempts||trials.wrong||trials.connected||trials.replied||trials.email||trials.linkedin||trials.whatsapp) ? {trials}:{}),
         ...withChannelStops(details,stops),...(workspaceStop?{workspaceStop}:{}),...(linked&&!ownershipConflict?{insights:true}:{}),...(recentInbound?{recentInbound:true}:{}), ownershipConflict, owner, id: task.id, subject, due: Number.isFinite(due) ? new Date(due).toISOString() : "",

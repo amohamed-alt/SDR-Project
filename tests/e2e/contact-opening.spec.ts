@@ -17,6 +17,7 @@ async function openContact(page: Page, language: "en" | "default" = "en") {
   };
   const calls: unknown[] = [];
   const unexpected: string[] = [];
+  await page.context().route(/^https:\/\/wa\.me\//,r=>r.fulfill({body:"Mock chat"}));
   await page.route("**/api/**", route => {
     const req = route.request();
     const path = new URL(req.url()).pathname;
@@ -30,6 +31,8 @@ async function openContact(page: Page, language: "en" | "default" = "en") {
       } });
       return route.fulfill({ status: 503, json: {} });
     }
+    if (path === "/api/workspace/handoff" && req.postDataJSON()?.channel==="whatsapp")
+      return route.fulfill({json:{handoff:"mock-open",expiresAt:Date.now()+300000}});
     if (path === "/api/google/gmail" && req.postDataJSON()?.action==="verify")
       return route.fulfill({json:{result:"ok",checkedAt:Date.now(),expiresAt:Date.now()+60_000}});
     if (path === "/api/workspace/draft" && req.method() === "POST") {
@@ -60,6 +63,17 @@ async function openContact(page: Page, language: "en" | "default" = "en") {
   return { draft, name, opening, step, calls, unexpected };
 }
 
+async function verifyWhatsAppTarget(page:Page){
+  const popup=page.waitForEvent("popup");
+  await page.getByRole("button",{name:"Open WhatsApp",exact:true}).click();
+  const tab=await popup;
+  await tab.waitForURL(/^https:\/\/wa\.me\//);
+  const target=new URL(tab.url());
+  await tab.close();
+  await page.getByRole("button",{name:"Not sent",exact:true}).click();
+  return target;
+}
+
 test("a Saudi task prepares one Arabic draft set on the first written step and keeps the destination fixed",async({page})=>{
   const {draft,step,calls,unexpected}=await openContact(page,"default");
   expect(calls).toEqual([]);
@@ -79,8 +93,7 @@ test("a Saudi task prepares one Arabic draft set on the first written step and k
   expect(url.searchParams.get("body")).toBe(saudiDraft.email);
   await step("WhatsApp").click();
   await expect(draft).toHaveValue(saudiDraft.whatsapp);
-  const link=page.getByRole("link",{name:"Open WhatsApp"});
-  const target=new URL((await link.getAttribute("href"))!);
+  const target=await verifyWhatsAppTarget(page);
   expect(target.origin+target.pathname).toBe("https://wa.me/966500000000");
   expect(target.searchParams.get("text")).toBe(saudiDraft.whatsapp);
   await step("LinkedIn").click();
@@ -102,14 +115,18 @@ test("a local detail follows the editable body across channels, without leaking 
     expect(text.split(sentence)).toHaveLength(2);
     if (channel === "Email" || channel === "WhatsApp") {
       if (channel==="Email") await page.getByRole("button",{name:"Verify email",exact:true}).click();
-      const link = await page.getByRole("link", { name: channel==="Email"?"Open Gmail":"Open WhatsApp" }).getAttribute("href");
-      const target=new URL(link!);
+      const target=channel==="Email"
+        ? new URL((await page.getByRole("link",{name:"Open Gmail"}).getAttribute("href"))!)
+        : await verifyWhatsAppTarget(page);
       expect(target.searchParams.get(channel === "Email" ? "body" : "text")).toBe(text);
       expect(channel==="Email"?target.searchParams.get("to"):target.pathname).toBe(channel==="Email"?"test@example.invalid":"/966500000000");
     }
   }
   const before = await draft.inputValue();
   await draft.fill(before + "\nOne extra line.");
+  // Closing the WhatsApp confirmation remounts the editor with its details folded.
+  await page.locator("summary").filter({hasText:/^Personalize/}).click();
+  await expect(opening).toHaveValue(sentence);
   await opening.fill("Thanks for walking me through your hiring plans.");
   await expect(draft).toHaveValue(before.replace(sentence, "Thanks for walking me through your hiring plans.") + "\nOne extra line.");
   if (process.env.SDR_BRIEF_IMAGE) await page.screenshot({ path: process.env.SDR_BRIEF_IMAGE + "personalize.png" });

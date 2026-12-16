@@ -35,6 +35,14 @@ test("Draft channels and manual send respect recipient restrictions",()=>{
  assert.equal(channelUrl("linkedin",{...task,linkedin:"https://linkedin.com.example.org/in/a"},d),"");
  for(const step of ["call","email","whatsapp","linkedin"])assert.equal(channelUrl(step,{...task,doNotContact:true,whatsappOptIn:true},d),"");
 });
+test("LinkedIn opens only a normalized person profile, without putting the draft in the URL",()=>{
+ const draft={linkedin:"رسالة تجريبية"};
+ const url=linkedin=>channelUrl("linkedin",{...task,linkedin},draft);
+ assert.equal(url("https://m.linkedin.com/in/test.person/en/?trk=ignored"),"https://www.linkedin.com/in/test.person/");
+ assert.equal(url("https://sa.linkedin.com/in/نور"),"https://www.linkedin.com/in/%D9%86%D9%88%D8%B1/");
+ for(const path of ["company/a","sales/lead/123","in/a%2Fb","in/"])assert.equal(url("https://linkedin.com/"+path),"");
+ assert.equal(channelUrl("linkedin",{...task,workspaceChannels:{linkedin:{}}},draft),"");
+});
 test("News is dated and hosted by the company. AI bodies cannot re-introduce mixed-language names",()=>{
  const evidence={url:"https://example.org/news/branch",published_date:new Date().toISOString(),title:"New branch opens in Riyadh"};
  assert.equal(validateNews([evidence],"unrelated.org"),null);

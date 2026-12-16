@@ -49,11 +49,12 @@ export function ReturnedMessage({task,mode,ticket,active,busy,lock,done}:Props){
  return <section data-message-review={task.id} tabIndex={-1} aria-label={"Review "+label+" message"} className={s.handoff}>
    <strong>{label} was opened · send unconfirmed</strong>
    {typeof value==="object"?<>
-     <small>This is the draft you opened. Check {label} and correct any edits below before you log it. Nothing is sent here.</small>
+     <small>{channel==="linkedin"
+       ? "Send a message or an invitation with a note on LinkedIn. If you used Connect without a note, choose “Not sent”."
+       : "Send the message in WhatsApp first. If you only opened the chat, choose “Not sent”."}</small>
      {active?.temporary&&<small role="status">Keep this tab open. This draft can’t be restored after a refresh.</small>}
-     {active?.copyFailed&&<small role="alert" className={ui.warning}>Copy the original draft below before sending it in LinkedIn.</small>}
      <WorkspaceLog channel={channel} task={task} managerMode={mode} body={value.body} consent={value.consent}
-        handoff={value.handoff} expiresAt={expiresAt} reviewing={!active||active.copyFailed} logged={false} lock={lock} disabled={busy}
+        handoff={value.handoff} expiresAt={expiresAt} reviewing={!active||active.copyFailed} copyFailed={active?.copyFailed} logged={false} lock={lock} disabled={busy}
         mark={(_,reused)=>done("logged",reused)} cancel={()=>done("cancelled")}/>
    </>:value==="checking"?<small role="status">Checking the recipient and permissions…</small>:<>
       <p role="alert" className={ui.warning}>{value==="offline"?"Can’t verify this draft right now.":value==="changed"?"The record or permission could not be confirmed.":"This draft is unavailable or has expired."} Check {label} and the HubSpot timeline before doing anything else.</p>

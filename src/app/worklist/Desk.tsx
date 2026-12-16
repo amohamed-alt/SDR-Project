@@ -57,7 +57,7 @@ import { TaskEditor, type Plan } from './TaskEditor'
 import Outreach, { readyForFocus } from './Outreach'
 import Report from './Report'
 import Profile from './Profile'
-import { mapQueue } from './queue'
+import { mapQueue, type SessionActivity } from './queue'
 import { ActiveFilters, QueueFilters, type Facet } from './QueueFilters'
 import { blankFilters, matchesFilters, filterCount, type Filters } from './filters'
 import LeadStatus, { saveLeadStatus } from './LeadStatus'
@@ -155,7 +155,7 @@ export default function Desk({ session }: { session: WorkSession }) {
     [compact, dense] = useState(false)
   const [toast, msg] = useState(''),
     [notes, record] = useState<Record<string, string[]>>({})
-  const [logged, log] = useState<{ time: string; t: Task }[]>([]),
+  const [logged, log] = useState<SessionActivity[]>([]),
     mutex = useRef(false)
   const { people, tasks: all, partial } = data
   useEffect(() => {
@@ -505,6 +505,7 @@ export default function Desk({ session }: { session: WorkSession }) {
         session={session}
         p={p}
         t={t}
+        receipts={logged.filter(({ t: item }) => item.pid === t.pid && item.raw.companyId === t.raw.companyId)}
         others={all.filter(
           (o) =>
             o.id !== t.id &&
@@ -1499,8 +1500,12 @@ export default function Desk({ session }: { session: WorkSession }) {
             channel={run.k}
             close={() => engage(null)}
             next={run.rest.length ? next : undefined}
-            onLogged={(complete) => {
-              log((prev) => [{ time: new Date().toLocaleTimeString(), t: run.t }, ...prev])
+            onLogged={(complete, channel, reused) => {
+              // A rep can open a call task and switch to a different channel.
+              if (!reused) {
+                const time = new Date().toLocaleTimeString()
+                log((prev) => [{ time, t: run.t, channel }, ...prev])
+              }
               if (demo && complete) {
                 remove(run.t)
                 next()

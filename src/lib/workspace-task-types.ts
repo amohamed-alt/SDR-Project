@@ -30,7 +30,9 @@ export interface WorkspaceTask extends WorkspaceCandidate {
   leadStatus?: string;
   companyLeadStatus?: string;
   inProgressReason?: string;
+  countrySource?: "contact.country" | "company.country" | "company.gtm_country";
   industry?: string;
+  industrySource?: "industry" | "industry__tl_" | "gtm_industry";
   employeeCount?: number;
   companySize?: string;
   onlineSource?: boolean;

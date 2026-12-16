@@ -1,4 +1,5 @@
 import {privateBriefText} from "./private-brief.ts";
+import {safeLinkedInProfileUrl} from "./linkedin-profile.ts";
 import { contactName } from "./outreach-names.ts";
 export { contactName } from "./outreach-names.ts";
 import { industryExample } from "./outreach-stories.ts";
@@ -184,6 +185,7 @@ export function channelUrl(channel:Channel,x:{phone:string;email:string;linkedin
     const phone=x.phone.replace(/[\s().-]/g,"").replace(/^00/,"+");
     return x.whatsappOptIn&&/^\+[1-9]\d{7,14}$/.test(phone)?"https://wa.me/"+phone.slice(1)+"?text="+encodeURIComponent(draft.whatsapp):"";
   }
-  const match=x.linkedin.trim().match(/^(?:https?:\/\/)?(?:(?:www|[a-z]{2})\.)?linkedin\.com\/in\/([\p{L}\p{N}_-]+)\/?(?:[?#].*)?$/iu);
-  return match?"https://www.linkedin.com/in/"+encodeURIComponent(match[1])+"/":"";
+  // Use the same canonical member profile as the server-side handoff.
+  const profile=safeLinkedInProfileUrl(x.linkedin);
+  return profile.startsWith("https://www.linkedin.com/in/")?profile+"/":"";
 }

@@ -10,6 +10,7 @@ import { byTaskDue } from '../../lib/worklist-position.ts'
 
 export const kinds = ['Call', 'Email', 'LinkedIn', 'WhatsApp'] as const
 export type Kind = (typeof kinds)[number]
+export type SessionActivity = { time: string; t: Task; channel: Kind }
 export type Task = {
   id: string
   pid: string
@@ -44,7 +45,7 @@ export type Person = {
 }
 export type Queue = { tasks: Task[]; people: Person[]; partial: boolean }
 export const actionLabel = (type: Kind) =>
-  type === 'Call' ? 'Start call' : type === 'Email' ? 'Write email' : 'Write message'
+  type === 'Call' ? 'Start call' : type === 'Email' ? 'Write email' : 'Draft ' + type
 
 // A calendar selection is a local wall date. HubSpot timestamps, in contrast,
 // belong to the same Riyadh business day as WorkspaceReports and TodayQueue.

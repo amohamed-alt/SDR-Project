@@ -41,10 +41,10 @@ async function channel(page:Page,which:"whatsapp"|"linkedin",restore:"ok"|"confl
  const label=which==="whatsapp"?"WhatsApp":"LinkedIn";
  await page.getByRole("list",{name:"Outreach sequence"}).getByRole("button",{name:label,exact:true}).click();
  await page.getByLabel("Draft",{exact:true}).fill(sample);
- const link=page.getByRole("link",{name:which==="whatsapp"?"Open WhatsApp":"Copy & open profile",exact:true});
+ const link=button(which==="whatsapp"?"Open WhatsApp":"Copy & open LinkedIn");
  const popup=page.waitForEvent("popup");
  await link.click();const tab=await popup;await tab.waitForURL(/^https:\/\/(wa\.me|www\.linkedin\.com)\//);await tab.close();
- await expect(button("I sent it · Log in HubSpot")).toBeVisible();
+ await expect(button("Log "+label+" in HubSpot")).toBeVisible();
  expect(posts).toHaveLength(0);
  const stored=()=>page.evaluate(()=>Object.keys(sessionStorage).filter(k=>k.startsWith("sdr.channel-review.")).map(k=>sessionStorage.getItem(k)));
  const reload=async()=>{await page.reload();await ready()};
@@ -66,11 +66,12 @@ for(const which of ["whatsapp","linkedin"] as const)test("reopen the same task w
  }
  if(which==="whatsapp"){
    await page.getByLabel("Sent text",{exact:true}).fill("Final version typed outside");
-   await h.button("I sent it · Log in HubSpot").click();
+   await h.button("Log WhatsApp in HubSpot").click();
    await expect(page.getByText("WhatsApp logged in HubSpot.")).toBeVisible();
    expect(h.posts).toHaveLength(1);
    expect(h.posts[0].data).toMatchObject({body:"Final version typed outside",taskId:"200",channel:which,confirm:true,handoff:"test-handoff"});
  }else{
+   await h.button("Copy LinkedIn text").click();
    await h.button("Not sent").click();
    expect(h.posts).toHaveLength(0);
  }
@@ -87,7 +88,7 @@ for(const mode of ["conflict","broken","offline"] as const)test("a "+mode+" reco
  await expect(review.getByText(/Check WhatsApp/i)).toBeVisible();
  await expect(h.link).toHaveCount(0);
  await expect(page.getByLabel("Sent text",{exact:true})).toHaveCount(0);
- await expect(h.button("I sent it · Log in HubSpot")).toHaveCount(0);
+ await expect(h.button("Log WhatsApp in HubSpot")).toHaveCount(0);
  if(mode==="offline"){
    await h.button("Retry review").click();
    await expect(page.getByLabel("Sent text",{exact:true})).toHaveValue(h.sample);
@@ -107,7 +108,8 @@ test("keep the open confirmation in view, protect internal notes and let a reply
  await expect(h.button("Mark done in HubSpot")).toBeDisabled();
  await page.getByText("Review or edit the sent text").click();
  await page.getByLabel("Sent text",{exact:true}).fill("Private sales brief · manager review");
- await expect(h.button("I sent it · Log in HubSpot")).toBeDisabled();
+ await expect(h.button("Log LinkedIn in HubSpot")).toBeDisabled();
+ await expect(h.button("Copy LinkedIn text")).toBeDisabled();
  await expect(page.getByText(/Remove the private sales brief/)).toBeVisible();
  await h.button("Reply received · pause").click();
  await expect(page.getByText(/Check LinkedIn.*before resuming/)).toBeVisible();
@@ -200,7 +202,7 @@ for(const view of ["Worklist","Outreach"] as const)test(view+" returns to anothe
  const pending=page.getByRole("region",{name:"Review WhatsApp message"});
  await expect(pending).toBeFocused();
  await expect(pending).toBeInViewport();
- await expect(page.getByRole("link",{name:"Open WhatsApp"})).toHaveCount(0);
+ await expect(page.getByRole("button",{name:"Open WhatsApp"})).toHaveCount(0);
  await button("I checked · clear reminder").click();
  await expect(button("Check sends · 1")).toBeVisible();
  expect(writes).toEqual([]);

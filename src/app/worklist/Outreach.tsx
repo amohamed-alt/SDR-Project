@@ -33,7 +33,8 @@ import {
 import { privateBriefText } from '@/lib/private-brief'
 import type { ManagerMode } from '@/lib/rep-view'
 import type { WorkspaceTask } from '@/lib/workspace-task-types'
-import { ExternalOutreach, type PendingMessage } from '@/components/ExternalOutreach'
+import { ExternalAction, ExternalOutreach, type PendingMessage } from '@/components/ExternalOutreach'
+import { OutreachContext } from '@/components/OutreachContext'
 import { MaqsamCallButton } from '@/components/MaqsamCallButton'
 import { ReturnedMessage } from '@/components/ReturnedMessage'
 import { WorkspaceGmail } from '@/components/WorkspaceGmail'
@@ -46,12 +47,13 @@ import s from './Outreach.module.css'
 
 const channels = { Call: 'call', Email: 'email', LinkedIn: 'linkedin', WhatsApp: 'whatsapp' } as const
 const icons = { call: PhoneCall, email: Mail, linkedin: Linkedin, whatsapp: MessageCircle }
+const channelNames = { call: 'Call', email: 'Email', linkedin: 'LinkedIn', whatsapp: 'WhatsApp' } as const
 type Props = {
   session: WorkSession
   task: WorkspaceTask
   channel: keyof typeof channels
   close: () => void
-  onLogged: (complete: boolean) => void
+  onLogged: (complete: boolean, channel: keyof typeof channels, reused?: boolean) => void
   next?: () => void
 }
 type Generation = {
@@ -259,6 +261,7 @@ function OutreachDialog({ session, task, channel, close, onLogged, next }: Props
   const pending = reviews.at(0)
   const [current, setCurrent] = useState<Channel>(channels[channel])
   const step = pending?.channel ?? current
+  const external = step === 'whatsapp' || step === 'linkedin'
   const [lang, setLang] = useState<OutreachLanguage>('en')
   const [versions, setVersions] = useState(() => ({
     en: fallback(task, 'en'),
@@ -338,9 +341,9 @@ function OutreachDialog({ session, task, channel, close, onLogged, next }: Props
     }
   }, [])
 
-  function record(c: Channel) {
+  function record(c: Channel, reused?: boolean) {
     setLogged((items) => (items.includes(c) ? items : [...items, c]))
-    if (!session.preview) onLogged(false)
+    if (!session.preview) onLogged(false, channelNames[c], reused)
   }
   function edit(key: keyof DraftSet, value: string) {
     setVersions((prev) => ({
@@ -422,12 +425,12 @@ function OutreachDialog({ session, task, channel, close, onLogged, next }: Props
     }
   }
 
-  function completeReview(result: 'logged' | 'cancelled' | 'cleared') {
+  function completeReview(result: 'logged' | 'cancelled' | 'cleared', reused?: boolean) {
     if (!pending) return
     clearReview(task, mode, pending.channel)
     setCurrent(pending.channel)
     setReviews((list) => list.slice(1))
-    if (result === 'logged') record(pending.channel)
+    if (result === 'logged') record(pending.channel, reused)
     else inform('Review closed without logging an activity.')
   }
   function change(step: Channel) {
@@ -480,6 +483,7 @@ function OutreachDialog({ session, task, channel, close, onLogged, next }: Props
             </span>
             <span>{task.subject}</span>
           </div>
+          <OutreachContext task={task} />
           <div className={s.channels} role="group" aria-label="Outreach channel">
             {(Object.keys(channels) as (keyof typeof channels)[]).map((label) => {
               const c = channels[label],
@@ -504,6 +508,9 @@ function OutreachDialog({ session, task, channel, close, onLogged, next }: Props
               )
             })}
           </div>
+          {external && !pending && (paused || blocked || alreadyTouched) && (
+            <ExternalAction channel={step} />
+          )}
           {paused ? (
             <p className={s.warning} role="alert">
               {paused}
@@ -525,8 +532,8 @@ function OutreachDialog({ session, task, channel, close, onLogged, next }: Props
             <p className={s.success} role="status">
               <CheckCircle2 size={18} />
               {loggedHere
-                ? 'Activity recorded in HubSpot. The task stays open.'
-                : 'This touch is already recorded. Check the timeline before contacting again.'}
+                ? channelNames[step] + ' logged in HubSpot. The task stays open.'
+                : channelNames[step] + ' already recorded. Check the timeline before contacting again.'}
             </p>
           ) : blocked ? (
             <p className={s.warning} role="alert">
@@ -615,6 +622,46 @@ function OutreachDialog({ session, task, channel, close, onLogged, next }: Props
                   )}
                 </div>
               </div>
+              {external && (
+                <div className={s.external}>
+                  {session.preview ? (
+                    <ExternalAction channel={step} />
+                  ) : (
+                    <>
+                      {step === 'whatsapp' && !task.whatsappOptIn && (
+                        <label className={s.consent}>
+                          <input
+                            type="checkbox"
+                            checked={consent}
+                            disabled={locked}
+                            onChange={(e) => setConsent(e.target.checked)}
+                          />
+                          This contact has already consented to WhatsApp messages.
+                        </label>
+                      )}
+                      <div className={original.app + ' ' + s.operations}>
+                        <ExternalOutreach
+                          key={step}
+                          task={details}
+                          channel={step}
+                          href={href}
+                          body={draft[step]}
+                          managerMode={mode}
+                          disabled={locked}
+                          lock={lock}
+                          logged={false}
+                          remember={(value) =>
+                            setReviews([
+                              { channel: step, expiresAt: value.expiresAt, receipt: '', active: value },
+                            ])
+                          }
+                          mark={(reused) => record(step, reused)}
+                        />
+                      </div>
+                    </>
+                  )}
+                </div>
+              )}
               {step !== 'call' && !hasReceipt && !internal && (
                 <MessageCoach
                   key={lang + step}
@@ -668,14 +715,14 @@ function OutreachDialog({ session, task, channel, close, onLogged, next }: Props
                     Practice only · Local templates replace AI. No calls, messages or HubSpot updates.
                   </p>
                   {call ? (
-                    <PracticeCall complete={() => onLogged(true)} />
+                    <PracticeCall complete={() => onLogged(true, 'Call')} />
                   ) : (
                     <div className={s.practice}>
                       <button
                         type="button"
                         className={s.practiceAction}
                         disabled={!draft[step].trim() || internal || (email && !draft.subject.trim())}
-                        onClick={() => onLogged(true)}
+                        onClick={() => onLogged(true, channelNames[step])}
                       >
                         <CheckCircle2 size={16} />
                         Complete sample task
@@ -688,19 +735,7 @@ function OutreachDialog({ session, task, channel, close, onLogged, next }: Props
                   Preview only. Calls, messages and HubSpot updates are disabled.
                   {canGenerate ? ' AI drafts use team credit.' : ''}
                 </p>
-              ) : (
-                <>
-                  {step === 'whatsapp' && !task.whatsappOptIn && (
-                    <label className={s.consent}>
-                      <input
-                        type="checkbox"
-                        checked={consent}
-                        disabled={locked}
-                        onChange={(e) => setConsent(e.target.checked)}
-                      />
-                      This contact has already consented to WhatsApp messages.
-                    </label>
-                  )}
+              ) : !external && (
                   <div className={original.app + ' ' + s.operations}>
                     {call ? (
                       <>
@@ -732,37 +767,14 @@ function OutreachDialog({ session, task, channel, close, onLogged, next }: Props
                           setReceipt(value)
                           if (value === 'logged' && !notifiedEmail.current) {
                             notifiedEmail.current = true
-                            onLogged(false)
+                            onLogged(false, 'Email')
                           }
                         }}
                       />
-                    ) : (step === 'whatsapp' || step === 'linkedin') && href ? (
-                      <ExternalOutreach
-                        key={step}
-                        task={details}
-                        channel={step}
-                        href={href}
-                        body={draft[step]}
-                        managerMode={mode}
-                        disabled={locked}
-                        lock={lock}
-                        logged={false}
-                        remember={(value) =>
-                          setReviews([
-                            { channel: step, expiresAt: value.expiresAt, receipt: '', active: value },
-                          ])
-                        }
-                        mark={() => record(step)}
-                      />
                     ) : (
-                      <small>
-                        {step === 'whatsapp' && !details.whatsappOptIn
-                          ? 'Confirm consent before opening WhatsApp.'
-                          : 'Check the destination and enter a valid draft.'}
-                      </small>
+                      <small>Check the destination and enter a valid draft.</small>
                     )}
                   </div>
-                </>
               )}
             </>
           )}
@@ -784,7 +796,7 @@ function OutreachDialog({ session, task, channel, close, onLogged, next }: Props
                   lock={lock}
                   logged={false}
                   dialedAt={dialedAt}
-                  mark={() => record('call')}
+                  mark={(_, reused) => record('call', reused)}
                 />
               </div>
             )}
