@@ -1,5 +1,51 @@
 import { test, expect } from "@playwright/test";
 
+test("managers can rehearse a stated need for both products without a domain, AI request or CRM action",async({page})=>{
+ await page.setViewportSize({width:360,height:770});
+ const posts:string[]=[];
+ await page.route("**/api/**",route=>{
+  const req=route.request(),path=new URL(req.url()).pathname;
+  const json=(data:object)=>route.fulfill({json:data});
+  if(req.method()==="POST"){posts.push(path);return route.fulfill({status:400})}
+  if(path.endsWith("/session"))return json({actor:"manager",demo:false,ai:true});
+  if(path.endsWith("/ai-check"))return json({configured:true,model:"test",draft:0,dailyLimit:100,news:0,newsLimit:15,research:true});
+  return json({items:[],tasks:[],total:0,after:null});
+ });
+ await page.goto("/");
+ await page.getByRole("button",{name:"Assign",exact:true}).click();
+ const preview=page.locator("details").filter({hasText:"Preview without sending"});
+ await preview.locator("summary").click();
+ const news=preview.getByLabel(/Check the company website/);
+ await news.uncheck();
+ const rehearsal=preview.locator("details").filter({hasText:"After a buyer names a need"});
+ for(const lang of ["ar","en"]){
+  await preview.getByLabel("Draft language").selectOption(lang);
+  await expect(rehearsal).toHaveCount(0);
+  await preview.getByLabel("Country").selectOption(lang==="ar"?"SA":"EG");
+  await preview.getByLabel("Work example").selectOption(lang==="ar"?"refund":"analytics");
+  await preview.getByRole("button",{name:/Free preview/}).click();
+  await preview.getByLabel("First name for this preview").fill(lang==="ar"?"سعود":"Saud");
+  await expect(rehearsal).toHaveCount(1,{timeout:3000});
+  await rehearsal.locator("summary").click();
+  await expect(rehearsal).toContainText("Daniel");
+  await expect(rehearsal).toContainText("Marita");
+  const text=rehearsal.locator("p");
+  await expect(text).toHaveCount(2);
+  await expect(text.nth(0)).toContainText(lang==="ar"?"أربع":"reviewers");
+  await expect(text.nth(1)).toContainText(lang==="ar"?"المقابلة":"duplicate");
+  for(const p of await text.all()){
+   await expect(p).toHaveAttribute("dir",lang==="ar"?"rtl":"ltr");
+   expect(await p.evaluate(el=>parseFloat(getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(lang==="ar"?17:15);
+   await expect(p).not.toContainText(/Saud|سعود|example\.org|HubSpot/i);
+  }
+  await expect(rehearsal.locator("a,button,input")).toHaveCount(0);
+  expect(await rehearsal.evaluate(e=>e.scrollWidth<=e.clientWidth+1)).toBe(true);
+ }
+ await news.check();
+ await expect(rehearsal).toHaveCount(0);
+ expect(posts).toEqual([]);
+});
+
 test("manager compares both reps on one announcement without any channel or CRM action", async ({page})=>{
   const posts:string[]=[];
   const headline="Graduate programme opens for applications";

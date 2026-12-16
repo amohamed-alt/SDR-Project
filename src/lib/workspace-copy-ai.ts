@@ -1,4 +1,4 @@
-import {echoesAnswer,firstTouchIssue,localQuestion,practiceAfterNews,scenarioAdvice} from "./draft-context.ts";
+import {echoesAnswer,firstTouchIssue,introduceApplicant,localQuestion,practiceAfterNews,scenarioAdvice} from "./draft-context.ts";
 import {coordinationBrief,perspectiveFor,perspectiveIssue,repeatsOperation,type Perspective} from "./draft-perspective.ts";
 import {buyerMismatch,buyerQuiz,buyerInstruction} from "./draft-buyer.ts";
 import {writingBrief,pairFields,productFields,structureProduct,fieldGuide,type Pack,type DraftChecks} from "./draft-structure.ts";
@@ -258,6 +258,7 @@ export function applyCopy(task: DraftContext,lang:OutreachLanguage,raw:unknown,s
  const ar=lang==="ar",hi=greeting(task,lang,"email");
  const who=ar?(marketCode(task.country)==="EG"?"أنا ":"معك ")+sender+" من "+brand+". ":sender+" from "+brand+" here. ";
  const result={...base};
+ const scene=task.caseId??(source?suggestedCase(task.owner,source):firstWorkExample(task));
  const company=employerDisplay(task,lang);
  const alternative=ar&&!analyticsCase(task.owner,source)?graduateAlternative(task,source,greeting(task,lang,"whatsapp"),who):null;
  const proof=task.caseId||source?.kind==="graduates"?undefined:industryExample(task)?.proof?.[lang];
@@ -274,7 +275,8 @@ export function applyCopy(task: DraftContext,lang:OutreachLanguage,raw:unknown,s
     continue;
   }
   const body=k==="call"||k==="subject"?s.trim():writtenText(s);
-  const line=localCompany(body.replace(/[؛;]\s*/g,". ").replace(/\. ([a-z])/g,(_,letter:string)=>". "+letter.toUpperCase()),company,ar);
+  const opening=k==="whatsapp"||k==="linkedin"?introduceApplicant(body,scene,lang,marketCode(task.country)):body;
+  const line=localCompany(opening.replace(/[؛;]\s*/g,". ").replace(/\. ([a-z])/g,(_,letter:string)=>". "+letter.toUpperCase()),company,ar);
   if(k==="subject"){ result.subject=line.replace(/\s+/g," "); continue; }
   const lead=greeting(task,lang,k);
   if(k==="call"){result.call=lead+" "+who+(ar?localQuestion(line,marketCode(task.country)):line); continue;}
@@ -532,7 +534,7 @@ async function compose(task:DraftContext,lang:OutreachLanguage,evidence?:NewsRes
      for(const k of ["subject","email","whatsapp","linkedin","call"] as const){
        // Only these rules changed for existing cache records. Other fields
        // keep the checks made against their original, unassembled fragments.
-       if(k!=="subject"&&selected!=="service"&&!(k==="call"&&selected==="retail"))continue;
+       if(k!=="subject"&&selected!=="service"&&selected!=="graduates"&&!(k==="call"&&selected==="retail"))continue;
        if(invalid.includes(k)||typeof value[k]!=="string")continue;
        const issue=firstTouchIssue(k,value[k],selected);
        if(issue){invalid.push(k);checks[k]=issue}

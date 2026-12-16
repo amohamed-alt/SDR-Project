@@ -107,6 +107,10 @@
 .draftChecks summary{cursor:pointer;font-weight:700}
 .draftChecks>div{margin-block:10px}
 .draftChecks p{margin-top:3px;line-height:1.55}
+.workedReplies{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:12px}
+.workedReplies>div{min-width:0;background:white;border:1px solid var(--line);border-radius:10px;padding:12px}
+.workedReplies p[lang]{font-size:15px;line-height:1.6;text-align:start;margin-block:8px 0}
+.workedReplies p[lang=ar]{font-family:Tahoma,Arial,sans-serif;font-size:17px;line-height:1.7}
 .previewGrid h3{margin:0;color:var(--ink);font-size:1.06em}
 .previewGrid strong{font-size:.9em;border-top:1px solid var(--line);padding-top:10px;margin-top:4px}
 .previewGrid article p{white-space:pre-line;color:var(--ink);line-height:1.75}

@@ -59,6 +59,8 @@
 
 .signals { display:grid; gap:8px; padding:12px; background:#f5fbf9; border:1px solid #d2e9e1; border-radius:12px; }
 .signals strong { color:#164638; font-size:14px; }
+.signals > p[lang] { font-size:15px; line-height:1.6; text-align:start; max-width:72ch; overflow-wrap:anywhere; }
+.signals > p[lang=ar] { font-family:Tahoma,Arial,sans-serif; font-size:17px; line-height:1.7; justify-self:end; }
 .signals>div { display:flex; flex-wrap:wrap; gap:6px; }
 .signals button { color:#09553e; background:white; font-size:13px; font-weight:600; border:1px solid #badccf; padding:8px 11px; border-radius:20px; cursor:pointer; }
 .signals button:hover { background:#d9f6ea; }

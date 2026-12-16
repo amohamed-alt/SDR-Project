@@ -4,6 +4,7 @@ import type {DraftChecks} from "@/lib/draft-structure";
 import {replyDraft} from "@/lib/draft-asks";
 import {exampleDraft} from "@/lib/example-draft";
 import {caseOptions} from "@/lib/conversation-examples";
+import {workedReply} from "@/lib/worked-reply";
 import {ExternalLink,Mail,MessageCircle,Search,Phone,MessagesSquare} from "lucide-react";
 import {repBrand,repLabel,type DraftSet,type OutreachLanguage} from "@/lib/outreach-copy";
 import {localOpening} from "@/lib/local-opening";
@@ -104,6 +105,7 @@ export function NewsPreview({onChecked}:{lang?:OutreachLanguage;onChecked:()=>vo
  const [name,setName]=useState("");
  const validName=!name.trim()||(language==="ar"?/^[\u0621-\u064a\u064b-\u065f -]+$/u:/^[\p{Script=Latin}'’ -]+$/u).test(name.trim());
  const show=(body:string)=>localOpening(body,language,validName?name.trim():"","");
+ const practiceCase=!searchNews&&result?caseOptions.find(c=>c.id===caseId):undefined;
  const clear=()=>{setError(undefined);setResult(undefined);setName("")};
  function localPreview(){
   const selected=caseOptions.find(c=>c.id===caseId);
@@ -187,6 +189,16 @@ export function NewsPreview({onChecked}:{lang?:OutreachLanguage;onChecked:()=>vo
        </label>}
        <small>{validName?"Optional · stays in this tab. Editing it uses no credits.":"Enter the first name in "+(language==="ar"?"Arabic.":"English.")}</small>
      </div>}
+     {practiceCase&&<details className={styles.draftChecks}>
+       <summary>After a buyer names a need · two sample replies</summary>
+       <small>Fictional answers for {practiceCase.label}. Use only the need they raised. No AI request or send.</small>
+       <div className={styles.workedReplies}>
+         <div><b>Daniel · Evalufy · Reviewers give different scores</b>
+           <p lang={language} dir={direction}>{workedReply("daniel",practiceCase.id,language,country)}</p></div>
+         <div><b>Marita · Talentera · Interviewers repeat questions</b>
+           <p lang={language} dir={direction}>{workedReply("marita",practiceCase.id,language,country)}</p></div>
+       </div>
+     </details>}
      {result&&<div className={styles.previewGrid}>{(["daniel","marita"] as const).map(owner=>{
        const {draft:original,reply,local,localChannels,newsChannels}=result.drafts[owner];
        const draft=!meeting&&reply?reply:original;
