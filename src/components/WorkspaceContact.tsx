@@ -120,6 +120,7 @@ function DemoReplyButton({channel,disabled,edited,insert}:{
 type ContactProps={
  task:WorkspaceTask;siblings?:WorkspaceTask[];demoReview?:DemoReview;lang?:OutreachLanguage;ai:boolean;canWork:boolean;managerMode?:ManagerMode;
  onStop?:(key:string,channels?:StopKeys)=>void;
+ onReceipt?:(task:WorkspaceTask,receipt:NonNullable<WorkspaceTask["mailReceipt"]>)=>void;
  onProgress?:(value:NonNullable<WorkspaceTask["trials"]>)=>void;
  onComplete:()=>void;onReschedule?:(due:string)=>void;onPending?:(value:boolean)=>void;onDirty?:(value:boolean)=>void;
 };
@@ -127,7 +128,7 @@ export function WorkspaceContact(props:ContactProps){
  // Consent, drafts, simulated logs and pending confirmations belong to one mode.
  return <Contact key={[props.task.owner,props.task.id,props.task.contactId,props.task.companyId,props.managerMode].join("/")} {...props}/>;
 }
-function Contact({task,siblings,demoReview,onStop,ai,onComplete,onReschedule,canWork,onPending,onDirty,managerMode,onProgress}:ContactProps){
+function Contact({task,siblings,demoReview,onStop,ai,onComplete,onReschedule,canWork,onPending,onDirty,managerMode,onProgress,onReceipt}:ContactProps){
  const simulate=managerMode==="simulate";
  const headers={"Content-Type":"application/json",...repHeaders(task.owner,managerMode)};
  const [now,update]=useState(()=>Date.now());
@@ -589,7 +590,7 @@ function Contact({task,siblings,demoReview,onStop,ai,onComplete,onReschedule,can
     </>:<small>Maqsam is available for call tasks.</small>}</div>:<>
       {step==="whatsapp"&&!task.whatsappOptIn&&<label className={styles.inline}><input type="checkbox" checked={consent} onChange={e=>setConsent(e.target.checked)}/>Contact consented to WhatsApp messages</label>}
       <div className={styles.row}><bdi dir="ltr">{recipient}</bdi>
-       {step==="email"&&href&&!simulate?<WorkspaceGmail lang={language} task={task} onSent={()=>mark("email")} draft={draft} managerMode={managerMode} onPending={setBusy} disabled={busy||preparing}/>:
+       {step==="email"&&href&&!simulate?<WorkspaceGmail onReceipt={onReceipt} lang={language} task={task} onSent={()=>mark("email")} draft={draft} managerMode={managerMode} onPending={setBusy} disabled={busy||preparing}/>:
         href&&simulate&&!busy?<PreviewMessage task={task} step={step} recipient={recipient} draft={draft} language={language}/>:
         href&&!simulate&&step!=="email"?<ExternalOutreach key={step} task={details} channel={step} href={href}
           body={draft[step]} managerMode={managerMode} disabled={busy||preparing} lock={setBusy}
@@ -686,6 +687,9 @@ function Contact({task,siblings,demoReview,onStop,ai,onComplete,onReschedule,can
     {!uncertain&&!externalPending&&!confirmDone&&onReschedule&&!task.workspaceStop&&(!taskChannel||!task.workspaceChannels?.[taskChannel])&&<TaskReschedule task={{...task,trials:progress}} disabled={busy} mode={managerMode} lock={setBusy} onSaved={onReschedule} onComplete={onComplete}/>}
     {confirmDone&&!externalPending?<><p>{simulate?"Advance in this simulation? The HubSpot task will stay open.":managerMode==="live"?
       "Complete "+repLabel(task.owner,"en")+"’s task in HubSpot?":"Complete this task in HubSpot?"}</p>
+      {!simulate&&task.mailReceipt&&task.mailReceipt!=="logged"&&<p role="status" className={styles.warning}>
+       {task.mailReceipt==="uncertain"?"Check the sender’s Gmail Sent folder first.":"Check sends has an unresolved HubSpot log for this email."} Completing removes this task from the open list.
+      </p>}
       <button className={styles.secondary} disabled={busy} onClick={()=>setConfirmDone(false)}>Back</button>
       <button className={styles.primary} disabled={busy} onClick={complete}>{simulate?"Confirm simulation":"Confirm completion"}</button></>:
       <button className={styles.primary} disabled={busy||externalPending} onClick={()=>setConfirmDone(true)}><CheckCircle2 size={18}/>{simulate?"Simulate completion":progress.exhausted?"All trials done · Complete in HubSpot":"Mark done in HubSpot"}</button>}

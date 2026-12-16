@@ -183,7 +183,7 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
  const end=new Date(Date.UTC(+today.slice(0,4),+today.slice(5,7),0)).toISOString().slice(0,10);
  const summary=useResource<DashboardData>(checked&&!viewer&&(tab==="today"||showAsk)?"/api/dashboard?profile=summary&"+range:"",revision);
  const meetings=useResource<Meetings>(checked&&!viewer&&(owner==="marita"||owner==="daniel")&&["today","tasks","outreach"].includes(tab)?"/api/dashboard/meeting-sheet?ownerId="+oid+"&from="+month+"&to="+end:"",revision);
- const tasks=useTaskStream(owner,scope,revision,logged&&!viewer&&(tab==="tasks"||showAsk&&tab!=="outreach"));
+ const tasks=useTaskStream(owner,scope,revision,logged&&!viewer&&(tab==="tasks"||showAsk&&tab!=="outreach"),mode);
  const days=summary.data?.dailyActivities,loggedToday=days?.find(x=>x.date===today)?.calls??(days?0:undefined);
  const targetLeft=loggedToday===undefined?undefined:Math.max(0,CALL_TARGET-loggedToday);
  const performance=meetings.data?.status==="unavailable"?undefined:meetings.data?.performance;
@@ -333,7 +333,7 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
    {logged&&tasks.data&&<section className={styles.pace} aria-label="Task progress">
     <div className={styles.row}><strong>{fmt(remaining)} open</strong>
      <small>{completed} {mode==="simulate"?"simulated":"done"}{moved?" · "+moved+" moved":""} in this view</small>
-     <SendChecks owner={owner} mode={mode} tasks={tasks.data.tasks} incomplete={tasks.scan!=="ready"} busy={working}
+     <SendChecks onReceipt={tasks.recordMail} owner={owner} mode={mode} tasks={tasks.data.tasks} incomplete={tasks.scan!=="ready"} busy={working}
       openTask={id=>{
        if(active?.id===id)return true;
        if(!leaveTask())return false;
@@ -389,7 +389,7 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
   </section>
   <div ref={contact} className={styles.side}>
    {active?<WorkspaceContact key={[owner,active.id,mode,simulation].join(":")} task={active} demoReview={enquiry} siblings={tasks.data?.tasks} lang={lang} ai={session.ai} canWork={manager||actor===active.owner}
-    managerMode={mode} onPending={setWorking} onDirty={setDraftDirty}
+    managerMode={mode} onReceipt={tasks.recordMail} onPending={setWorking} onDirty={setDraftDirty}
     onStop={(key,channels)=>tasks.update(data=>({...data,tasks:reflectStop(data.tasks,active.contactId,key,channels)}))}
         onProgress={trials=>tasks.update(data=>({...data,tasks:reflectTrials(data.tasks,active,trials)}))}
     onComplete={()=>finishTask()} onReschedule={finishTask}/>:
