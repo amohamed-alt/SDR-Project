@@ -2,7 +2,7 @@
 
 import {useEffect,useState} from "react";
 import {Copy,Clock3,LockKeyhole} from "lucide-react";
-import {canPropose,timeProposal,salesBrief,type BuyerTopic,type WindowChoice,type ProposalCheck} from "@/lib/meeting-prep";
+import {canPropose,timeProposal,salesBrief,salesChecks,type BuyerTopic,type WindowChoice,type ProposalCheck} from "@/lib/meeting-prep";
 import {invitationHeld} from "@/lib/reply-options";
 import {marketZone} from "@/lib/market-time";
 import type {OutreachLanguage} from "@/lib/outreach-copy";
@@ -63,11 +63,20 @@ export function TimeProposal({topic,slot,bookZone,state}:{
 }
 
 export function PrivateBrief({topic,host}:{topic:BuyerTopic;host:string}){
- const brief=salesBrief(topic,host);
+ const [check,choose]=useState("");
+ const brief=salesBrief(topic,host,check);
  return <details className={styles.box}>
    <summary><span><LockKeyhole size={16} aria-hidden/>Private sales brief</span><small>Outside the invitation</small></summary>
    <div className={styles.inside}>
      <small>Check this illustration with Sales. Leave it out of the guest agenda. Change the example in Talk track.</small>
+     {topic.evidence?.value!=="declined"&&<label className={styles.followup}>
+       <span>Question for Sales</span>
+       <select aria-label="Question for Sales" value={check} onChange={e=>choose(e.currentTarget.value)}>
+         <option value="">Use the example question</option>
+         {salesChecks.map(([key,label])=><option key={key} value={key}>{label}</option>)}
+       </select>
+       <small>Use only if it came up. Sales can check what the buyer meant.</small>
+     </label>}
      <p className={styles.line} dir="ltr">{brief}</p>
      <CopyText key={brief} value={brief} label="Copy private brief"/>
    </div>

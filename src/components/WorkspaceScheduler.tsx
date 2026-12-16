@@ -366,7 +366,7 @@ function ScheduleForm({ connection, task, managerMode, refresh, children, sugges
     } finally { setBusy(false); }
   }
   const prep=topic&&task&&owner&&topic.owner===task.owner&&allowed?
-    <PrivateBrief host={owner.name} topic={topic}/>:null;
+    <PrivateBrief key={[owner.name,topic.example,topic.evidence?.revision,topic.evidence?.value].join("/")} host={owner.name} topic={topic}/>:null;
   const proposal=check&&topic&&task&&topic.owner===task.owner&&owner&&secondaryEmail&&!invalidPair&&
     check.salesOwner?.email===owner.email&&check.salesOwner.secondaryEmail===secondaryEmail&&
     check.salesOwner.calendarEmail===owner.calendarEmail?

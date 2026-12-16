@@ -528,7 +528,8 @@ test("a selected job exercise drives one private channel pack without news, copi
  await draftTask({...person,firstName:"Omar"},"en",false);
  assert.equal(inputs.length,1);
  assert.match(inputs[0].scene,/refund/i);
- assert.match(inputs[0].exampleAnswers[1],/update/i);
+ assert.match(inputs[0].exampleAnswers[0],/update you today/i);
+ assert.match(inputs[0].exampleAnswers[1],/as soon as the bank confirms/i);
  assert.match(inputs[0].decisionCheck,/bank/);
  assert.doesNotMatch(JSON.stringify(inputs),/high-volume|Saud|Omar|private note|hospital|clinic|nurs|appointment/i);
  assert.doesNotMatch(a.draft.email,/hospital|clinic|care medical/i);
