@@ -127,3 +127,79 @@ test("an unscoped legacy message never supplies a fresh company-specific match",
  assert.equal(await bind(),false);
  assert.equal((await getTrials(task,root)).evidence,undefined);
 });
+
+
+test("a different task cannot unpause an updated label, an explicit decline or a price-only request",async t=>{
+ const {reviewedResume}=await import("../src/lib/workspace-trials.ts");
+ const {task,root,send,bind,set}=await setup(t);
+ await send();assert.equal(await bind(),true);
+ const original=await getTrials(task,root);
+ const other={...task,id:"9200",phone:"+971500000011"};
+ const resume=revision=>reviewedResume(other,{reviewedAt:original.replyAt,revision},"manager",root);
+ assert.equal(await set("price"),true);
+ for(const index of [0,undefined,1])assert.equal(await resume(index),false);
+ assert.equal((await getTrials(task,root)).replied,true);
+ assert.equal(await set("declined",1),true);
+ assert.equal(await resume(2),false);
+ assert.equal(await set("meeting",2),true);
+ assert.equal(await resume(0),false);assert.equal(await resume(2),false);
+ assert.equal(await resume(3),true);
+ assert.equal((await getTrials(task,root)).replied,false);
+ assert.equal((await getTrials(other,root)).replied,false);
+ const [r]=await hookReport(root);
+ assert.equal(r.evidence.meeting,1);
+ assert.equal(r.evidence.price,0);assert.equal(r.meetings,0);
+});
+
+test("only one of two competing updates can resume or reclassify the same pause",async t=>{
+ const {reviewedResume}=await import("../src/lib/workspace-trials.ts");
+ const {task,root,send,bind,set}=await setup(t);
+ await send();await bind();
+ const {replyAt}=await getTrials(task,root);
+ const [label,resume]=await Promise.all([set("declined"),reviewedResume(task,{reviewedAt:replyAt,revision:0},"rep",root)]);
+ assert.notEqual(label,resume);
+ const current=await getTrials(task,root);
+ assert.equal(current.replied,label);
+ if(label)assert.equal(current.evidence.value,"declined");
+});
+
+test("an unreadable reply stays paused and cannot be treated like an unlabelled reply",async t=>{
+ const {reviewedResume}=await import("../src/lib/workspace-trials.ts");
+ const {writeFile}=await import("node:fs/promises");
+ const {task,root,send,bind,set}=await setup(t);
+ await send();await bind();await set("price");
+ const dir=path.join(root,"hooks-v1","reply-signals","labels");
+ const receipt=(await readdir(dir))[0];
+ await writeFile(path.join(dir,receipt,"000001"),"{}");
+ const value=await getTrials(task,root);
+ assert.equal(value.replied,true);assert.equal(value.evidenceUnavailable,true);
+ assert.equal(await reviewedResume(task,{reviewedAt:value.replyAt},"manager",root),false);
+ assert.equal((await getTrials(task,root)).replied,true);
+});
+
+test("two task tabs create one shared pause and a stale report cannot replace a reviewed restriction",async t=>{
+ const {openReply,reviewedResume}=await import("../src/lib/workspace-trials.ts");
+ const {task,root,send,advance}=await setup(t);
+ await send();
+ const other={...task,id:"9400",phone:"+96555000001"};
+ advance(250);
+ const starts=await Promise.all([openReply(task,root),openReply(other,root),openReply(task,root)]);
+ assert.equal(starts.filter(Boolean).length,1);
+ const at=starts.find(Boolean);
+ assert.equal((await getTrials(other,root)).replyAt,at);
+ await trackOutcome(task.owner,task.contactId,"reply","email",root,undefined,{companyId:task.companyId,at});
+ assert.equal(await updateReplyEvidence(task,{reviewedAt:at,revision:0,value:"price"},"rep",root),true);
+ advance(1500);
+ assert.equal(await openReply(other,root),undefined);
+ const r=await getTrials(other,root);assert.equal(r.replyAt,at);
+ assert.equal(r.evidence.value,"price");
+ assert.equal(await updateReplyEvidence(task,{reviewedAt:at,revision:1,value:"process"},"rep",root),true);
+ assert.equal(await reviewedResume(other,{reviewedAt:at,revision:2},"manager",root),true);
+ const latest=await openReply(task,root);
+ assert.equal(latest>at,true);assert.equal((await getTrials(other,root)).replyAt,latest);
+ assert.equal(await reviewedResume(other,{reviewedAt:at,revision:2},"manager",root),false);
+ assert.equal((await getTrials(other,root)).replied,true);
+ assert.equal(await reviewedResume(task,{reviewedAt:latest},"rep",root),true);
+ // Two consecutive actions within a single clock tick are still distinct.
+ assert.equal((await openReply(task,root))>latest,true);
+});

@@ -4,15 +4,16 @@ import {CalendarDays,Copy,MessagesSquare,Sparkles,X} from "lucide-react";
 import {caseOptions,forwardLine,liveResponse,responses,sampleText,type BuyerReply,type ExampleId} from "@/lib/conversation-kit";
 import type {WorkspaceTask} from "@/lib/workspace-task-types";
 import type {OutreachLanguage} from "@/lib/outreach-copy";
+import {ReplyCoach} from "./ReplyCoach";
 import ui from "./OutreachHome.module.css";
 import s from "./ConversationGuide.module.css";
 
 type Props={
  task:WorkspaceTask; language:OutreachLanguage; example:ExampleId; onSelect:(id:ExampleId)=>void;
  onLocal?:()=>void; onDraft?:()=>void; onEmail?:()=>void; onCalendar?:()=>void; onPause?:()=>void; onStop?:()=>void;
- pending:boolean; paused:boolean; connected:boolean; stopRef?:Ref<()=>void>;
+ pending:boolean; paused:boolean; connected:boolean; restricted?:boolean; stopRef?:Ref<()=>void>;
 };
-export function ConversationGuide({task,language,example,onSelect,onLocal,onDraft,onEmail,onCalendar,onPause,onStop,pending,paused,connected,stopRef}:Props){
+export function ConversationGuide({task,language,example,onSelect,onLocal,onDraft,onEmail,onCalendar,onPause,onStop,pending,paused,connected,restricted,stopRef}:Props){
  const dialog=useRef<HTMLDialogElement>(null),heading=useId();
  const [response,setResponse]=useState<BuyerReply|"">("");
  const [confirmed,setConfirmed]=useState(false);
@@ -31,23 +32,23 @@ export function ConversationGuide({task,language,example,onSelect,onLocal,onDraf
    catch{setStatus("Select the text to copy it.");}
  }
  return <>
-  <button className={ui.secondary} type="button" disabled={pending} aria-haspopup="dialog" onClick={()=>{
+  {!restricted&&<button className={ui.secondary} type="button" disabled={pending} aria-haspopup="dialog" onClick={()=>{
    setStatus("");setConfirmed(false);dialog.current?.showModal();
-  }}><MessagesSquare size={16} aria-hidden/>Talk track</button>
+  }}><MessagesSquare size={16} aria-hidden/>Talk track</button>}
   <dialog ref={dialog} className={s.dialog} aria-labelledby={heading}>
     <header><div><small>{task.owner==="daniel"?"Evalufy":"Talentera"} · {language==="ar"?"Arabic":"English"}</small>
       <h2 id={heading}>Conversation guide</h2></div>
       <button className={ui.light} type="button" onClick={()=>dialog.current?.close()} aria-label="Close guide"><X size={18}/></button>
     </header>
     <div className={s.content}>
-     <div>
+     {!restricted&&<div>
       <strong>What did they say?</strong>
       <div className={s.choices} role="group" aria-label="Buyer response">
         {responses.map(([key,label])=><button key={key} type="button" data-response={key} aria-pressed={response===key}
          onClick={()=>{setStatus("");setConfirmed(false);setResponse(key===response?"":key)}}>{label}</button>)}
       </div>
-     </div>
-     {reply&&<div className={stop?s.stop:s.reply}>
+     </div>}
+     {reply&&(!restricted||response==="stop")&&<div className={stop?s.stop:s.reply}>
       {reply.line&&!(response==="referral"&&confirmed)&&<p dir={dir} lang={language} aria-label="Suggested reply">{reply.line}</p>}
       <strong>{response==="referral"&&confirmed?"Copy only the example they requested.":reply.next}</strong>
       {response==="referral"&&!paused&&<>
@@ -68,8 +69,13 @@ export function ConversationGuide({task,language,example,onSelect,onLocal,onDraf
       </>}
       {(stop||response==="answered")&&onPause&&!(response==="stop"&&onStop)&&<button className={ui.secondary} type="button" onClick={()=>use(onPause)}>Pause this contact</button>}
      </div>}
-     {!reply&&<small>{connected?"A connected call does not confirm interest. Choose their response to rehearse the next step.":"Choose a reply or try an example. Selecting a response here never logs an activity."}</small>}
-     {(response===""||reply?.canShare||response==="interested"||response==="need"||response==="referral")&&<>
+     {!paused&&!restricted&&(response==="process"||response==="need")&&<details>
+       <summary>Rehearse a specific reply</summary>
+       <ReplyCoach key={response+"-"+example+"-"+language} owner={task.owner} country={task.country}
+        signal={response} language={language} example={example} busy={pending}/>
+     </details>}
+     {!reply&&!restricted&&<small>{connected?"A connected call does not confirm interest. Choose their response to rehearse the next step.":"Choose a reply or try an example. Selecting a response here never logs an activity."}</small>}
+     {!restricted&&(response===""||reply?.canShare||response==="interested"||response==="need"||response==="referral")&&<>
       <label>Work example
        <select value={example} onChange={e=>{setStatus("");setConfirmed(false);onSelect(e.target.value as ExampleId)}}>
         {caseOptions.map(({id,label})=><option key={id} value={id}>{label}</option>)}

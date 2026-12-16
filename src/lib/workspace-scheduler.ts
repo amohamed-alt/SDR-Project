@@ -64,7 +64,7 @@ function sdr(actor: string): actor is SdrKey {
 }
 
 export function canInvite(task: WorkspaceTask | null, actor: string, contactId: string, email: string) {
-  return !!task && !task.ownershipConflict && !(task.trials?.replied && invitationHeld(task.trials.evidence?.value))
+  return !!task && !task.ownershipConflict && !(task.trials?.replied && (task.trials.evidenceUnavailable || invitationHeld(task.trials.evidence?.value)))
     && sdr(actor) && task.owner === actor
     && ["NOT_STARTED", "IN_PROGRESS", "WAITING", "DEFERRED"].includes(task.status)
     && !!task.contactId && task.contactId === contactId && !task.doNotContact && !task.workspaceChannels?.email && !task.emailOptOut
