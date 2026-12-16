@@ -26,6 +26,7 @@ export type WorkspaceScope = "today" | "overdue" | "all";
 export type WorkspaceSector = "sports" | "airline" | "hospitality" | "retail" | "healthcare" | "education" |
   "banking" | "logistics" | "technology" | "unknown";
 export interface WorkspaceTask extends WorkspaceCandidate {
+  hiringReview?: import("./hiring-review-types").HiringReview;
   ats?: WorkspaceAtsInfo;
   recruiting?: import("./recruiting-evidence").RecruitingEvidence;
   hiring?: import("./task-hiring").TaskHiring;

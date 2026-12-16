@@ -71,11 +71,13 @@ export async function POST(req:NextRequest) {
     }
     const parsed=message.safeParse(input);
     if (!parsed.success) return taskJson({error:"Review the task, sender, recipient, subject and message."},400);
+    let confirmed:Awaited<ReturnType<typeof getWorkspaceTask>>=null;
     const receipt=await sendGmail(owner,manager,parsed.data,{
-      lookup:getWorkspaceTask,recordTrial,log:m=>logSentEmail(m,crm),
+      lookup:async(rep,id)=>confirmed=await getWorkspaceTask(rep,id),recordTrial,log:m=>logSentEmail(m,crm),
       onVerification:(task,v)=>syncMailboxStatus(task,v,crm),
     });
-    if(receipt.sent&&!receipt.reused)await trackTouch(owner,{...parsed.data,channel:"email",ctaTest:req.headers.get("x-workspace-cta-test")},undefined,manager).catch(()=>{});
+    if(receipt.sent&&!receipt.reused)await trackTouch(owner,{...parsed.data,channel:"email",ctaTest:req.headers.get("x-workspace-cta-test")},undefined,manager,confirmed)
+      .catch(()=>console.warn("Email attribution unavailable."));
     return taskJson(receipt);
   });
 }

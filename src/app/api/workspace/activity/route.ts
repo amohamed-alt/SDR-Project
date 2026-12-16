@@ -20,13 +20,19 @@ export function POST(req:NextRequest) {
     const raw=await req.json();
     const {handoff,...fields}=raw??{};
     const input=logInput.parse(fields);
-    if(input.channel==="call")return taskJson(await logActivity(owner,input,{crm,lookup:getWorkspaceTask}));
+    const matched:{task?:Awaited<ReturnType<typeof getWorkspaceTask>>}={};
     const receipt=await logActivity(owner,input,{crm,lookup:async(rep,id)=>{
       const current=await getWorkspaceTask(rep,id);
-      checkHandoff(rep,hasRepHeaders(req),current,input,handoff);
+      if(input.channel!=="call")checkHandoff(rep,hasRepHeaders(req),current,input,handoff);
+      matched.task=current;
       return current;
     }});
-    if(receipt.logged&&!receipt.reused)await trackTouch(owner,input,undefined,hasRepHeaders(req)).catch(()=>{});
+    if(receipt.logged&&!receipt.reused&&matched.task){
+      const message=input.channel!=="call"?input:input.outcome==="connected"?
+        {...input,body:req.headers.get("x-workspace-call-trigger")||"",activityId:receipt.activityId,at:Date.now()}:null;
+      if(message)await trackTouch(owner,message,undefined,hasRepHeaders(req),matched.task)
+        .catch(()=>console.warn("Activity attribution unavailable."));
+    }
     return taskJson(receipt);
   });
 }

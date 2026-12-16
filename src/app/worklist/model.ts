@@ -16,7 +16,7 @@ export const segments = [
   'Completed',
 ] as const
 export type Segment = (typeof segments)[number]
-export type Page = 'Worklist' | 'Dashboard' | 'Contacts' | 'Sequences' | 'Activity' | Segment
+export type Page = 'Worklist' | 'Dashboard' | 'Insights' | 'Contacts' | 'Sequences' | 'Activity' | Segment
 export type Dialog =
   | 'search'
   | 'help'

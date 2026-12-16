@@ -1,0 +1,141 @@
+.panel {
+  border: 1px solid #d8e7de;
+  border-radius: 13px;
+  color: #234337;
+  background: #f9fcfa;
+  padding: 3px 12px;
+  margin-bottom: 12px;
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.panel summary {
+  cursor: pointer;
+  color: #126046;
+  font-weight: 670;
+  padding: 9px 0;
+}
+.panel > summary span {
+  display: inline;
+  color: #536b5d;
+  margin-left: 6px;
+  font-size: 11.5px;
+  font-weight: 500;
+}
+.panel .warning {
+  color: #744711;
+  padding: 6px;
+  background: #fff3dc;
+  border-radius: 7px;
+}
+.panel a {
+  color: #076148;
+  text-decoration: underline;
+}
+.panel small {
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: #526a5f;
+  display: block;
+}
+.panel .row,
+.panel .confirm {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 4px 0 8px;
+}
+.panel .confirm {
+  align-items: flex-start;
+  flex-wrap: nowrap;
+  color: #3d594e;
+  font-weight: 500;
+}
+.panel .confirm input {
+  width: 15px;
+  height: 15px;
+  margin: 2px 2px 0 0;
+  flex-shrink: 0;
+  accent-color: #087351;
+}
+.section {
+  border-top: 1px solid #dceae3;
+}
+.section[open] {
+  padding-bottom: 10px;
+}
+.excerpt {
+  font-size: 11px;
+}
+.section :is(input, textarea, select),
+.panel .text,
+.panel .block {
+  font-family: inherit;
+  font-size: 12.5px;
+  line-height: 1.5;
+  margin: 5px 0;
+  font-weight: 400;
+  display: block;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  border-radius: 8px;
+  border: 1px solid #cedfd4;
+  color: #173d2e;
+  padding: 7px 8px;
+  background: #fff;
+}
+.panel .block {
+  background: #eaf7ee;
+  display: grid;
+  gap: 4px;
+}
+.panel .fields {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-inline-size: 0;
+}
+.section label {
+  display: block;
+  font-weight: 620;
+  margin: 8px 0;
+}
+.section textarea {
+  resize: vertical;
+}
+.panel .text {
+  unicode-bidi: plaintext;
+  white-space: pre-wrap;
+  text-align: start;
+}
+.panel .text[lang='ar'] {
+  font-size: 14px;
+  line-height: 1.65;
+}
+.panel .section p {
+  margin: 5px 0;
+}
+.panel .button {
+  color: #066847;
+  border: 1px solid #c9e1d4;
+  background: white;
+  padding: 6px 9px;
+  border-radius: 8px;
+  font-size: 11.7px;
+  font-weight: 630;
+  min-height: 31px;
+}
+.panel .button:hover {
+  background: #def3e4;
+}
+.panel .button[aria-pressed='true'] {
+  color: white;
+  border-color: #086347;
+  background: #086347;
+}
+.panel :is(button, select, summary, input, textarea, a):focus-visible {
+  outline: 2px solid #087a50;
+  outline-offset: 2px;
+}

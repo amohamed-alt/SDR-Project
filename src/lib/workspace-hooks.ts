@@ -11,16 +11,18 @@ import {bindReplyEvidence,readLabel} from "./reply-evidence.ts";
 import {emptyEvidence,type ReplyEvidence} from "./reply-options.ts";
 import {copyAngle} from "./workspace-copy-angles.ts";
 import {confirmedCta, type CtaArm} from "./cta-test.ts";
+import {captureTrigger} from "./trigger-capture.ts";
+import type {TriggerStamp} from "./trigger-snapshot.ts";
 import type {WorkspaceTask} from "./workspace-task-types.ts";
 
 const channels=["email","whatsapp","linkedin"] as const;
 type Channel=typeof channels[number];
 type Variant={ctaV1?:CtaArm;example?:ExampleId;label:string;lang:string;market:string;sector:string;news:boolean};
-type Touch=Variant&SendStamp&{account?:string;operator?:"rep"|"manager";channel:Channel;person:string;owner:string};
+type Touch=Variant&SendStamp&{account?:string;operator?:"rep"|"manager";channel:Channel;person:string;owner:string;trigger?:TriggerStamp};
 type MeetingLink={companyId?:string;id:string;ownerId:string;scheduledEnd?:number;operator?:MeetingRef["operator"]};
 type Crm=Pick<typeof import("./hubspot.ts"),"batchRead"|"readAssociations">;
 type Outcome="held"|"upcoming"|"changed"|"noShows"|"unverified";
-export type HookRow=Omit<Touch,"at"|"person"|"account"|"firm">&Record<Outcome,number>&{
+export type HookRow=Omit<Touch,"at"|"person"|"account"|"firm"|"trigger">&Record<Outcome,number>&{
   companies?:CompanySummary;
   evidence?:ReturnType<typeof emptyEvidence>;
   people:number;sent:number;replies:number;positive:number;meetings:number;fullWindow:number;qualified:number;notQualified:number;
@@ -65,7 +67,22 @@ export async function rememberDraft(t:Pick<WorkspaceTask,"owner"|"id"|"contactId
  }
 }
 type Message={companyId?:string;taskId:string;contactId:string;channel:Channel;body:string;subject?:string;ctaTest?:string|null};
-export async function trackTouch(owner:string,m:Message,root?:string,delegated=false){
+type ConnectedCall={channel:"call";taskId:string;contactId:string;companyId:string;activityId:string;body:string;at:number};
+export async function trackTouch(owner:string,m:Message|ConnectedCall,root?:string,delegated:boolean|null=false,task?:WorkspaceTask|null){
+ if(m.channel==="call"){
+   const at=m.at,base=folder(root),account=accountKey(owner,m.contactId,m.companyId);
+   if(!account||!task||task.owner!==owner||task.id!==m.taskId||task.contactId!==m.contactId||task.companyId!==m.companyId||
+      !/^[1-9]\d{0,19}$/.test(m.activityId)||!Number.isSafeInteger(at)||at<=0||at>Date.now()+1000)return;
+   const k=sha("confirmed-call-v1",owner,m.activityId),person=sha(owner,m.contactId);
+   const trigger=await captureTrigger(owner,m,task,at,root);
+   const row={account,firm:sha("company-v1",m.companyId),operator:delegated===null?undefined:delegated?"manager":"rep",at,person,owner,channel:m.channel,trigger};
+   // Logged calls have their own directory. Never count them in written-message reports.
+   if(!await save(path.join(base,"connected",k),row,true))return;
+   const pointer=path.join(base,"latest",account,"call");
+   const existing=await read<{at?:number}>(pointer);
+   if(!existing?.at||existing.at<at)await save(pointer,{k,at});
+   return;
+ }
  const k=key(owner,m.taskId,m.contactId,m.channel,m.body,m.subject,m.companyId),base=folder(root);
  const test=confirmedCta(owner,m);
  const variant:Variant=test?
@@ -76,7 +93,9 @@ export async function trackTouch(owner:string,m:Message,root?:string,delegated=f
  // A separate, server-only key can recognize repeated outreach across
  // products and owners. It never participates in CRM reply attribution.
  const firm=m.companyId&&/^[1-9]\d{0,19}$/.test(m.companyId)?sha("company-v1",m.companyId):undefined;
- const row:Touch={...variant,account,firm,operator:delegated?"manager":"rep",at:Date.now(),person,owner,channel:m.channel};
+ const at=Date.now();
+ const trigger=await captureTrigger(owner,m,task,at,root);
+ const row:Touch={...variant,account,firm,operator:delegated?"manager":"rep",at,person,owner,channel:m.channel,...(trigger?{trigger}:{})};
  if(!await save(path.join(base,"sent",k),row,true))return;
  await save(path.join(base,"latest",account??person,m.channel),{k});
 }
@@ -112,10 +131,13 @@ export async function trackOutcome(owner:string,contactId:string,outcome:"reply"
  let pack:ReplyEvidence["pack"];
  const reported=outcome!=="meeting"&&reply?Math.min(Date.now(),reply.at):Date.now();
  let latest="",at=reported-14*day;
- for(const c of channel?[channel]:channels){
+ // A later confirmed conversation takes precedence over a written message
+ // for a booking only. Replies still match the actual reported channel.
+ const eligible:readonly (Channel|"call")[]=channel?[channel]:outcome==="meeting"?["call",...channels]:channels;
+ for(const c of eligible){
   const link=await read<{k:string}>(path.join(base,"latest",account??person,c));
   if(!link||!/^[a-f0-9]{64}$/.test(link.k))continue;
-  const row=await read<Touch>(path.join(base,"sent",link.k));
+  const row=await read<Omit<Touch,"channel">&{channel:Channel|"call"}>(path.join(base,c==="call"?"connected":"sent",link.k));
   if(row&&row.person===person&&row.account===account&&row.channel===c&&row.owner===owner&&row.at>at&&row.at<=reported){
     at=row.at;latest=link.k;
     pack=row.example&&caseIds.includes(row.example)&&(row.lang==="en"||row.lang==="ar")

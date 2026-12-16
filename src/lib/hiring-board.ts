@@ -2,11 +2,11 @@ import type { DiscoveredJob, HiringSource } from "./hiring-signals-core.ts";
 
 type FetchBoard = <T>(url: string) => Promise<T>;
 
-export async function scanBoard(source: HiringSource, fetchJson: FetchBoard): Promise<ScanResponse> {
+export async function scanBoard(source: HiringSource, fetchJson: FetchBoard, includeDescription = false): Promise<ScanResponse> {
   if (source.kind === "greenhouse") return scanGreenhouse(source, fetchJson);
-  if (source.kind === "lever") return scanLever(source, fetchJson);
+  if (source.kind === "lever") return scanLever(source, fetchJson, includeDescription);
   if (source.kind === "smartrecruiters") return scanSmartRecruiters(source, fetchJson);
-  if (source.key.startsWith("ashby:")) return scanAshby(source, fetchJson);
+  if (source.key.startsWith("ashby:")) return scanAshby(source, fetchJson, includeDescription);
   if (source.key.startsWith("recruitee:")) return scanRecruitee(source, fetchJson);
   if (source.key.startsWith("workable:")) return scanWorkable(source, fetchJson);
   throw Error("Unsupported public board");
@@ -32,6 +32,7 @@ interface GreenhouseResponse {
 }
 
 interface LeverPosting {
+  descriptionPlain?: string;
   id?: string;
   text?: string;
   hostedUrl?: string;
@@ -62,6 +63,7 @@ interface SmartRecruitersResponse {
 
 interface AshbyResponse {
   jobs?: Array<{
+    descriptionPlain?: string;
     id?: string;
     title?: string;
     location?: string;
@@ -150,7 +152,7 @@ async function scanGreenhouse(source: HiringSource, fetchJson: FetchBoard): Prom
   return { jobs, sourceUrl: endpoint, confidence: "high", reliableEmpty: true };
 }
 
-async function scanLever(source: HiringSource, fetchJson: FetchBoard): Promise<ScanResponse> {
+async function scanLever(source: HiringSource, fetchJson: FetchBoard, includeDescription: boolean): Promise<ScanResponse> {
   const european = /jobs\.eu\.lever\.co|api\.eu\.lever\.co/i.test(source.url);
   const host = european ? "api.eu.lever.co" : "api.lever.co";
   const endpoint = `https://${host}/v0/postings/${encodeURIComponent(source.key)}?mode=json`;
@@ -163,6 +165,7 @@ async function scanLever(source: HiringSource, fetchJson: FetchBoard): Promise<S
     department: job.categories?.department || job.categories?.team || "",
     url: job.hostedUrl || job.applyUrl || source.url,
     postedAt: isoFromMillis(job.createdAt),
+    ...(includeDescription && typeof job.descriptionPlain === "string" ? {description:job.descriptionPlain.slice(0,2500)} : {}),
   }));
   return { jobs, sourceUrl: endpoint, confidence: "high", reliableEmpty: true };
 }
@@ -186,7 +189,7 @@ async function scanSmartRecruiters(source: HiringSource, fetchJson: FetchBoard):
   return { jobs, sourceUrl: endpoint, confidence: "high", reliableEmpty: true };
 }
 
-async function scanAshby(source: HiringSource, fetchJson: FetchBoard): Promise<ScanResponse> {
+async function scanAshby(source: HiringSource, fetchJson: FetchBoard, includeDescription: boolean): Promise<ScanResponse> {
   const key = source.key.replace(/^ashby:/, "");
   if (!key) throw new Error("Ashby job-board key could not be determined");
   const endpoint = `https://api.ashbyhq.com/posting-api/job-board/${encodeURIComponent(key)}`;
@@ -201,6 +204,7 @@ async function scanAshby(source: HiringSource, fetchJson: FetchBoard): Promise<S
       department: job.department || job.team || "",
       url: job.jobUrl || job.applyUrl || source.url,
       postedAt: isoIfDate(job.publishedAt),
+      ...(includeDescription && typeof job.descriptionPlain === "string" ? {description:job.descriptionPlain.slice(0,2500)} : {}),
     }));
   return { jobs, sourceUrl: endpoint, confidence: "high", reliableEmpty: true };
 }

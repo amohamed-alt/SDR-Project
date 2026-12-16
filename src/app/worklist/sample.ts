@@ -128,12 +128,39 @@ export function sample() {
         jobs: [
           {
             title: i === 0 ? 'Customer Success Manager' : 'Math Teacher',
+            excerpt:
+              i === 0
+                ? 'Handle customer complaints, resolve issues and review customer feedback.'
+                : 'Teach math classes and prepare lesson plans.',
             postedAt: dateFrom(-2),
             location: 'Dubai',
             url: 'https://example.org/jobs/opening',
           },
         ],
       }
+  }
+  if (tasks[4]?.hiring) {
+    const h = tasks[4].hiring
+    h.jobs[0].title = 'Graduate Development Program'
+    h.jobs[0].excerpt = 'Review invoices and coordinate customer service requests.'
+    h.graduate = {
+      kind: 'graduate',
+      title: h.jobs[0].title,
+      url: h.jobs[0].url,
+      postedAt: h.jobs[0].postedAt,
+    }
+    h.applyVia = 'form'
+    h.applyUrl = h.sourceUrl
+    h.changes = [
+      {
+        kind: 'application',
+        before: 'HR email',
+        after: 'CV form',
+        previousAt: dateFrom(-4) + 'T10:00:00+03:00',
+        previousUrl: h.sourceUrl,
+        url: h.sourceUrl,
+      },
+    ]
   }
   tasks.push({
     ...tasks[0],

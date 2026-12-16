@@ -5,6 +5,7 @@ import { workspaceTasks } from "@/lib/workspace-tasks";
 import { auditDelegation, repScope } from "@/lib/workspace-delegation";
 import { taskReadOwner } from "@/lib/workspace-task-scope";
 import { taskHiring } from "@/lib/task-hiring";
+import { attachHiringReviews } from "@/lib/hiring-review";
 import { withMailReceipts } from "@/lib/workspace-gmail";
 
 export const runtime = "nodejs";
@@ -26,6 +27,7 @@ export function GET(req:NextRequest) {
     const query = list.parse(Object.fromEntries(req.nextUrl.searchParams));
     const owner = taskReadOwner(req,actor,query.owner);
     const page=await workspaceTasks.list(owner,query.scope,query.after,new Date(),query.paging==="stable");
+    await attachHiringReviews(page.tasks);
     const eligible=page.tasks.filter(t=>t.ats?.linked&&t.insights&&!t.doNotContact&&!t.ownershipConflict&&
       ![t.leadStatus,t.companyLeadStatus].includes("UNQUALIFIED"));
     if(eligible.length) {

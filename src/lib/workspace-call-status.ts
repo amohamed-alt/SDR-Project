@@ -15,6 +15,7 @@ type Dependencies = {
   receipt?: typeof acceptedDialTime;
   providerCalls?: ()=>Promise<MaqsamCallRecord[]>;
   includeActivityId?: boolean;
+  confirmedConnection?: (task:WorkspaceTask,id:string,at:number)=>Promise<void>;
 };
 
 export const callMatchFields = ["hs_timestamp","hs_call_direction","hs_call_to_number","hs_call_status","hubspot_owner_id","hs_call_disposition"];
@@ -31,7 +32,7 @@ export function matchesRecordedCall(row:HubSpotRecord, task:WorkspaceTask, start
 
 // A matching native HubSpot entry is evidence of an attempt. Never synthesize
 // an outcome or write a second activity from the dial request.
-export async function callStatus(owner:SdrKey,taskId:string,{crm,lookup,receipt=acceptedDialTime,providerCalls,includeActivityId}:Dependencies) {
+export async function callStatus(owner:SdrKey,taskId:string,{crm,lookup,receipt=acceptedDialTime,providerCalls,includeActivityId,confirmedConnection}:Dependencies) {
   const task=await lookup(owner,taskId);
   if(!task || task.id!==taskId || task.owner!==owner || task.type!=="CALL" ||
       !task.contactId || task.doNotContact!==false || !["NOT_STARTED","IN_PROGRESS","WAITING","DEFERRED"].includes(task.status)) {
@@ -65,6 +66,9 @@ export async function callStatus(owner:SdrKey,taskId:string,{crm,lookup,receipt=
     if(providerCalls&&task.companyId&&kind){
       const ts=String(p.hs_timestamp);
       await recordTrial(task,{id:row.id,kind,at:/^\d{13}$/.test(ts)?Number(ts):Date.parse(ts)});
+      if(kind==="connected" && !task.ownershipConflict && complete.size===ids.length && ids.every(id=>complete.has(id)))
+        await confirmedConnection?.(task,row.id,/^\d{13}$/.test(ts)?Number(ts):Date.parse(ts))
+        .catch(()=>console.warn("Connected call attribution unavailable."));
       return {status:"logged",outcome:kind,...target};
     }
     return {status:"logged",...evidence,...target};

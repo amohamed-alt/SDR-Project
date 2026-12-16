@@ -4,6 +4,7 @@ import { outreachActor } from "@/lib/workspace-auth";
 import { auditDelegation, repApi, repScope } from "@/lib/workspace-delegation";
 import { crmId, taskJson } from "@/lib/workspace-task-api";
 import { callStatus } from "@/lib/workspace-call-status";
+import { trackTouch } from "@/lib/workspace-hooks";
 import { listMaqsamCalls } from "@/lib/maqsam-calls";
 import * as crm from "@/lib/hubspot";
 import { getWorkspaceTask } from "@/lib/workspace-tasks";
@@ -25,7 +26,10 @@ function reply(code: string, status: number, details?:Awaited<ReturnType<typeof 
 export async function GET(request: NextRequest) {
   return repApi(request, "activity", async ({owner}) => {
     const taskId=crmId.parse(request.nextUrl.searchParams.get("taskId"));
-    return taskJson(await callStatus(owner,taskId,{lookup:getWorkspaceTask,crm,providerCalls:listMaqsamCalls,includeActivityId:true}));
+    return taskJson(await callStatus(owner,taskId,{lookup:getWorkspaceTask,crm,providerCalls:listMaqsamCalls,includeActivityId:true,
+      confirmedConnection:(task,activityId,at)=>trackTouch(owner,{channel:"call",contactId:task.contactId,
+        taskId:task.id,companyId:task.companyId,body:"",activityId,at},undefined,null,task),
+    }));
   });
 }
 

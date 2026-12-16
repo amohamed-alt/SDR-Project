@@ -4,6 +4,8 @@ import {privateBriefText} from "@/lib/private-brief";
 import {CheckCircle2,BookCheck,Copy} from "lucide-react";
 import type {Channel} from "@/lib/outreach-copy";
 import type {WorkspaceTask} from "@/lib/workspace-task-types";
+import {hiringBrief} from "@/lib/recruiting-brief";
+import {isTrigger,triggerLabels} from "@/lib/trigger-snapshot";
 import {repHeaders,type ManagerMode} from "@/lib/rep-view";
 import ui from "./OutreachHome.module.css";
 import s from "./WorkspaceLog.module.css";
@@ -17,6 +19,8 @@ export function WorkspaceLog({task,channel,body,consent,disabled,lock,logged,mar
   disabled:boolean;lock:(pending:boolean)=>void;logged:boolean;mark:(outcome?:string,reused?:boolean)=>void;
 }){
   const [outcome,choose]=useState(""),[error,report]=useState("");
+  const [used,selectHook]=useState("");
+  const hooks=channel==="call" ? hiringBrief(task)?.hooks.filter(isTrigger) : undefined;
   const pending=useRef(false);
   const [sentText,editSent]=useState(body);
   const review=useRef<HTMLDetailsElement>(null);
@@ -66,6 +70,7 @@ export function WorkspaceLog({task,channel,body,consent,disabled,lock,logged,mar
   if(!task.companyId||!task.contactId||(call&&(task.type!=="CALL"||!task.phone)))return null;
   if(logged)return <div className={s.box} role="status"><CheckCircle2 size={16}/> {call?"Call":names[channel]} {simulate?"log simulated. HubSpot is unchanged.":"logged in HubSpot"}{call&&provider&&<strong> · Maqsam · {provider}</strong>}</div>;
   const internal=!call&&privateBriefText(sentText);
+  const callOpening=call&&outcome==="connected"&&isTrigger(used)&&hooks?.includes(used)?used:undefined;
   const ready=call?!!outcome&&sync!=="checking":(simulate||!!handoff)&&!internal&&!!sentText.trim()&&sentText.length<=5000&&(channel!=="whatsapp"||consent);
   async function copyLinkedIn(){
     if(!ready||disabled||pending.current||!expiresAt||expiresAt<=Date.now())return;
@@ -86,7 +91,8 @@ export function WorkspaceLog({task,channel,body,consent,disabled,lock,logged,mar
     const payload={taskId:task.id,companyId:task.companyId,contactId:task.contactId,channel,confirm:true,
       ...(call?{outcome,...(comment?.dirty?{comment:comment.text.trim()}:{}),...(task.trials?.attempts?{attempt:task.trials.attempts+1}:{})}:{body:sentText,consent,handoff})};
     try{
-      const r=await fetch("/api/workspace/activity",{method:"POST",headers:{"Content-Type":"application/json",...repHeaders(task.owner,managerMode)},body:JSON.stringify(payload)});
+      const r=await fetch("/api/workspace/activity",{method:"POST",headers:{"Content-Type":"application/json",...repHeaders(task.owner,managerMode),
+        ...(callOpening?{"x-workspace-call-trigger":callOpening}:{})},body:JSON.stringify(payload)});
       const data=await r.json();
       if(r.ok&&data.logged){
         if(call)comment?.finish();
@@ -118,6 +124,11 @@ export function WorkspaceLog({task,channel,body,consent,disabled,lock,logged,mar
           <option value="voicemail">Left voicemail</option><option value="wrong_number">Wrong number</option>
         </select></label>:<strong>{simulate?names[channel]+" activity":"Did you send this to "+(task.firstName||task.company)+" on "+names[channel]+"?"}</strong>}
       {call&&comment&&<CommentField value={comment.text} onChange={comment.edit} disabled={disabled} practice={simulate}/>}
+      {call&&outcome==="connected"&&!!hooks?.length&&<label>Opening used
+        <select aria-label="Call opening used" value={used} disabled={disabled} onChange={e=>selectHook(e.target.value)}>
+          <option value="">Other or unknown</option>
+          {hooks.map(k=><option key={k} value={k}>{triggerLabels[k]}</option>)}
+        </select></label>}
       <button className={call||simulate?ui.secondary:ui.primary} type="button" disabled={!ready||disabled} onClick={submit}><BookCheck size={16} aria-hidden/>
         {simulate?"Simulate "+names[channel]+" log":"Log "+names[channel]+" in HubSpot"}
       </button>

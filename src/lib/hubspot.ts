@@ -327,10 +327,10 @@ export async function searchAll(
 
 /** A bounded page using the same portal-wide search throttle as the dashboard. */
 export function searchWorkspacePage(
-  objectType: "tasks" | "contacts",
+  objectType: "tasks" | "contacts" | "companies" | "calls",
   properties: readonly string[],
   filters: SearchFilter[],
-  sort: "hs_timestamp" | "hs_object_id",
+  sort: "hs_timestamp" | "hs_object_id" | "-hs_timestamp" | "-hs_object_id",
   limit: number,
   after?: string,
 ) {
@@ -384,7 +384,7 @@ function onlyMissingAssociationSources(response: AssociationResponse, batch: Ass
 
 // A batch OBJECT_NOT_FOUND is not evidence of zero calls. Check one source
 // directly before accepting an empty history for an assignment.
-export async function confirmEmptyHistory(from:"companies"|"contacts"|"tasks",to:OutreachObject|"meetings"|"tasks"|"companies"|"contacts"|"notes",id:string) {
+export async function confirmEmptyHistory(from:"companies"|"contacts"|"tasks",to:OutreachObject|"meetings"|"tasks"|"companies"|"contacts"|"notes"|"deals",id:string) {
   if (!/^[1-9]\d*$/.test(id)) return false;
   const data = await hubspotRequest<{results?:unknown[]; paging?:unknown; errors?:unknown[]; numErrors?:number; status?:string}>(
     `/crm/v4/objects/${from}/${id}/associations/${to}?limit=1`, {}, 0,

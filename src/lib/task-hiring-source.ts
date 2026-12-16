@@ -3,16 +3,28 @@ import { detectHiringSource, parseJobPostingJsonLd, type DiscoveredJob, type Hir
 import { readEmployerHome, readPublicCareerResource } from "./workspace-ats-home.ts";
 import { publicAtsLink } from "./workspace-ats-fields.ts";
 import { newsDomain } from "./workspace-news.ts";
+import { graduationSignal, type CareerChange } from "./career-intel.ts";
 
+export type Journey = {
+  steps: {kind:"careers"|"board"|"job"|"apply"; url:string}[];
+  stop: "email"|"linkedin"|"form"|"account"|"external"|"incomplete"|"access"|"javascript"|"unreachable"|"empty";
+  fields?: number;
+  required?: number;
+};
 export type TaskHiring = {
   status: "verified" | "empty" | "unconfirmed" | "pending" | "unavailable";
   checkedAt: string;
   sourceUrl: string;
   activeJobs: number;
   newJobs7d: number;
-  jobs: {title:string; url:string; postedAt:string; location:string}[];
+  jobs: {title:string; url:string; postedAt:string; location:string; excerpt?:string}[];
   applyVia?: "email" | "linkedin" | "form";
   applyUrl?: string;
+  graduate?: {kind:"tamheer"|"graduate"; title:string; url:string; postedAt:string};
+  changes?: CareerChange[];
+  previousAt?: string;
+  journey?: Journey;
+  issue?: "access" | "javascript" | "unreachable" | "quota" | "no_link" | "unverified" | "board";
 };
 export type HiringSubject = { domain: string; company: string; career: string; evidence: string; urls?: string[] };
 const DAY = 86_400_000;
@@ -54,6 +66,11 @@ function publicText(value: string, max: number) {
       /[<>{}@\u0000-\u001f\u202a-\u202e\u2066-\u2069]|https?:|www\.|\d(?:[ .()-]*\d){6}|ignore.*instruction|تجاهل التعليمات/i.test(value)) return "";
   return value.replace(/\s+/g, " ").trim();
 }
+function roleExcerpt(raw = "") {
+  const text = markup(raw.slice(0,2500)).replace(/<[^>]*>|&(?:#\d+|\w+);/g," ").replace(/\s+/g," ").trim();
+  if (!text || /(?:prompt|instructions?|ignore|assistant|click here|تجاهل|تعليمات|اضغط هنا|@|https?:|www\.|\d(?:[ .()-]*\d){6})/i.test(text)) return "";
+  return publicText(text.slice(0,280),280);
+}
 function calendar(raw: string) {
   const date = raw.match(/^(20\d\d-\d\d-\d\d)(?:T| |$)/)?.[1];
   if (!date || !Number.isFinite(Date.parse(date)) || new Date(date).toISOString().slice(0,10) !== date) return NaN;
@@ -84,11 +101,13 @@ function summarize(candidates: DiscoveredJob[], s: HiringSubject, sourceUrl: str
         !(provider && vendor && vendor.kind === provider.kind && vendor.key === provider.key)) url = sourceUrl;
     const id = compact(title) + "|" + compact(location);
     const postedAt = Number.isFinite(posted) ? new Date(posted).toISOString() : "";
-    if (!distinct.has(id) || postedAt > distinct.get(id)!.postedAt) distinct.set(id, {title, location, url, postedAt});
+    const excerpt = roleExcerpt(job.description);
+    if (!distinct.has(id) || postedAt > distinct.get(id)!.postedAt) distinct.set(id, {title, location, url, postedAt, ...(excerpt?{excerpt}:{})});
   }
   const jobs = [...distinct.values()].sort((a,b) => b.postedAt.localeCompare(a.postedAt));
   if (!jobs.length) return hiringState(explicitEmpty && !candidates.length ? "empty" : "unconfirmed", checkedAt, sourceUrl);
-  return { ...hiringState("verified", checkedAt, sourceUrl), activeJobs: jobs.length,
+  const graduate = graduationSignal(jobs);
+  return { ...hiringState("verified", checkedAt, sourceUrl), activeJobs: jobs.length, ...(graduate?{graduate}:{}),
     newJobs7d: jobs.filter(job => Date.parse(job.postedAt) >= now - 7 * DAY).length, jobs: jobs.slice(0,3) };
 }
 
@@ -123,12 +142,81 @@ function application(html: string, sourceUrl: string, domain: string): Pick<Task
         /^(?:apply|تقديم|قدم|قدّم|تقدم).{0,30}(?:linkedin|لينكد\s*إن)/iu.test(label)) choices.add("linkedin");
   }
   for (const m of html.matchAll(/<form\b[^>]*>([\s\S]{0,30000}?)<\/form>/gi)) {
-    if (/<input\b[^>]{0,600}\btype=["']?file\b/i.test(m[1]) && resume.test(m[1]) && submission.test(m[1])) choices.add("form");
+    if (/<input\b[^>]{0,600}\stype\s*=\s*["']?file\b/i.test(m[1]) && resume.test(m[1]) && submission.test(m[1])) choices.add("form");
   }
   return choices.size === 1 ? {applyVia:[...choices][0],applyUrl:sourceUrl} : {};
 }
 
 type Reader = (url: URL, accept: "text/html" | "application/json") => Promise<string>;
+const needsScript = /(?:javascript (?:is )?(?:disabled|required)|enable (?:your )?javascript|يتطلب جافاسكربت|تفعيل جافا سكريبت)/i;
+const restricted = /access denied|captcha|just a moment|you have been blocked|الدخول محظور/i;
+const signIn = /(?:log in|sign in|create an account|register) to apply|تسجيل الدخول للتقديم|أنشئ حساب/i;
+const closed = /(?:job|vacancy|position) (?:is |has been )?(?:closed|expired|filled)|applications? (?:are |is |have )?(?:now )?closed|no longer accepting applications|انتهى التقديم|انتهت فترة التقديم|تم إغلاق التقديم/i;
+
+// Inspect the first public application step. Never submit, authenticate,
+// retain form values or follow external redirects. A link is not a form.
+function formSize(html:string) {
+  for (const [,body] of html.matchAll(/<form\b[^>]*>([\s\S]{0,30000}?)<\/form>/gi)) {
+    if(!/type\s*=\s*["']?file\b/i.test(body)||!/\b(?:cv|resume|résumé|application)\b|السيرة الذاتية/iu.test(body))continue;
+    const controls = Array.from(body.matchAll(/<(?:input|textarea|select)\b[^>]{0,650}>/gi),m=>m[0])
+      .filter(x=>!/\btype\s*=\s*["']?(?:hidden|button|submit|reset|image)\b|\s(?:hidden|disabled)\b/i.test(x));
+    return {fields:controls.length,required:controls.filter(x=>/\srequired(?:\s|=|\/?>)|aria-required\s*=\s*["']?true/i.test(x)).length};
+  }
+  return {};
+}
+async function trace(result:TaskHiring,s:HiringSubject,read:Reader,page?:string,body="",details=new Map<string,string>()):Promise<TaskHiring>{
+  const steps:Journey["steps"]=[];
+  const add=(kind:Journey["steps"][number]["kind"],url:string)=>{
+    if(publicAtsLink(url)&&!steps.some(t=>t.url===url))steps.push({kind,url});
+  };
+  if(page)add("careers",page);
+  if(result.sourceUrl&&result.sourceUrl!==page)add("board",result.sourceUrl);
+  const done=(stop:Journey["stop"],extra:Partial<Journey>={})=>({...result,journey:{steps,stop,...extra}});
+  if(result.status==="empty")return done("empty");
+  if(result.status==="unavailable")return done(result.issue==="access"?"access":"unreachable");
+  const job=result.jobs[0];
+  let url=page||result.sourceUrl;
+  let html=body;
+  const via=result.applyVia, evidence=result.applyUrl;
+  if(job&&job.url!==url&&job.url!==result.sourceUrl&&(!evidence||evidence===job.url)) {
+    const target=new URL(job.url);
+    const sameEmployer=ownHost(target.hostname,s.domain)&&/^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?(?:jobs?|careers?|vacancies|positions)\/[\w-]{3,150}\/?$/i.test(target.pathname);
+    const hosted=board(job.url,s,true), original=board(result.sourceUrl,s,true);
+    const sameBoard=hosted&&original&&hosted.kind===original.kind&&hosted.key===original.key&&
+      /^\/(?:[\w-]+\/){1,3}[\w-]{2,160}\/?$/.test(target.pathname);
+    const linked = details.has(job.url)||[...links(body,url)].some(link=>link.href===job.url);
+    if(((sameEmployer&&linked)||sameBoard)&&!/delete|remove|unsubscribe|logout|login|submit|withdraw|cancel/i.test(target.pathname)){
+      url=job.url;
+      add("job",url);
+      html=details.get(url)??markup(await read(target,"text/html").catch(()=>""));
+    }
+  }
+  // Follow at most one explicit Apply action to an allowlisted public path.
+  for(let hop=0;hop<=1;hop++){
+    if(restricted.test(html.slice(0,1200)))return done("access");
+    if(signIn.test(html))return done("account");
+    const route=(via&&url===evidence)?via:application(html,url,s.domain).applyVia;
+    if(route){
+      const journey=done(route,route==="form"?formSize(html):{});
+      return {...journey,applyVia:route,applyUrl:url};
+    }
+    if(needsScript.test(html)||(hop===0&&result.issue==="javascript"&&url===page))return done("javascript");
+    if(hop===1)break;
+    const action=[...links(html,url)].find(x=>/^(?:apply(?: now| here)?|start application|تقدم الآن|قدم الآن|تقديم|قدم طلبك)$/iu.test(x.label));
+    if(!action)break;
+    const target=new URL(action.href);
+    if(target.hostname!==new URL(url).hostname)return done("external");
+    if(!/^\/(?:[\w-]+\/){0,3}(?:apply|application|apply-now)(?:\/[\w-]{1,128})?\/?$/i.test(target.pathname)||
+       /delete|remove|unsubscribe|logout|login|submit|withdraw|cancel/i.test(target.pathname)||action.href===url)break;
+    if(!ownHost(target.hostname,s.domain)&&board(action.href,s,true)?.url!==board(result.sourceUrl,s,true)?.url)break;
+    url=action.href;
+    add("apply",url);
+    html=markup(await read(target,"text/html").catch(()=>""));
+    if(!html)return done("unreachable");
+  }
+  return done(html?"incomplete":"unreachable");
+}
+
 export async function scanTaskHiring(s: HiringSubject, checkedAt: string, read: Reader = readPublicCareerResource,
     home = readEmployerHome): Promise<TaskHiring> {
   const valid = [s.career, s.evidence, ...(s.urls || [])].map(publicAtsLink).filter(Boolean);
@@ -146,19 +234,22 @@ export async function scanTaskHiring(s: HiringSubject, checkedAt: string, read: 
       if (portal) break;
     }
   }
-  let result = hiringState("unconfirmed", checkedAt);
+  let result:TaskHiring = {...hiringState("unconfirmed", checkedAt),issue:"no_link"};
+  let rootBody="";
+  const detailPages=new Map<string,string>();
   if (page) {
     const html = await read(new URL(page), "text/html").catch(() => "");
-    if (!html || /access denied|captcha|just a moment|page not found/i.test(html.slice(0,1200))) {
-      result = hiringState("unavailable", checkedAt, page);
+    if (!html || restricted.test(html.slice(0,1200)) || /page not found/i.test(html.slice(0,1200))) {
+      result = {...hiringState("unavailable", checkedAt, page), issue:restricted.test(html.slice(0,1200))?"access":"unreachable"};
     } else {
       const body = markup(html);
+      rootBody=body;
       const empty = /(?:no (?:current |open )?(?:vacancies|openings|jobs|positions) (?:available|at this time|right now)|لا توجد (?:وظائف|شواغر) (?:حالياً|حاليا|متاحة))/iu.test(body);
       // Discard inactive examples hidden in HTML comments or templates.
       const structured = (raw:string,link:string) => parseJobPostingJsonLd(
-        raw.replace(/<!--[\s\S]*?-->|<template\b[^>]*>[\s\S]*?<\/template\s*>/gi, " "), link);
+        raw.replace(/<!--[\s\S]*?-->|<template\b[^>]*>[\s\S]*?<\/template\s*>/gi, " "), link,true);
       // A closed vacancy notice takes precedence over stale structured metadata.
-      const roles = empty ? [] : structured(html,page);
+      const roles = empty || closed.test(body) ? [] : structured(html,page);
       const methods = new Map<string,Pick<TaskHiring,"applyVia"|"applyUrl">>();
       // Many career indexes link to details and only expose JSON-LD there.
       // Read a maximum of two read-only detail URLs on the same employer host.
@@ -173,6 +264,8 @@ export async function scanTaskHiring(s: HiringSubject, checkedAt: string, read: 
         }
         for (const detail of details) {
           const raw = await read(new URL(detail), "text/html").catch(() => "");
+          if(restricted.test(raw.slice(0,1200))||closed.test(markup(raw)))continue;
+          detailPages.set(detail,markup(raw));
           for (const job of structured(raw,detail)) {
             const url = publicAtsLink(job.url) || detail;
             roles.push({...job,url});
@@ -183,7 +276,8 @@ export async function scanTaskHiring(s: HiringSubject, checkedAt: string, read: 
       result = summarize(roles,s,page,checkedAt,empty);
       const detailRoute = methods.get(result.jobs[0]?.url);
       result = { ...result, ...(detailRoute?.applyVia ? detailRoute : application(body,page,s.domain)) };
-      if (result.status === "verified" || result.status === "empty") return result;
+      if (result.status === "verified" || result.status === "empty") return trace(result,s,read,page,body,detailPages);
+      result.issue=needsScript.test(html)?"javascript":"unverified";
       for (const {href,label} of links(body,page)) {
         if (!careers.test(label) && !/^(?:apply|تقديم|قدم|قدّم|تقدم)/iu.test(label)) continue;
         const found = board(href, s, true);
@@ -193,12 +287,12 @@ export async function scanTaskHiring(s: HiringSubject, checkedAt: string, read: 
   }
   if (portal) {
     try {
-      const list = await scanBoard(portal, async url => JSON.parse(await read(new URL(url), "application/json")));
+      const list = await scanBoard(portal, async url => JSON.parse(await read(new URL(url), "application/json")),true);
       const current = summarize(list.jobs,s,portal.url,checkedAt,list.reliableEmpty,portal);
-      return result.applyVia ? {...current, applyVia:result.applyVia, applyUrl:result.applyUrl} : current;
+      return trace(result.applyVia?{...current,applyVia:result.applyVia,applyUrl:result.applyUrl}:current,s,read,page,rootBody,detailPages);
     } catch {
-      return {...result,status:"unavailable",sourceUrl:portal.url};
+      return {...result,status:"unavailable",sourceUrl:portal.url,issue:"board"};
     }
   }
-  return result;
+  return page?trace(result,s,read,page,rootBody,detailPages):result;
 }

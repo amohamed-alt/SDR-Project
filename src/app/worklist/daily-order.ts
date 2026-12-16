@@ -1,10 +1,15 @@
 import { type HiringBrief } from '../../lib/recruiting-brief.ts'
 import { order, type Task } from './queue.ts'
+import { careerChanges, coverageStatus } from '../../lib/career-intel.ts'
 
 export const triggers = [
   'All signals',
   'Open jobs',
   'Posted in 7 days',
+  'Graduate / Tamheer',
+  'Hiring changes',
+  'Possible repost',
+  'Careers to verify',
   'HR email',
   'LinkedIn posting',
   'LinkedIn Apply',
@@ -22,6 +27,14 @@ export function matchesSignal(type: Trigger, t: Task, b?: HiringBrief | null) {
       return !!b.job
     case 'Posted in 7 days':
       return !!b.job && !!t.raw.hiring?.newJobs7d
+    case 'Graduate / Tamheer':
+      return !!b.job && !!t.raw.hiring?.graduate
+    case 'Hiring changes':
+      return !!careerChanges(t.raw).length
+    case 'Possible repost':
+      return careerChanges(t.raw).some(c => c.kind === 'repost')
+    case 'Careers to verify':
+      return ['review','missing'].includes(coverageStatus(t.raw).status)
     case 'HR email':
       return b.methods.includes('recruitment_email')
     case 'LinkedIn posting':
@@ -61,6 +74,8 @@ export function dailyOrder(briefs: Map<string, HiringBrief | null>, now = Date.n
     if (group === 2 || group === 3) {
       const signal = (briefs.get(b.id)?.priority || 0) - (briefs.get(a.id)?.priority || 0)
       if (signal) return signal
+      const graduate = (t:Task) => Number(!!(briefs.get(t.id)?.job && t.raw.hiring?.graduate && t.raw.owner==='daniel'))
+      if (graduate(a) !== graduate(b)) return graduate(b)-graduate(a)
     }
     return order(a, b)
   }

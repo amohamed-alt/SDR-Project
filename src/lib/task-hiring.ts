@@ -5,6 +5,7 @@ import { shouldExcludeHiringCompany } from "./hiring-signals-core.ts";
 import { publicAtsLink, type WorkspaceAtsInfo } from "./workspace-ats-fields.ts";
 import { newsDomain } from "./workspace-news.ts";
 import { hiringState, scanTaskHiring, type HiringSubject, type TaskHiring } from "./task-hiring-source.ts";
+import { createCareerHistory } from "./task-hiring-history.ts";
 export type { TaskHiring } from "./task-hiring-source.ts";
 
 type Task = {
@@ -12,7 +13,8 @@ type Task = {
   recruiting?: { links: { url: string }[] };
   doNotContact?: boolean; ownershipConflict?: boolean; status?: string;
 };
-type Item = { key: string; subject: HiringSubject; due: number; id: string };
+type Item = { key: string; subject: HiringSubject; due: number; id: string; identity:string };
+const filename = "daily-career-signals-v1.json";
 const dayAt = (ms: number) => new Date(ms + 3 * 3_600_000).toISOString().slice(0,10); // Riyadh
 function companyItem(task: Task): Item | null {
   if (!task.companyId || !task.ats?.linked || task.ownershipConflict || task.doNotContact || task.status === "COMPLETED") return null;
@@ -21,7 +23,28 @@ function companyItem(task: Task): Item | null {
   const urls = task.recruiting?.links?.slice(0,8).map(link => publicAtsLink(link.url)).filter(Boolean) || [];
   const subject = {domain, company:task.company, career:publicAtsLink(task.ats.careerUrl), evidence:publicAtsLink(task.ats.evidenceUrl), urls};
   const key = createHash("sha256").update(JSON.stringify([task.companyId, subject])).digest("hex");
-  return {key, subject, due:Date.parse(task.due || "") || Infinity, id:task.companyId};
+  const identity=createHash("sha256").update(JSON.stringify([task.companyId,domain])).digest("hex");
+  return {key, subject, identity, due:Date.parse(task.due || "") || Infinity, id:task.companyId};
+}
+
+// A pre-send check never queues a scan or changes the saved evidence. Routes
+// can run in different server bundles, so consult the shared volume as well.
+export async function cachedTaskHiring(task:Task, directory=process.env.SDR_WORKSPACE_DIR??"/app/data/workspace", now=Date.now()):Promise<TaskHiring|undefined> {
+  if(process.env.DEMO_MODE==="true"||process.env.SDR_DAILY_CAREERS==="false")return;
+  const item=companyItem(task);
+  if(!item)return;
+  try {
+    const saved=JSON.parse(await readFile(/* turbopackIgnore: true */ path.join(directory,filename),"utf8"));
+    if(saved.day!==dayAt(now)||!Array.isArray(saved.results))return;
+    const h=saved.results.find((entry:unknown[])=>entry[0]===item.key)?.[1] as TaskHiring | undefined;
+    if(h&&Array.isArray(h.jobs)&&Date.parse(h.checkedAt)<=now&&dayAt(Date.parse(h.checkedAt))===saved.day)return h;
+  } catch { return; }
+}
+
+async function snapshot(file:string,value:unknown){
+  const temp=file+"."+randomUUID();
+  await writeFile(/* turbopackIgnore: true */ temp,JSON.stringify(value),{encoding:"utf8",mode:0o600});
+  await rename(/* turbopackIgnore: true */ temp, /* turbopackIgnore: true */ file);
 }
 
 // Single-flight jobs for the current Worklist, not a sweep of all CRM companies.
@@ -34,7 +57,9 @@ export function createTaskHiring(options: {
   const scan = options.scan ?? scanTaskHiring;
   const limit = options.limit ?? 600;
   const dir = options.directory ?? process.env.SDR_WORKSPACE_DIR ?? "/app/data/workspace";
-  const file = path.join(dir, "daily-career-signals-v1.json");
+  const file = path.join(dir, filename);
+  const historyFile=path.join(dir,"career-history-v1.json");
+  const history=createCareerHistory(), identities=new Map<string,string>();
   const cache = new Map<string,TaskHiring>(), waiting = new Map<string,Item>();
   const running = new Set<string>();
   let currentDay = "", ready: Promise<void> | undefined, writing = Promise.resolve();
@@ -42,20 +67,41 @@ export function createTaskHiring(options: {
   function refreshDay() {
     const today = dayAt(now());
     if (currentDay === today) return;
+    if(cache.size) {
+      for(const [key,h] of cache){
+        const identity=identities.get(key);
+        if(identity)history.add(identity,h);
+      }
+      // Rotate once a day, not once per completed request.
+      const records=history.entries(now());
+      writing=writing.then(async()=>{
+        await mkdir(/* turbopackIgnore: true */ dir,{recursive:true,mode:0o700});
+        await snapshot(historyFile,records);
+      }).catch(()=>console.warn("Career history could not be saved."));
+    }
     currentDay = today;
     cache.clear();
+    identities.clear();
     waiting.clear();
   }
 
   async function restore() {
     refreshDay();
     try {
+      history.restore(JSON.parse(await readFile(/* turbopackIgnore: true */ historyFile,"utf8")),now());
+    } catch { /* No reliable baseline yet. */ }
+    try {
       const saved = JSON.parse(await readFile(/* turbopackIgnore: true */ file,"utf8"));
-      if (saved.day !== currentDay || !Array.isArray(saved.results)) return;
-      for (const [key,value] of saved.results.slice(0,limit)) {
-        if (/^[a-f0-9]{64}$/.test(key) && Array.isArray(value?.jobs) &&
-            dayAt(Date.parse(value.checkedAt)) === currentDay && Date.parse(value.checkedAt) <= now()) cache.set(key,value);
+      if (!Array.isArray(saved.results) || !/^\d{4}-\d\d-\d\d$/.test(saved.day)||saved.day>currentDay) return;
+      currentDay=saved.day;
+      for (const [key,value,identity] of saved.results.slice(0,limit)) {
+        if (/^[a-f0-9]{64}$/.test(key) && Array.isArray(value?.jobs) && Date.parse(value.checkedAt) <= now() &&
+            dayAt(Date.parse(value.checkedAt)) === currentDay) {
+          cache.set(key,value);
+          if(/^[a-f0-9]{64}$/.test(identity))identities.set(key,identity);
+        }
       }
+      refreshDay();
     } catch { /* A missing or unreadable optional snapshot gets rechecked. */ }
   }
 
@@ -66,10 +112,7 @@ export function createTaskHiring(options: {
     writing = writing.then(async () => {
       await mkdir(/* turbopackIgnore: true */ dir,{recursive:true,mode:0o700});
       dirty = false;
-      const temp = file+"."+randomUUID();
-      const payload = JSON.stringify({day:currentDay,results:[...cache]});
-      await writeFile(/* turbopackIgnore: true */ temp,payload,{encoding:"utf8",mode:0o600});
-      await rename(/* turbopackIgnore: true */ temp, /* turbopackIgnore: true */ file);
+      await snapshot(file,{day:currentDay,results:[...cache].map(([key,h])=>[key,h,identities.get(key)])});
     }).catch(() => {
       dirty = false;
       console.warn("Daily career signals are available in memory only.");
@@ -94,9 +137,10 @@ export function createTaskHiring(options: {
     const day = currentDay, stamp = new Date(now()).toISOString();
     let result: TaskHiring;
     try { result = await scan(item.subject, stamp); }
-    catch { result = hiringState("unavailable", stamp); }
+    catch { result = {...hiringState("unavailable", stamp),issue:"unreachable"}; }
     if (day === currentDay) {
-      cache.set(item.key,result);
+      identities.set(item.key,item.identity);
+      cache.set(item.key,history.attach(item.identity,result));
       persist();
     }
     running.delete(item.key);
@@ -117,7 +161,7 @@ export function createTaskHiring(options: {
       if (item.due > todayEnd) continue;
       if (!waiting.has(item.key) && !running.has(item.key)) {
         if (cache.size + waiting.size + running.size >= limit) {
-          byCompany.set(item.id,hiringState("unavailable"));
+          byCompany.set(item.id,{...hiringState("unavailable"),issue:"quota"});
           continue;
         }
         waiting.set(item.key,item);

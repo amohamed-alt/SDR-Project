@@ -12,6 +12,7 @@ export interface DiscoveredJob {
   validThrough?: string;
   employerName?: string;
   employerUrl?: string;
+  description?: string;
 }
 
 export interface HiringSource {
@@ -325,7 +326,7 @@ function identifierFromJobPosting(value: unknown) {
   return clean(object.value) || clean(object.name);
 }
 
-export function parseJobPostingJsonLd(html: string, baseUrl: string): DiscoveredJob[] {
+export function parseJobPostingJsonLd(html: string, baseUrl: string, includeDescription = false): DiscoveredJob[] {
   const objects: Record<string, unknown>[] = [];
   const pattern = /<script[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi;
   for (const match of html.matchAll(pattern)) {
@@ -353,6 +354,7 @@ export function parseJobPostingJsonLd(html: string, baseUrl: string): Discovered
       validThrough: clean(object.validThrough),
       employerName: clean(organization?.name) || clean(organization),
       employerUrl: clean(organization?.url) || clean(organization?.sameAs),
+      ...(includeDescription && typeof object.description === "string" ? {description:object.description.slice(0,2500)} : {}),
     };
   }));
 }

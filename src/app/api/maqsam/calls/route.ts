@@ -1,11 +1,12 @@
 import { timingSafeEqual } from "node:crypto";
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { listMaqsamCalls, maqsamDanielCandidates, maqsamHistoryStatus, upsertMaqsamCall } from "@/lib/maqsam-calls";
 import { maqsamAgentKey } from "@/lib/maqsam-agent.mjs";
 import type { MaqsamCallRecord } from "@/lib/maqsam-types";
 import { reconcileProviderCall } from "@/lib/workspace-provider-call";
 import { logVerifiedCall } from "@/lib/workspace-activity";
+import { trackTouch } from "@/lib/workspace-hooks";
 import { getWorkspaceTask } from "@/lib/workspace-tasks";
 import * as crm from "@/lib/hubspot";
 
@@ -168,7 +169,15 @@ export async function POST(request: NextRequest) {
   // fill missing evidence from an older cached version of the record.
   await reconcileProviderCall(parsed.data,{
     lookup:getWorkspaceTask,
-    log:(owner,task,result)=>logVerifiedCall(owner,task,result,{crm,lookup:getWorkspaceTask}),
+    log:async(owner,task,result)=>{
+      const receipt=await logVerifiedCall(owner,task,result,{crm,lookup:getWorkspaceTask});
+      if(receipt.logged&&!receipt.reused&&result.outcome==="connected") {
+        after(()=>trackTouch(owner,{channel:"call",taskId:task.id,contactId:task.contactId,companyId:task.companyId,
+          body:"",activityId:receipt.activityId,at:result.time},undefined,null,task)
+          .catch(()=>console.warn("Verified call attribution unavailable.")));
+      }
+      return receipt;
+    },
   }).catch(()=>console.warn("Workspace call needs HubSpot verification"));
   return NextResponse.json({ status: "upserted", call: record });
 }

@@ -60,6 +60,8 @@ import Report from './Report'
 import { hiringBrief } from '@/lib/recruiting-brief'
 import { dailyOrder, matchesSignal, triggers, type Trigger } from './daily-order'
 import Profile from './Profile'
+import { Insights } from './Insights'
+import { subscribeHiringReview } from '@/lib/rep-coach'
 import { mapQueue, type SessionActivity } from './queue'
 import { ActiveFilters, QueueFilters, type Facet } from './QueueFilters'
 import { blankFilters, matchesFilters, filterCount, type Filters } from './filters'
@@ -69,6 +71,7 @@ import { Results, Records } from './Secondary'
 const main = [
   ['Worklist', Layers],
   ['Dashboard', ChartNoAxesCombined],
+  ['Insights', BriefcaseBusiness],
   ['Contacts', Users],
   ['Sequences', Workflow],
   ['Activity', Activity],
@@ -161,6 +164,23 @@ export default function Desk({ session }: { session: WorkSession }) {
   const [logged, log] = useState<SessionActivity[]>([]),
     mutex = useRef(false)
   const { people, tasks: all, partial } = data
+  useEffect(
+    () =>
+      subscribeHiringReview((companyId, hiringReview) => {
+        setData((old) => ({
+          ...old,
+          tasks: old.tasks.map((t) =>
+            t.raw.companyId === companyId ? { ...t, raw: { ...t.raw, hiringReview } } : t,
+          ),
+        }))
+        dialog((prev) =>
+          prev && typeof prev === 'object' && prev.kind === 'profile' && prev.task.raw.companyId === companyId
+            ? { ...prev, task: { ...prev.task, raw: { ...prev.task.raw, hiringReview } } }
+            : prev,
+        )
+      }),
+    [setData],
+  )
   useEffect(() => {
     // A selected profile can stay open all day. Pause for edits and outreach only.
     if (demo || loading || pending || busy || modal || run || error) return
@@ -485,7 +505,13 @@ export default function Desk({ session }: { session: WorkSession }) {
         else detail(false)
         return
       }
-      if (modal || e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return
+      if (
+        modal ||
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLTextAreaElement ||
+        e.target instanceof HTMLSelectElement
+      )
+        return
       if (((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') || e.key === '/') {
         e.preventDefault()
         e.stopImmediatePropagation()
@@ -493,7 +519,7 @@ export default function Desk({ session }: { session: WorkSession }) {
       } else if (!e.ctrlKey && !e.metaKey && !e.altKey) {
         if (e.key === 'n' && !readOnly) editor()
         if (e.key === '?') dialog('help')
-        if (e.key === 'f') focus()
+        if (e.key === 'f' && page !== 'Insights') focus()
         if ((e.key === 'j' || e.key === 'k') && isList && task) {
           const i = tasks.indexOf(task) + (e.key === 'j' ? 1 : -1)
           if (tasks[i]) {
@@ -947,6 +973,9 @@ export default function Desk({ session }: { session: WorkSession }) {
                   partial={partial}
                   start={focus}
                 />
+              )}
+              {page === 'Insights' && (
+                <Insights key={ns} session={session} tasks={all} partial={partial} onOpen={jump} />
               )}
               {page === 'Dashboard' && (
                 <Report

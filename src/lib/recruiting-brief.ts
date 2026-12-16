@@ -1,4 +1,5 @@
 import { appliedVia, postedOn, type Method } from './recruiting-evidence.ts'
+import { careerChanges } from './career-intel.ts'
 import { publicAtsLink } from './workspace-ats-fields.ts'
 import {
   greeting,
@@ -18,6 +19,7 @@ function recent(date: string | undefined, now: number, days: number) {
 }
 export function usableBrief(t: WorkspaceTask) {
   return !!(
+    (!t.hiringReview || t.hiringReview.status === 'released') &&
     t.insights &&
     t.contactId &&
     t.companyId &&
@@ -133,6 +135,10 @@ export function hiringBrief(t: WorkspaceTask, now = Date.now()) {
         ? named + ' · unconfirmed'
         : 'Unknown'
   const hooks: string[] = []
+  const graduate = job && live?.graduate && publicAtsLink(live.graduate.url) ? live.graduate : undefined
+  const routeChange = careerChanges(t, undefined, now).find((c) => c.kind === 'application')
+  if (graduate) hooks.push('graduate')
+  if (routeChange) hooks.push('routeChange')
   if (job) hooks.push('job')
   if (mail) hooks.push('email')
   if (emailPost) hooks.push('emailPost')
@@ -206,6 +212,8 @@ export function hiringBrief(t: WorkspaceTask, now = Date.now()) {
     fresh,
     via,
     role: role(t),
+    graduate,
+    routeChange,
     recentChannels,
     emailPost,
     atsLabel,
@@ -250,7 +258,9 @@ export function hiringDraft(
     eg = ar && marketCode(t.country) === 'EG',
     evalufy = t.owner === 'daniel'
   const line = (en: string, arabic: string, egypt?: string) => (ar ? (eg && egypt ? egypt : arabic) : en)
-  const key = b.hooks.includes(option) ? option : 'process'
+  // A profile may hold an older brief while a rep is correcting this company.
+  const key =
+    (!t.hiringReview || t.hiringReview.status === 'released') && b.hooks.includes(option) ? option : 'process'
   const jobTitle = b.job?.title.trim() || ''
   const title =
     /^[\p{L}\p{M}\d][\p{L}\p{M}\d+# &/()–,.-]{0,58}$/u.test(jobTitle) &&
@@ -261,6 +271,20 @@ export function hiringDraft(
     b.posting.includes('linkedin') &&
     t.recruiting?.links.some((l) => l.channel === 'linkedin' && /\/company\/[^/]+\/jobs\/?$/i.test(l.url))
   const observed: Record<string, string> = {
+    graduate:
+      b.graduate?.kind === 'tamheer'
+        ? line('I saw your Tamheer opening.', 'شفت إعلانكم لفرصة تمهير.')
+        : line('I saw your opening for recent graduates.', 'شفت إعلانكم الموجّه للخريجين الجدد.'),
+    routeChange:
+      b.routeChange?.before === 'HR email' && b.routeChange.after === 'CV form'
+        ? line(
+            'I saw a form on the application page that previously listed email.',
+            'شفت نموذج تقديم على الصفحة اللي كان مذكور فيها التقديم بالإيميل.',
+          )
+        : line(
+            'I noticed a different application route on your careers page.',
+            'لاحظت إن طريقة التقديم الظاهرة على صفحة الوظائف اتغيّرت.',
+          ),
     job: title
       ? line(
           'I saw your posting for ' + title + '.',
@@ -300,6 +324,14 @@ export function hiringDraft(
   }
   const intro = Object.hasOwn(observed, key) ? observed[key] : ''
   const asks: Record<string, string> = {
+    graduate: line(
+      'How do you compare applicants with limited experience before interviews?',
+      'إزاي بتقارنوا مهارات المتقدمين اللي خبرتهم محدودة قبل المقابلات؟',
+    ),
+    routeChange: line(
+      'Is that specific to this role, or are you bringing applications into one place?',
+      'هل ده خاص بالوظيفة دي، ولا بتجمعوا الطلبات كلها في مكان واحد؟',
+    ),
     emailPost: line(
       'Do you still collect CVs that way, or do you use a hiring portal now?',
       'هل ما زلتم تستقبلون السير الذاتية بالإيميل، أو انتقلتم لبوابة توظيف؟',
@@ -363,7 +395,7 @@ export function hiringDraft(
           'كيف تختارون المرشحين للمقابلة الأولى؟',
           'إزاي بتختاروا مين يدخل أول مقابلة؟',
         ))
-  if (evalufy && intro && key !== 'emailPost')
+  if (evalufy && intro && !['emailPost', 'graduate', 'routeChange'].includes(key))
     ask = line(
       'How do you compare candidates’ skills before the first interview?',
       'كيف تقارنون مهارات المرشحين قبل المقابلة الأولى؟',

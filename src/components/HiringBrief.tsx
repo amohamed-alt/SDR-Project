@@ -9,6 +9,8 @@ import type { Channel, OutreachLanguage } from '@/lib/outreach-copy'
 import s from './HiringBrief.module.css'
 
 const angle: Record<string, string> = {
+  graduate: 'Graduate / Tamheer',
+  routeChange: 'Application change',
   job: 'Job posting',
   email: 'HR email',
   emailPost: 'Email in LinkedIn ad',

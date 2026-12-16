@@ -37,6 +37,9 @@ import {
 } from './queue'
 import LastTouch from './LastTouch'
 import { TaskHiringBrief } from '@/components/HiringBrief'
+import { CareerJourney } from './CareerIntel'
+import { RepTools } from './RepTools'
+import { CallWindow } from './InsightPlan'
 import { sizeLabel } from './filters'
 import { hubLink } from './model'
 
@@ -285,6 +288,9 @@ export default function Profile({
         ) : tab === 'Overview' ? (
           <>
             <TaskHiringBrief task={t.raw} />
+            {(linked || demo) && <CareerJourney task={t.raw} />}
+            {(linked || demo) && <CallWindow task={t.raw} session={session} />}
+            {(linked || demo) && <RepTools key={t.id} task={t.raw} session={session} />}
             <div className="follow-slot">
               <div className="follow-top">
                 <CalendarClock size={15} />

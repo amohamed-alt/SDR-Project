@@ -7,6 +7,7 @@ import type { HistoryEntry, WorklistHistory } from '@/lib/worklist-history'
 import type { WorkSession } from './Gate'
 import { NextSteps, type StepContext } from './NextSteps'
 import styles from './LastTouch.module.css'
+import { CareerCallDelta } from './CareerIntel'
 
 type Props = { task: WorkspaceTask; session: WorkSession } & StepContext
 
@@ -168,6 +169,7 @@ function History({ task, session, reload, ...steps }: Props & { reload: () => vo
               <ChevronDown size={14} />
             </button>
           )}
+          {!history.partial && history.lastCall && <CareerCallDelta task={task} lastCall={history.lastCall.at} />}
           <NextSteps task={task} history={history} clock={clock} {...steps} />
         </>
       )}
