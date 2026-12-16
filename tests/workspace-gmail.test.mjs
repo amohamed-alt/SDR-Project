@@ -556,3 +556,82 @@ test("Gmail routes expose manager controls only to Abdullah and return to the au
   assert.equal((await DELETE(request("manager","abdullah",{},"DELETE"))).status,200);
   assert.equal((await gmailStatus("abdullah",false)).connected,false);
 });
+
+test("list pending mail receipts only on the matching live portfolio without disclosing the message or calling a provider",async t=>{
+ const x=await fixture(t);
+ const {withMailReceipts}=await import("../src/lib/workspace-gmail.ts");
+ const task={...verified,insights:true};
+ const page={owner:"daniel",tasks:[task],total:1,after:null};
+ const read=async(changes={},owner="daniel")=>(await withMailReceipts({...page,owner,tasks:[{...task,...changes}]})).tasks[0];
+ assert.equal((await read()).mailReceipt,undefined);
+ await x.connect();x.failLog=true;
+ await x.send();
+ const target={taskId:message.taskId,contactId:message.contactId,companyId:message.companyId};
+ const before=[x.raw.length,x.checks,x.logs.length,x.tokens.length];
+ const result=await withMailReceipts(page);
+ assert.deepEqual(result.tasks,[{...task,mailReceipt:"retry"}]);
+ assert.deepEqual(page.tasks,[task]);
+ for(const changed of [{owner:"marita"},{insights:false},{status:"COMPLETED"},{contactId:"511"},{companyId:"51"},
+  {id:"988"},{doNotContact:true},{ownershipConflict:true},{emailOptOut:true},{workspaceStop:{key:"stopped"}},
+  {workspaceChannels:{email:{key:"stopped"}}}]){
+   assert.equal((await read(changed)).mailReceipt,undefined);
+ }
+ assert.equal((await read({owner:"marita"},"marita")).mailReceipt,undefined);
+ assert.deepEqual([x.raw.length,x.checks,x.logs.length,x.tokens.length],before);
+ const file=join(x.dir,(await readdir(x.dir)).find(name=>name.endsWith(".json")));
+ const raw=await readFile(file,"utf8");
+ const receipt=JSON.parse(raw);
+ for(const [row,hint] of [
+   [{...receipt,owner:"marita"},undefined],
+   [{...receipt,messageId:undefined},"uncertain"],
+   [{...receipt,sentAt:"invalid"},"uncertain"],
+   [{...receipt,pendingLog:undefined},"review"],
+   [{...receipt,logged:"false"},"review"],
+   [{...receipt,pendingLog:"bad"},"review"],
+   [{...receipt,logged:true,pendingLog:undefined},"logged"]
+ ]){
+   await writeFile(file,JSON.stringify(row));
+   assert.equal((await read()).mailReceipt,hint);
+ }
+ await writeFile(file,"{");
+ assert.equal((await read()).mailReceipt,"uncertain");
+ await writeFile(file,raw);
+ assert.equal((await retryGmailLog("daniel",target,async()=>true)).logged,true);
+ assert.equal((await read()).mailReceipt,"logged");
+ assert.equal(x.raw.length,1);
+ assert.equal(x.checks,1);
+});
+
+test("a task page includes Gmail receipt status for the rep and live manager only",async t=>{
+ const x=await fixture(t);
+ rotateCode("daniel");rotateCode("marita");setPinsPaused(true);
+ await x.connect();x.failLog=true;await x.send();
+ const task={...verified,insights:true};
+ const hooks=registerHooks({resolve(id,context,next){
+  if(id==="@/lib/workspace-tasks")return {url:"data:text/javascript,export const workspaceTasks="+encodeURIComponent("{list:async owner=>({owner,total:1,after:null,tasks:["+JSON.stringify(task)+"]})}"),shortCircuit:true};
+  if(id.startsWith("@/lib/"))return next("../src/"+id.slice(2)+".ts",{...context,parentURL:import.meta.url});
+  return next(id==="next/server"?"next/server.js":id,context);
+ }});
+ t.after(()=>hooks.deregister());
+ const {GET}=await import("../src/app/api/workspace/tasks/route.ts");
+ const read=(actor,headers={})=>GET(new NextRequest(new URL(callback).origin+"/api/workspace/tasks?owner=daniel&paging=stable",{
+   headers:{cookie:SESSION+"="+issueVerifiedSession(actor),...headers}
+ }));
+ const live={"x-workspace-owner":"daniel","x-workspace-mode":"live"};
+ for(const [actor,headers,result] of [
+  ["daniel",{},"retry"],["manager",live,"retry"],
+  ["manager",{...live,"x-workspace-mode":"simulate"},undefined],["manager",{},undefined]
+ ]){
+  const response=await read(actor,headers);
+  assert.equal(response.status,200);
+  assert.equal(response.headers.get("cache-control"),"private, no-store");
+  const data=await response.json();
+  assert.deepEqual(data.tasks,[{...task,...(result&&{mailReceipt:result})}]);
+ }
+ for(const [actor,headers] of [["marita",{}],["marita",live],["daniel",live],["bassam",live],
+   ["manager",{...live,"x-workspace-owner":"marita"}]]){
+   assert.ok((await read(actor,headers)).status>=400);
+ }
+ assert.equal(x.raw.length,1);
+ assert.equal(x.checks,1);
+});

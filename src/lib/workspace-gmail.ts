@@ -9,7 +9,8 @@ import { checkMailRecipient, requireVerifiedMailbox } from "./workspace-verifica
 import { FollowupTaskError } from "./rm-task-journal.ts";
 import { openWorkspace, sealWorkspace } from "./workspace-sealed.ts";
 import { SDR_OWNERS, type SdrKey } from "./sdr-owners.ts";
-import type { WorkspaceTask } from "./workspace-task-types.ts";
+import { channelBlocked } from "./channel-preferences.ts";
+import type { WorkspaceTask, WorkspaceTasksResponse } from "./workspace-task-types.ts";
 
 export const gmailCookie = "sdr_gmail_grant";
 export const gmailCookieOptions = {
@@ -173,7 +174,7 @@ const receiptPath=(owner:SdrKey,taskId:string)=>join(dir(),sha([owner,taskId].jo
 export async function gmailSentAt(owner:SdrKey,taskId:string,contactId:string,companyId:string):Promise<string|null> {
   try {
     const receipt:Delivery=JSON.parse(await readFile(/* turbopackIgnore: true */ receiptPath(owner,taskId),"utf8"));
-    return receipt.contact===sha([contactId,companyId].join("/")) && receipt.messageId &&
+    return (!receipt.owner||receipt.owner===owner) && receipt.contact===sha([contactId,companyId].join("/")) && receipt.messageId &&
       receipt.sentAt && Number.isFinite(Date.parse(receipt.sentAt)) ? receipt.sentAt : null;
   } catch(e) {
     if ((e as NodeJS.ErrnoException).code==="ENOENT") return null;
@@ -189,18 +190,40 @@ type MailDeps = {
 async function receiptFor(owner:SdrKey,target:Target){
   try{
     const row:Delivery=JSON.parse(await readFile(/* turbopackIgnore: true */ receiptPath(owner,target.taskId),"utf8"));
-    if(row.contact!==sha([target.contactId,target.companyId].join("/")))return null;
+    if((row.owner!==undefined&&row.owner!==owner)||row.contact!==sha([target.contactId,target.companyId].join("/")))return null;
     return row;
   }catch(error){
     if((error as NodeJS.ErrnoException).code==="ENOENT")return null;
     throw conflict();
   }
 }
+type ReceiptState = NonNullable<WorkspaceTask["mailReceipt"]>;
+function receiptState(row:Delivery):ReceiptState{
+  if(typeof row.messageId!=="string"||!row.messageId.trim()||typeof row.sentAt!=="string"||
+    !Number.isFinite(Date.parse(row.sentAt)))return "uncertain";
+  if(row.logged===true)return "logged";
+  if(row.logged!==undefined&&row.logged!==false)return "review";
+  return typeof row.pendingLog==="string"&&row.pendingLog.length<180000&&
+    /^[\w-]{16}\.[\w-]{22}\.[\w-]+$/.test(row.pendingLog)?"retry":"review";
+}
 export async function deliveryStatus(owner:SdrKey,target:Target){
   const row=await receiptFor(owner,target);
-  if(!row)return null;
-  if(!row.messageId||!row.sentAt)return "uncertain";
-  return row.logged?"logged":row.pendingLog?"retry":"review";
+  return row?receiptState(row):null;
+}
+
+// Only the already-authorised task page is checked. Use local receipts, never
+// read a mailbox or expose a message, message ID, sender, grant or sealed log.
+export async function withMailReceipts(page:WorkspaceTasksResponse):Promise<WorkspaceTasksResponse>{
+  const tasks=await Promise.all(page.tasks.map(async(task):Promise<WorkspaceTask>=>{
+    if(task.owner!==page.owner||!task.insights||!task.contactId||!task.companyId||
+       task.workspaceStop||channelBlocked(task,"email")||
+       !["NOT_STARTED","IN_PROGRESS","WAITING","DEFERRED"].includes(task.status))return task;
+    const receipt=await deliveryStatus(task.owner,{
+      taskId:task.id,contactId:task.contactId,companyId:task.companyId
+    }).catch(()=>"uncertain" as const);
+    return receipt?{...task,mailReceipt:receipt}:task;
+  }));
+  return {...page,tasks};
 }
 
 // A log retry has no user-supplied content, access token or Gmail send path.
@@ -208,8 +231,8 @@ export async function deliveryStatus(owner:SdrKey,target:Target){
 export async function retryGmailLog(owner:SdrKey,target:Target,log:MailDeps["log"]){
   const row=await receiptFor(owner,target);
   if(!row?.messageId||!row.sentAt)throw conflict();
-  if(row.logged)return {sent:true,logged:true,reused:true};
-  if(!row.pendingLog)throw conflict();
+  if(receiptState(row)==="logged")return {sent:true,logged:true,reused:true};
+  if(receiptState(row)!=="retry"||!row.pendingLog)throw conflict();
   const m=openWorkspace(logContext(owner,target.taskId,row),row.pendingLog) as Message;
   if(m.taskId!==target.taskId||m.contactId!==target.contactId||m.companyId!==target.companyId||
     sha([m.contactId,m.companyId,rawMail(m)].join("|"))!==row.fingerprint)throw conflict();

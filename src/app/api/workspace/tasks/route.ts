@@ -4,6 +4,7 @@ import { crmId, cursor, ownerKey, taskApi, taskJson } from "@/lib/workspace-task
 import { workspaceTasks } from "@/lib/workspace-tasks";
 import { auditDelegation, repScope } from "@/lib/workspace-delegation";
 import { taskReadOwner } from "@/lib/workspace-task-scope";
+import { withMailReceipts } from "@/lib/workspace-gmail";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -23,7 +24,9 @@ export function GET(req:NextRequest) {
   return taskApi(req, "either", async actor => {
     const query = list.parse(Object.fromEntries(req.nextUrl.searchParams));
     const owner = taskReadOwner(req,actor,query.owner);
-    return taskJson(await workspaceTasks.list(owner,query.scope,query.after,new Date(),query.paging==="stable"));
+    const page=await workspaceTasks.list(owner,query.scope,query.after,new Date(),query.paging==="stable");
+    const mail=repScope(req,actor,"mail");
+    return taskJson(mail?.owner===owner&&!mail.preview?await withMailReceipts(page):page);
   });
 }
 

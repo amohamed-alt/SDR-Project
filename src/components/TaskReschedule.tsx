@@ -130,6 +130,9 @@ export function TaskReschedule({task,mode,disabled,lock,onSaved,onComplete}:{
         <small>{simulate?"Practice only. HubSpot will stay unchanged.":next?
           "HubSpot will create a separate follow-up for the same contact and owner. The current task closes only after the new call is verified. No call will be placed.":
           "Only this "+(task.kind==="followup"?"follow-up":"task")+" will move. It stays open with the same owner."}</small>
+        {!simulate&&next&&task.mailReceipt&&task.mailReceipt!=="logged"&&<p role="status" className={ui.warning}>
+         Check the original email before closing this task. The next call won’t carry over its Gmail receipt.
+        </p>}
         {(uncertain||error)&&<p role="alert">{uncertain||error}</p>}
         <button type="submit" className={ui.primary} disabled={frozen||next&&!canPlan}>
           {simulate?"Simulate reschedule":disabled?"Checking HubSpot…":next?"Confirm done + next call":"Confirm reschedule in HubSpot"}</button>

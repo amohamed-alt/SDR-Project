@@ -12,3 +12,8 @@
 .popup .top small{color:#7f4209;font-variant-numeric:tabular-nums}
 .popup button{flex-shrink:0}
 @media(max-width:440px){.popup{padding:14px}.popup button{min-height:42px}}
+
+.popup h3{font-size:.97em;margin:14px 0 4px;font-weight:750;color:var(--green)}
+.popup p[role=status]{padding:9px 11px;background:var(--mint);border-radius:9px;color:var(--ink)}
+.popup button:disabled{cursor:default}
+.popup small[role=alert]{color:#8f3311}
