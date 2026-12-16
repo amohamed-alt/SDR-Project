@@ -5,7 +5,7 @@ type Bridge=[assessment:string,hiring:string];
 const bridges:Partial<Record<ExampleId,Record<"en"|"ar"|"eg",Bridge>>>={
  retail:{
   en:["In Evalufy I’d check who keeps coaching during the shift.","In Talentera I’d leave the branch manager this interview note."],
-  ar:["في إيفاليوفاي أقارن مين يكمّل التدريب وقت الوردية.","في تالنتيرا أترك لمدير الفرع ملاحظة على ملف المرشح."],
+  ar:["في إيفاليوفاي نقارن كيف وزّع كل مرشح التدريب وتغطية الصندوق.","في تالنتيرا أترك لمدير الفرع ملاحظة على ملف المرشح."],
   eg:["في إيفاليوفاي أبص على مين هيكمّل التدريب أول الوردية.","في تالنتيرا أسيب لمدير الفرع ملاحظة على ملف المرشح."],
  },
  refund:{
