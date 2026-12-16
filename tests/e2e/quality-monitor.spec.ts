@@ -202,3 +202,100 @@ test("sales feedback is a separate explicit decision and cannot qualify a no-sho
  expect(writes).toEqual([{key:row.key,end:row.end,revision:0,decision:"qualified",confirm:true}]);
  expect(posts).toEqual([]);
 });
+
+async function openEvaluation(page:Page,reject=false,answered=true){
+ const {posts}=await setup(page);
+ const writes:Record<string,unknown>[]=[];
+ const target={...row,localDay:"2026-12-15",answered,duration:answered?40:0,
+  basis:"e".repeat(43),lines:2,sync:"probable",
+  match:{source:"HubSpot UI",elapsed:17,destination:false,outbound:false,via:"contact",url:"https://app.hubspot.com/calls/123/review/321"},
+  quality:{...row.quality,hasTranscript:answered}};
+ await page.route("**/api/workspace/quality**",route=>{
+   const req=route.request();
+   expect(req.headers()["x-workspace-owner"]).toBeUndefined();
+   if(req.method()==="POST"){
+     const r=req.postDataJSON();writes.push(r);
+     return route.fulfill({status:reject?409:200,json:reject?{}:{status:"saved",entry:{at:now,review:r.review,revision:1}}});
+   }
+   if(req.url().includes("conversation="))return route.fulfill({json:{basis:target.basis,text:"Advisor · A quick example.\nBuyer · Tomorrow morning."}});
+   return route.fulfill({json:{days:1,from:"2026-12-15",generatedAt:now,warnings:[],messages:[],team:[
+    {rep:"daniel",rows:[target],manual:1,noDestination:1,crm:1,provider:1,probable:1,answered:1,unresolved:0,missing:0,pending:0}
+   ]}});
+ });
+ await button(page,"Assign").click();
+ await page.getByRole("button",{name:/Quality & sync/i}).click();
+ await button(page,"Check sync & quality").click();
+ const panel=page.getByRole("region",{name:"HubSpot sync monitor"});
+ await panel.locator("summary").filter({hasText:"Skyline"}).click();
+ await expect(panel).toContainText("17s after");
+ await expect(panel).toContainText("No destination number");
+ await expect(panel).toContainText("Direction unknown");
+ await expect(panel.getByRole("link",{name:"Compare CRM call"})).toHaveAttribute("href",/review\/321/);
+ await button(page,"Review evidence").click();
+ const dialog=page.getByRole("dialog",{name:"Review call evidence"});
+ await expect(dialog).toBeVisible();
+ return {posts,writes,panel,dialog,save:dialog.getByRole("button",{name:"Save private review"})};
+}
+
+test("manager anchors a private review, excludes unknowns, and corrects without exposing the buyer",async({page})=>{
+ await page.setViewportSize({width:390,height:840});
+ const {panel,dialog,save,writes,posts}=await openEvaluation(page);
+ await expect(save).toBeDisabled();
+ await dialog.getByLabel("Evidence source").selectOption("transcript");
+ await expect(dialog).toContainText("Tomorrow morning.");
+ await dialog.getByRole("spinbutton",{name:"Transcript line",exact:true}).fill("2");
+ await dialog.getByLabel("Relevant reason").selectOption("met");
+ await dialog.getByLabel("Listening").selectOption("na");
+ await dialog.getByLabel("Next step").selectOption("coach");
+ await expect(dialog).toContainText("1 of 2 observed");
+ await expect(dialog.getByLabel("Critical review")).toBeDisabled();
+ await dialog.getByLabel("Record accuracy").selectOption("met");
+ await expect(save).toBeDisabled();
+ await dialog.getByRole("checkbox",{name:/compared the CRM/i}).check();
+ await expect(save).toBeEnabled();
+ expect(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBe(true);
+ await save.click();
+ await expect(dialog).toBeHidden();
+ await expect(panel).toContainText("2 of 3 observed");
+ await expect(panel).toContainText("Transcript · line 2");
+ await expect(panel).toContainText("1 reviewed");
+ await panel.getByRole("button",{name:"Arabic retry"}).click();
+ await expect(panel).toContainText("بكرة الصبح");
+ expect(writes).toHaveLength(1);expect(posts).toEqual([]);
+ expect(JSON.stringify(writes)).not.toMatch(/Skyline|Tomorrow morning|966|Asked to reschedule/);
+ expect(writes[0]).toMatchObject({confirm:true,id:row.id,revision:0,review:{position:2,flag:"none",source:"transcript",checkedRecord:true}});
+ await button(page,"Edit review").click();
+ await expect(dialog.getByLabel("Listening")).toHaveValue("na");
+ await dialog.getByRole("button",{name:"Cancel"}).click();
+ expect(writes).toHaveLength(1);
+});
+
+test("a concern needs a manually reviewed recording and a stale save does not replace existing evidence",async({page})=>{
+ const {dialog,writes,save}=await openEvaluation(page,true);
+ await dialog.getByLabel("Evidence source").selectOption("recording");
+ await dialog.getByLabel("Recording second").fill("41");
+ await dialog.getByLabel("Relevant reason").selectOption("coach");
+ await expect(dialog.getByLabel("Critical review").locator('option[value="preference"]')).toHaveJSProperty("disabled",true);
+ await dialog.getByLabel("Next step").selectOption("coach");
+ await dialog.getByLabel("Critical review").selectOption("preference");
+ await expect(save).toBeDisabled();
+ await dialog.getByLabel("Recording second").fill("12");
+ await expect(save).toBeDisabled();
+ await dialog.getByRole("checkbox",{name:/heard this moment/i}).check();
+ await save.click();
+ await expect(dialog.getByRole("alert")).toContainText("changed");
+ expect(writes[0]).toMatchObject({review:{heard:true,source:"recording",position:12,flag:"preference"}});
+ await expect(save).toBeDisabled();
+ expect(writes).toHaveLength(1);
+});
+
+test("an unanswered attempt can be marked for sync checks without a performance score",async({page})=>{
+ const {dialog,writes,panel,save}=await openEvaluation(page,false,false);
+ await expect(dialog.getByLabel("Evidence source").locator('option[value="recording"]')).toHaveJSProperty("disabled",true);
+ await dialog.getByLabel("Evidence source").selectOption("sync");
+ await expect(dialog.getByLabel("Next step")).toHaveCount(0);
+ await save.click();
+ await expect(dialog).toBeHidden();
+ await expect(panel).toContainText("Sync review · no score");
+ expect(writes[0].review).toEqual({kind:"sync"});
+});

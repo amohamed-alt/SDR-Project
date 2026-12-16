@@ -1,3 +1,4 @@
+import {exampleWording} from "./example-wording.ts";
 import type { OutreachLanguage } from "./outreach-copy.ts";
 import { inferSector, outreachExample, type OutreachRecipient } from "./outreach-personal.ts";
 
@@ -22,8 +23,8 @@ const library={
   en:example("passenger service","A delay costs a passenger their connection. Seats on the next flight are unconfirmed.","I’m sorry for the delay. You’ll be on the next flight.","I’m sorry for the delay. I’ll check seat availability before we change your booking.","where an option turns into an unconfirmed seat promise","Explained the alternatives. The station lead will ask what can be confirmed before offering the next flight."),
   ar:example("خدمة المسافرين","تأخرت الرحلة الأولى وفاتت المسافر رحلة الربط. توفر المقاعد غير مؤكد.","أعتذر على التأخير. سأحجز لك على الرحلة الجاية.","أعتذر على التأخير. سأتأكد من توفر مقعد قبل ما أغيّر حجزك.","هل عرض خيارًا أم وعد بمقعد لم يتأكد منه","شرح البدائل بوضوح. مسؤول المحطة يراجع معه متى يمكن تأكيد الرحلة البديلة.")},
  graduates:{label:"Graduate intake",
-  en:example("a graduate programme","Two teams want the same graduate to interview. Neither has sent a time yet.","I’ll send both invitations so we keep the slots.","I’ll check whether the teams can share one interview before writing to the graduate.","who coordinates the invitation and what still needs confirming","Both teams want to meet. The programme coordinator will confirm one panel and send a single invitation."),
-  ar:example("برنامج الخريجين","فريقان اختارا نفس الخريج للمقابلة ولم يرسلا له موعدًا بعد.","أرسل له الدعوتين حتى نحفظ المواعيد.","أتأكد أولًا من إمكانية جمع الفريقين في مقابلة واحدة قبل ما أتواصل معه.","من ينسّق الدعوة وما الذي يحتاج إلى تأكيد","الفريقان مهتمان. منسق البرنامج يتأكد من موعد مشترك ويرسل دعوة واحدة للخريج.")},
+  en:example("a graduate programme","Two teams want the same graduate to interview. Neither has sent a time yet.","I’ll hold both panels’ times until we agree who sends the invite.","I’ll check if the teams can share an interview before we reserve time.","who coordinates the invitation and what still needs confirming","Both teams shortlisted this graduate. The programme coordinator sends one invitation once the second panel confirms its questions."),
+  ar:example("برنامج الخريجين","فريقان اختارا نفس الخريج للمقابلة ولم يرسلا له موعدًا بعد.","أحجز الموعدين داخليًا لين نتفق على من يرسل الدعوة.","أتأكد أولًا من إمكانية جمع الفريقين في مقابلة واحدة قبل ما أتواصل معه.","من ينسّق الدعوة وما الذي يحتاج إلى تأكيد","الفريقان مهتمّان بالخريج. منسّق البرنامج يرسل دعوة واحدة بعد ما الفريق الثاني يأكّد أسئلته.")},
  hospitality:{label:"Hotel reception",
   en:example("hotel reception","A guest has a confirmation but the front desk cannot find the booking.","I can make a new booking for you now.","Let me check the original reference before we risk a second charge.","what the applicant checks before creating a second booking","Offered a new reservation. The front desk lead can ask how to avoid charging the guest twice."),
   ar:example("استقبال الفندق","نزيل معه تأكيد حجز واسمه غير ظاهر في النظام.","أقدر أسوي لك حجز جديد الآن.","خليني أراجع رقم الحجز الأول حتى ما ينخصم منك المبلغ مرتين.","ما الذي راجعه قبل إنشاء حجز آخر","عرض حجزًا جديدًا. مسؤول الاستقبال يسأله كيف يتأكد إن النزيل ما يدفع مرتين.")},
@@ -70,11 +71,23 @@ const library={
   en:example("billing support","A caller says their bill went up though they changed nothing.","I’ll explain the new rate.","I’ll compare both bills before explaining the difference.","whether the candidate checks the cause before naming it","Explained the bill clearly. Support lead to check how they verify the cause of a change."),
   ar:example("خدمة العملاء والفواتير","العميل يسأل عن زيادة في الفاتورة مع أن الباقة نفسها.","أشرح له السعر الجديد.","أقارن الفاتورتين قبل ما أقول له سبب الفرق.","التحقق من سبب الزيادة قبل شرحه","شرح الفاتورة بوضوح. المشرف يسأله كيف تأكد من سبب الفرق بين الشهرين.")},
  analytics:{label:"Graduate analytics · a missing figure",
-  en:example("graduate data analysis","Friday’s cell in a weekly report is blank. Write a one-line update.","Friday’s applications fell to zero.","Friday’s count is missing. I’ll check before adding up the week.","how the graduate distinguishes a missing figure from zero","Caught a blank entry. Ask the next interviewer to check how the graduate explains the missing total."),
-  ar:example("تحليل بيانات الخريجين","خانة الجمعة فاضية في جدول الأسبوع. اكتب تحديث من سطر.","عدد الطلبات يوم الجمعة نزل للصفر.","رقم الجمعة ناقص. أتأكد منه قبل ما أجمع الأسبوع.","الفرق بين المعلومة الناقصة والصفر","انتبه للخانة الفاضية. مسؤول المقابلة التالية يسأله كيف يشرح سبب تأجيل المجموع.")},
+  en:example("graduate data analysis","The weekly report is due. Friday’s count is missing.","I’ll share a subtotal through Thursday and flag Friday as pending.","I’ll check Friday’s count first so the team gets one complete report.","how the graduate explains what the team can rely on today","Offered a partial total. The data lead can ask how the team would know Friday’s count is still outstanding."),
+  ar:example("تحليل بيانات الخريجين","حان موعد تقرير الأسبوع وخانة الجمعة في الجدول فاضية.","أرسل مجموع لحد الخميس وأوضّح إن رقم الجمعة باقي.","أنتظر تأكيد رقم الجمعة عشان الفريق يستلم تقرير كامل مرة واحدة.","كيف يشرح الخريج للفريق الأرقام اللي يقدر يعتمد عليها اليوم","اقترح يرسل مجموع مبدئي. مسؤول التحليل يسأله كيف يوضّح للفريق إن رقم الجمعة ما وصل.")},
  handover:{label:"Cabin crew · helping a colleague",
   en:example("cabin crew teamwork","A passenger asked a colleague for an update. You have the answer.","I’ll tell my colleague the answer.","I’ll share the answer and check who will update the passenger.","who takes responsibility for closing the loop","Offered help. Next interviewer to ask who made sure the passenger heard back."),
   ar:example("تعاون طاقم الضيافة","مسافر ينتظر رد من زميلك. الجواب عندك.","أعطي زميلي الجواب.","أعطي زميلي الجواب ونتفق مين بيرجع للمسافر.","من يتأكد إن الرد وصل للمسافر","عرض المساعدة. مسؤول المقابلة التالية يسأله كيف تأكد إن المسافر وصله الرد.")},
+ service:{label:"Service adviser · pickup at five",
+  en:example("automotive service advising","Service adviser exercise. Pickup at five, optional polish tomorrow. The customer lives far away.","I’d offer pickup at five and arrange the polish separately.","I’d ask if one trip tomorrow suits them better.","what the adviser asks before agreeing on a pickup time","Offered pickup at five. The service lead can ask how they checked whether a second trip was possible."),
+  ar:example("استقبال خدمة السيارات","تمرين مستشار خدمة سيارات. الاستلام الساعة خمس والتلميع الاختياري بكرة. العميل مشواره بعيد.","أعرض عليه يستلم الساعة خمس ونرتّب التلميع لاحقًا.","أسأله إذا يناسبه يجي بكرة ويختصر المشوار.","وش سأل مستشار الخدمة قبل ما يتفق على موعد الاستلام","عرض استلام السيارة الساعة خمس. مسؤول الخدمة يسأله كيف تأكد إن العميل يقدر يرجع مرة ثانية.")},
+ merchandising:{label:"Field merchandiser · an extra display",
+  en:example("field merchandising","Merchandiser exercise. Two stores need twenty minutes each. Forty minutes left. This shop wants an extra display for tomorrow.","I’d keep both visits and ask for an early display slot.","I’d ask my lead to cover one visit before taking the display.","when they check who can cover a visit","Kept both visits. The field lead can ask what the applicant agreed with the shop about the display."),
+  ar:example("تنسيق عرض المنتجات","تمرين مسؤول عرض المنتجات. باقي أربعين دقيقة لمحلّين، كل زيارة عشرين دقيقة. المحل الحالي طلب ركن عرض ثاني لبكرة.","أكمل الزيارتين وأسأل عن ترتيب الركن بدري بكرة.","أسأل المشرف إذا أحد يقدر يغطّي زيارة قبل ما ألتزم بالركن.","متى تأكد من تغطية الزيارة","اختار يكمّل الزيارتين. المشرف يقدر يسأله وش اتفق عليه مع المحل بخصوص الركن الإضافي.")},
+ tender:{label:"Bid coordinator · two launch dates",
+  en:example("bid coordination","Bid exercise. Client presentation tomorrow. Internal review in ten minutes. Two draft launch dates, a week apart, both unconfirmed.","I’d flag both dates for discussion at the review.","I’d leave the date out and review the rest.","how each applicant keeps the draft dates from becoming a promise","Left the date off the slide. The bid lead can ask what happens if the teams still disagree tomorrow."),
+  ar:example("تنسيق العروض الفنية","تمرين منسّق عروض. عرض العميل بكرة والمراجعة الداخلية بعد عشر دقايق. تاريخين للإطلاق بينهم أسبوع، ولا واحد مؤكّد.","أعرض التاريخين للنقاش في المراجعة الداخلية.","أترك التاريخ مفتوح ونراجع باقي العرض.","كيف يوضّح المرشح إن التاريخ ما صار وعد للعميل","ترك تاريخ الإطلاق مفتوح. مسؤول العروض يسأله وش يعرض بكرة لو ما اتفق الفريقين.")},
+ catalogue:{label:"Online catalogue · two missing sizes",
+  en:example("online catalogue coordination","Catalogue exercise. The range launches now. Two sizes needed for comparison should be confirmed in an hour.","I’d publish the verified items now and add the pair later.","I’d wait an hour so shoppers can compare the whole set.","what would change the plan if confirmation slips","Chose to publish the verified items. The catalogue lead can ask how the other two items get back on the page."),
+  ar:example("تنسيق كتالوج المتجر","تمرين منسق كتالوج. حان وقت نشر المجموعة. مقاس قطعتين أساسيات للمقارنة متوقّع يتأكّد خلال ساعة.","أنشر القطع المؤكدة وأضيف القطعتين بعد التأكيد.","أنتظر ساعة عشان يقدر العميل يقارن المجموعة كاملة.","وش يغيّر قراره لو تأخّر تأكيد المقاسات","اختار نشر القطع المؤكدة. مسؤول الكتالوج يسأله كيف بيتابع إضافة القطعتين الباقية.")},
  unknown:{label:"General · changing priorities",
   en:example("a handover between two teams","Two teams need an update today. Only one can move forward without it.","I’ll send the first team a reply and get to the other later.","I’ll check which team is blocked and give the other a time for the update.","whether the person checks who is waiting before setting the order","Explained the choice. The next interviewer will ask which team was blocked and what the other was told."),
   ar:example("تسليم العمل بين فريقين","فريقان ينتظران تحديثًا اليوم. فريق واحد يقدر يكمل من دونه.","أرد على الفريق الأول وبعدها أكلم الثاني.","أتأكد مين متوقف على ردي وأبلّغ الفريق الثاني بموعد التحديث.","هل تحقق من تأثير التأخير على كل فريق قبل ترتيب الأولويات","شرح اختياره. مسؤول المقابلة التالية يسأله أي فريق كان متوقفًا وماذا قال للفريق الثاني.")},
@@ -92,10 +105,14 @@ const egypt:Record<ExampleId,ReturnType<typeof example>>={
  billing:example("خدمة العملاء والفواتير","عميل بيسأل عن زيادة في الفاتورة مع إنه ما غيّرش الباقة.","هشرح له السعر الجديد.","هقارن الفاتورتين قبل ما أقول له سبب الفرق.","إزاي المرشح اتأكد من سبب الزيادة قبل الرد","قال إن الباقة اتغيّرت. المشرف يسأله قارن أنهي بند في الفاتورتين."),
  teaching:example("تدريس الرياضيات","التلميذ حافظ كلمة «نص» بس لسه مش عارف نص التمانية.","أقسّم تمن قطع قدّامه لمجموعتين متساويتين.","أخلّيه يقسّم تمن قطع ويورّيني النص فين.","المدرّس شاف إيه من محاولة التلميذ","طلب من التلميذ يقسّم القطع بنفسه. في المقابلة الجاية نسأله هيشرح إزاي لو المجموعتين طلعوا مختلفين."),
  transfer:example("خدمة العملاء","العميل حكى المشكلة مرتين واتحوّل لموظف تالت.","آسف على اللي حصل. ممكن تحكي لي المشكلة؟","حقك عليّا. ألخّص اللي فهمته وتقول لي لو ناقص حاجة.","العميل اضطر يحكي من الأول ولا صحّح نقطة بس","بدأ بملخّص للي حصل. مشرف الدعم يسأله عمل إيه لو الملخّص كان ناقص."),
- analytics:example("تحليل بيانات الخريجين","خانة الجمعة فاضية في جدول الأسبوع. اكتب تحديث في سطر.","طلبات الجمعة نزلت لصفر.","عدد طلبات الجمعة مش موجود. هراجع المصدر قبل ما أحسب إجمالي الأسبوع.","الخريج فرّق بين الخانة الفاضية والصفر إزاي","ساب خانة الجمعة فاضية لحد ما يراجعها. مسؤول التحليل يسأله هيتأكد من المصدر إزاي."),
+ analytics:example("تحليل بيانات الخريجين","جه ميعاد تقرير الأسبوع ورقم الجمعة لسه ما وصلش.","هبعت المجموع لحد الخميس وأوضّح إن لسه ناقص رقم الجمعة.","هستنى تأكيد رقم الجمعة عشان الفريق يستلم تقرير واحد كامل.","الخريج هيوضّح إزاي أنهي أرقام الفريق يقدر يعتمد عليها النهارده","اقترح يبعت مجموع مبدئي. مسؤول التحليل يسأله هيوضّح للفريق إزاي إن رقم الجمعة لسه ما وصلش."),
+ service:example("استقبال خدمة السيارات","تمرين مستشار خدمة. استلام العربية الساعة خمسة والتلميع الاختياري لبكرة. العميل جاي من بعيد.","أعرض عليه يستلم الساعة خمسة ونحدد وقت تاني للتلميع.","أسأله لو يناسبه ييجي بكرة مرّة واحدة.","إيه اللي سأله مستشار الخدمة قبل ما يتفق على المعاد","عرض تسليم العربية الساعة خمسة. مسؤول الخدمة يسأله عرف إزاي إن العميل يقدر ييجي تاني."),
+ merchandising:example("تنسيق عرض المنتجات","تمرين لمسؤول عرض المنتجات. فاضل أربعين دقيقة لمحلّين، كل زيارة عشرين دقيقة. المحل الحالي طلب ركن عرض تاني لبكرة.","أكمّل الزيارتين وأسأل لو ينفع أرتّب الركن بكرة بدري.","أسأل المشرف لو حد يغطّي زيارة قبل ما أوعد بالركن.","إمتى اتأكد إن فيه حد يغطّي الزيارة","اختار يكمّل الزيارتين. المشرف يسأله اتفق على إيه مع المحل بخصوص الركن التاني."),
+ tender:example("تنسيق العروض الفنية","تمرين منسّق عروض. عرض العميل بكرة والمراجعة الداخلية كمان عشر دقايق. تاريخين للإطلاق بينهم أسبوع ولسه ما اتأكّدوش.","هحط التاريخين للنقاش في المراجعة الداخلية.","هسيب التاريخ فاضي ونراجع باقي العرض.","إزاي المرشح وضّح إن المعاد لسه مش وعد للعميل","ساب تاريخ الإطلاق فاضي. مسؤول العروض يسأله هيعرض إيه بكرة لو الفريقين لسه مختلفين."),
+ catalogue:example("تنسيق كتالوج المتجر","تمرين منسق كتالوج. جه معاد نزول المجموعة. مقاس قطعتين أساسيين للمقارنة متوقّع يتأكد خلال ساعة.","أنزّل القطع المؤكدة دلوقتي وأضيف القطعتين لما المقاس يتأكد.","أستنى ساعة عشان العميل يقارن المجموعة كلها.","إيه اللي هيغيّر قراره لو المقاسات اتأخرت","اختار ينزّل القطع المؤكدة. مسؤول الكتالوج يسأله هيتابع إزاي إضافة القطعتين الباقيين."),
  unknown:example("تسليم العمل بين فريقين","فريقين مستنيين تحديث النهارده. واحد بس يقدر يكمّل من غيره.","أرد على أول فريق طلب التحديث وبعدين أبعت للتاني.","أبدأ بالفريق اللي شغله واقف وأبلّغ التاني هرد عليه إمتى.","المرشح اختار مين يبدأ بيه وليه","بدأ بالفريق اللي شغله واقف. في المقابلة الجاية نسأله قال إيه للفريق اللي لسه مستني."),
  airline:example("خدمة المسافرين","المسافر فاتته رحلة الربط، والكراسي على الرحلة الجاية لسه ما اتأكدتش.","آسف على التأخير. هتسافر على الرحلة الجاية.","هراجع الكراسي المتاحة وأرجع لك قبل ما تسيب المكتب.","المسافر فهم إن الكرسي اتأكد ولا لسه بيتراجع","عرض يراجع الكراسي المتاحة. مشرف الخدمة يسأله قال للمسافر يرجع له إمتى."),
- graduates:example("برنامج الخريجين","فريقين عايزين يقابلوا نفس الخريج ولسه محدّش بعت له ميعاد.","أبعت له دعوتين عشان نحافظ على الميعادين.","أتفق مع الفريقين على وقت واحد وأبعت دعوة مشتركة.","إزاي المنسّق ضمن إن الخريج يعرف مين هيقابله وإمتى","اقترح دعوة مشتركة للفريقين. مسؤول البرنامج يسأله مين هيأكد الميعاد للخريج."),
+ graduates:example("برنامج الخريجين","فريقين عايزين يقابلوا نفس الخريج ولسه محدّش بعت له ميعاد.","أحجز الميعادين عندنا لحد ما نتفق مين هيبعت الدعوة.","أتفق مع الفريقين على وقت واحد وأبعت دعوة مشتركة.","إزاي المنسّق ضمن إن الخريج يعرف مين هيقابله وإمتى","الفريقين عايزين يقابلوا الخريج. منسّق البرنامج هيبعت دعوة واحدة أول ما الفريق التاني يأكّد أسئلته."),
  hospitality:example("استقبال الفندق","نزيل معاه تأكيد حجز بس اسمه مش ظاهر عند الاستقبال.","ممكن أحجز لحضرتك أوضة دلوقتي.","نراجع رقم التأكيد الأول عشان ما نكرّرش الحجز.","المرشح راجع إيه قبل ما يعمل حجز تاني","طلب رقم التأكيد. مشرف الاستقبال يسأله هيطمن النزيل إزاي لحد ما الحجز يبان."),
  sports:example("تنظيم دخول المشجعين","تذكرة مشجّع سليمة بس الجهاز مش قاريها والطابور بيطوّل قبل الماتش.","نجرّب نعدّي التذكرة على الجهاز تاني هنا.","تعالى معايا لشباك التذاكر وزميلي يكمّل دخول الناس.","إزاي المشجّع هياخد مساعدة من غير ما الطابور يقف","عرض يروح مع المشجّع للشباك. مشرف البوابة يسأله مين كان هيكمّل دخول الناس."),
  education:example("القبول","ناقص مستند في ملف طالب والتقديم قرب يقفل.","من فضلك كمّل الملف قبل آخر ميعاد.","ناقص بيان الدرجات. ارفعه مع باقي مستندات الطلب قبل آخر ميعاد.","إيه اللي الطالب هيعرف يعمله بعد ما يقرا الرسالة","حدّد بيان الدرجات في التنبيه. مسؤول القبول يسأله هيشرح للطالب إزاي يرفعه."),
@@ -109,19 +126,38 @@ const egypt:Record<ExampleId,ReturnType<typeof example>>={
  handover:example("تعاون طاقم الضيافة","المسافر مستني رد من زميلك والإجابة عندك.","أقول لزميلي الإجابة.","أقول لزميلي الإجابة وأتفق معاه مين هيرجع للمسافر.","إزاي اتأكد إن المسافر وصله الرد","اتفق مع زميله مين هيرجع للمسافر. مسؤول الطاقم يسأله إزاي اتأكد إن الرد وصل."),
 };
 export function caseFor(id:ExampleId,lang:OutreachLanguage,market=""){
- return lang==="ar"&&market==="EG"?egypt[id]:library[id][lang];
+ const item=lang==="ar"&&market==="EG"?egypt[id]:library[id][lang];
+ if(lang!=="ar"||!market||market==="EG"||market==="SA")return item;
+ const local=(line:string)=>exampleWording(line,lang,market);
+ return example(local(item.role),local(item.problem),local(item.first),local(item.second),local(item.check),local(item.note));
 }
 // Label the translation explicitly so each email stays readable in one
 // script. Only the synthetic, paired support exercise is bilingual.
-export function answerPair(id:ExampleId,lang:OutreachLanguage,entry:ReturnType<typeof example>){
+export function answerPair(id:ExampleId,lang:OutreachLanguage,entry:Pick<ReturnType<typeof example>,"first"|"second">){
  const {first,second}=entry;
  if(id==="refund")return lang==="ar"?
    "بالعربي «"+first+"»\nبالإنجليزي (ترجمة) «"+second+"»":
    "Arabic (translated) “"+first+"”\nEnglish “"+second+"”";
  return lang==="ar"?"«"+first+"»\n«"+second+"»":"“"+first+"”\n“"+second+"”";
 }
+// A title can suggest one fixed exercise. Treat it as an illustration,
+// never as a vacancy, a reference or content to send to the provider.
+function specificRole(title=""):ExampleId|undefined {
+ if(!title||title.length>104||/[@<>:{}[\]\r\n]|\p{Cf}|https?:|ignore|instructions|password|تجاهل|تعليمات/iu.test(title))return;
+ const fixed=title.normalize("NFKC").replace(/[\u064b-\u065f\u0640]/g,"").replace(/\s+/g," ");
+ const jobs:[ExampleId,RegExp][]=[
+  ["service",/\b(?:automotive|car|dealership|vehicle) service advis(?:er|or)s?\b|مستشار(?:ي|ين)? (?:خدمة|صيانة) السيارات/i],
+  ["merchandising",/\bfield merchandis(?:ing|ers?)\b|تنسيق عرض المنتجات الميداني|منسق عرض المنتجات الميداني/i],
+  ["tender",/\b(?:proposal|bid|tender)s? coordinators?\b|منسق(?:ي|ين)? (?:العروض الفنية|المناقصات)/i],
+  ["catalogue",/\b(?:online|e-?commerce|web) catalog(?:ue)? (?:manager|lead|specialist|coordinator)s?\b|(?:مدير|منسق|مسؤول) (?:الكتالوج الإلكتروني|كتالوج المتجر)/i],
+ ];
+ const matches=jobs.filter(([,pattern])=>pattern.test(fixed));
+ if(matches.length===1)return matches[0][0];
+}
 export function chooseCase(task:OutreachRecipient):ExampleId {
  const sector=inferSector(task);
+ const role=specificRole(task.title);
+ if(role&&(sector==="unknown"||sector==="retail"&&(role==="catalogue"||role==="merchandising")))return role;
  if(sector==="education"&&task.owner==="daniel"&&/school|academy|مدرس|أكاديمي/i.test(task.company||""))return "teaching";
  if(sector==="healthcare"&&task.owner==="marita")return "nursing";
  if(sector!=="unknown")return sector;

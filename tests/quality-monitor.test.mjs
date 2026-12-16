@@ -185,3 +185,40 @@ test("only the authenticated manager may read summaries or conversation text, ne
   assert.equal(response.status,200);
   assert.match(response.headers.get("cache-control"),/private, no-store/);
 });
+
+test("each CRM match explains its evidence without showing a probable call's notes or inferring a phone",async()=>{
+ const manual={id:"501",properties:{...entry.properties,hs_object_source_label:"CRM_UI",hs_call_direction:null,hs_call_to_number:"",
+  hs_timestamp:iso(at+17_000),hs_call_body:"Unconfirmed call notes"}};
+ const session=async(rows,calls=[base])=>(await qualityReport(1,mock(calls,rows),now)).team[0];
+ const rep=await session([manual]);
+ const r=rep.rows[0];
+ assert.equal(rep.noDestination,1);assert.equal(rep.manual,1);
+ assert.equal(r.sync,"probable");
+ assert.equal(r.match?.elapsed,17);
+ assert.equal(r.match?.via,"contact");
+ assert.equal(r.match?.source,"HubSpot UI");
+ assert.equal(r.match?.outbound,false);assert.equal(r.match?.destination,false);
+ assert.match(r.match.url,/\/calls\/\d+\/review\/501\?/);
+ assert.doesNotMatch(JSON.stringify(r),/Unconfirmed call notes/);
+ const exact=(await session([entry])).rows[0];
+ assert.equal(exact.match?.via,"number");assert.ok(exact.match?.outbound);assert.ok(exact.match?.destination);
+ const a=await session([manual,entry]);assert.equal(a.rows[0].match,undefined);assert.equal(a.rows[0].conflict,"several-records");
+ const b=await session([manual],[base,{...base,callId:89,timestamp:at/1000+40}]);
+ for(const row of b.rows){assert.equal(row.match,undefined);assert.equal(row.conflict,"record-reused")}
+ const late=await session([{...manual,properties:{...manual.properties,hs_timestamp:iso(at+160000)}}]);
+ assert.equal(late.rows[0].sync,"review");
+ assert.equal(late.rows[0].match,undefined);
+ const outside=await session([entry],[{...base,timestamp:Math.floor((Date.parse("2026-12-14T21:13:00Z"))/1000)}]);
+ assert.equal(outside.rows[0].localDay,"2026-12-15");
+});
+test("an unacknowledged meeting or bad activity timestamp cannot be turned into a call outcome",async()=>{
+ const old={...entry,properties:{...entry.properties,hs_call_to_number:null,hs_timestamp:"unknown"}};
+ const p=(await qualityReport(1,mock([base],[old]),now)).team[0];
+ assert.equal(p.rows[0].sync,"unknown");assert.equal(p.missing,0);assert.equal(p.rows[0].match,undefined);
+});
+test("Arabic contact information is masked before excerpts and transcript evidence lines are generated",async()=>{
+ const other={...base,segments:[{speaker:"Agent",content:"أهلًا\nرقمي ٠١٢٣٤٥٦٧٨٩٠"}, {speaker:"Guest",content:"\n\n"}, {content:"اتصلي بعدين +٩٦٦-٥٠-١٢٣-٤٥٦٧"}]};
+ const r=(await qualityReport(1,mock([other]),now)).team[0].rows[0];
+ const output=qualityConversation([other],1,r.id,now);
+ assert.equal(output.text.split("\n").length,3);assert.doesNotMatch(output.text,/[٠-٩]{3}/);
+});

@@ -259,14 +259,14 @@ export const forwardExamples={
   },
   analytics:{
     assessment:{
-      en:"Friday’s cell is blank. One graduate reports zero applications. Another flags a missing figure and checks it before adding up the week.",
-      eg:"خانة الجمعة فاضية. خريج كتب إن مفيش طلبات، والتاني سجّل إن الرقم ناقص وهيراجعه قبل ما يجمع الأسبوع.",
-      ar:"خانة الجمعة فارغة. سجّل خريج صفر طلبات، وأشار الآخر إلى أن الرقم ناقص ويحتاج لمراجعة قبل حساب مجموع الأسبوع.",
+      en:"Friday’s count is missing. One graduate sends a subtotal through Thursday. Another waits for Friday to send the full report.",
+      eg:"رقم الجمعة لسه ما وصلش. خريج بعت مجموع مبدئي لحد الخميس والتاني استنى عشان يبعت التقرير كامل.",
+      ar:"رقم الجمعة ناقص. خريج أرسل مجموعًا مبدئيًا حتى الخميس والثاني انتظر تأكيد الرقم عشان يرسل التقرير كامل.",
     },
     hiring:{
-      en:"The graduate spotted a blank Friday entry. The next interviewer can ask how they would explain a four-day figure in a weekly report.",
-      eg:"الخريج لاحظ إن خانة الجمعة فاضية. اللي هيكمّل المقابلة يسأله هيوضّح إزاي في التقرير الأسبوعي إن المجموع لأربع أيام بس.",
-      ar:"انتبه الخريج إلى خانة الجمعة الفارغة. بقي أن يشرح كيف سيوضّح في التقرير الأسبوعي أن المجموع لأربعة أيام فقط.",
+      en:"The graduate spotted a blank Friday entry. The next interviewer can ask how they would label the subtotal until the figure arrives.",
+      eg:"الخريج لاحظ إن خانة الجمعة فاضية. اللي هيكمّل المقابلة يسأله هيوضّح إزاي إن مجموع الأسبوع لسه مبدئي.",
+      ar:"انتبه الخريج إلى خانة الجمعة الفارغة. بقي أن يوضّح كيف يعرف الفريق إن مجموع الأسبوع لسه مبدئي.",
     },
   },
   handover:{
@@ -279,6 +279,54 @@ export const forwardExamples={
       en:"The applicant helped a colleague find an answer. One point for the next interviewer is how they knew the passenger heard back.",
       eg:"المرشح ساعد زميله يلاقي الرد. في المقابلة الجاية نسأله إزاي اتأكد إن الرد وصل للمسافر.",
       ar:"ساعد المرشح زميله في الوصول للإجابة. يمكن لمن يكمل المقابلة سؤاله كيف تأكد من وصول الرد إلى المسافر.",
+    },
+  },
+  service:{
+    assessment:{
+      en:"A service adviser has a five o’clock pickup and an optional polish that must wait. The customer might prefer a second trip or one visit tomorrow.",
+      ar:"استلام السيارة الساعة خمس والتلميع الاختياري بكرة. مستشار يعرض التسليم في موعده والثاني يسأل إذا الأنسب للعميل يجي مرة وحدة بكرة.",
+      eg:"استلام العربية الساعة خمسة والتلميع الاختياري لبكرة. واحد يعرض التسليم في المعاد والتاني يسأل لو العميل يفضّل ييجي بكرة مرة واحدة.",
+    },
+    hiring:{
+      en:"An adviser offered pickup at five. The next interviewer can check how the adviser found out if the customer could make a second trip.",
+      ar:"اقترح المرشح تسليم السيارة الساعة خمس. مسؤول الخدمة يقدر يسأله كيف عرف إذا يناسب العميل يرجع للتلميع.",
+      eg:"المرشح اقترح تسليم العربية الساعة خمسة. مسؤول الخدمة يسأله عرف إزاي إن العميل يقدر يرجع للتلميع.",
+    },
+  },
+  merchandising:{
+    assessment:{
+      en:"Two store visits fill the time left. One applicant defers the extra display. The other checks for cover before taking it.",
+      ar:"باقي زيارتين وطلب ركن عرض إضافي. مرشح يطلب تأجيل الركن والثاني يتأكد من إمكانية تغطية زيارة قبل ما يوافق.",
+      eg:"فاضل زيارتين والمحل طلب ركن عرض زيادة. واحد هيأجّل الركن والتاني هيتأكد إن فيه حد يغطّي زيارة قبل ما يوافق.",
+    },
+    hiring:{
+      en:"A merchandiser kept both store visits. The next interviewer can check what the applicant agreed with the shop about the extra display.",
+      ar:"المرشح اختار إكمال الزيارتين. المشرف يقدر يسأله عن اتفاقه مع المحل بخصوص ركن العرض الإضافي.",
+      eg:"المرشح اختار يكمّل الزيارتين. المشرف ممكن يسأله اتفق على إيه مع المحل بخصوص ركن العرض الزيادة.",
+    },
+  },
+  tender:{
+    assessment:{
+      en:"A bid has two draft launch dates, a week apart. One applicant flags both for internal review. Another leaves the date open until the teams agree.",
+      ar:"موعدين للإطلاق وبينهم أسبوع. مرشح يطرح الاثنين للمراجعة الداخلية والثاني يترك التاريخ مفتوح لين يتفق الفريقين.",
+      eg:"معادين للإطلاق بينهم أسبوع. واحد هيعرض المعادين للمراجعة الداخلية والتاني هيسيب التاريخ فاضي لحد ما الفريقين يتفقوا.",
+    },
+    hiring:{
+      en:"The applicant left the launch date off the slide. The bid lead can ask what happens if the teams still disagree by tomorrow’s presentation.",
+      ar:"المرشح ترك تاريخ الإطلاق مفتوح. مسؤول العروض يقدر يسأله وش يعرض للعميل بكرة لو ما اتفق الفريقين.",
+      eg:"المرشح ساب تاريخ الإطلاق فاضي. مسؤول العروض يسأله هيعرض إيه على العميل بكرة لو الفريقين لسه مختلفين.",
+    },
+  },
+  catalogue:{
+    assessment:{
+      en:"Two sizes matter for a product comparison. One applicant posts verified items now. Another waits an hour for the complete set.",
+      ar:"ناقص مقاسين للمقارنة بين قطع المجموعة. مرشح ينشر المؤكد في وقته ومرشح ينتظر ساعة عشان تنزل المجموعة كاملة.",
+      eg:"ناقص مقاس قطعتين أساسيين للمقارنة. واحد هينزّل المؤكد في معاده والتاني هيستنى ساعة عشان المجموعة تنزل كاملة.",
+    },
+    hiring:{
+      en:"The applicant published the verified items. The next interviewer can ask how two products awaiting a size check make it back onto the page.",
+      ar:"المرشح نشر القطع المؤكدة. اللي بيقابله بعدها يسأله كيف بيتابع إضافة قطعتين تنتظر تأكيد المقاس.",
+      eg:"المرشح نزّل القطع المؤكدة. اللي هيكمّل المقابلة يسأله هيتابع إزاي إضافة القطعتين اللي مستنيين المقاس.",
     },
   },
   unknown:{

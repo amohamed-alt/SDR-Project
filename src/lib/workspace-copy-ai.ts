@@ -1,8 +1,10 @@
+import {echoesAnswer,firstTouchIssue,scenarioAdvice} from "./draft-context.ts";
 import {coordinationBrief,perspectiveFor,perspectiveIssue,repeatsOperation,type Perspective} from "./draft-perspective.ts";
 import {buyerMismatch,buyerQuiz,buyerInstruction} from "./draft-buyer.ts";
-import {writingBrief,productFields,structureProduct,fieldGuide,type Pack,type DraftChecks} from "./draft-structure.ts";
+import {writingBrief,pairFields,productFields,structureProduct,fieldGuide,type Pack,type DraftChecks} from "./draft-structure.ts";
 import {analyticsCase,officialDetail,signalExample,storyDrift,suggestedCase} from "./draft-evidence.ts";
 import {caseFor, chooseCase, firstWorkExample, type ExampleId} from "./conversation-examples.ts";
+import {exampleBridge} from "./example-bridge.ts";
 import {exampleDraft,fitsCase,reviewedOpening} from "./example-draft.ts";
 import {companyInvitation,standaloneQuestion,replyDraft,type ReplyQuestions} from "./draft-asks.ts";
 import {commandCodeConfig, outreachMemo, outreachProfile} from "./commandcode-outreach.ts";
@@ -138,7 +140,7 @@ function questionsFor(task:DraftContext,lang:OutreachLanguage,source:News|null,r
    if(placeholder.test(q)||/talentera|evalufy|تالنتيرا|[اإ]يفاليوفاي|اجتماع|تواصل|دقايق|دقائق|نحجز|نتقابل|أرسل|أبعت|نعرض|نتكلم|اتفقنا|وعدنا|موافقت|عرض أسعار|تجربة|وقتكم|\b(?:demo|discuss|free|try our|schedule|book|send you|sign up|meet|meeting|minutes?|next week|chat|presentation|connect|introduce|promise you|quick call|can i|could i|will you|could we|would you like)\b/i.test(q))continue;
    if(k==="email"&&task.owner==="marita"&&/^(?:who (?:should|would|will|checks?|can|owns?|is responsible)|مين (?:ي|ب|ه)|من (?:ي|سيت))/iu.test(q))continue;
    if(k==="linkedin"&&/(?:these|those|following) (?:two )?(?:answers|replies|responses)|which (?:reply|answer|response)|أي (?:ردّ?|إجابة) (?:من|ي|ت)|من الردّ?ين|من الإجابتين/iu.test(q))continue;
-   if(repeatsOperation(q,task.owner)||buyerQuiz(q)||needsReview(k,q,source,task.owner,task.caseId))continue;
+   if(echoesAnswer(raw[k],q)||repeatsOperation(q,task.owner)||buyerQuiz(q)||needsReview(k,q,source,task.owner,task.caseId))continue;
    const context=analyticsCase(task.owner,source);
    if(context&&!fitsCase("analytics",q))continue;
    if(k==="linkedin"&&q===questions.email)continue;
@@ -185,8 +187,11 @@ function safeBase(task:DraftContext,lang:OutreachLanguage,source:News|null){
  const initial=!source&&firstWorkExample(task);
  return initial?exampleDraft(task,initial,lang):templates(task,lang);
 }
-function productLine(task:DraftContext,lang:OutreachLanguage){
+function productLine(task:DraftContext,lang:OutreachLanguage,source:News|null){
  const evaluation=task.owner==="daniel";
+ const selected=task.caseId??(!source?firstWorkExample(task):undefined);
+ const bridge=exampleBridge(selected,lang,marketCode(task.country),evaluation);
+ if(bridge)return bridge;
  if(lang==="en")return evaluation?"In Evalufy you can compare answers to the same exercise.":"In Talentera your team can share a note on the candidate’s profile.";
  const eg=marketCode(task.country)==="EG";
  return evaluation?(eg?"في إيفاليوفاي تقدروا تقارنوا الإجابات على نفس الموقف.":"في إيفاليوفاي تقدرون تقارنون الردود على نفس الموقف."):
@@ -203,7 +208,7 @@ function badField(s:unknown,ar:boolean){
 // A bad field cannot discard good neighbours. Screen each raw part before
 // trimming a surplus question or replacing a malformed setting. Keep only
 // accepted text and fixed reason codes, never provider error bodies.
-function preparePack(task:DraftContext,lang:OutreachLanguage,source:News|null,raw:Pack,mode:Perspective,example?:ExampleId){
+function preparePack(task:DraftContext,lang:OutreachLanguage,source:News|null,raw:Pack,mode:Perspective,example?:ExampleId,scenario:ExampleId|undefined=example){
  const assessment=task.owner==="daniel",ar=lang==="ar";
  if(!raw||typeof raw!=="object"||Array.isArray(raw))throw Error("format");
  const checks:DraftChecks={};
@@ -226,10 +231,11 @@ function preparePack(task:DraftContext,lang:OutreachLanguage,source:News|null,ra
  }
  const opening=structured&&example&&!reject.has("email")?reviewedOpening(task,example,lang):"";
  const reasons:DraftChecks={};
- const invalid=structureProduct(raw,assessment,lang,reasons,opening);
+ const invalid=structureProduct(raw,assessment,lang,reasons,opening,scenario==="refund"&&assessment);
  if(structured){
    for(const k of ["subject","call","whatsapp","linkedin","email"] as const){
-     const issue=typeof raw[k]==="string"&&perspectiveIssue(mode,k,raw[k],lang);
+     const issue=typeof raw[k]==="string"&&(perspectiveIssue(mode,k,raw[k],lang)||
+        (!reject.has(k)&&!invalid.includes(k)&&firstTouchIssue(k,raw[k],scenario)));
      if(issue){checks[k]=issue;reject.add(k)}
      if(reject.has(k))continue;
      if(reasons[k])checks[k]=reasons[k];
@@ -280,7 +286,7 @@ export function applyCopy(task: DraftContext,lang:OutreachLanguage,raw:unknown,s
     ask=companyInvitation(task,lang);
   }
   const example=/[.?!؟…»”]$/u.test(line)?line:line+".";
-  const reference=k==="email"?(proof||(!question?productLine(task,lang):"")):"";
+  const reference=k==="email"?(proof||(!question?productLine(task,lang,source):"")):"";
   const context=k==="whatsapp"?officialDetail(source,lang,true):"";
   result[k]=k==="email"?[hi,sourceIntro(source,lang)+example,reference,ask,sender+"\n"+brand].filter(Boolean).join("\n\n"):
     [lead,who.trim(),context.trim(),example,ask].filter(Boolean).join(" ");
@@ -494,13 +500,18 @@ async function compose(task:DraftContext,lang:OutreachLanguage,evidence?:NewsRes
    const scenario=brief(task,lang,source);
    const mode=perspectiveFor(task.owner,task.caseId??suggestedExample,"decisionCheck" in scenario,angle);
    const coordination=coordinationBrief(mode,lang);
-   const fields=productFields(assessment),fieldDescriptions={...fieldGuide(lang),...coordination?.fields};
-   const system=[writingBrief(assessment,lang,coordination?.instruction),personalInstruction(task,lang,source,angle,mode),
-     coordination?"":buyerInstruction(assessment,lang)].filter(Boolean).join(" ");
+   const selected=task.caseId??suggestedExample;
+   const comparison=mode==="assessment"&&selected==="refund";
+   const detail=scenarioAdvice(selected,assessment,lang);
+   const fields=productFields(assessment),fieldDescriptions={...fieldGuide(lang),...(comparison?pairFields(lang):{}),...coordination?.fields};
+   const system=[writingBrief(assessment,lang,coordination?.instruction,comparison),personalInstruction(task,lang,source,angle,mode),
+     coordination||comparison?"":buyerInstruction(assessment,lang),detail,
+     lang==="ar"?"كل قناة بداية مستقلة. سمّ التفصيلة قبل الإشارة لها. لا تقل الردين أو في هالموقف دون سياق، ولا تتكلم كأنك المرشح في واتساب. خل السؤال يضيف معلومة لم تذكر بعد.":
+      "Each channel stands alone. Give a concrete detail before referring to it. No unquoted candidate voice on chat. The closing question must invite new information. No process design or restating the note as a question."].filter(Boolean).join(" ");
    const topic=lang==="ar"?(assessment?"تقييم مهارات المرشحين قبل المقابلات":"تنظيم التوظيف ومتابعة المرشحين"):
      (assessment?"assessing candidates' skills before interviews":"coordinating recruitment and tracking applicants");
    const user=JSON.stringify({
-     lang,market:marketCode(task.country),topic,signal:priorSignal(task),focus:angleLabel,
+     lang,market:marketCode(task.country),topic,signal:priorSignal(task),focus:comparison&&angle===0?"One applicant in two languages":angleLabel,
      ...(source?{verifiedEvent:source.kind,publication:source.publisher,published:source.date}:{}),
      ...(task.caseId?{}:outreachProfile(task.company,task.title)),...scenario,headline:headlineForCopy(source,lang),
    });
@@ -508,7 +519,7 @@ async function compose(task:DraftContext,lang:OutreachLanguage,evidence?:NewsRes
      const {content}=await openAIChat({model:cfg.model,system,user,json:true,fields,fieldDescriptions,maxOutputTokens:1050,timeoutMs:22_000});
      if(content.length>5000)throw Error("format");
      const raw=JSON.parse(content) as Pack;
-     return preparePack(task,lang,source,raw,mode,angle===0?(task.caseId??suggestedExample):undefined);
+     return preparePack(task,lang,source,raw,mode,angle===0?selected:undefined,selected);
    });
    const {value,invalid}=stored;
    const checks:DraftChecks={...stored.checks};

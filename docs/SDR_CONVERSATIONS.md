@@ -32,7 +32,7 @@ When a confirmed reply is labelled **Example only**, check the example, language
 
 ## Build a useful message
 
-- Choose the client's language and one of 24 **Talk track** examples. **Use local drafts** prepares a free pack for that language. **Draft this case** requests one pack for call, email including subject, WhatsApp and LinkedIn. It passes a closed example ID, skips news and excludes personal notes. An example is an illustration. It never establishes a vacancy.
+- Choose the client's language and one of 28 **Talk track** examples. **Use local drafts** prepares a free pack for that language. **Draft this case** requests one pack for call, email including subject, WhatsApp and LinkedIn. It passes a closed example ID, skips news and excludes personal notes. An example is an illustration. It never establishes a vacancy.
 - **Personalize** lets a rep add a verified name or one short fact. The optional job description helper shows stored company and careers links. Verify the employer and exact short phrase on the original page. The check is manual. The phrase stays in the active tab's draft until the user copies, hands off or sends it. The helper does not retrieve the page, feed a model or update the CRM. A changed phrase requires a new check. Avoid personal details.
 - **Find news & draft** is separate from a selected example. Check the evidence and the provider status. The model receives a limited company profile, broad role, safe context hints, market and eligible public evidence. Pasted CRM notes stay out of the prompt. Unverified events, active job claims, assumed relationships, commercial promises and unsupported feature claims require review. Automated checks cannot validate every statement. A confirmed graduate data analytics topic suggests a data exercise for an assessment and an interview handover for recruitment. The agenda follows that example. You can still change it. Selected examples remain separate from news.
 - **Reply** is the default closing for written first touches. The same generation request can suggest two distinct, validated questions for email and LinkedIn. A weak or unsuitable question falls back to a local question. **Meet · 10 min** switches the application-owned closing without another provider call. A hand edit wins. If the buyer asks only for an example, use the text shown in the guide. Confirm the recipient and permission. Copying or inserting text has no send, call, logging or booking side effect.
@@ -104,3 +104,27 @@ A note for the next interviewer can describe what an applicant said. Coordinatin
 - A reported reply uses the last recorded message on that channel for the same SDR list, contact and company within 14 days. Meetings use the latest eligible channel for that same contact and company. Old messages without a verified company stay in historical counts but cannot claim a new company-specific outcome. A message match is an association. It does not establish why someone replied.
 - When the buyer asks for an example only, pause and label the reply. **Matched draft** recalls the example and language attached to an exact eligible draft. Check the actual conversation first. An edited or unverified message may have no matching example. Changing the example or language here is local. **Copy example** copies just the sample, keeps the pause, and never sends or logs it. Respect any more recent channel restrictions.
 - A paused **Example only** or **Declined** reply prevents task-based invitations and time proposals. If the buyer changes their request, review the conversation and update the label or the pause. A separate team availability check remains available. A changed CRM company requires a fresh invitation review.
+
+
+## First-contact checks
+
+Treat the four channels as independent openings. A reader who hasn't seen the other messages needs the situation before a reference to a pair of answers. Keep the salesperson's voice distinct from the fictional applicant. An example may quote an applicant. A closing question should leave a decision open, such as whether a panel needs the questions the other interviewer already asked.
+
+In the bilingual support exercise there is one applicant and one delayed refund. The language labels identify the translated example. Compare the expected next update. A promised update doesn't establish a repayment date. In graduate analytics, two people notice the missing Friday figure. Compare the case for a clearly labelled subtotal with the case for waiting for a complete weekly report. The work situation is fictional even when a public programme announcement prompted it.
+
+The manager preview reports channel-level checks. A weak optional ask can be replaced while the rest of the email stays. An unsupported fragment can fall back to a local line without requesting another paid generation. Automatic checks are selective and cannot establish that a draft is accurate or appropriate. Read each message in isolation before using it. No check rewrites the rep's manual edits.
+
+## Review the reply before picking a next step
+
+Only label a reply you checked on the original channel. A price request calls for approved pricing in that channel. An example request calls for the example. A decline keeps outreach paused. Record explicit requests to stop with the separate contact or channel control. These labels do not change CRM permissions. An old tab must refresh if the reply, label or pause has changed.
+
+- **Price only** and **Declined** block both resume and invitations. Correct a label only after checking the original reply. The **Example only** restriction keeps invitations out of reach while the request is being handled.
+- **Described process** has a short acknowledgment. **Named a need** offers an optional ten-minute exercise. Pick the point they actually raised, check the language and edit before sending. Rehearsals are local and never read an inbox. A copied line does not log an activity.
+- **Asked to meet** can open **Check host calendars**. No slot or invite is created at this step. A label does not increment a booking or a positive reply.
+- Unmatched replies still pause the relevant tasks. Unreadable reply metadata requires a refresh before proceeding. A pause applies to the same owner, person and company. Different task phone numbers keep their own call history.
+
+## Four job examples to choose with a buyer
+
+A service adviser compares pickup options with the customer. A field merchandiser considers another display before two remaining visits. A bid coordinator prepares an internal review of two draft dates. An online catalogue coordinator can publish confirmed items or wait for the sizes that complete a comparison. Each exercise makes the reason for the decision visible. Leave an open question for the next interviewer.
+
+Use one exercise that fits what the buyer actually does. Explicit role wording may suggest it on a new, untouched task. A role match does not establish hiring plans. Select another example or the appropriate language if needed. The wording helper only touches fixed examples. It never changes contact names, CRM notes, source quotations or manual edits.

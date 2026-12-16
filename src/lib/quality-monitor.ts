@@ -1,5 +1,5 @@
 import {createHash} from "node:crypto";
-import {CALL_DISPOSITION_LABELS,hubspotRecordUrl} from "./config.ts";
+import {CALL_DISPOSITION_LABELS,HUBSPOT_PORTAL_ID,HUBSPOT_UI_DOMAIN,hubspotRecordUrl} from "./config.ts";
 import {bookingMarker} from "./handoff-attribution.ts";
 import {meetingCreatorId} from "./owner-attribution.ts";
 import {maqsamAgentKey,isCompletedMaqsamCall} from "./maqsam-agent.mjs";
@@ -7,6 +7,8 @@ import {maqsamPhone} from "./maqsam-phone.ts";
 import type {MaqsamCallRecord} from "./maqsam-types.ts";
 import {SDR_OWNERS} from "./sdr-owners.ts";
 import type {HubSpotRecord} from "./types.ts";
+import {loadReviews} from "./quality-ledger.ts";
+import type {CallScope,ReviewState} from "./quality-rubric.ts";
 import {readQualityReceipts} from "./quality-receipts.ts";
 
 const reps=["daniel","marita"] as const;
@@ -18,6 +20,7 @@ type Dependencies={
   calls:()=>Promise<Call[]>;
   status:()=>Promise<{caughtUp:boolean;updatedAt:string;from:string;retrying?:boolean}|null>;
   receipts?:typeof readQualityReceipts;
+  reviews?:typeof loadReviews;
 };
 type Span=1|7;
 const minute=60_000;
@@ -27,7 +30,7 @@ const digits=(s?:string|null)=>s&&/^[1-9]\d{0,19}$/.test(s)?s:"";
 const time=(s?:string|null)=>s&&/^\d{13}$/.test(s)?Number(s):Date.parse(s||"");
 const phone=(s?:string|null)=>maqsamPhone(s&&/^[1-9]\d{7,14}$/.test(s)?"+"+s:s||"");
 const excerpt=(s?:string|null,max=250)=>String(s||"").replace(/<[^>]{0,2048}>/g," ").replace(/&nbsp;/gi," ")
-  .replace(/https?:\/\/\S+/gi,"[link]").replace(/[^\s@]{1,128}@[^\s@]{1,256}\.[^\s@]+/gu,"[email]").replace(/\+?\d(?:[\d()\s.-]*\d){7,}/g,"[number]")
+  .replace(/https?:\/\/\S+/gi,"[link]").replace(/[^\s@]{1,128}@[^\s@]{1,256}\.[^\s@]+/gu,"[email]").replace(/\+?\p{Nd}(?:[\p{Nd}()\s.\-\u200e\u200f]*\p{Nd}){7,}/gu,"[number]")
   .replace(/\s+/g," ").trim().slice(0,max);
 const identity=(call:Call)=>maqsamAgentKey(call,{maritaEmail:process.env.MAQSAM_TARGET_AGENT_EMAIL,danielEmail:process.env.MAQSAM_DANIEL_AGENT_EMAIL});
 const at=(c:Call)=>c.timestamp&&c.timestamp>0?c.timestamp*1000:time(c.noteTimestamp);
@@ -53,13 +56,24 @@ function textOf(call:Call){
   if(segments.length)return segments.map(s=>(s.speaker?s.speaker+" · ":"")+s.content).join("\n");
   return call.transcription?.trim()||"";
 }
+const cleanText=(value:string)=>value.split(/\r?\n/).map(line=>excerpt(line,line.length)).filter(Boolean).join("\n");
+function scopeOf(c:Call):CallScope{
+  const id=key(c),duration=c.durationSeconds??0;
+  const text=textOf(c);
+  const lines=cleanText(text.slice(0,80_000)).split("\n").filter(Boolean).length;
+  const basis=createHash("sha256").update(JSON.stringify([id,at(c),duration,c.state,text])).digest("base64url");
+  return {id,basis,duration,lines,answered:isCompletedMaqsamCall(c)&&duration>0};
+}
+export function reviewScope(records:Call[],days:Span,id:string,now=Date.now()){
+  const c=providerCalls(records,range(days,now).start,now).find(row=>key(row)===id);
+  return c?scopeOf(c):null;
+}
 // Only the selected, in-scope conversation is returned. No audio or URLs.
 export function qualityConversation(records:Call[],days:Span,id:string,now=Date.now()){
   const c=providerCalls(records,range(days,now).start,now).find(row=>key(row)===id);
   if(!c)return null;
   const raw=textOf(c);
-  const clean=(value:string)=>value.split(/\r?\n/).map(line=>excerpt(line,line.length)).filter(Boolean).join("\n");
-  return {text:clean(raw.slice(0,80_000)),summary:clean((c.summary||"").slice(0,8000)),truncated:raw.length>80_000||(c.summary?.length??0)>8000};
+  return {basis:scopeOf(c).basis,text:cleanText(raw.slice(0,80_000)),summary:cleanText((c.summary||"").slice(0,8000)),truncated:raw.length>80_000||(c.summary?.length??0)>8000};
 }
 
 const prompts=[
@@ -97,6 +111,16 @@ function linked(links:Links|null,record?:HubSpotRecord){
 const crmAt=(row:HubSpotRecord)=>time(row.properties.hs_timestamp);
 const direction=(row:HubSpotRecord)=>row.properties.hs_call_direction?.trim().toUpperCase();
 const riyadhDay=(ts:number)=>Math.floor((ts+180*minute)/day);
+function matchingEvidence(candidate:HubSpotRecord,ms:number,number:string){
+  const id=digits(candidate.id);
+  const destination=!!phone(candidate.properties.hs_call_to_number);
+  const label=candidate.properties.hs_object_source_label;
+  return {via:number&&destination?"number":"contact",outbound:direction(candidate)==="OUTBOUND",destination,
+    elapsed:Math.round((crmAt(candidate)-ms)/1000),
+    source:label==="CRM_UI"?"HubSpot UI":label==="INTEGRATION"?"Integration":"HubSpot",
+    ...(id?{url:"https://"+HUBSPOT_UI_DOMAIN+"/calls/"+HUBSPOT_PORTAL_ID+"/review/"+id+
+      "?utm_source=sdr_project&utm_medium=dashboard&utm_campaign=quality"}:{})};
+}
 function matchCalls(calls:Call[],logs:HubSpotRecord[],links:Links|null){
   const byMinute=new Map<number,HubSpotRecord[]>();
   const byContactDay=new Map<string,HubSpotRecord[]>();
@@ -131,7 +155,7 @@ function matchCalls(calls:Call[],logs:HubSpotRecord[],links:Links|null){
     const sameDay=!!contact&&!!byContactDay.get(date+"/"+contact)?.length;
     return {choices,number,contact,sameDay,incomplete:incomplete||incompleteDays.has(date)};
   });
-  return candidates.map(({choices,number,contact,incomplete,sameDay})=>{
+  return candidates.map(({choices,number,contact,incomplete,sameDay},i)=>{
     // Both the Maqsam call and the CRM activity need exactly one candidate.
     // A manual log elsewhere that day is a reason to review, never a timed match.
     const candidate=choices.length===1?choices[0]:undefined;
@@ -139,7 +163,9 @@ function matchCalls(calls:Call[],logs:HubSpotRecord[],links:Links|null){
     const conflict=!!(candidate&&((contact&&link&&contact!==link)||(links?.get(candidate.id)?.length??0)>1));
     const row=candidate&&!conflict&&used.get(candidate.id)===1?candidate:undefined;
     const confirmed=!!row&&direction(row)==="OUTBOUND"&&!!number&&phone(row.properties.hs_call_to_number)===number;
-    return {row:confirmed?row:undefined,probable:!!row&&!confirmed,number,contact:conflict?"":contact||linked(links,row),
+    const reason=choices.length>1?"several-records":conflict?"contact-conflict":candidate&&!row?"record-reused":undefined;
+    return {match:row?matchingEvidence(row,at(calls[i]),number):undefined,conflict:reason,
+      row:confirmed?row:undefined,probable:!!row&&!confirmed,number,contact:conflict?"":contact||linked(links,row),
       ambiguous:!!choices.length&&!row,incomplete,sameDay};
   });
 }
@@ -147,23 +173,27 @@ function qualityForRep(rep:Rep,provider:Call[]|null,records:HubSpotRecord[]|null
   bookings:Map<string,number[]>|null,creatorMapped:boolean,start:number,end:number){
   const calls=(provider||[]).filter(c=>identity(c)===rep);
   const owner=SDR_OWNERS[rep].ownerId;
-  const logs=records?.filter(r=>!r.archived&&r.properties.hubspot_owner_id===owner&&crmAt(r)<=end);
+  const owned=records?.filter(r=>!r.archived&&r.properties.hubspot_owner_id===owner);
+  const invalidTime=owned?.some(r=>!Number.isFinite(crmAt(r))&&direction(r)!=="INBOUND");
+  const logs=owned?.filter(r=>crmAt(r)<=end);
   const period=logs?.filter(row=>crmAt(row)>=start);
   const matched=matchCalls(calls,logs||[],links);
   const rows=calls.map((call,index)=>{
     const {row,probable,number,contact,ambiguous,incomplete,sameDay}=matched[index];
     const date=at(call),duration=call.durationSeconds??null;
     const sync=!logs?"unknown":row?"logged":probable?"probable":ambiguous?"ambiguous":
-      (incomplete||!number&&(!contact||!links))?"unknown":
+      (invalidTime||incomplete||!number&&(!contact||!links))?"unknown":
       date+(duration||0)*1000+10*minute>end?"pending":sameDay?"review":"missing";
     const disposition=row?.properties.hs_call_disposition;
     const status=excerpt(call.state,36)||"Unknown";
-    const answered=isCompletedMaqsamCall(call)&&duration!=null&&duration>0;
+    const {answered,basis,lines}=scopeOf(call);
     const quality=evidence(call,row?.properties.hs_call_body||"");
     quality.recording=/^https:\/\//i.test(row?.properties.hs_call_recording_url||"");
     const meetingAt=contact&&bookings?(bookings.get(contact)||[]).find(ts=>ts>date):undefined;
     const meeting=meetingAt?"booked":!contact||!bookings||!creatorMapped?"unknown":"none";
-    return {id:key(call),at:date,rep,contact:excerpt(call.contactName,70)||"Contact unknown",last4:number.slice(-4),
+    const localDay=new Date(date+180*minute).toISOString().slice(0,10);
+    return {id:key(call),basis,lines,localDay,match:matched[index].match,conflict:matched[index].conflict,
+      review:undefined as ReviewState|undefined,at:date,rep,contact:excerpt(call.contactName,70)||"Contact unknown",last4:number.slice(-4),
       contactUrl:contact?hubspotRecordUrl("contact",contact):undefined,status,answered,duration,sync,
       disposition:disposition&&Object.hasOwn(CALL_DISPOSITION_LABELS,disposition)?CALL_DISPOSITION_LABELS[disposition]:undefined,
       meeting,meetingAt,quality};
@@ -176,6 +206,8 @@ function qualityForRep(rep:Rep,provider:Call[]|null,records:HubSpotRecord[]|null
   }
   const counted=!!provider&&!!logs;
   return {rep,rows,provider:provider?calls.length:null,crm:period?.length??null,
+    noDestination:period?.filter(row=>direction(row)!=="INBOUND"&&!phone(row.properties.hs_call_to_number)).length??null,
+    manual:period?.filter(row=>row.properties.hs_object_source_label==="CRM_UI").length??null,
     crmOutbound:period?.filter(row=>direction(row)==="OUTBOUND").length??null,
     crmInbound:period?.filter(row=>direction(row)==="INBOUND").length??null,
     crmUnknown:period?.filter(row=>!["INBOUND","OUTBOUND"].includes(direction(row)||"")).length??null,
@@ -187,7 +219,7 @@ function qualityForRep(rep:Rep,provider:Call[]|null,records:HubSpotRecord[]|null
     attributable:provider&&bookings&&creatorMapped?people.size:null,converted:provider&&bookings&&creatorMapped?converted.size:null};
 }
 
-export async function qualityReport(days:Span,{crm,calls,status,receipts=readQualityReceipts}:Dependencies,now=Date.now()){
+export async function qualityReport(days:Span,{crm,calls,status,receipts=readQualityReceipts,reviews=loadReviews}:Dependencies,now=Date.now()){
   const {from,start,end}=range(days,now);
   const warnings:string[]=[];
   async function read<T>(action:()=>Promise<T>,warning:string):Promise<T|null>{
@@ -199,7 +231,7 @@ export async function qualityReport(days:Span,{crm,calls,status,receipts=readQua
   const [stored,checkpoint,records,meetings,owners,messages]=await Promise.all([
     read(calls,"Maqsam store unavailable."),
     read(status,"Maqsam import status unavailable."),
-    read(()=>crm.searchAll("calls",["hs_timestamp","hubspot_owner_id","hs_call_direction","hs_call_to_number","hs_call_disposition","hs_call_body","hs_call_recording_url"],
+    read(()=>crm.searchAll("calls",["hs_timestamp","hubspot_owner_id","hs_object_source_label","hs_call_direction","hs_call_to_number","hs_call_disposition","hs_call_body","hs_call_recording_url"],
       [...filters("hs_timestamp",start-windowMs),{propertyName:"hubspot_owner_id",operator:"IN",values:reps.map(rep=>SDR_OWNERS[rep].ownerId)}]),
       "HubSpot call search unavailable. Sync gaps are unknown."),
     read(()=>crm.searchAll("meetings",["hs_createdate","hs_created_by_user_id","hs_internal_meeting_notes","hs_meeting_outcome"],filters("hs_createdate")),
@@ -242,6 +274,10 @@ export async function qualityReport(days:Span,{crm,calls,status,receipts=readQua
     if(bookings)for(const dates of bookings.values())dates.sort((a,b)=>a-b);
     return qualityForRep(rep,provider,unique,callLinks,bookings,mappings[i],start,end);
   });
+  const rows=team.flatMap(rep=>rep.rows);
+  const saved=await read(()=>reviews(rows),"Saved manager reviews unavailable.");
+  for(const row of rows)row.review=saved?saved.get(row.id):{unavailable:true};
+  if(saved&&rows.some(r=>r.review?.unavailable))warnings.push("Some saved reviews could not be read. Check before scoring.");
   return {days,from,generatedAt:now,checkpoint:Number.isFinite(checkpointTime)?checkpoint?.updatedAt:null,warnings,team,messages};
 }
 export type QualityReport=Awaited<ReturnType<typeof qualityReport>>;

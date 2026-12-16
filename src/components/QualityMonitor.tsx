@@ -4,6 +4,8 @@ import {useState} from "react";
 import {ArrowUpRight,Clipboard,RefreshCw,ScanSearch} from "lucide-react";
 import {SDR_OWNERS} from "@/lib/sdr-owners";
 import type {QualityReport,QualityRow} from "@/lib/quality-monitor";
+import {CallReview,reviewBadge} from "./CallReview";
+import {reviewSummary,type ReviewEntry} from "@/lib/quality-rubric";
 import ui from "./OutreachHome.module.css";
 import s from "./QualityMonitor.module.css";
 
@@ -14,13 +16,19 @@ const sync={logged:"Confirmed",probable:"Probable match",review:"Needs review ·
   ambiguous:"Needs review · conflicting matches",pending:"Awaiting sync",unknown:"Needs review · incomplete data"};
 const filters={
   all:["All calls",()=>true],
+  pendingCoach:["Not reviewed",r=>!r.review],
+  changed:["Evidence changed",r=>!!r.review?.changed],
+  candidates:["Answered · not reviewed",r=>r.answered&&!r.review],
+  critical:["Critical review",r=>r.review?.review?.kind==="observed"&&r.review.review.flag!=="none"],
+  reviewed:["Scored by manager",r=>r.review?.review?.kind==="observed"],
+  unscored:["Review without score",r=>!!r.review?.review&&r.review.review.kind!=="observed"],
   missing:["No CRM match",r=>r.sync==="missing"],
   probable:["Probable match",r=>r.sync==="probable"],
   check:["Needs review",r=>["review","unknown","ambiguous"].includes(r.sync)],
   unlinked:["No linked contact",r=>!r.contactUrl],
   negative:["Negative",r=>r.quality.negative],
   notes:["Notes & transcripts",r=>!!(r.quality.notes||r.quality.summary||r.quality.hasTranscript)],
-  booked:["Meeting booked",r=>r.meeting==="booked"],
+  booked:["Later booking" ,r=>r.meeting==="booked"],
   none:["Answered · no booking",r=>r.answered&&r.meeting==="none"],
 } satisfies Record<string,[string,(r:QualityRow)=>boolean]>;
 type Filter=keyof typeof filters;
@@ -34,7 +42,7 @@ function Conversation({row,days}:{row:QualityRow;days:number}){
       const response=await fetch(endpoint+days+"&conversation="+row.id,{cache:"no-store",signal:AbortSignal.timeout(30_000)});
       if(!response.ok)throw Error();
       const result=await response.json();
-      if(!result.text&&!result.summary)throw Error();
+      if((!result.text&&!result.summary)||(row.basis&&row.basis!==result.basis))throw Error();
       set(result);
     }catch{fail(true)}finally{busy(false)}
   }
@@ -50,12 +58,14 @@ function Conversation({row,days}:{row:QualityRow;days:number}){
   </>;
 }
 
-function Review({row,days}:{row:QualityRow;days:number}){
+function Review({row,days,onSave}:{row:QualityRow;days:number;onSave:(entry:ReviewEntry)=>void}){
   const [feedback,show]=useState("");
   const q=row.quality;
-  const date=new Date(row.at).toISOString().slice(0,10);
-  const coach=q.cue?.action||(q.negative?"Review the customer’s words around the objection and how the rep responded.":
-    row.meeting==="booked"?"Compare the questions and next step here with a conversation that did not lead to a booking.":
+  const date=row.localDay||new Date(row.at+3*3600000).toISOString().slice(0,10);
+  const badge=reviewBadge(row);
+  const link=row.match;
+  const coach=q.cue?.action||(q.negative?"Check the customer’s exact words. Does the provider label fit the conversation? If there was a concern, how did the rep respond?":
+    row.meeting==="booked"?"Compare the questions and next step with a similar call without a later booking. What did each buyer actually agree to?":
     row.answered?"Check whether the rep established a hiring need and agreed on a next step.":
     "Verify the outcome before planning a follow-up.");
   const name=SDR_OWNERS[row.rep].shortName;
@@ -70,15 +80,26 @@ function Review({row,days}:{row:QualityRow;days:number}){
       <span><strong>{name} · {stamp(row.at)}</strong> · {row.contact} {row.last4?"••"+row.last4:""}</span>
       <span>{row.status.replaceAll("_"," ")}{row.duration!=null?" · "+row.duration+"s":""}</span>
       <span className={row.sync==="logged"?s.ok:s.review}>{sync[row.sync as keyof typeof sync]}</span>
+      {badge&&<span className={badge==="Reviewed"?s.ok:s.review}>{badge}</span>}
       {q.negative&&<span className={s.review}>Negative · Maqsam</span>}
-      {row.meeting==="booked"&&<span className={s.ok}>Meeting booked</span>}
+      {row.meeting==="booked"&&<span>Later booking</span>}
     </summary>
     <div className={s.body}>
       <small>HubSpot · {row.disposition||"No verified disposition"} · {row.meetingAt?"Booking created "+stamp(row.meetingAt):
         row.meeting==="none"?"No subsequent booking found":"Booking link unknown"}
         {q.recording?" · Recording listed":""}</small>
+      {row.meeting==="booked"&&<small>More than one call can precede the same booking. This shows timing only.</small>}
       {row.sync!=="logged"&&<small className={ui.warning}>Check the contact timeline for this time and number before logging anything. A Maqsam note alone does not establish a CRM call.</small>}
-      {row.sync==="probable"&&<small>A unique nearby CRM entry has a matching contact or number, but the number or direction is incomplete.</small>}
+      {link&&<div className={s.compare}>
+        <b>{row.sync==="logged"?"Matched call":"Possible CRM call"} · {link.source}</b>
+        <span>{link.via==="number"?"Same destination":"Same linked contact"} · {link.elapsed===0?"Within one second":Math.abs(link.elapsed)+"s "+(link.elapsed>0?"after":"before")} Maqsam start</span>
+        <small>{link.destination?"Destination present":"No destination number"} · {link.outbound?"Outbound":"Direction unknown"}</small>
+        {link.url&&<div><a href={link.url} className={ui.light} target="_blank" rel="noreferrer">
+          {row.sync==="logged"?"View CRM call":"Compare CRM call"} <ArrowUpRight size={14}/></a></div>}
+      </div>}
+      {row.sync==="probable"&&<small>One nearby CRM entry fits, but a number or direction is missing. Its note is excluded from this review.</small>}
+      {row.conflict&&<small>{row.conflict==="several-records"?"Multiple activities fit this call.":
+        row.conflict==="record-reused"?"One activity fits multiple Maqsam calls.":"The linked contacts conflict."} Check manually before linking anything.</small>}
       {row.sync==="review"&&<small>This rep has a call on the same contact that day. It may have been logged manually at another time. Check the original record before linking it.</small>}
       <small>Maqsam sentiment · {q.sentiment||"Unavailable"}{q.tags.length?" · "+q.tags.join(", "):""}
         {q.noteStatus!=="not_applicable"?" · CRM note "+q.noteStatus.replaceAll("_"," "):""}</small>
@@ -95,13 +116,17 @@ function Review({row,days}:{row:QualityRow;days:number}){
         <a className={ui.secondary} target="_blank" rel="noreferrer" href={"/?acq="+row.rep+"&view=maqsam&from="+date+"&to="+date}>Maqsam history <ArrowUpRight size={15}/></a>
       </div>
       {(q.hasTranscript||q.summary)&&<Conversation row={row} days={days}/>}
+      <CallReview row={row} days={days} onSave={onSave}/>
     </div>
   </details>;
 }
 
 function Calls({data}:{data:QualityReport}){
+  const [saved,setSaved]=useState<Record<string,ReviewEntry>>({});
   const [rep,choose]=useState("both"),[filter,select]=useState<Filter>("all"),[limit,show]=useState(8);
-  const all=data.team.flatMap(r=>r.rows).filter(row=>rep==="both"||row.rep===rep).sort((a,b)=>b.at-a.at);
+  const all=data.team.flatMap(r=>r.rows).filter(row=>rep==="both"||row.rep===rep)
+    .map(row=>saved[row.id]?{...row,review:saved[row.id]}:row).sort((a,b)=>b.at-a.at);
+  const counts=reviewSummary(all);
   const rows=all.filter(filters[filter][1]);
   return <>
     <div className={ui.row}>
@@ -115,8 +140,14 @@ function Calls({data}:{data:QualityReport}){
         </select>
       </div>
     </div>
+    {!!all.length&&<small role="status" className={s.hint}>
+      {counts.observed} reviewed · {counts.critical} critical · {counts.unscored} without a score · {counts.unreviewed} not reviewed
+      {counts.changed>0&&" · "+counts.changed+" changed"}{counts.unavailable>0&&" · "+counts.unavailable+" unavailable"}
+      {!!Object.keys(saved).length&&" · Saved privately"}
+    </small>}
     {!rows.length?<p>{data.team.some(x=>x.provider===null)?"Maqsam call list unavailable.":"No calls in this view."}</p>:
-      <div className={s.stack}>{rows.slice(0,limit).map(row=><Review key={row.id} row={row} days={data.days}/>)}</div>}
+      <div className={s.stack}>{rows.slice(0,limit).map(row=><Review key={row.id} row={row} days={data.days}
+        onSave={entry=>setSaved(prev=>({...prev,[row.id]:entry}))}/>)}</div>}
     {rows.length>limit&&<button className={ui.secondary} type="button" onClick={()=>show(limit+12)}>More calls · {rows.length-limit} remaining</button>}
   </>;
 }
@@ -146,7 +177,7 @@ export function QualityMonitor(){
         </button>
       </div>
     </div>
-    {!data&&<small role="status">Compare outbound Maqsam calls with HubSpot, check sent messages and review conversations. Read only.</small>}
+    {!data&&<small role="status">Compare outbound Maqsam calls with HubSpot, check sent messages and review conversations. Reviews stay private to Abdullah. HubSpot is read-only.</small>}
     {error&&<small className={ui.warning} role="alert">Could not check sync. Check your manager session and try again.</small>}
     {data&&<>
       <small role="status">{data.from} through {stamp(data.generatedAt)} · Riyadh · Maqsam checkpoint {data.checkpoint?stamp(Date.parse(data.checkpoint)):"unavailable"}</small>
@@ -160,15 +191,16 @@ export function QualityMonitor(){
               .map(([title,value])=><div key={title}><strong>{value??"—"}</strong><small>{title}</small></div>)}
           </div>
           <small>HubSpot · {rep.crmOutbound??"—"} outbound · {rep.crmInbound??"—"} inbound · {rep.crmUnknown??"—"} direction unknown</small>
+          {rep.manual!=null&&<small>{rep.manual} from HubSpot UI · {rep.noDestination??"—"} non-inbound records without a usable destination</small>}
           <small>{rep.probable??"—"} probable · {rep.unresolved??"—"} need review · {rep.pending??"—"} awaiting sync · {rep.negative??"—"} negative</small>
           <strong>{rep.answered??"—"} answered · {rep.converted??"—"} / {rep.attributable??"—"} contacts with a later booking</strong>
         </section>)}
       </div>
       <details className={s.method}><summary>What counts as a match or a booking?</summary>
-        <p>HubSpot totals include all call directions. Only outbound or unspecified calls enter matching. Each outbound Maqsam ID counts once. A confirmed match needs the same rep, outbound direction and number within 90 seconds, with a unique match in both systems.</p>
+        <p>HubSpot totals include all call directions. Only outbound or unspecified calls enter matching. Each outbound Maqsam ID counts once. A confirmed match needs the same rep, outbound direction and number within 90 seconds, with a unique match in both systems. A missing destination in a HubSpot UI record commonly leaves only a possible match.</p>
         <p>Probable matches share a number or linked contact and time but lack a number or direction. Other same-day contact logs and conflicting matches need review. We allow ten minutes after the call for sync.</p>
         <p>Answered requires positive duration and a completed Maqsam state. We count each linked person once if that SDR created a scheduled, rescheduled or completed meeting after an answered call in this period. A booking marker takes precedence over the CRM creator. This shows timing only. Unlinked contacts are excluded.</p>
-        <p>Negative labels come from Maqsam. Coaching prompts use text matches or a review checklist. They are suggestions for a human reviewer.</p>
+        <p>Negative labels come from Maqsam. Coaching prompts use text matches or a review checklist. Only the manager can assign points. Missing evidence and no opportunity are excluded. The numerator is behaviours met and the denominator is behaviours observed. Compare similar calls before drawing conclusions.</p>
       </details>
       <section className={s.messages}>
         <h3>Message receipts · all worklists</h3>
