@@ -128,3 +128,9 @@ Only label a reply you checked on the original channel. A price request calls fo
 A service adviser compares pickup options with the customer. A field merchandiser considers another display before two remaining visits. A bid coordinator prepares an internal review of two draft dates. An online catalogue coordinator can publish confirmed items or wait for the sizes that complete a comparison. Each exercise makes the reason for the decision visible. Leave an open question for the next interviewer.
 
 Use one exercise that fits what the buyer actually does. Explicit role wording may suggest it on a new, untouched task. A role match does not establish hiring plans. Select another example or the appropriate language if needed. The wording helper only touches fixed examples. It never changes contact names, CRM notes, source quotations or manual edits.
+
+## Finding an unconfirmed draft
+
+In Worklist or Outreach use **Check sends** when a reminder is present. It covers loaded open tasks in this tab for the selected rep and mode. Search and country filters do not hide a reminder. Review may clear filters to bring the selected task into view. Check the conversation and recipient before logging. Closing, skipping, opening a profile or clearing a reminder never confirms a send.
+
+A countdown is time left to restore a draft, independent of delivery. Once expired, check both the channel and HubSpot before proceeding. The list exposes no draft text or recovery token. No count is a team-wide delivery total. Other tabs, unloaded pages, finished or reassigned tasks and stopped channels can be absent. Scheduled tasks stay in their original lane. Unconfirmed messages do not become new follow-ups.

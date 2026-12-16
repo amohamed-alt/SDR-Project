@@ -509,7 +509,7 @@ function Contact({task,siblings,demoReview,onStop,ai,onComplete,onReschedule,can
           {v?"Meet · 10 min":"Reply"}</button>)}
       </div>}
     </div>}
-    {returned&&paused&&<p role="status" className={styles.warning}>Send unconfirmed. Check {names[returned.channel]} and the HubSpot timeline before resuming. Finishing the task won’t log a send.</p>}
+    {returned&&paused&&<p tabIndex={-1} data-message-review={task.id} role="status" className={styles.warning}>Send unconfirmed. Check {names[returned.channel]} and the HubSpot timeline before resuming. Finishing the task won’t log a send.</p>}
     {returned&&!paused&&!task.doNotContact&&!task.ownershipConflict?<ReturnedMessage
       key={returned.channel+String(returned.expiresAt)+String(sameRecipient)} active={sameRecipient?returned.active:undefined}
       ticket={returned} task={task} mode={managerMode} busy={busy} lock={setBusy}

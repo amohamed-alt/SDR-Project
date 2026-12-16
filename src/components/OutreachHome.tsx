@@ -2,6 +2,7 @@
 import {reflectTrials,reflectStop} from "@/lib/trial-sequence";
 import Image from "next/image";
 import {AskTalentera} from "./AskTalentera";
+import {SendChecks} from "./SendChecks";
 import {DailyBrief} from "./DailyBrief";
 import {WorkspaceReports} from "./WorkspaceReports";
 import {TeamAccess,usesWorkGoogle} from "./TeamAccess";
@@ -332,6 +333,13 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
    {logged&&tasks.data&&<section className={styles.pace} aria-label="Task progress">
     <div className={styles.row}><strong>{fmt(remaining)} open</strong>
      <small>{completed} {mode==="simulate"?"simulated":"done"}{moved?" · "+moved+" moved":""} in this view</small>
+     <SendChecks owner={owner} mode={mode} tasks={tasks.data.tasks} incomplete={tasks.scan!=="ready"} busy={working}
+      openTask={id=>{
+       if(active?.id===id)return true;
+       if(!leaveTask())return false;
+       if(!rows.some(t=>t.id===id))clear();
+       select(id);openWanted("");setStatus("");return true;
+      }}/>
      <button type="button" className={styles.primary} title="Skip without changing HubSpot" disabled={!following||working} onClick={nextTask}>Next task <ArrowRight size={15}/></button>
     </div>
     <progress aria-label="Tasks resolved in this view" max={remaining+handled||1} value={handled}/>

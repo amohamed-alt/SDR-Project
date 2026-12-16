@@ -3,6 +3,7 @@ import {reflectTrials,reflectStop} from "@/lib/trial-sequence";
 import {useState,useEffect,useMemo,useRef} from "react";
 import {ArrowRight,Clock3,CheckCircle2,Undo2} from "lucide-react";
 import {WorkspaceContact} from "./WorkspaceContact";
+import {SendChecks} from "./SendChecks";
 import {WorkspaceAssign} from "./WorkspaceAssign";
 import {OnlineLeads} from "./OnlineLeads";
 import {useTaskStream} from "./useTaskStream";
@@ -97,6 +98,12 @@ export function TodayQueue({owner,managerMode,today,ai,refresh,openOnlineTask,si
     <section className={s.controls} aria-label="Queue controls">
       <div className={ui.row}>
         <h2>Today’s queue</h2>
+        {data&&<SendChecks owner={owner} mode={managerMode} tasks={data.tasks} later={later} incomplete={scan!=="ready"} busy={pending}
+          openTask={id=>{
+           if(current?.id===id)return true;
+           if(!ready.some(t=>t.id===id)||!move(id))return false;
+           setLane("all");skip(old=>old.filter(item=>item!==id));return true;
+          }}/>}
         {current&&<button type="button" className={ui.primary} disabled={pending} onClick={()=>{
           if(move(""))skip(p=>[...p,current.id]);
         }}>Next task <ArrowRight size={16}/></button>}
