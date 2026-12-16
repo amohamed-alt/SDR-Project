@@ -238,6 +238,57 @@ test("ATS fields use the existing company batch, search needs an unambiguous com
   assert.equal((await store().get("marita","30")).ats.linked,true);
 });
 
+test("worklist loads verified contact and company details on existing page batches",async t=>{
+  const {crm,records,store}=await fixture(t);
+  const person=records.contacts["10"].properties,company=records.companies["20"].properties;
+  Object.assign(person,{hs_lead_status:"IN_PROGRESS",in_progress_sub_status:"PENDING",numemployees:"100_250",
+    notes_last_contacted:null,hs_analytics_source:"AI_REFERRALS"});
+  Object.assign(company,{hs_lead_status:"UNQUALIFIED",industry:"RETAIL_TRADE",numberofemployees:"175",
+    gtm_employee_count:"180",hs_employee_range:"101-200"});
+  crm.availablePropertyNames=async(kind,labels)=>{
+    if(kind==="contacts"){
+      labels.set("in_progress_sub_status",new Map([["PENDING","Waiting for reply"]]));
+      labels.set("numemployees",new Map([["100_250","100 to 250"]]));
+      return new Set(Object.keys(person));
+    }
+    labels.set("industry",new Map([["RETAIL_TRADE","Retail trade"]]));
+    return new Set(Object.keys(company));
+  };
+  const batches=[],read=crm.batchRead;
+  crm.batchRead=async(kind,ids,fields)=>{
+    batches.push(kind);
+    if(kind==="contacts"||kind==="companies")
+      for(const key of Object.keys(kind==="contacts"?person:company))assert.ok(fields.includes(key),key);
+    return read(kind,ids);
+  };
+  const {tasks}=await store().list("marita","all");
+  assert.deepEqual(batches,["tasks","contacts","companies"]);
+  const row=tasks.find(task=>task.id==="30");
+  assert.equal(row.leadStatus,"IN_PROGRESS");
+  assert.equal(row.inProgressReason,"Waiting for reply");
+  assert.equal(row.onlineSource,true);
+  assert.equal(row.lastContacted,"");
+  assert.equal(row.companyLeadStatus,"UNQUALIFIED");
+  assert.equal(row.industry,"Retail trade");
+  assert.equal(row.employeeCount,175);
+  assert.equal(row.companySize,"101-200");
+  const missing=tasks.find(task=>task.id==="31");
+  assert.equal(missing.lastContacted,undefined);
+  assert.equal(missing.leadStatus,undefined);
+  assert.equal(missing.onlineSource,undefined);
+  Object.assign(person,{hs_lead_status:null,hs_analytics_source:"OFFLINE",notes_last_contacted:"2026-11-01T10:30:00Z"});
+  company.numberofemployees="0";
+  company.hs_employee_range=null;
+  const fallback=await store().get("marita","30");
+  assert.equal(fallback.inProgressReason,undefined);
+  assert.equal(fallback.onlineSource,false);
+  assert.equal(fallback.lastContacted,person.notes_last_contacted);
+  assert.equal(fallback.leadStatus,"");
+  assert.equal(fallback.employeeCount,180);
+  company.gtm_employee_count="bad-number";
+  assert.equal((await store().get("marita","30")).companySize,"100 to 250");
+});
+
 test("authorized tasks expose a coarse company sector and never the raw industry metadata",async t=>{
   const {store,crm,records}=await fixture(t);
   const available=crm.availablePropertyNames;

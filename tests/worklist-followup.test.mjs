@@ -146,7 +146,7 @@ test("bad timing, stale identity, ownership changes and contact holds never reac
   for(const due of ["not-a-day",new Date(Date.now()-60000).toISOString(),new Date(Date.now()+367*86400000).toISOString()]){
     await assert.rejects(run({due}),{status:400});
   }
-  for (const change of [{insights:undefined},{trials:{evidenceUnavailable:true}},{id:"77"},{owner:"daniel"},{companyId:"20"},{contactId:"7"},{due:""},
+  for (const change of [{insights:undefined},{leadStatus:"UNQUALIFIED"},{companyLeadStatus:"Unqualified"},{trials:{evidenceUnavailable:true}},{id:"77"},{owner:"daniel"},{companyId:"20"},{contactId:"7"},{due:""},
     {status:"COMPLETED"},{doNotContact:true},{doNotContact:undefined},{ownershipConflict:true},
     {trials:{wrong:true}},{trials:{exhausted:true}},{trials:{replied:true}}]) {
     await assert.rejects(run({},async()=>({...task,...change})),{status:409});

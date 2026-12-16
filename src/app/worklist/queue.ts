@@ -20,6 +20,9 @@ export type Task = {
   started: boolean
   followup: boolean
   newAccount: boolean
+  online: boolean
+  reason: string
+  leadLabel: string
   raw: WorkspaceTask
   done?: string
   note?: string
@@ -50,14 +53,29 @@ export const dateKey = (date: Date) =>
   [date.getFullYear(), pad(date.getMonth() + 1), pad(date.getDate())].join('-')
 const riyadh = { timeZone: 'Asia/Riyadh' } as const
 const dayFormat = new Intl.DateTimeFormat('sv-SE', riyadh)
+const shortDate = new Intl.DateTimeFormat('en-US', { ...riyadh, month: 'short', day: 'numeric' })
 const timeFormat = new Intl.DateTimeFormat('en-GB', {
   ...riyadh,
   hourCycle: 'h23',
   hour: '2-digit',
   minute: '2-digit',
 })
+// The worklist checks the current day in multiple filters per row. Refresh
+// on the minute boundary so a page left open rolls over at Riyadh midnight.
+const calendar = new Map<number, string>()
+let calendarMinute = -1
 export function dateFrom(offset = 0) {
-  return dayFormat.format(new Date(Date.now() + offset * 86400000))
+  const now = Date.now()
+  const minute = Math.floor(now / 60000)
+  if (calendarMinute !== minute) {
+    calendarMinute = minute
+    calendar.clear()
+  }
+  const cached = calendar.get(offset)
+  if (cached) return cached
+  const result = dayFormat.format(now + offset * 86400000)
+  calendar.set(offset, result)
+  return result
 }
 export const today = dateFrom()
 export const tomorrow = dateFrom(1)
@@ -67,9 +85,7 @@ export function niceDate(value: string) {
   if (value === dateFrom(1)) return 'Tomorrow'
   if (value === dateFrom(-1)) return 'Yesterday'
   const date = new Date(value + 'T12:00:00Z')
-  return Number.isFinite(date.getTime())
-    ? date.toLocaleDateString('en-US', { ...riyadh, month: 'short', day: 'numeric' })
-    : 'No date'
+  return Number.isFinite(date.getTime()) ? shortDate.format(date) : 'No date'
 }
 export function niceTime(value: string) {
   if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(value)) return '—'
@@ -122,12 +138,44 @@ export function channelFor(task: WorkspaceTask): Kind {
   return 'Call'
 }
 
-export function mapQueue(rows: readonly WorkspaceTask[]) {
-  const contacts = new Map<string, Person>()
-  const seen = new Set<string>()
-  const tasks: Task[] = []
-  for (const raw of [...rows].sort(byTaskDue)) {
-    if (seen.has(raw.id) || raw.status === 'COMPLETED' || raw.status === 'ARCHIVED') continue
+const leadLabels = new Map([
+  ['NEW', 'New / Non contacted'],
+  ['IN_PROGRESS', 'In progress'],
+  ['OPEN_DEAL', 'Open deal'],
+  ['UNQUALIFIED', 'Unqualified'],
+  ['ATTEMPTED_TO_CONTACT', 'Attempted / No reply'],
+  ['BAD_TIMING', 'Bad timing'],
+  ['EXISTING CLIENT', 'Existing client'],
+])
+export function isUnqualified(raw: WorkspaceTask) {
+  return [raw.leadStatus, raw.companyLeadStatus].some((s) => s?.trim().toUpperCase() === 'UNQUALIFIED')
+}
+export function leadLabel(raw: WorkspaceTask) {
+  const status = raw.leadStatus?.trim()
+  return status ? leadLabels.get(status.toUpperCase()) || status.replaceAll('_', ' ') : 'Unknown'
+}
+
+function reasonFor(raw: WorkspaceTask, online: boolean, followup: boolean, newAccount: boolean, started: boolean) {
+  if (!raw.contactId) return 'Unlinked task'
+  if (followup) return 'Follow-up'
+  // A missing Last Contacted field is unknown. Only an explicitly empty
+  // value means HubSpot has no logged date, as in the classic online view.
+  const untouched = raw.lastContacted === '' && !started
+  if (online) return untouched ? 'Online lead · No contact' : 'Online lead'
+  if (newAccount) return 'New account'
+  if (raw.form?.kind === 'demo') return 'Demo request'
+  if (raw.verifiedSignal || /^(?:🔥\s*)?SALES SIGNAL\b/i.test(raw.subject)) return 'Sales signal'
+  if (/^(?:🔥\s*)?Meeting Creator\s*\|/i.test(raw.subject)) return 'Meeting Creator'
+  if (untouched) return 'No outreach'
+  if (raw.leadStatus === 'ATTEMPTED_TO_CONTACT') return 'No reply'
+  if (raw.leadStatus === 'IN_PROGRESS') return 'In progress'
+  if (raw.priority === 'HIGH' && !started) return 'Type not set'
+  return started ? 'Started' : 'Other task'
+}
+
+function appendRows(rows: readonly WorkspaceTask[], tasks: Task[], seen: Set<string>) {
+  for (const raw of rows) {
+    if (seen.has(raw.id) || raw.status === 'COMPLETED' || raw.status === 'ARCHIVED' || isUnqualified(raw)) continue
     seen.add(raw.id)
     const pid = raw.contactId || 'task-' + raw.id
     const stamp = Date.parse(raw.due),
@@ -150,8 +198,10 @@ export function mapQueue(rows: readonly WorkspaceTask[]) {
       queueLane(raw) === 'followup' ||
       !!raw.repScheduled ||
       !!(trial?.attempts && !trial.exhausted && !trial.replied && !trial.wrong && !trial.connected)
+    const online = !!raw.contactId && (raw.onlineSource ?? !!(raw.recentInbound || raw.form))
     const newAccount =
       raw.kind === 'new' &&
+      !!raw.contactId &&
       !started &&
       !followup &&
       !raw.ownershipConflict &&
@@ -164,11 +214,21 @@ export function mapQueue(rows: readonly WorkspaceTask[]) {
       started,
       followup,
       newAccount,
+      online,
+      leadLabel: leadLabel(raw),
+      reason: reasonFor(raw, online, followup, newAccount, started),
       day: valid ? dayFormat.format(stamp) : '',
       time: valid ? timeFormat.format(stamp) : '',
       note: raw.context || raw.subject,
       raw,
     })
+  }
+}
+
+function snapshot(tasks: Task[]) {
+  const contacts = new Map<string, Person>()
+  tasks.sort(order)
+  for (const { pid, raw, followup, newAccount } of tasks) {
     // IDs are opaque strings. Never merge unlinked tasks by company or phone.
     if (!contacts.has(pid))
       contacts.set(pid, {
@@ -191,7 +251,13 @@ export function mapQueue(rows: readonly WorkspaceTask[]) {
         seq: followup ? 'Follow-ups' : newAccount ? 'New accounts' : 'Other tasks',
       })
   }
-  return { tasks, people: [...contacts.values()] }
+  return { tasks: tasks.slice(), people: [...contacts.values()] }
+}
+
+export function mapQueue(rows: readonly WorkspaceTask[]) {
+  const tasks: Task[] = []
+  appendRows(rows, tasks, new Set())
+  return snapshot(tasks)
 }
 
 function reportOwner(session: WorkSession) {
@@ -223,7 +289,10 @@ export async function fetchQueue(
   onProgress?: (queue: Queue) => void,
 ): Promise<Queue> {
   reportOwner(session)
-  const rows: WorkspaceTask[] = []
+  // Map each HubSpot row once, retaining a private array so that a later
+  // page never reorders or grows a snapshot already rendered by React.
+  const tasks: Task[] = []
+  const seen = new Set<string>()
   const params = new URLSearchParams({ owner: session.owner, scope: 'all', paging: 'stable' })
   // Use the CRM object-ID cursor even for pages emptied by the ownership recheck.
   for (;;) {
@@ -236,8 +305,8 @@ export async function fetchQueue(
     ) {
       throw Error('Could not verify task ownership. Refresh your workspace.')
     }
-    rows.push(...page.tasks)
-    if (page.after === null) return { ...mapQueue(rows), partial: false }
+    appendRows(page.tasks, tasks, seen)
+    if (page.after === null) return { ...snapshot(tasks), partial: false }
     if (
       !/^[1-9]\d{0,19}$/.test(page.after) ||
       BigInt(page.after) <= BigInt(params.get('after') || '0')
@@ -245,7 +314,7 @@ export async function fetchQueue(
       throw Error('HubSpot returned an inconsistent page. Refresh your workspace.')
     }
     params.set('after', page.after)
-    onProgress?.({ ...mapQueue(rows), partial: true })
+    onProgress?.({ ...snapshot(tasks), partial: true })
   }
 }
 

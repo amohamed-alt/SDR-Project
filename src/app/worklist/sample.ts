@@ -18,6 +18,34 @@ export function sample() {
   const tasks: WorkspaceTask[] = rows.map(([name, title, company, channel, day, time], i) => ({
     owner: 'marita',
     insights: true,
+    leadStatus: [
+      'IN_PROGRESS',
+      'ATTEMPTED_TO_CONTACT',
+      'NEW',
+      'IN_PROGRESS',
+      'NEW',
+      'NEW',
+      'NEW',
+      'BAD_TIMING',
+      'NEW',
+      'NEW',
+    ][i],
+    industry: [
+      'Technology',
+      'Banking',
+      'Healthcare',
+      'Technology',
+      'Education',
+      'Hospitality',
+      'Retail',
+      'Banking',
+      'Healthcare',
+      'Education',
+    ][i],
+    employeeCount: [420, 1200, 49, 230, 850, 2200, 160, 100, 2300, 45][i],
+    inProgressReason: i === 0 ? 'Follow up: Prospect Interested' : undefined,
+    onlineSource: i === 6 || i === 8,
+    lastContacted: i === 0 || i === 1 || i === 3 ? dateFrom(-2) + 'T10:30:00+03:00' : '',
     id: String(200 + i),
     contactId: String(300 + i),
     companyId: String(400 + i),
@@ -37,9 +65,9 @@ export function sample() {
     doNotContact: false,
     assignedByAbdullah: false,
     status: i === 0 || i === 3 ? 'IN_PROGRESS' : 'NOT_STARTED',
-    priority: [0, 3, 6].includes(i) ? 'HIGH' : 'MEDIUM',
+    priority: [0, 2, 3, 6].includes(i) ? 'HIGH' : 'MEDIUM',
     subject: channel + ' · ' + name,
-    kind: i % 3 === 0 ? 'followup' : 'new',
+    kind: [0, 1, 3].includes(i) ? 'followup' : 'new',
     type: channel === 'Call' ? 'CALL' : channel === 'Email' ? 'EMAIL' : 'TODO',
     due: dateFrom(day) + 'T' + time + ':00+03:00',
     context:
@@ -47,6 +75,25 @@ export function sample() {
         ? 'Ask Maya about the hiring timeline for the new Dubai team.'
         : 'Discuss the hiring plan for ' + company + '.',
   }))
+  tasks.push({
+    ...tasks[0],
+    id: '4555',
+    due: dateFrom(2) + 'T11:00:00+03:00',
+    type: 'EMAIL',
+    status: 'NOT_STARTED',
+    priority: 'MEDIUM',
+    kind: 'followup',
+    subject: 'Follow-up · Email · Maya Hassan',
+    context: 'Send a short hiring timeline for the Dubai team.',
+  })
+  tasks.push({
+    ...tasks[2],
+    id: '4556',
+    contactId: '4557',
+    firstName: 'Hidden',
+    lastName: 'Sample',
+    leadStatus: 'UNQUALIFIED',
+  })
   const dailyActivities = [3, 7, 2, 6, 9, 5, 4].map((n, i) => ({
     date: dateFrom(i - 6),
     tasksCompleted: n,

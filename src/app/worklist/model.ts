@@ -11,6 +11,7 @@ export const segments = [
   'Started',
   'Follow-ups',
   'New accounts',
+  'Online leads',
   'Starred',
   'Completed',
 ] as const
@@ -20,6 +21,8 @@ export type Dialog =
   | 'search'
   | 'help'
   | 'settings'
+  | { kind: 'filters'; field: import('./QueueFilters').Facet }
+  | { kind: 'status'; task: Task }
   | { kind: 'editor'; task?: Task; source?: Task }
   | { kind: 'complete'; task: Task }
   | { kind: 'profile'; task: Task }
@@ -33,6 +36,8 @@ export function inView(v: Page, t: Task, stars: string[]) {
       return due(t)
     case 'Upcoming':
       return t.day > dateFrom()
+    case 'Online leads':
+      return t.online
     case 'Starred':
       return stars.includes(t.pid)
     case 'Started':
@@ -77,7 +82,7 @@ export function useWorkspace(session: WorkSession) {
         return
       }
       const sync = (info: Queue) => {
-        if (active()) setData(info)
+        if (active()) setData((prev) => (info.partial && !prev.partial ? prev : info))
       }
       fetchReport(scope, c.signal)
         .then((r) => {

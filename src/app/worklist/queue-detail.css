@@ -1,0 +1,698 @@
+/* Queue information and refinement */
+.twApp .facet-strip,
+.twApp .priority-breakdown,
+.twApp .facet-tags {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px var(--panel);
+  border-bottom: 1px solid var(--line);
+  overflow-x: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #c6dad2 transparent;
+}
+.twApp .facet-strip {
+  gap: 5px;
+  flex-wrap: wrap;
+  padding-block: 9px;
+}
+.twApp .facet-strip button {
+  flex: none;
+}
+.twApp .profile .subtabs {
+  gap: 8px;
+}
+.twApp .profile .subtabs button {
+  font-size: 12px;
+}
+.twApp .facet-strip button,
+.twApp .priority-breakdown button,
+.twApp .range-presets button {
+  color: #39574e;
+  white-space: nowrap;
+  border: 1px solid #dce7e1;
+  background: white;
+  border-radius: 8px;
+  font-size: 11.6px;
+  font-weight: 570;
+  padding: 6px 9px;
+  line-height: 1.35;
+  gap: 5px;
+}
+.twApp .facet-strip button:hover,
+.twApp .facet-strip button.chosen,
+.twApp .facet-strip button.on,
+.twApp .priority-breakdown button[aria-pressed='true'],
+.twApp .range-presets button[aria-pressed='true'],
+.twApp .range-presets button:hover {
+  color: #066442;
+  background: #e6f7ee;
+  border-color: #8ccdb0;
+}
+.twApp .facet-strip button svg {
+  color: #6b8c7e;
+}
+.twApp .facet-strip button:first-child {
+  color: var(--pine);
+  background: #eff9f4;
+  border-color: #d4ebdd;
+}
+.twApp .priority-breakdown {
+  background: #fff9f4;
+  flex-wrap: wrap;
+}
+.twApp .priority-breakdown b {
+  font-size: 11px;
+  font-weight: 700;
+  color: #ad521b;
+}
+.twApp .facet-tags {
+  flex-wrap: wrap;
+  background: #f8fbfa;
+  gap: 7px;
+}
+.twApp .facet-tag {
+  display: inline-flex;
+  border-radius: 7px;
+  max-width: 100%;
+  color: var(--pine);
+  align-items: center;
+  background: #e0f4eb;
+}
+.twApp .facet-tags button {
+  font-size: 12px;
+  font-weight: 600;
+  padding: 5px 7px;
+}
+.twApp .facet-tags .facet-tag button:first-child {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.twApp .facet-tags button:hover {
+  color: #003728;
+}
+.twApp .facet-tags .clear-all {
+  margin-left: auto;
+  color: var(--pine);
+}
+.twApp .tableview .row .row-name,
+.twApp .cardview .row .row-name {
+  display: flex;
+  align-items: center;
+  max-width: 100%;
+  min-width: 0;
+}
+.twApp .row-name bdi,
+.twApp .row-account small,
+.twApp .row .task-kind small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.twApp .row .priority {
+  flex: none;
+  display: inline-block;
+  margin-left: 5px;
+}
+.twApp .tableview .who,
+.twApp .cardview .who,
+.twApp .who > span,
+.twApp .row .task-kind {
+  min-width: 0;
+}
+.twApp .row .who > .face {
+  flex-shrink: 0;
+}
+.twApp .row .who .row-mobile {
+  display: none;
+}
+.twApp .row .who .row-stage,
+.twApp .row .task-kind small,
+.twApp .row-account small,
+.twApp .row .when small {
+  font-size: 11.4px;
+  font-weight: 490;
+  color: #60786e;
+  line-height: 1.4;
+  letter-spacing: -0.01em;
+}
+.twApp .row .company.row-account {
+  display: grid;
+  align-content: center;
+  gap: 3px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.twApp .row .row-account > span {
+  font-weight: 600;
+  color: #25413a;
+}
+.twApp .row .task-kind {
+  display: grid;
+  justify-items: start;
+  gap: 3px;
+}
+.twApp .row .task-kind small {
+  max-width: 100%;
+  font-size: 11.4px;
+  font-weight: 550;
+}
+.twApp .row .task-kind small.revisit {
+  color: #087452;
+}
+.twApp .row .task-kind small.online {
+  color: #245fad;
+}
+.twApp .row .when {
+  display: grid;
+  gap: 3px;
+}
+.twApp .row .when > span {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.twApp .row .when small {
+  font-variant-numeric: tabular-nums;
+}
+.twApp i[data-stage],
+.twApp .lead-level i,
+.twApp .row-stage i {
+  display: inline-block;
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #a1afa7;
+  vertical-align: 1px;
+}
+.twApp i[data-stage='IN_PROGRESS'] {
+  background: #139561;
+}
+.twApp i[data-stage='NEW'] {
+  background: #3985ce;
+}
+.twApp i[data-stage='ATTEMPTED_TO_CONTACT'],
+.twApp i[data-stage='BAD_TIMING'] {
+  background: #d79528;
+}
+.twApp i[data-stage='OPEN_DEAL'],
+.twApp i[data-stage='Existing Client'] {
+  background: #8963d0;
+}
+.twApp i[data-stage='UNQUALIFIED'] {
+  background: #d76452;
+}
+.twApp .row-stage i {
+  margin-right: 6px;
+}
+.twApp .cardview .task-kind {
+  grid-area: task;
+}
+.twApp .cardview .row .task-kind .badge {
+  grid-area: auto;
+}
+.twApp .cardview .row {
+  gap: 11px 7px;
+}
+.twApp .cardview .row .when {
+  justify-items: end;
+}
+.twApp .prof-actions {
+  gap: 6px;
+}
+.twApp .prof-actions button.btn {
+  font-size: 12px;
+  gap: 5px;
+}
+.twApp .prof-actions button.btn.follow-cta {
+  flex: 0 0 auto;
+  color: #006845;
+  padding: 0 9px;
+}
+.twApp .prof-actions button.btn:not(.primary):not(.follow-cta) {
+  flex-basis: 34px;
+}
+.twApp .profile button.lead-level {
+  width: 100%;
+  gap: 7px;
+  justify-content: space-between;
+  padding: 8px 9px;
+  margin: 0 0 11px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  font-size: 12px;
+  text-align: left;
+}
+.twApp .lead-level span {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  white-space: nowrap;
+  color: #506961;
+}
+.twApp .lead-level b {
+  margin-left: auto;
+  text-align: right;
+  color: #1d4a3a;
+  font-weight: 650;
+}
+.twApp .lead-level:enabled:hover {
+  border-color: #95d9b9;
+  background: #f1faf5;
+}
+.twApp .lead-sub {
+  color: var(--pine);
+  font-size: 12px;
+  line-height: 1.45;
+  margin: -5px 0 10px;
+}
+.twApp .follow-slot {
+  background: linear-gradient(112deg, #eff9f3, #f6fbfa);
+  border: 1px solid #d3eade;
+  border-radius: 12px;
+  padding: 12px 13px;
+  margin: 0 0 12px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.twApp .follow-top,
+.twApp .follow-top span,
+.twApp .follow-slot a,
+.twApp .follow-slot button {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  color: var(--pine);
+}
+.twApp .follow-top span {
+  margin-left: auto;
+  color: #a34720;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 650;
+}
+.twApp .follow-top strong {
+  font-size: 13px;
+  font-weight: 680;
+}
+.twApp .follow-slot p {
+  font-weight: 620;
+  margin-top: 5px;
+}
+.twApp .follow-slot .follow-note {
+  font-weight: 430;
+  color: #475e54;
+  white-space: pre-line;
+  max-height: 94px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  scrollbar-width: thin;
+}
+.twApp .follow-slot a {
+  margin-top: 5px;
+  font-weight: 620;
+  width: fit-content;
+}
+.twApp .follow-slot button {
+  width: 100%;
+  justify-content: space-between;
+  text-align: left;
+  font-size: 12px;
+  font-weight: 620;
+  padding-top: 4px;
+}
+.twApp .follow-slot button:hover,
+.twApp .follow-slot a:hover {
+  text-decoration: underline;
+}
+.twApp .next-label {
+  margin-top: 8px;
+  border-top: 1px solid #dbeae4;
+  padding-top: 7px;
+  color: #586e64;
+  font-size: 11.5px;
+}
+.twApp .modal.refine-modal {
+  width: min(690px, calc(100vw - 30px));
+  padding: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100dvh - 32px);
+}
+.twApp .modal.refine-modal > header {
+  padding: 18px 22px;
+  margin: 0;
+  border-bottom: 1px solid var(--line);
+  flex-shrink: 0;
+}
+.twApp .refine-body {
+  display: grid;
+  grid-template-columns: 195px minmax(0, 1fr);
+  height: min(435px, 63dvh);
+  min-height: 0;
+}
+.twApp .refine-body nav {
+  display: flex;
+  flex-direction: column;
+  padding: 12px 10px;
+  background: #f6f9f8;
+  border-right: 1px solid #e2ebe6;
+  overflow: auto;
+  gap: 4px;
+  scrollbar-width: thin;
+}
+.twApp .refine-body nav button,
+.twApp .facet-choices button,
+.twApp .lead-options button {
+  font-weight: 530;
+  padding: 11px 12px;
+  gap: 10px;
+  border-radius: 9px;
+  text-align: left;
+  font-size: 13px;
+  color: #294a3d;
+  flex: none;
+}
+.twApp .refine-body nav button:hover,
+.twApp .facet-choices button:hover,
+.twApp .lead-options button:hover {
+  background: #f0f8f5;
+}
+.twApp .refine-body nav button[aria-pressed='true'] {
+  background: #ddf3e7;
+  color: #056a43;
+  font-weight: 650;
+}
+.twApp .refine-body nav i {
+  display: block;
+  border-radius: 50%;
+  width: 6px;
+  height: 6px;
+  background: var(--green);
+  margin-left: auto;
+}
+.twApp .refine-fields {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px 22px;
+  overflow: auto;
+}
+.twApp .facet-head,
+.twApp .refine-modal footer,
+.twApp .refine-search,
+.twApp .info-note,
+.twApp .warn-status,
+.twApp .status-current {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.twApp .facet-head h3 {
+  font-size: 15px;
+  letter-spacing: -0.02em;
+}
+.twApp .facet-head button,
+.twApp .refine-reset,
+.twApp .refine-fields .contains {
+  font-weight: 600;
+  font-size: 12px;
+  color: #07754f;
+  text-align: left;
+}
+.twApp .facet-head button,
+.twApp .status-current strong {
+  margin-left: auto;
+}
+.twApp .refine-search,
+.twApp .range-inputs input {
+  padding: 10px 12px;
+  border: 1px solid #cfddd6;
+  border-radius: 9px;
+  font-size: 13px;
+  color: var(--ink);
+  min-width: 0;
+}
+.twApp .refine-search:focus-within,
+.twApp .range-inputs input:focus {
+  border-color: #239967;
+  box-shadow: 0 0 0 3px #e1f7eb;
+}
+.twApp .refine-search input {
+  border: 0;
+  outline: none;
+  width: 100%;
+  padding: 0;
+  min-width: 0;
+}
+.twApp .facet-choices {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 85px;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.twApp .facet-choices button {
+  padding: 9px 10px;
+  overflow-wrap: anywhere;
+}
+.twApp .facet-choices button span {
+  display: grid;
+  place-items: center;
+  flex: none;
+  border-radius: 5px;
+  border: 1px solid #bccfc5;
+  width: 17px;
+  height: 17px;
+}
+.twApp .facet-choices button[aria-pressed='true'],
+.twApp .lead-options button[aria-pressed='true'] {
+  background: #ebf8f0;
+  color: #046342;
+}
+.twApp .facet-choices button[aria-pressed='true'] span {
+  background: #0a8254;
+  color: white;
+  border-color: #0a8254;
+}
+.twApp .refine-fields p,
+.twApp .refine-modal footer small,
+.twApp .info-note,
+.twApp .status-current {
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: #52695f;
+}
+.twApp .refine-modal footer {
+  padding: 14px 22px;
+  border-top: 1px solid var(--line);
+  flex-shrink: 0;
+}
+.twApp .refine-modal footer small {
+  margin-left: auto;
+}
+.twApp .range-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.twApp .range-presets button {
+  font-size: 12.5px;
+  padding: 8px 11px;
+}
+.twApp .range-inputs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.twApp .range-inputs label {
+  font-weight: 550;
+  font-size: 12.5px;
+}
+.twApp .range-inputs input {
+  display: block;
+  width: 100%;
+  font-weight: 450;
+  margin-top: 6px;
+}
+.twApp .refine-error {
+  color: #aa351e;
+  background: #fff3ec;
+  padding: 10px 20px;
+  font-size: 13px;
+}
+.twApp .lead-options {
+  display: grid;
+  gap: 4px;
+  margin: 12px 0;
+}
+.twApp .lead-options button {
+  border: 1px solid var(--line);
+  width: 100%;
+  min-height: 40px;
+  padding: 9px 12px;
+}
+.twApp .lead-options button[aria-pressed='true'] {
+  border-color: #86c4a8;
+  opacity: 1;
+}
+.twApp .lead-options small,
+.twApp .lead-options button svg {
+  margin-left: auto;
+}
+.twApp .lead-options small + svg {
+  margin-left: 0;
+}
+.twApp .status-current {
+  margin: 13px 0;
+}
+.twApp .info-note,
+.twApp .warn-status {
+  padding: 10px 12px;
+  background: #eff7f3;
+  border-radius: 10px;
+  margin-bottom: 13px;
+}
+.twApp .warn-status {
+  background: #fff5e9;
+  color: #8e4615;
+  font-size: 13px;
+}
+.twApp .status-modal .actions {
+  justify-content: flex-end;
+  margin-top: 14px;
+}
+@media (min-width: 751px) {
+  .twApp .tableview .row,
+  .twApp .tableview .labels {
+    grid-template-columns:
+      19px minmax(0, 1.35fr) minmax(0, 1fr) minmax(107px, 0.82fr) minmax(80px, 0.54fr)
+      21px;
+    column-gap: 9px;
+  }
+  .twApp .tableview .row .task-kind small {
+    white-space: normal;
+    line-height: 1.15;
+  }
+  .twApp .tableview .row {
+    height: 72px;
+  }
+  .twApp .compact .tableview .row {
+    height: 61px;
+  }
+}
+@media (max-width: 1390px) {
+  .twApp .facet-strip button {
+    padding-inline: 6px;
+    font-size: 11px;
+    gap: 4px;
+  }
+  .twApp .facet-strip {
+    gap: 4px;
+  }
+  .twApp .row .task-kind small {
+    font-size: 11px;
+  }
+  .twApp .prof-actions button.btn {
+    font-size: 11.5px;
+  }
+}
+@media (max-width: 750px) {
+  .twApp .tableview .row .company.row-account {
+    display: none;
+  }
+  .twApp .tableview .row .who .row-mobile {
+    display: block;
+    font-size: 11px;
+    color: var(--pine);
+  }
+  .twApp .tableview .row {
+    height: 79px;
+  }
+  .twApp .tableview .row .task-kind small {
+    display: none;
+  }
+  .twApp .facet-strip {
+    flex-wrap: nowrap;
+    scrollbar-width: none;
+    overflow: auto;
+  }
+  .twApp .contacts .panelhead {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .twApp .contacts .panelhead .field {
+    flex-basis: 100%;
+  }
+}
+@media (max-width: 570px) {
+  .twApp .refine-body {
+    display: flex;
+    flex-direction: column;
+    height: min(516px, 67dvh);
+  }
+  .twApp .refine-body nav {
+    flex: none;
+    padding: 9px;
+    gap: 4px;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    border: 0;
+    border-bottom: 1px solid var(--line);
+    max-height: 149px;
+  }
+  .twApp .refine-body nav button {
+    padding: 7px 8px;
+    font-size: 12px;
+    gap: 6px;
+  }
+  .twApp .refine-fields {
+    padding: 13px 15px;
+    flex: 1;
+  }
+  .twApp .refine-modal footer {
+    padding: 12px 14px;
+    justify-content: space-between;
+  }
+  .twApp .refine-modal footer small {
+    display: none;
+  }
+  .twApp .range-inputs input {
+    padding: 8px 6px;
+  }
+  .twApp .tableview .row .task-kind {
+    grid-area: badge;
+    justify-self: end;
+    align-self: end;
+  }
+  .twApp .tableview .row .task-kind .badge {
+    grid-area: auto;
+  }
+  .twApp .tableview .row .when {
+    display: flex;
+    gap: 4px;
+    align-items: center;
+    flex-wrap: wrap;
+    justify-content: end;
+    font-size: 11px;
+  }
+  .twApp .tableview .row .when small {
+    font-size: 10.5px;
+  }
+  .twApp .tableview .row .who .row-mobile {
+    font-size: 10.75px;
+  }
+  .twApp .tableview .row,
+  .twApp .compact .tableview .row {
+    min-height: 82px;
+  }
+  .twApp .tableview .row .who .row-stage {
+    font-size: 11px;
+  }
+}

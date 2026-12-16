@@ -560,12 +560,19 @@ export async function getPropertyDefinitions(
 
 // Discover optional mappings once per reference-cache window. Missing custom
 // properties are normal and should not break a dashboard contact search.
-export async function availablePropertyNames(objectType: string): Promise<Set<string>> {
-  const names = await cachedReference(`property-names:${objectType}`, async () => {
+export type PropertyLabels = Map<string, ReadonlyMap<string, string>>;
+export async function availablePropertyNames(objectType: string, labels?: PropertyLabels): Promise<Set<string>> {
+  const catalog = await cachedReference(`property-names:${objectType}`, async () => {
     const response = await hubspotRequest<{ results: HubSpotPropertyDefinition[] }>(`/crm/v3/properties/${objectType}`);
-    return response.results.map((property) => property.name);
+    // Reuse the discovery response for display only. Never use this cache to authorize a write.
+    const options: PropertyLabels = new Map();
+    for (const field of response.results) {
+      if (field.options?.length) options.set(field.name, new Map(field.options.map(o => [o.value, o.label])));
+    }
+    return { names: response.results.map(property => property.name), options };
   });
-  return new Set(names);
+  if (labels) for (const [name, options] of catalog.options) labels.set(name, options);
+  return new Set(catalog.names);
 }
 
 export interface CreateMeetingInput {
@@ -719,6 +726,19 @@ export async function createPhoneContactOnce(properties:Record<string,string>,co
 export async function fillPhoneOnce(id:string,phone:string){
   if(!/^[1-9]\d{0,19}$/.test(id)||!/^\+[1-9]\d{7,14}$/.test(phone))throw Error("Invalid contact details");
   await hubspotRequest("/crm/v3/objects/contacts/"+id,{method:"PATCH",body:JSON.stringify({properties:{phone}})},0);
+}
+
+// The reference catalog may be stale for hours. Check the live contact enum
+// for the editor, especially before accepting a previously displayed option.
+export function contactLeadStatusDefinition() {
+  return hubspotRequest<HubSpotPropertyDefinition>("/crm/v3/properties/contacts/hs_lead_status");
+}
+
+export async function setContactLeadStatusOnce(id: string, status: string) {
+  if (!/^[1-9]\d{0,19}$/.test(id) || !status.trim()) throw Error("Invalid contact status");
+  await hubspotRequest("/crm/v3/objects/contacts/" + id, {
+    method: "PATCH", body: JSON.stringify({ properties: { hs_lead_status: status } }),
+  }, 0);
 }
 
 export async function setMailboxStatusOnce(id:string, status:string) {

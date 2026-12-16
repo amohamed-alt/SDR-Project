@@ -59,6 +59,7 @@ export async function createWorklistFollowup(
     if (
       !t ||
       t.insights !== true ||
+      [t.leadStatus,t.companyLeadStatus].some(value=>value?.trim().toUpperCase()==='UNQUALIFIED') ||
       t.trials?.evidenceUnavailable ||
       t.id !== taskId ||
       t.owner !== owner ||

@@ -11,7 +11,12 @@ import {
   Phone,
   Plus,
   Star,
-  Workflow,
+  Users,
+  Factory,
+  PencilLine,
+  ArrowUpRight,
+  CalendarClock,
+  Flag,
   X,
   CalendarDays,
   RefreshCw,
@@ -19,11 +24,17 @@ import {
 import type { ContactHistory } from '@/lib/workspace-history'
 import type { WorkSession } from './Gate'
 import { Face, Shine, spring, typeIcon } from './ui'
-import { actionLabel, kinds, niceTime, niceDate, type Kind, type Person, type Task } from './queue'
+import { due, actionLabel, kinds, niceTime, niceDate, type Kind, type Person, type Task } from './queue'
+import LastTouch from './LastTouch'
+import { sizeLabel } from './filters'
 import { hubLink } from './model'
 
 type Props = {
   session: WorkSession
+  others: Task[]
+  partial: boolean
+  openTask: (task: Task) => void
+  editStatus: () => void
   p: Person
   t: Task
   starred: boolean
@@ -40,6 +51,10 @@ type Props = {
 export default function Profile({
   p,
   t,
+  others,
+  partial,
+  openTask,
+  editStatus,
   starred,
   star,
   expand,
@@ -64,8 +79,25 @@ export default function Profile({
   const record = hubLink(contactUrl || taskUrl)
   const disabled = !!(doNotContact || ownershipConflict || !contactId || !companyId)
   const I = typeIcon[channel]
+  const followups = others.filter((o) => o.followup)
+  const next = [
+    ...followups.filter((o) => o.raw.due && !due(o)),
+    ...followups.filter((o) => !o.raw.due || due(o)),
+  ]
+  const count = t.raw.employeeCount
+  const size = sizeLabel(t.raw)
+  const linked = !!(contactId && companyId && t.raw.insights && !ownershipConflict)
+  const [more, showMore] = useState(false)
   useEffect(() => {
-    if (tab === 'Overview' || demo || !contactId || !companyId || ownershipConflict) return
+    if (
+      tab === 'Overview' ||
+      tab === 'Messages' ||
+      demo ||
+      !contactId ||
+      !companyId ||
+      ownershipConflict
+    )
+      return
     const ctl = new AbortController()
     const params = new URLSearchParams({ contactId, companyId, taskId: t.id })
     fetch('/api/workspace/context?' + params, {
@@ -139,6 +171,25 @@ export default function Profile({
           </p>
         </div>
       </div>
+      <button
+        className="lead-level"
+        data-stage={t.raw.leadStatus}
+        aria-label="Contact lead status"
+        disabled={!linked}
+        onClick={editStatus}
+      >
+        <span>
+          <i data-stage={t.raw.leadStatus} />
+          Lead status
+        </span>
+        <b>{t.leadLabel === 'Unknown' ? 'Not set' : t.leadLabel}</b>
+        {linked && (readOnly ? <ArrowUpRight size={14} /> : <PencilLine size={14} />)}
+      </button>
+      {t.raw.leadStatus === 'IN_PROGRESS' && t.raw.inProgressReason && (
+        <p className="lead-sub" dir="auto">
+          {t.raw.inProgressReason}
+        </p>
+      )}
       {disabled ? (
         <p role="status" className="problem">
           {ownershipConflict
@@ -189,18 +240,19 @@ export default function Profile({
           <Check size={18} />
         </button>
         <button
-          className="btn"
+          className="btn follow-cta"
           title="Schedule follow-up"
           aria-label="Schedule follow-up"
-          disabled={readOnly || disabled}
+          disabled={readOnly || disabled || !linked}
           onClick={create}
         >
-          <CalendarPlus size={16} />
+          <CalendarPlus size={15} />
+          Follow-up
         </button>
       </div>
       <LayoutGroup id={expand ? 'inspector' : 'expanded'}>
         <div className="tabs subtabs">
-          {['Overview', 'Activity', 'Notes'].map((n) => (
+          {['Overview', 'Messages', 'Activity', 'Notes'].map((n) => (
             <button key={n} className={tab === n ? 'here' : ''} onClick={() => select(n)}>
               {n}
               {n === 'Notes' && notes.length > 0 && <small>{notes.length}</small>}
@@ -215,14 +267,75 @@ export default function Profile({
         initial={{ opacity: 0, y: 5 }}
         animate={{ opacity: 1, y: 0 }}
       >
-        {tab === 'Overview' ? (
+        {tab === 'Messages' ? (
+          linked || demo ? (
+            <LastTouch task={t.raw} session={session} />
+          ) : (
+            <p className="noticeText">
+              Verify the linked person and company in HubSpot to open their messages.
+            </p>
+          )
+        ) : tab === 'Overview' ? (
           <>
+            <div className="follow-slot">
+              <div className="follow-top">
+                <CalendarClock size={15} />
+                <strong>{t.followup ? 'Current follow-up' : t.reason}</strong>
+                {t.urgent && (
+                  <span>
+                    <Flag size={11} fill="currentColor" />
+                    High
+                  </span>
+                )}
+              </div>
+              <p>
+                {t.type} · {niceDate(t.day)}
+                {t.time ? ' · ' + niceTime(t.time) + ' KSA' : ''}
+              </p>
+              {t.raw.context && (
+                <p className="follow-note" dir="auto">
+                  {t.raw.context}
+                </p>
+              )}
+              {t.raw.taskUrl && hubLink(t.raw.taskUrl) && (
+                <a href={hubLink(t.raw.taskUrl)} rel="noreferrer" target="_blank">
+                  View task <ArrowUpRight size={12} />
+                </a>
+              )}
+              <div className="next-label">
+                {next.length
+                  ? 'Other follow-ups · ' + next.length
+                  : partial
+                    ? 'Checking other follow-ups…'
+                    : 'No other open follow-ups'}
+              </div>
+              {next.slice(0, more ? next.length : 2).map((o) => (
+                <button key={o.id} onClick={() => openTask(o)}>
+                  <span>
+                    {o.type} · {niceDate(o.day)} {niceTime(o.time)}
+                  </span>
+                  <ArrowUpRight size={13} />
+                </button>
+              ))}
+              {next.length > 2 && (
+                <button onClick={() => showMore((v) => !v)}>
+                  {more ? 'Show less' : 'Show all follow-ups'}
+                </button>
+              )}
+            </div>
+            <LastTouch task={t.raw} session={session} />
             {(
               [
                 [Mail, p.email || 'Email unavailable'],
                 [Phone, p.phone || 'Phone unavailable'],
                 [MapPin, p.loc || 'Location unavailable'],
-                [Workflow, p.seq],
+                [Factory, t.raw.industry || 'Industry unavailable'],
+                [
+                  Users,
+                  (count !== undefined
+                    ? count.toLocaleString('en') + ' employees'
+                    : 'Headcount unavailable') + (size && size !== 'Unknown' ? ' · ' + size : ''),
+                ],
               ] as const
             ).map(([Icon, v], i) => (
               <div className="fact" key={i}>
@@ -241,7 +354,17 @@ export default function Profile({
                 Task brief
               </h4>
               <p dir="auto">{t.raw.subject || 'Review the contact record before reaching out.'}</p>
-              {t.raw.context && t.raw.context !== t.raw.subject && <p dir="auto">{t.raw.context}</p>}
+              {t.raw.lastContacted && Number.isFinite(Date.parse(t.raw.lastContacted)) && (
+                <p>
+                  Last contacted ·{' '}
+                  {new Date(t.raw.lastContacted).toLocaleDateString('en-GB', {
+                    timeZone: 'Asia/Riyadh',
+                    day: 'numeric',
+                    month: 'short',
+                    year: 'numeric',
+                  })}
+                </p>
+              )}
             </div>
             {record && (
               <a href={record} target="_blank" rel="noreferrer" className="linkOut">

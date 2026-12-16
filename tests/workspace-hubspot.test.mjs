@@ -8,6 +8,39 @@ const { outputText } = ts.transpileModule(source,{compilerOptions:{target:ts.Scr
 const sdk = await import("data:text/javascript;base64,"+Buffer.from(outputText).toString("base64"));
 process.env.HUBSPOT_PRIVATE_APP_TOKEN = "mock-only";
 
+test("status writes target one contact property without retries and revalidate the current definition",async t=>{
+  const requests=[];
+  t.mock.method(globalThis,"fetch",async(url,init)=>{
+    const path=new URL(url).pathname;
+    requests.push([path,init.method??"GET",init.body&&JSON.parse(init.body)]);
+    if(init.method==="PATCH")throw Error("timeout");
+    return Response.json({name:"hs_lead_status",type:"enumeration",options:[]});
+  });
+  await sdk.contactLeadStatusDefinition();
+  await sdk.contactLeadStatusDefinition();
+  await assert.rejects(sdk.setContactLeadStatusOnce("10/20","NEW"));
+  await assert.rejects(sdk.setContactLeadStatusOnce("10",""));
+  await assert.rejects(sdk.setContactLeadStatusOnce("10","NEW"));
+  assert.deepEqual(requests,[
+    ["/crm/v3/properties/contacts/hs_lead_status","GET",undefined],
+    ["/crm/v3/properties/contacts/hs_lead_status","GET",undefined],
+    ["/crm/v3/objects/contacts/10","PATCH",{properties:{hs_lead_status:"NEW"}}],
+  ]);
+});
+
+test("property discovery provides reusable enum labels on the same network read",async t=>{
+  let requests=0;
+  t.mock.method(globalThis,"fetch",async()=>{
+    requests++;
+    return Response.json({results:[{name:"industry",options:[{value:"FOOD",label:"Food manufacturing"}]}]});
+  });
+  const labels=new Map();
+  assert.ok((await sdk.availablePropertyNames("companies")).has("industry"));
+  await sdk.availablePropertyNames("companies",labels);
+  assert.equal(requests,1);
+  assert.equal(labels.get("industry").get("FOOD"),"Food manufacturing");
+});
+
 test("resolve external call dispositions from active calling outcomes and cache them",async t=>{
   const paths=[];
   t.mock.method(globalThis,"fetch",async(url,init)=>{

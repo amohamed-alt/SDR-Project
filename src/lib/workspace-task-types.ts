@@ -27,6 +27,15 @@ export type WorkspaceSector = "sports" | "airline" | "hospitality" | "retail" | 
   "banking" | "logistics" | "technology" | "unknown";
 export interface WorkspaceTask extends WorkspaceCandidate {
   ats?: WorkspaceAtsInfo;
+  leadStatus?: string;
+  companyLeadStatus?: string;
+  inProgressReason?: string;
+  industry?: string;
+  employeeCount?: number;
+  companySize?: string;
+  onlineSource?: boolean;
+  /** Empty means HubSpot confirmed no contact date. Omitted means unknown. */
+  lastContacted?: string;
   id: string;
   subject: string;
   kind: TaskKind;

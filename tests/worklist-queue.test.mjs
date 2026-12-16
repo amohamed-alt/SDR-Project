@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  channelFor, dateKey, due, fetchCompleted, fetchQueue, fetchReport, mapQueue, niceTime,
+  channelFor, dateFrom, dateKey, due, fetchCompleted, fetchQueue, fetchReport, isUnqualified, leadLabel, mapQueue, niceTime,
 } from "../src/app/worklist/queue.ts";
+import { taskKind } from "../src/lib/workspace-task-kind.ts";
 import { SDR_OWNERS } from "../src/lib/sdr-owners.ts";
 import { repHeaders } from "../src/lib/rep-view.ts";
 
@@ -17,6 +18,68 @@ const task={
   subject:"First call",kind:"new",context:"",due:"2025-12-31T21:02:00.000Z",
 };
 const signal=()=>new AbortController().signal;
+
+test("unqualified records never enter the queue or its contact picker",()=>{
+  const rejected=[
+    {...task,id:"1",contactId:"1",leadStatus:" UNQUALIFIED "},
+    {...task,id:"2",contactId:"2",companyLeadStatus:"Unqualified",leadStatus:"NEW"},
+  ];
+  const regular={...task,context:"Review unqualified leads",leadStatus:"IN_PROGRESS"};
+  assert.ok(rejected.every(isUnqualified));
+  assert.equal(isUnqualified(regular),false);
+  const {tasks,people}=mapQueue([...rejected,regular]);
+  assert.deepEqual(tasks.map(t=>t.id),[regular.id]);
+  assert.deepEqual(people.map(p=>p.id),[regular.contactId]);
+  assert.equal(tasks[0].leadLabel,"In progress");
+  assert.equal(leadLabel({...task,leadStatus:"NEW"}),"New / Non contacted");
+  assert.equal(leadLabel({...task,leadStatus:"ATTEMPTED_TO_CONTACT"}),"Attempted / No reply");
+  assert.equal(leadLabel({...task,companyLeadStatus:"NEW"}),"Unknown");
+});
+
+test("online, no outreach, absent history and missing task associations are separate",()=>{
+  const raw={...task,kind:"unknown",subject:"Call",priority:"LOW",onlineSource:true,lastContacted:""};
+  const get=(change={})=>mapQueue([{...raw,...change}]).tasks[0];
+  assert.equal(get().reason,"Online lead · No contact");
+  assert.equal(get().online,true);
+  assert.equal(get({lastContacted:undefined}).reason,"Online lead");
+  assert.equal(get({lastContacted:"2026-01-01"}).reason,"Online lead");
+  assert.equal(get({mailReceipt:"logged"}).reason,"Online lead");
+  assert.equal(get({contactId:""}).reason,"Unlinked task");
+  assert.equal(get({contactId:""}).online,false);
+  assert.equal(get({onlineSource:false}).reason,"No outreach");
+  assert.equal(get({onlineSource:false,form:{kind:"demo"}}).reason,"Demo request");
+  assert.equal(get({kind:"followup"}).reason,"Follow-up");
+  assert.equal(get({kind:"followup"}).online,true);
+});
+
+test("classic campaign labels distinguish first touches, retries and sales signals",()=>{
+  for(const [subject,context,reason] of [
+    ["[SDR · Abdullah] Call · Sam · Example","","New account"],
+    ["[SDR · Abdullah] Call · Sam · Example","Call back tomorrow","Follow-up"],
+    ["🔥 Meeting Creator | Call Sam | Example","Motion: new_contact | Prior failed attempts: 0","New account"],
+    ["🔥 Meeting Creator | Call Sam | Example","Motion: reactivation | Prior failed attempts: 2","Follow-up"],
+    ["🔥 SALES SIGNAL — Sam","","Sales signal"],
+    ["متابعة · واتساب · سعيد","","Follow-up"],
+    ["Call · Sam · Example","","Type not set"],
+  ]){
+    const raw={...task,subject,context,kind:taskKind(subject,context)};
+    const [mapped]=mapQueue([raw]).tasks;
+    assert.equal(mapped.reason,reason,subject);
+    assert.equal(mapped.newAccount,reason==="New account");
+    assert.equal(mapped.followup,reason==="Follow-up");
+    assert.equal(mapped.urgent,true);
+  }
+});
+
+test("cached day labels roll over exactly at Riyadh midnight",t=>{
+  let now=Date.parse("2026-12-31T20:59:59.999Z");
+  t.mock.method(Date,"now",()=>now);
+  assert.equal(dateFrom(),"2026-12-31");
+  assert.equal(dateFrom(1),"2027-01-01");
+  now++;
+  assert.equal(dateFrom(),"2027-01-01");
+  assert.equal(dateFrom(-1),"2026-12-31");
+});
 
 test("Worklist keeps associations, date boundaries, raw task IDs and priority",()=>{
   const other={...task,id:"99999999999999991",kind:"followup",status:"IN_PROGRESS",priority:"LOW"};
@@ -75,9 +138,10 @@ test("Worklist follows stable cursors across empty pages and preserves simulatio
     cursors.push(params.get("after"));
     return Response.json({owner,...pages.shift()});
   });
-  const result=await fetchQueue(manager,signal(),partial=>progress.push([partial.partial,partial.tasks.length]));
+  const result=await fetchQueue(manager,signal(),partial=>progress.push(partial));
   assert.deepEqual(cursors,[null,"2",task.id]);
-  assert.deepEqual(progress,[[true,0],[true,1]]);
+  assert.deepEqual(progress.map(q=>[q.partial,q.tasks.length]),[[true,0],[true,1]]);
+  assert.equal(progress[1].tasks[0],result.tasks[0]);
   assert.equal(result.partial,false);
   assert.equal(result.tasks.length,2);
 });

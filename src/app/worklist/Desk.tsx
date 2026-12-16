@@ -25,7 +25,11 @@ import {
   Layers,
   LayoutGrid,
   List,
-  ListChecks,
+  Globe2,
+  CalendarRange,
+  Factory,
+  UsersRound,
+  PencilLine,
   PanelLeft,
   Plus,
   RefreshCw,
@@ -53,6 +57,10 @@ import { TaskEditor, type Plan } from './TaskEditor'
 import Outreach, { readyForFocus } from './Outreach'
 import Report from './Report'
 import Profile from './Profile'
+import { mapQueue } from './queue'
+import { ActiveFilters, QueueFilters, type Facet } from './QueueFilters'
+import { blankFilters, matchesFilters, filterCount, type Filters } from './filters'
+import LeadStatus, { saveLeadStatus } from './LeadStatus'
 import { Results, Records } from './Secondary'
 
 const main = [
@@ -62,8 +70,18 @@ const main = [
   ['Sequences', Workflow],
   ['Activity', Activity],
 ] as const
-const viewIcons = [Flame, Clock3, CalendarDays, Timer, Repeat2, Building2, Star, CircleCheckBig]
-const colors = ['#e5802d', '#df5661', '#377ed3', '#7a67ce', '#08967b', '#378c9d', '#dda21d', '#0d9960']
+const viewIcons = [Flame, Clock3, CalendarDays, Timer, Repeat2, Building2, Globe2, Star, CircleCheckBig]
+const colors = [
+  '#e5802d',
+  '#df5661',
+  '#377ed3',
+  '#7a67ce',
+  '#08967b',
+  '#378c9d',
+  '#336bc0',
+  '#dda21d',
+  '#0d9960',
+]
 const tabs = ['All tasks', ...kinds] as const
 const filters = [
   'All tasks',
@@ -73,6 +91,7 @@ const filters = [
   'Starred',
   'Follow-ups',
   'New accounts',
+  'Online leads',
 ] as const
 const sorts = ['Due date', 'Priority first', 'Contact A–Z', 'Latest first']
 const buckets = ['New accounts', 'Follow-ups', 'Other tasks'] as const
@@ -121,6 +140,8 @@ export default function Desk({ session }: { session: WorkSession }) {
     [drawer, detail] = useState(false)
   const [tab, chooseTab] = useState<(typeof tabs)[number]>('All tasks'),
     [filter, filterBy] = useState<(typeof filters)[number]>('All tasks')
+  const [advanced, setAdvanced] = useState<Filters>(blankFilters)
+  const [allDates, setAllDates] = useState(false)
   const [grid, setGrid] = useState(false),
     [sort, sortBy] = useState(0),
     [max, limit] = useState(50),
@@ -152,9 +173,21 @@ export default function Desk({ session }: { session: WorkSession }) {
   }, [demo, loading, pending, busy, modal, run, drawer, refresh, error])
   const byId = useMemo(() => new Map(people.map((p) => [p.id, p])), [people])
   const isList = page === 'Worklist' || segments.some((n) => page === n && n !== 'Completed')
-  const pool = all.filter(
-    (t) => inView(page, t, stars) && (filter === 'All tasks' || inView(filter, t, stars)),
+  const applied = filterCount(advanced)
+  const allOpen = page === 'Worklist' && allDates
+  const forPage = all.filter(
+    (t) => (allOpen || inView(page, t, stars)) && (filter === 'All tasks' || inView(filter, t, stars)),
   )
+  const pool = applied ? forPage.filter((t) => matchesFilters(t, advanced)) : forPage
+  const refine = (field: Facet) => dialog({ kind: 'filters', field })
+  function applyFilters(v: Filters) {
+    setAdvanced(v)
+    if (page === 'Worklist' && (v.from || v.to || v.undated)) setAllDates(true)
+    limit(50)
+    setSelected('')
+    detail(false)
+    close()
+  }
   const tasks = pool
     .filter((t) => tab === 'All tasks' || tab === t.type)
     .sort((a, b) =>
@@ -179,14 +212,20 @@ export default function Desk({ session }: { session: WorkSession }) {
     .map((t) => t.id + (due(t) ? 'd' : '') + (t.urgent ? 'h' : ''))
     .sort()
     .join(',')
-  const suggestions = people.filter((p) =>
-    [p.company, p.name, p.title, p.email, p.phone]
-      .join(' ')
-      .toLowerCase()
-      .includes(query.trim().toLowerCase()),
-  )
-  const showing =
-    page === 'Contacts' ? all.filter((t) => suggestions.some((p) => p.id === t.pid)) : tasks
+  const contactTasks = new Map<string, Task>()
+  if (page === 'Contacts') for (const t of pool) if (!contactTasks.has(t.pid)) contactTasks.set(t.pid, t)
+  const suggestions =
+    page !== 'Contacts'
+      ? []
+      : people.filter(
+          (p) =>
+            contactTasks.has(p.id) &&
+            [p.company, p.name, p.title, p.email, p.phone]
+              .join(' ')
+              .toLowerCase()
+              .includes(query.trim().toLowerCase()),
+        )
+  const showing = page === 'Contacts' ? suggestions.map((p) => contactTasks.get(p.id)!) : tasks
   const task = showing.find((t) => t.id === selected) ?? showing[0]
   const bucketsFor = (t: Task) => groupOf(t)
   function choose(t: Task) {
@@ -200,6 +239,8 @@ export default function Desk({ session }: { session: WorkSession }) {
     setSelected('')
     chooseTab('All tasks')
     filterBy('All tasks')
+    setAdvanced(blankFilters)
+    setAllDates(false)
     sortBy(0)
     search('')
     limit(50)
@@ -246,7 +287,7 @@ export default function Desk({ session }: { session: WorkSession }) {
     engage({ t, k, rest })
   }
   function focus() {
-    const list = queue
+    const list = (isList ? tasks : page === 'Contacts' ? showing : queue)
       .filter((t) => (!t.day || due(t)) && readyForFocus(t.raw, session, t.type))
       .sort((a, b) => Number(b.urgent) - Number(a.urgent) || order(a, b))
     if (!list.length) {
@@ -306,13 +347,30 @@ export default function Desk({ session }: { session: WorkSession }) {
             ...t,
             ...plan,
             id: result.taskId,
-            raw: { ...t.raw, id: result.taskId, due: dueAt },
-            ...(create ? { followup: true, started: false, newAccount: false } : {}),
+            raw: {
+              ...t.raw,
+              id: result.taskId,
+              due: dueAt,
+              ...(create
+                ? {
+                    kind: 'followup' as const,
+                    subject: 'Follow-up · ' + plan.type,
+                    context: plan.note,
+                    type: plan.type === 'Call' ? 'CALL' : plan.type === 'Email' ? 'EMAIL' : 'TODO',
+                    status: 'NOT_STARTED',
+                    priority: plan.urgent ? 'HIGH' : 'MEDIUM',
+                  }
+                : {}),
+            },
+            ...(create
+              ? { followup: true, reason: 'Follow-up', started: false, newAccount: false }
+              : {}),
           }
           setData((old) => ({ ...old, tasks: [...old.tasks.filter((o) => o.id !== change.id), change] }))
         }
         go(plan.day > today ? 'Upcoming' : 'Worklist')
         setSelected(result.taskId)
+        detail(true)
         msg((create ? 'Follow-up saved' : 'Task rescheduled') + (demo ? ' in preview' : ' in HubSpot'))
       }
       dialog(null)
@@ -322,6 +380,49 @@ export default function Desk({ session }: { session: WorkSession }) {
         e instanceof Error && e.name === 'Error'
           ? e.message
           : 'Unable to verify this action. Check the HubSpot record before retrying.',
+      )
+    } finally {
+      saving(false)
+      mutex.current = false
+    }
+  }
+  function statusEditor(t: Task) {
+    problem('')
+    dialog({ kind: 'status', task: t })
+  }
+  async function updateStatus(t: Task, status: string) {
+    if (mutex.current || readOnly) return
+    mutex.current = true
+    saving(true)
+    problem('')
+    try {
+      await saveLeadStatus(session, t, status)
+      setData((old) => ({
+        ...mapQueue(
+          old.tasks.map((row) =>
+            row.raw.contactId === t.raw.contactId ? { ...row.raw, leadStatus: status } : row.raw,
+          ),
+        ),
+        partial: old.partial,
+      }))
+      dialog(null)
+      if (status === 'UNQUALIFIED') {
+        detail(false)
+        setSelected('')
+      }
+      msg(
+        status === 'UNQUALIFIED'
+          ? 'Contact hidden from open tasks'
+          : demo
+            ? 'Sample status updated'
+            : 'Lead status verified in HubSpot',
+      )
+      if (!demo) refresh()
+    } catch (e) {
+      problem(
+        e instanceof Error && e.name === 'Error'
+          ? e.message
+          : 'Could not verify the change. Check HubSpot before retrying.',
       )
     } finally {
       saving(false)
@@ -404,6 +505,17 @@ export default function Desk({ session }: { session: WorkSession }) {
         session={session}
         p={p}
         t={t}
+        others={all.filter(
+          (o) =>
+            o.id !== t.id &&
+            o.pid === t.pid &&
+            !!t.raw.contactId &&
+            !!t.raw.companyId &&
+            t.raw.companyId === o.raw.companyId,
+        )}
+        partial={partial}
+        openTask={jump}
+        editStatus={() => statusEditor(t)}
         starred={stars.includes(p.id)}
         star={() => star(p.id)}
         expand={expanded ? undefined : () => dialog({ kind: 'profile', task: t })}
@@ -443,23 +555,60 @@ export default function Desk({ session }: { session: WorkSession }) {
         >
           <Face id={p.name} />
           <span>
-            <strong title={p.name}>
-              {p.name}
+            <strong className="row-name" title={p.name}>
+              <bdi>{p.name}</bdi>
               {t.urgent && (
                 <Flag className="priority" size={11} fill="currentColor" aria-label="High priority" />
               )}
             </strong>
-            <small title={p.title || t.raw.subject}>{p.title || t.raw.subject}</small>
+            <small className="row-stage" title={p.title + ' · ' + t.leadLabel}>
+              <i data-stage={t.raw.leadStatus} />
+              {t.leadLabel === 'Unknown' ? p.title || 'Status not set' : t.leadLabel}
+            </small>
+            <small className="row-mobile">
+              {p.company || p.title} · {t.reason}
+            </small>
           </span>
         </button>
-        <Company p={p} />
-        <Badge type={t.type} />
+        <div
+          className="company row-account"
+          title={[
+            p.company,
+            t.raw.industry,
+            t.raw.employeeCount !== undefined ? t.raw.employeeCount + ' employees' : t.raw.companySize,
+          ]
+            .filter(Boolean)
+            .join(' · ')}
+        >
+          <span>{p.company || 'No linked account'}</span>
+          <small>
+            {[
+              t.raw.industry,
+              t.raw.employeeCount !== undefined
+                ? t.raw.employeeCount.toLocaleString('en') + ' staff'
+                : t.raw.companySize,
+            ]
+              .filter(Boolean)
+              .join(' · ') ||
+              p.title ||
+              '—'}
+          </small>
+        </div>
+        <div className="task-kind">
+          <Badge type={t.type} />
+          <small title={t.reason} className={t.followup ? 'revisit' : t.online ? 'online' : ''}>
+            {t.reason}
+          </small>
+        </div>
         <div
           className={'when ' + (due(t) ? 'past' : '')}
           title={niceDate(t.day) + ' ' + niceTime(t.time) + ' Riyadh'}
         >
-          {due(t) && <Clock3 size={13} />}
-          {t.day === today ? niceTime(t.time) : niceDate(t.day)}
+          <span>
+            {due(t) && <Clock3 size={12} />}
+            {niceDate(t.day)}
+          </span>
+          {t.time && <small>{niceTime(t.time)}</small>}
         </div>
         <Pop className="icon dots" label={'Options for ' + p.name} trigger={<Ellipsis size={17} />}>
           {(d) => (
@@ -482,6 +631,17 @@ export default function Desk({ session }: { session: WorkSession }) {
                 <Star />
                 {stars.includes(t.pid) ? 'Unstar' : 'Star'} contact
               </button>
+              {t.raw.insights && (
+                <button
+                  onClick={() => {
+                    d()
+                    statusEditor(t)
+                  }}
+                >
+                  <PencilLine />
+                  {readOnly ? 'View lead status' : 'Edit lead status'}
+                </button>
+              )}
               {link && (
                 <a href={link} target="_blank" rel="noreferrer" onClick={d}>
                   <ExternalLink />
@@ -697,7 +857,7 @@ export default function Desk({ session }: { session: WorkSession }) {
                             <span>
                               <strong>{byId.get(t.pid)?.name}</strong>
                               <small>
-                                {t.type} · {t.urgent ? 'High priority' : ''}
+                                {t.reason} · {t.type} · {t.urgent ? 'High priority' : ''}
                                 {due(t) ? (t.urgent ? ' · Overdue' : 'Overdue') : ''}
                               </small>
                             </span>
@@ -797,42 +957,14 @@ export default function Desk({ session }: { session: WorkSession }) {
                           <span className="count">{loading && !all.length ? '…' : tasks.length}</span>
                         </h2>
                         <div className="actions">
-                          <Pop
-                            label="Filter tasks"
-                            className={'btn mini ' + (filter === 'All tasks' ? '' : 'chosen')}
-                            trigger={
-                              <>
-                                <SlidersHorizontal size={15} />
-                                <span>Filter</span>
-                              </>
-                            }
+                          <button
+                            className={'btn mini refine-launch ' + (applied ? 'chosen' : '')}
+                            aria-label="Filter tasks"
+                            onClick={() => refine('industry')}
                           >
-                            {(d) => (
-                              <>
-                                <div className="pop-title">Show tasks</div>
-                                {filters.map((n, i) => {
-                                  const I = [ListChecks, Flame, Clock3, Timer, Star, Repeat2, Building2][
-                                    i
-                                  ]
-                                  return (
-                                    <button
-                                      key={n}
-                                      className={filter === n ? 'picked' : ''}
-                                      onClick={() => {
-                                        filterBy(n)
-                                        limit(50)
-                                        d()
-                                      }}
-                                    >
-                                      <I />
-                                      {n}
-                                      {n === filter && <Check />}
-                                    </button>
-                                  )
-                                })}
-                              </>
-                            )}
-                          </Pop>
+                            <SlidersHorizontal size={15} />
+                            <span>Filters{applied ? ' · ' + applied : ''}</span>
+                          </button>
                           <Pop
                             label="Sort tasks"
                             className={'btn mini ' + (sort ? 'chosen' : '')}
@@ -902,11 +1034,124 @@ export default function Desk({ session }: { session: WorkSession }) {
                           )
                         })}
                       </div>
-                      {filter !== 'All tasks' && (
-                        <div className="filterline">
-                          <button onClick={() => filterBy('All tasks')}>
-                            {filter}
-                            <X size={13} />
+                      <div className="facet-strip">
+                        {page === 'Worklist' && (
+                          <Pop
+                            label="Date scope"
+                            className="facet-quick"
+                            trigger={
+                              <>
+                                <Layers size={14} />
+                                {allOpen ? 'All open' : 'Due by today'}
+                                <ChevronDown size={12} />
+                              </>
+                            }
+                          >
+                            {(d) => (
+                              <>
+                                {[false, true].map((v) => (
+                                  <button
+                                    key={String(v)}
+                                    onClick={() => {
+                                      setAllDates(v)
+                                      if (!v)
+                                        setAdvanced({ ...advanced, from: '', to: '', undated: false })
+                                      limit(50)
+                                      setSelected('')
+                                      d()
+                                    }}
+                                  >
+                                    {v ? 'All open' : 'Due by today'}
+                                    {v === allOpen && <Check />}
+                                  </button>
+                                ))}
+                              </>
+                            )}
+                          </Pop>
+                        )}
+                        <Pop
+                          className={'facet-quick ' + (filter === 'All tasks' ? '' : 'chosen')}
+                          label="Quick filters"
+                          trigger={
+                            <>
+                              <Flame size={14} />
+                              {filter === 'All tasks' ? 'Priority & view' : filter}
+                              <ChevronDown size={12} />
+                            </>
+                          }
+                        >
+                          {(d) => (
+                            <>
+                              {filters.map((n) => (
+                                <button
+                                  key={n}
+                                  className={filter === n ? 'picked' : ''}
+                                  onClick={() => {
+                                    filterBy(n)
+                                    limit(50)
+                                    setSelected('')
+                                    d()
+                                  }}
+                                >
+                                  {n}
+                                  {n === filter && <Check />}
+                                </button>
+                              ))}
+                            </>
+                          )}
+                        </Pop>
+                        <button onClick={() => refine('reason')}>
+                          <Layers size={14} />
+                          Task type
+                        </button>
+                        <button onClick={() => refine('company')}>
+                          <Building2 size={14} />
+                          Account
+                        </button>
+                        <button onClick={() => refine('industry')}>
+                          <Factory size={14} />
+                          Industry
+                        </button>
+                        <button onClick={() => refine('date')}>
+                          <CalendarRange size={14} />
+                          Due date
+                        </button>
+                        <button onClick={() => refine('size')}>
+                          <UsersRound size={14} />
+                          Size
+                        </button>
+                      </div>
+                      {page === 'High priority' && (
+                        <div className="priority-breakdown">
+                          {Array.from(new Set(forPage.map((t) => t.reason))).map((r) => (
+                            <button
+                              key={r}
+                              aria-pressed={advanced.reason.includes(r)}
+                              onClick={() =>
+                                applyFilters({
+                                  ...advanced,
+                                  reason: advanced.reason.includes(r)
+                                    ? advanced.reason.filter((x) => x !== r)
+                                    : [...advanced.reason, r],
+                                })
+                              }
+                            >
+                              {r} <b>{forPage.filter((t) => t.reason === r).length}</b>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      {!!(applied || filter !== 'All tasks') && (
+                        <div className="facet-tags">
+                          <ActiveFilters value={advanced} set={applyFilters} edit={refine} />
+                          <button
+                            className="clear-all"
+                            onClick={() => {
+                              filterBy('All tasks')
+                              applyFilters(blankFilters)
+                            }}
+                          >
+                            Clear filters
                           </button>
                         </div>
                       )}
@@ -915,9 +1160,9 @@ export default function Desk({ session }: { session: WorkSession }) {
                           {!grid && (
                             <div className="labels">
                               <span />
-                              <span>Contact</span>
-                              <span>Company</span>
-                              <span>Task</span>
+                              <span>Contact · Status</span>
+                              <span>Account</span>
+                              <span>Task · Type</span>
                               <button title="Riyadh time" onClick={() => sortBy(sort === 0 ? 3 : 0)}>
                                 Due · KSA{' '}
                                 {sort === 0 ? (
@@ -968,6 +1213,14 @@ export default function Desk({ session }: { session: WorkSession }) {
                         <h2>
                           Queue contacts <span className="count">{suggestions.length}</span>
                         </h2>
+                        <button
+                          className="btn mini"
+                          aria-label="Filter contacts"
+                          onClick={() => refine('company')}
+                        >
+                          <SlidersHorizontal size={15} />
+                          Filters{applied ? ' · ' + applied : ''}
+                        </button>
                         <label className="field">
                           <Search size={16} />
                           <input
@@ -978,11 +1231,19 @@ export default function Desk({ session }: { session: WorkSession }) {
                           />
                         </label>
                       </div>
+                      {applied > 0 && (
+                        <div className="facet-tags">
+                          <ActiveFilters value={advanced} set={applyFilters} edit={refine} />
+                          <button className="clear-all" onClick={() => applyFilters(blankFilters)}>
+                            Clear filters
+                          </button>
+                        </div>
+                      )}
                       {suggestions.slice(0, max).map((p) => (
                         <button
                           key={p.id}
                           className={'contact ' + (task?.pid === p.id ? 'sel' : '')}
-                          onClick={() => choose(all.find((t) => t.pid === p.id)!)}
+                          onClick={() => choose(contactTasks.get(p.id)!)}
                         >
                           <Face id={p.name} />
                           <span>
@@ -1012,7 +1273,7 @@ export default function Desk({ session }: { session: WorkSession }) {
                           onClick={() => detail(false)}
                         />
                       )}
-                      <aside className="panel details">
+                      <aside className="panel details" key={task.id}>
                         <AnimatePresence mode="wait" initial={false}>
                           {profile(task)}
                         </AnimatePresence>
@@ -1069,6 +1330,32 @@ export default function Desk({ session }: { session: WorkSession }) {
             </div>
           </main>
           <AnimatePresence>
+            {modal && typeof modal === 'object' && modal.kind === 'filters' && (
+              <QueueFilters
+                value={advanced}
+                initial={modal.field}
+                close={close}
+                apply={applyFilters}
+                tasks={(page === 'Worklist'
+                  ? all.filter((t) => filter === 'All tasks' || inView(filter, t, stars))
+                  : forPage
+                ).filter((t) => tab === 'All tasks' || tab === t.type)}
+                byToday={page === 'Worklist' && !allDates}
+                scope={page === 'Worklist' ? 'All open' : page}
+                partial={partial}
+              />
+            )}
+            {modal && typeof modal === 'object' && modal.kind === 'status' && (
+              <LeadStatus
+                task={modal.task}
+                person={byId.get(modal.task.pid)}
+                session={session}
+                close={close}
+                save={(v) => updateStatus(modal.task, v)}
+                busy={busy}
+                error={failure}
+              />
+            )}
             {modal === 'search' && <Results tasks={all} people={byId} close={close} jump={jump} />}
             {typeof modal === 'object' && modal?.kind === 'profile' && (
               <Modal title="Contact profile" cls="fullprofile" close={close}>

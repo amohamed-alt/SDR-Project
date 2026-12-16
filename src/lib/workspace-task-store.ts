@@ -23,7 +23,7 @@ import { managedNew, SOURCE_FIELDS } from "./workspace-stock.ts";
 import { onlineLeadsPage } from "./workspace-online-leads.ts";
 import { nextObjectId } from "./workspace-task-page.ts";
 import type { HubSpotRecord } from "./types.ts";
-import type { SearchFilter } from "./hubspot.ts";
+import type { PropertyLabels, SearchFilter } from "./hubspot.ts";
 import type {
   WorkspaceAssignment, WorkspaceCandidate, WorkspaceCandidatesResponse, WorkspaceScope,
   WorkspaceTask, WorkspaceTasksResponse, WorkspaceSector,
@@ -38,6 +38,8 @@ const TASK_FIELDS = ["hs_task_subject", "hs_task_status", "hs_task_type", "hs_ti
   "hs_task_priority", "hs_task_body", ...SOURCE_FIELDS];
 const COMPANY_FIELDS = ["name", "domain", "country", "gtm_country", "notes_next_activity_date"];
 const INDUSTRY_FIELDS = ["gtm_industry", "industry"];
+const ACCOUNT_DETAILS = [...INDUSTRY_FIELDS, "industry__tl_", "hs_employee_range", "numberofemployees", "gtm_employee_count"];
+const PERSON_DETAILS = ["in_progress_sub_status", "numemployees", "notes_last_contacted"];
 const BASE_CONTACT = ["firstname", "lastname", "country", "jobtitle", "mobilephone", "phone", "email", "company",
   "company_id", "notes_next_activity_date", "hs_email_optout", "hs_lead_status"];
 const OPTIONAL_CONTACT = [...CONTACT_LINKEDIN_PROPERTIES, ...CONTACT_REVIEW_FIELDS, "hs_email_bounce", "hs_analytics_source","createdate","recent_conversion_date","recent_conversion_event_name",
@@ -52,6 +54,8 @@ const unique = (ids: string[]) => [...new Set(ids.filter(Boolean))];
 const idsOf = (links: Map<string, string[]>) => unique([...links.values()].flat());
 const byId = (records: HubSpotRecord[]) => new Map(records.filter(r => !r.archived).map(r => [r.id, r]));
 const value = (row: HubSpotRecord | undefined, key: string) => String(row?.properties[key] ?? "").trim();
+const knownValue = (row: HubSpotRecord | undefined, key: string) =>
+  row?.properties[key] === undefined ? undefined : value(row, key);
 const companyOf = (r?: HubSpotRecord) => value(r,"associatedcompanyid") || value(r,"company_id");
 const yes = (raw: string) => /^(true|yes|1)$/i.test(raw);
 const single = (ids: string[] = []) => ids.length === 1 ? ids[0] : "";
@@ -84,6 +88,30 @@ function companySector(company:HubSpotRecord|undefined, fields:string[]):Workspa
     if(sector)matched.add(sector);
   }
   return matched.size===1?[...matched][0]:"unknown";
+}
+
+function worklistDetails(contact: HubSpotRecord | undefined, company: HubSpotRecord | undefined,
+  personLabels: PropertyLabels, companyLabels: PropertyLabels) {
+  const leadStatus = knownValue(contact, "hs_lead_status");
+  const reason = value(contact, "in_progress_sub_status");
+  const source = knownValue(contact, "hs_analytics_source");
+  const range = value(company, "hs_employee_range");
+  const employeeCount = ["numberofemployees", "gtm_employee_count"]
+    .map(key => Number(value(company, key))).find(n => Number.isSafeInteger(n) && n > 0);
+  // Only expose CRM labels. A free-text GTM field can contain arbitrary notes.
+  const industry = ["industry", "industry__tl_"].map(key =>
+    companyLabels.get(key)?.get(value(company, key))).find(Boolean)
+    || companyLabels.get("industry")?.get(value(company, "gtm_industry").toUpperCase().replace(/[^A-Z0-9]+/g, "_"));
+  return {
+    leadStatus, companyLeadStatus: knownValue(company, "hs_lead_status"),
+    inProgressReason: leadStatus === "IN_PROGRESS" && reason
+      ? personLabels.get("in_progress_sub_status")?.get(reason) || reason : undefined,
+    lastContacted: knownValue(contact, "notes_last_contacted"),
+    onlineSource: source === undefined ? undefined :
+      /^(ORGANIC_SEARCH|PAID_SEARCH|EMAIL_MARKETING|SOCIAL_MEDIA|REFERRALS|OTHER_CAMPAIGNS|DIRECT_TRAFFIC|PAID_SOCIAL|AI_REFERRALS)$/.test(source),
+    industry, employeeCount,
+    companySize: range || (employeeCount ? undefined : personLabels.get("numemployees")?.get(value(contact, "numemployees"))),
+  };
 }
 
 export function riyadhDay(date = new Date()) {
@@ -149,9 +177,10 @@ export function createWorkspaceTaskStore(crm: Crm, directory = "/app/data/worksp
       if ((error as NodeJS.ErrnoException).code!=="EEXIST") throw error;
     }
   }
-  async function contactFields() {
-    const available = await crm.availablePropertyNames("contacts");
-    return unique([...BASE_CONTACT, ...OPTIONAL_CONTACT.filter(k => available.has(k))]);
+  async function contactFields(labels?: PropertyLabels) {
+    const available = await crm.availablePropertyNames("contacts", labels);
+    const optional = labels ? [...OPTIONAL_CONTACT, ...PERSON_DETAILS] : OPTIONAL_CONTACT;
+    return unique([...BASE_CONTACT, ...optional.filter(k => available.has(k))]);
   }
 
   async function rows(owner: SdrKey, records: HubSpotRecord[]): Promise<WorkspaceTask[]> {
@@ -159,16 +188,17 @@ export function createWorkspaceTaskStore(crm: Crm, directory = "/app/data/worksp
     const tasks = records.filter(r => owns(r, owner) && isOpen(r) && !r.archived);
     if (!tasks.length) return [];
     const ids = tasks.map(r => r.id);
+    const personLabels: PropertyLabels = new Map(), companyLabels: PropertyLabels = new Map();
     const [links, companies, fields, companyFields] = await Promise.all([
       crm.readAssociations("tasks", "contacts", ids, ACCOUNTED),
-      crm.readAssociations("tasks", "companies", ids, ACCOUNTED), contactFields(),
-      crm.availablePropertyNames("companies").then(known=>[...INDUSTRY_FIELDS,...ATS_FIELDS].filter(key=>known.has(key))).catch((): string[]=>[]),
+      crm.readAssociations("tasks", "companies", ids, ACCOUNTED), contactFields(personLabels),
+      crm.availablePropertyNames("companies", companyLabels).then(known=>[...ACCOUNT_DETAILS,...ATS_FIELDS].filter(key=>known.has(key))).catch((): string[]=>[]),
     ]);
     // Never choose an arbitrary person when a task is associated with multiple contacts.
     const people = byId(await crm.batchRead("contacts", unique(ids.map(id => single(links.get(id)))), unique([...fields,"sdr_owner"])));
     const companyIds = unique([...ids.map(id => single(companies.get(id))), ...[...people.values()].map(companyOf)]);
     const industryFields = INDUSTRY_FIELDS.filter(key => companyFields.includes(key));
-    const accounts = byId(await crm.batchRead("companies", companyIds, [...COMPANY_FIELDS,...companyFields,"sdr_owner"]));
+    const accounts = byId(await crm.batchRead("companies", companyIds, [...COMPANY_FIELDS,...companyFields,"sdr_owner","hs_lead_status"]));
     return Promise.all(tasks.map(async (task): Promise<WorkspaceTask> => {
       const contact = people.get(single(links.get(task.id)));
       const company = accounts.get(companyOf(contact) || single(companies.get(task.id)));
@@ -178,6 +208,7 @@ export function createWorkspaceTaskStore(crm: Crm, directory = "/app/data/worksp
         (linkedCompanies[0] || value(contact, "associatedcompanyid")) === company.id &&
         (!companyOf(contact) || companyOf(contact) === company.id);
       const details = describe(contact, company);
+      const worklist = worklistDetails(contact, company, personLabels, companyLabels);
       const subject = value(task, "hs_task_subject");
       const ownershipConflict=[contact,company].some(row=>value(row,"sdr_owner")&&value(row,"sdr_owner")!==SDR_OWNERS[owner].ownerId);
       const stock = managedNew(task)&&!ownershipConflict;
@@ -189,14 +220,14 @@ export function createWorkspaceTaskStore(crm: Crm, directory = "/app/data/worksp
       const form=ownershipConflict||details.doNotContact?undefined:
         formEvidence(value(contact,"recent_conversion_event_name"),value(contact,"recent_conversion_date"),now);
       const recentInbound=form?form.kind==="demo"&&Date.parse(form.at)>now-7*86400000:
-        created<=now&&created>now-7*86400000&&
-        /^(ORGANIC_SEARCH|PAID_SEARCH|EMAIL_MARKETING|SOCIAL_MEDIA|REFERRALS|OTHER_CAMPAIGNS|DIRECT_TRAFFIC|PAID_SOCIAL|AI_REFERRALS)$/.test(value(contact,"hs_analytics_source"));
+        created<=now&&created>now-7*86400000&&worklist.onlineSource;
       const stops=await contactStops(details.contactId),stop=stops.all;
       const workspaceStop=stop?{key:stop,crmBlocked:details.doNotContact}:undefined;
       if(stop)details.doNotContact=true;
       const trials = details.contactId && details.companyId
         ? await getTrials({...details,id:task.id,owner}) : undefined;
       return {
+        ...worklist,
         ...(form&&!stop?{form}:{}),
         ...(trials && (trials.attempts||trials.wrong||trials.connected||trials.replied||trials.email||trials.linkedin||trials.whatsapp) ? {trials}:{}),
         ...withChannelStops(details,stops),...(workspaceStop?{workspaceStop}:{}),...(linked&&!ownershipConflict?{insights:true}:{}),...(recentInbound?{recentInbound:true}:{}), ownershipConflict, owner, id: task.id, subject, due: Number.isFinite(due) ? new Date(due).toISOString() : "",
