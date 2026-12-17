@@ -9,7 +9,9 @@ import { NextRequest } from "next/server.js";
 import { SESSION, setPinsPaused, rotateCode, workspaceActor, outreachActor, workspaceManagerName } from "../src/lib/workspace-auth.ts";
 import { repScope } from "../src/lib/workspace-delegation.ts";
 import { taskApi } from "../src/lib/workspace-task-api.ts";
-import { googleSignInConfigured, signInCookie } from "../src/lib/workspace-google.ts";
+import { googleSignInConfigured, signInCookie, guestVerifierCookie, signInRole } from "../src/lib/workspace-google.ts";
+import { guestCookie, guestFromRequest } from "../src/lib/workspace-guest.ts";
+import { teamSnapshot } from "../src/lib/team-presence.ts";
 import { avatarCookie } from "../src/lib/workspace-avatar.ts";
 import { issueCalendarGrant } from "../src/lib/calendar-access.ts";
 
@@ -24,6 +26,9 @@ const aliases = registerHooks({ resolve(id, context, next) {
 const { GET: start } = await import("../src/app/api/workspace/google/route.ts");
 const { GET: finish } = await import("../src/app/api/google/callback/route.ts");
 const { GET: details, POST: changeSession } = await import("../src/app/api/workspace/session/route.ts");
+const { GET: startGuest } = await import("../src/app/api/workspace/guest/google/route.ts");
+const { POST: endGuest } = await import("../src/app/api/workspace/guest/route.ts");
+const { proxy } = await import("../src/proxy.ts");
 const { links } = await import("@/lib/google-calendar");
 aliases.deregister();
 
@@ -89,6 +94,126 @@ function respond({ state, cookie }, extra = "") {
     headers: { cookie: signInCookie + "=" + cookie.value },
   }));
 }
+
+function guestFixture(t) {
+  const exchange = setup(t);
+  const previous = { ...process.env };
+  const config = {
+    GOOGLE_TOKEN_ENCRYPTION_KEY: randomBytes(32).toString("hex"),
+    BAYT_GOOGLE_CLIENT_ID: "example-bayt", BAYT_GOOGLE_CLIENT_SECRET: "bayt-secret", DISABLE_AUTH:"true",
+  };
+  Object.assign(process.env, config);
+  t.after(() => {
+    for (const key of Object.keys(config)) {
+      if (previous[key] === undefined) delete process.env[key]; else process.env[key] = previous[key];
+    }
+  });
+  const start = domain => startGuest(new NextRequest(origin + "/api/workspace/guest/google?domain=" + domain));
+  const enter = async (domain, overrides = {}, verifier, extra = "") => {
+    const init = start(domain);
+    const query = new URL(init.headers.get("location")).searchParams;
+    const cookie = init.cookies.get(guestVerifierCookie);
+    assert.equal(query.get("scope"), "openid email");
+    assert.equal(query.get("access_type"), "online");
+    assert.equal(query.get("code_challenge"), challenge(cookie.value));
+    assert.equal(cookie.httpOnly, true);
+    assert.equal(signInRole(query.get("state"), cookie.value), null);
+    const hd = domain === "bayt" ? "bayt.net" : "talentera.com";
+    exchange.claims = {
+      nonce:query.get("nonce"), email:"visitor@" + hd, hd,
+      aud: domain === "bayt" ? config.BAYT_GOOGLE_CLIENT_ID : process.env.GOOGLE_CLIENT_ID, ...overrides,
+    };
+    return finish(new NextRequest(callback + "?state=" + encodeURIComponent(query.get("state")) + "&code=mock" + extra, {
+      headers:{cookie:guestVerifierCookie+"="+(verifier || cookie.value)},
+    }));
+  };
+  return {start,enter,exchange};
+}
+
+test("guest access uses a verified Google organization and an expiring simulation-only cookie",async t=>{
+  const {enter,start}=guestFixture(t);
+  assert.deepEqual((await details(request("manager")).json()).guestDomains,["bayt","talentera"]);
+  for(const invalid of ["evalufy","bayt&domain=talentera","example.com","manager"])assert.equal(start(invalid).status,403);
+  for (const [domain,email] of [["bayt","visitor@bayt.com"],["bayt","visitor@bayt.net"],["talentera","visitor@talentera.com"]]) {
+    const res=await enter(domain,{email});
+    assert.equal(res.headers.get("location"),origin+"/worklist");
+    assert.equal(res.cookies.get(SESSION),undefined);
+    assert.equal(res.cookies.get(guestVerifierCookie).maxAge,0);
+    const cookie=res.cookies.get(guestCookie);
+    assert.ok(cookie.secure&&cookie.httpOnly&&cookie.path==="/");
+    assert.equal(cookie.maxAge,20*60);
+    assert.ok(!cookie.value.includes("visitor"));
+    const req=new NextRequest(origin+"/api/workspace/session",{headers:{cookie:guestCookie+"="+cookie.value}});
+    assert.equal(workspaceActor(req),null);
+    assert.equal(workspaceManagerName(req),null);
+    const guest=guestFromRequest(req);
+    assert.equal(guest.email,email);
+    assert.deepEqual(await details(req).json(),{actor:null,ai:false,demo:false,guestExpiresAt:guest.expiresAt});
+    assert.deepEqual(teamSnapshot().visits.find(row=>row.label===email)?.role,"Guest");
+    const altered=new NextRequest(origin,{headers:{cookie:guestCookie+"=x"+cookie.value}});
+    assert.equal(guestFromRequest(altered),null);
+    const now=t.mock.method(Date,"now",()=>guest.expiresAt);
+    assert.equal(guestFromRequest(req),null);
+    now.mock.restore();
+  }
+  assert.equal(teamSnapshot().visits.length,3);
+  const ended=endGuest();
+  assert.equal(ended.cookies.get(guestCookie).maxAge,0);
+  assert.equal(ended.cookies.get(SESSION),undefined);
+  assert.deepEqual(links,[]);
+});
+
+test("guest OAuth rejects forged or unverified identities, wrong state and audit failures",async t=>{
+  const {enter,exchange}=guestFixture(t);
+  const denied = async result => {
+    const res=await result;
+    assert.equal(res.headers.get("location"),origin+"/worklist?guest=error");
+    assert.equal(res.cookies.get(guestCookie),undefined);
+    assert.equal(res.cookies.get(SESSION),undefined);
+  };
+  await denied(enter("bayt",{},"x".repeat(43)));
+  await denied(enter("bayt",{},null,"&error=access_denied"));
+  await denied(enter("talentera",{},null,"&state=duplicate"));
+  assert.equal(exchange.calls.length,0);
+  for(const claims of [
+    {hd:""}, {hd:"example.com"}, {hd:"talentera.com"}, {hd:"bayt.net.example.org"},
+    {email:"other@evalufy.com"}, {email:"viewer@gmail.com"}, {email:"fake@bayt.net.example.org"},
+    {email:"visitor@talentera.com",hd:"talentera.com"}, {email_verified:false}, {nonce:"other"}, {aud:"other"}
+  ])await denied(enter("bayt",claims));
+  exchange.tamper=true;
+  await denied(enter("talentera"));
+  exchange.tamper=false;
+  assert.deepEqual(teamSnapshot().visits,[]);
+  const block=join(process.env.SDR_WORKSPACE_DIR,"team-view");
+  const {writeFileSync}=await import("node:fs");
+  writeFileSync(block,"occupied");
+  await denied(enter("talentera"));
+});
+
+test("guest isolation takes precedence over other cookies and delegated worklist headers",async t=>{
+  const {enter}=guestFixture(t);
+  const guest=(await enter("talentera",{email:expected.manager})).cookies.get(guestCookie);
+  const {issueVerifiedSession}=await import("../src/lib/workspace-auth.ts");
+  const manager=issueVerifiedSession("manager");
+  assert.ok(manager);
+  const make=(path,method="GET",site="same-origin")=>new NextRequest(origin+path,{
+    method,headers:{cookie:guestCookie+"="+guest.value+"; "+SESSION+"="+manager,origin,host:new URL(origin).host,
+      "content-type":"application/json","sec-fetch-site":site,"x-workspace-owner":"daniel","x-workspace-mode":"live"},
+  });
+  assert.equal((await details(make("/api/workspace/session")).json()).actor,null);
+  for(const path of ["/api/workspace/team-presence","/api/workspace/tasks","/api/google/status","/api/dashboard","/api/workspace/guest/google?domain=bayt"]){
+    assert.equal(proxy(make(path)).status,403);
+  }
+  for(const path of ["/api/workspace/session","/api/workspace/activity","/api/google/gmail","/api/workspace/ai-check","/api/maqsam/calls"]){
+    assert.equal(proxy(make(path,"POST")).status,403);
+  }
+  assert.equal(proxy(make("/api/workspace/session")).status,200);
+  assert.equal(proxy(make("/api/workspace/team-presence","POST")).status,200);
+  assert.equal(proxy(make("/api/workspace/guest","POST")).status,200);
+  assert.equal(proxy(make("/api/workspace/guest","POST","cross-site")).status,403);
+  assert.equal(proxy(make("/worklist")).status,200);
+  assert.equal(proxy(make("/?acq=daniel")).headers.get("location"),origin+"/worklist");
+});
 
 test("Evalufy is a pinned second sign-in for Daniel only and never a domain wildcard",async t=>{
   const exchange=setup(t);

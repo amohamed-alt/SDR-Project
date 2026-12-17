@@ -28,6 +28,8 @@ import {WorkspaceAssign} from "./WorkspaceAssign";
 import {WorkspaceContact} from "./WorkspaceContact";
 import {WorkspaceScheduler} from "./WorkspaceScheduler";
 import {ManagerView,RepShortcuts} from "./ManagerView";
+import {TeamView} from "./TeamView";
+import {TeamPulse} from "./TeamPulse";
 import type {ManagerMode} from "@/lib/rep-view";
 import {worklistPosition} from "@/lib/worklist-position";
 import {worklistHref} from "@/lib/worklist-entry";
@@ -40,7 +42,7 @@ import {NewsPreview} from "./NewsPreview";
 import styles from "./OutreachHome.module.css";
 
 type ManagerName="Abdullah"|"Bassam";
-type Session={actor:WorkspaceActor|null;managerName?:ManagerName;ai:boolean;demo:boolean;access?:Record<WorkspaceActor,boolean>;pinsPaused?:boolean;googleReady?:boolean;googleTalentera?:boolean;googleEvalufy?:boolean;googleExtra?:boolean};
+type Session={actor:WorkspaceActor|null;teamPulse?:boolean;managerName?:ManagerName;ai:boolean;demo:boolean;access?:Record<WorkspaceActor,boolean>;pinsPaused?:boolean;googleReady?:boolean;googleTalentera?:boolean;googleEvalufy?:boolean;googleExtra?:boolean};
 type Tab="today"|"review"|"outreach"|"goals"|"performance"|"team"|"assign";
 const reps=Object.keys(SDR_OWNERS) as SdrKey[];
 const returnKey="sdr-manager-return";
@@ -277,6 +279,7 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
       const result=params.get("login");
       const target=s.actor==="manager"?managerDestination():undefined;
       if(s.managerName==="Bassam"){setTab("performance");ask(false);return;}
+      if(s.actor==="manager"&&s.managerName==="Abdullah"&&params.get("team")==="usage"){setTab("team");return;}
       if(s.actor==="manager"&&(target||initialLogin&&initialLogin!=="manager")){
         if(!target||target.tab==="worklist"){
           window.location.replace(worklistHref({rep:target?.owner||initialOwner,signin:"manager"}));
@@ -325,7 +328,8 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
      return;
    }
    if(target)setOwner(target.owner);
-   setTab(target?.tab||dest);dialog.current?.close();reload();
+   const team=data.actor==="manager"&&data.managerName==="Abdullah"&&new URLSearchParams(window.location.search).get("team")==="usage";
+   setTab(team?"team":target?.tab||dest);dialog.current?.close();reload();
   }catch(e){const msg=e instanceof Error&&e.message==="429"?"Too many attempts. Wait five minutes before trying again.":googleLogin?"Check the admin password and try again.":"Check your code or ask Abdullah for a new one.";if(action==="login")setError(msg);else setStatus("Could not sign out. Check your connection and try again.")}
   finally{setBusy(false)}
  }
@@ -336,6 +340,7 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
  if(administrator||!actor)nav.push(["assign","Assign",Inbox]);
  const chooseOwner=<label className={styles.selector}><UsersRound size={16}/>{manager&&<small>{viewer?"Report for":"View as"}</small>}<select aria-label={"SDR"} value={owner} disabled={working||logged&&!manager} onChange={e=>switchOwner(e.target.value as SdrKey)}>{reps.map(v=><option key={v} value={v}>{repLabel(v,lang)} · {repBrand(v,lang)}</option>)}</select><ChevronDown size={13}/></label>;
  if(viewer)return <div className={styles.app} data-sdr-workspace="daily" data-performance-only="true" lang="en" dir="ltr">
+   {session.teamPulse&&<TeamPulse area="Performance"/>}
    <header className={styles.bar}><div className={styles.wrap}>
      <Image src="/talentera-logo-light.svg" alt="Talentera" width={123} height={35} priority/>
      <b>Bassam · Performance only</b>
@@ -439,6 +444,7 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
 
  const worklist=(scope:WorkspaceScope)=>openRep(owner,scope);
  return <div className={styles.app} data-sdr-workspace="daily" data-focus={logged&&!showAsk&&(tab==="review"||tab==="outreach")?"work":undefined} lang="en" dir="ltr" translate="no">
+  {session.teamPulse&&logged&&<TeamPulse area={tab==="team"?"Team":tab==="assign"?"Assign":tab==="performance"?"Performance":tab==="review"||tab==="outreach"?"Outreach":"Command Center"}/>}
   <header className={styles.bar}><div className={styles.wrap}>
     <button className={styles.brand} onClick={()=>navigate("today")}><Image src="/talentera-logo-light.svg" alt="Talentera" width={123} height={35} unoptimized priority/></button>
     <nav aria-label="Workspace">{nav.map(([k,text,Icon])=><button key={k} aria-current={(tab==="review"?"outreach":tab)===k?"page":undefined} onClick={()=>k==="worklist"?openRep(owner):k==="assign"&&!manager?startLogin("manager","assign"):navigate(k)}><Icon size={16}/>{text}</button>)}</nav>
@@ -458,6 +464,7 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
       reset={()=>{if(canLeave()){clear();resetSimulation()}}}
       setMode={changeMode}/>}
     {administrator&&(tab==="team"||tab==="assign")&&<RepShortcuts onOpen={openRep}/>}
+    {administrator&&tab==="team"&&<TeamView quality={()=>{showPanel("Quality & sync");navigate("assign")}} changed={reload}/>}
     {status&&<div className={styles.hint} role="status">{status}<button aria-label="Dismiss message" onClick={()=>setStatus("")}><X size={14}/></button></div>}
     {summary.error&&<p className={styles.warning}>HubSpot data is unavailable. Refresh to try again.</p>}
     {showAsk&&<section className={styles.card}><div className={styles.row}><h2>Ask Talentera</h2><button aria-label="Close" className={styles.light} onClick={()=>ask(false)}><X size={18}/></button></div>

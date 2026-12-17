@@ -92,7 +92,7 @@ export default function Profile({
     readOnly = session.preview && !demo
   const [channel, setChannel] = useState(t.type)
   const { contactId, companyId, taskUrl, contactUrl, ownershipConflict, doNotContact } = t.raw
-  const record = hubLink(contactUrl || taskUrl)
+  const record = demo ? '' : hubLink(contactUrl || taskUrl)
   const disabled = !!(doNotContact || ownershipConflict || !contactId || !companyId)
   const I = typeIcon[channel]
   const followups = others.filter((o) => o.followup)
@@ -103,6 +103,17 @@ export default function Profile({
   const count = t.raw.employeeCount
   const size = sizeLabel(t.raw)
   const linked = !!(contactId && companyId && t.raw.insights && !ownershipConflict)
+  const timeline = (
+    <LastTouch
+      task={t.raw}
+      session={session}
+      related={next.map((o) => o.raw)}
+      incomplete={partial}
+      overview={tab === 'Overview'}
+      onReview={!demo && !readOnly && !disabled && linked ? start : undefined}
+      onFollowUp={!readOnly && !disabled && linked ? create : undefined}
+    />
+  )
   const [more, showMore] = useState(false)
   useEffect(() => {
     if (tab === 'Overview' || tab === 'Messages' || demo || !contactId || !companyId || ownershipConflict)
@@ -273,13 +284,7 @@ export default function Profile({
       <motion.div key={tab} className="subbody" initial={{ opacity: 0, y: 5 }} animate={{ opacity: 1, y: 0 }}>
         {tab === 'Messages' ? (
           linked || demo ? (
-            <LastTouch
-              task={t.raw}
-              session={session}
-              related={next.map((o) => o.raw)}
-              incomplete={partial}
-              onFollowUp={!readOnly && !disabled && linked ? create : undefined}
-            />
+            timeline
           ) : (
             <p className="noticeText">
               Verify the linked person and company in HubSpot to open their messages.
@@ -287,6 +292,7 @@ export default function Profile({
           )
         ) : tab === 'Overview' ? (
           <>
+            {timeline}
             <TaskHiringBrief task={t.raw} />
             {(linked || demo) && <CareerJourney task={t.raw} />}
             {(linked || demo) && <CallWindow task={t.raw} session={session} />}
@@ -311,7 +317,7 @@ export default function Profile({
                   {t.raw.context}
                 </p>
               )}
-              {t.raw.taskUrl && hubLink(t.raw.taskUrl) && (
+              {!demo && t.raw.taskUrl && hubLink(t.raw.taskUrl) && (
                 <a href={hubLink(t.raw.taskUrl)} rel="noreferrer" target="_blank">
                   View task <ArrowUpRight size={12} />
                 </a>
@@ -337,13 +343,6 @@ export default function Profile({
                 </button>
               )}
             </div>
-            <LastTouch
-              task={t.raw}
-              session={session}
-              related={next.map((o) => o.raw)}
-              incomplete={partial}
-              onFollowUp={!readOnly && !disabled && linked ? create : undefined}
-            />
             {(
               [
                 [Mail, p.email || 'Email unavailable'],

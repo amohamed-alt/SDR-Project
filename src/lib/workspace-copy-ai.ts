@@ -7,7 +7,7 @@ import {caseFor, chooseCase, firstWorkExample, type ExampleId} from "./conversat
 import {exampleBridge} from "./example-bridge.ts";
 import {exampleDraft,fitsCase,reviewedOpening} from "./example-draft.ts";
 import {companyInvitation,standaloneQuestion,replyDraft,type ReplyQuestions} from "./draft-asks.ts";
-import {commandCodeConfig, outreachMemo, outreachProfile} from "./commandcode-outreach.ts";
+import {commandCodeConfig, outreachMemo, outreachProfile, workspaceCanResearch} from "./commandcode-outreach.ts";
 import {openAIChat} from "./openai-provider.ts";
 import {greeting,invitation,marketCode,repBrand,repLabel,templates,type DraftSet,type OutreachLanguage} from "./outreach-copy.ts";
 import {industryExample} from "./outreach-stories.ts";
@@ -105,6 +105,8 @@ function needsReview(key:keyof DraftSet,text:string,source:News|null,owner:strin
  if(/^(?:عندكم|لديكم)\s+(?:مشرف|تنسيق|فريق|لجنة|عملية|نظام|مدير)|يكشف تقدير أثر القرار|من اختصاصكم|\b(?:does screening sit with you|do you handle manager feedback|are you the right person)\b/iu.test(text.trim()))return true;
  if(/\b(?:earns? (?:an? |the )?interview|interview[- ]worthy|deserves? (?:an? |the )?interview|a short practical answer|compare the below|attached|see attachment|as you can see (?:above|below)|the (?:best|correct) (?:reply|answer) is|wins? the interview|interview[- ]ready choice)\b|تحقق المرشح من القدرة|تحقق فتح الصندوق|بقي تحديد أول خطوة عملية|الفرق في الجملة الأولى|الملف المرفق|في المرفقات|الردّ? (?:الثاني|الأول) يستحق|الإجابة (?:الصحيحة|الأفضل) هي/iu.test(text))return true;
  // Permission to use a channel does not establish a prior conversation.
+ if(/\b(?:did you (?:get|see|receive|read)|following up on|circling back (?:to|on)|in case you missed) (?:my|our|the) (?:last |previous |earlier )?(?:email|message|call|note|voicemail)|(?:you|your team) (?:opened|read|received) (?:my|our)\b|وصلتك(?:م)? (?:رسالتي|الرسالة|الإيميل)|(?:شفت|قرأت)(?:وا|م)? (?:رسالتي|إيميلي)|بخصوص (?:رسالتي|مكالمتي) (?:السابقة|الأخيرة)/iu.test(text))return true;
+ if(/\b(?:since|as|given that) (?:you|your team) (?:already )?use\b|\byour (?:SAP|Workday|Oracle|Greenhouse|Lever|SuccessFactors) (?:setup|system|integration|workflow)\b|بما (?:أنكم|إنكم) (?:تستخدمون|بتستخدموا)/iu.test(text))return true;
  if(/\b(?:with your permission|as (?:per your request|promised|discussed|arranged)|per our discussion|you agreed|you (?:asked|requested)|following your request|free trials?|guaranteed (?:discounts?|results?|savings?)|side.by.side (?:dashboard|view)|in (?:our|one|a single) dashboard|everyone (?:can|will) see)\b|بناءً? على (?:إذن|طلب)|زي ما اتفقنا|بناء على موافقت|حسب اتفاقنا|تجربة مجاني|خصم مضمون|على شاشة واحدة|يشوفها أي (?:شخص|عضو)/iu.test(text))return true;
  if(/\b(?:I|we)(?:'ve|’ve| have)? (?:just )?(?:emailed|called|tried calling|sent you|left a message|spoke with you)\b|حاولت (?:أكلمك|أتصل)|أرسلت لك|بعتلك|كلمتك|شكرا [ً]?على (?:المكالمة|وقتكم)|as requested|per your request|you asked me/iu.test(text))return true;
  if(/automatically (?:rank|score|select)|integrate(?:s)? with (?:every|any|your)|we (?:can |will )?(?:recruit|source|hire|supply|provide) (?:qualified |the )?candidates|fill your (?:open )?(?:role|position)|نوفّر لكم مرشحين|نوفر (?:لكم )?مرشحين|نقوم (?:بتوظيف|بتوريد)|تقييم آلي|نرتّ?ب المرشحين تلقائي|نتكامل مع (?:كل|أي)|نضمن لك/iu.test(text))return true;
@@ -451,6 +453,35 @@ function priorSignal(task:DraftContext){
  return task.kind==="followup"?"follow_up":"first_touch";
 }
 
+// A second and third call can share the same checked case and AI question.
+// Vary the spoken lead-in locally, without sharing a contact's trial count,
+// claiming a past conversation, or paying for another five-channel pack.
+function retryOpener(task:DraftContext,lang:OutreachLanguage,draft:DraftSet):DraftSet {
+ const t=task.trials;
+ if(!t||t.connected||t.replied||t.exhausted||t.wrong||!(t.attempts===1||t.attempts===2))return draft;
+ const split=draft.call.indexOf(". ",greeting(task,lang,"call").length);
+ if(split<0||split>135)return draft;
+ const body=draft.call.slice(split+2);
+ if(!body||body.length>212)return draft;
+ const ar=lang==="ar",market=marketCode(task.country),eg=market==="EG";
+ const company=employerDisplay(task,lang);
+ const at=company&&!draft.call.toLowerCase().includes(company.toLowerCase())?(ar?" في ":" at ")+company:"";
+ const hiring=task.owner!=="daniel",third=t.attempts===2;
+ const {role}=outreachExample(task,lang);
+ const detail=hiring?
+   (third?(ar?"تنسيق الخطوة الجاية للمرشّح":"agreeing on the next step for a candidate"):
+    role==="manager"?(ar?"قرار ترشيح الفريق":"the team’s shortlisting decision"):
+    (ar?"متابعة المرشحين":"shortlist follow-up")):
+   (third?(ar?"مقارنة ردّين على نفس التمرين":"comparing two answers to the same exercise"):
+    role==="hr"?(ar?"توحيد معايير التقييم":"consistent scoring"):
+    (ar?"تقييم المرشحين قبل المقابلة":"screening before interviews"));
+ const lead=ar?(third?(eg?"عندي مثال صغير عن ":"عندي مثال سريع عن "):(eg?"بتواصل معاك بخصوص ":"سؤالي عن ")):
+   (third?"I have an example of ":"I’m calling about ");
+ const line=lead+detail+at+". ";
+ const call=draft.call.slice(0,split+2)+line+body;
+ return call.length<=345?{...draft,call}:draft;
+}
+
 function personalInstruction(task:DraftContext,lang:OutreachLanguage,source:News|null,angle:number,mode:Perspective){
  const market=marketCode(task.country),focus=mode==="invitation"&&angle===0?
   (lang==="ar"?"اذكر قرار الفريقين ومن يتابع الدعوة.":"Name the teams’ decision and who follows up on the invitation."):copyAngle(task.owner,angle)[lang];
@@ -479,8 +510,14 @@ export async function draftTask(task:DraftContext,lang:OutreachLanguage,withNews
  if (!canDraft()||commandCodeConfig().workspaceDailyLimit===0) return {draft:safeBase(task,lang,null),source:null,local:true,
    ...(!task.caseId&&firstWorkExample(task)?{suggestedExample:firstWorkExample(task)}:{}),
    ...(withNews?{newsStatus:"disabled",newsReason:"AI drafting is disabled. Check the API key and workspace limit. No search credit was used."}:{})};
- const evidence=task.caseId?undefined:withNews?await research(task.domain,task.company):cachedNews(task.domain,task.company);
- return compose(task,lang,evidence,onFailure,angle);
+ const evidence:NewsResult|undefined=task.caseId?undefined:
+   withNews&&workspaceCanResearch()?await research(task.domain,task.company):
+   cachedNews(task.domain,task.company)??(withNews?{
+     source:null,newsStatus:"disabled",newsReason:"AI drafting is paused or at its limit. No search credit was used."
+   }:undefined);
+ const result=await compose(task,lang,evidence,onFailure,angle);
+ if(result.local)return result;
+ return {...result,draft:retryOpener(task,lang,result.draft)};
 }
 
 function canDraft() {
@@ -520,8 +557,9 @@ async function compose(task:DraftContext,lang:OutreachLanguage,evidence?:NewsRes
      ...(source?{verifiedEvent:source.kind,publication:source.publisher,published:source.date}:{}),
      ...(task.caseId?{}:outreachProfile(task.company,task.title)),...scenario,headline:headlineForCopy(source,lang),
    });
-   const {value:stored,cached}=await outreachMemo(selection===undefined?"draft":"workspace",[cfg.model,task.owner,newsDomain(task.domain||""),system,user,source?.url,task.caseId??suggestedExample,fieldDescriptions],async()=>{
-     const {content}=await openAIChat({model:cfg.model,system,user,json:true,fields,fieldDescriptions,maxOutputTokens:1050,timeoutMs:22_000});
+   const {value:stored,cached}=await outreachMemo(selection===undefined?"draft":"workspace",[cfg.model,task.owner,newsDomain(task.domain||""),system,user,source?.url,task.caseId??suggestedExample,fieldDescriptions],async measure=>{
+     const {content,usage}=await openAIChat({model:cfg.model,system,user,json:true,fields,fieldDescriptions,maxOutputTokens:1050,timeoutMs:22_000});
+     measure(usage);
      if(content.length>5000)throw Error("format");
      const raw=JSON.parse(content) as Pack;
      return preparePack(task,lang,source,raw,mode,angle===0?selected:undefined,selected);

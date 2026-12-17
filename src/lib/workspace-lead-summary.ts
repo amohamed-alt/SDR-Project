@@ -41,13 +41,24 @@ export function summarizeInventory(pages:Record<NumberOwner,LeadRow[]>) {
 // Reduce the task gap without overshooting parity. A group is indivisible.
 // Leave all changes for the signed transfer preview and explicit confirmation.
 export function balanceSelection(groups:LeadGroup[],from:number,to:number) {
-  let remaining=Math.floor((from-to)/2);
-  const selected:string[]=[];
-  for(const group of [...groups].sort((a,b)=>b.seeds.length-a.seeds.length)) {
-    if(selected.length===25||remaining<=0)break;
-    if(group.reason||group.seeds.length>remaining)continue;
-    selected.push(group.id);
-    remaining-=group.seeds.length;
+  const target=Math.floor((from-to)/2);
+  if(target<=0)return [];
+  // One company stays together. Keep the shortest selection for each attainable
+  // sum, so a large account cannot crowd out a closer combination of smaller ones.
+  const choices=new Map<number,string[]>([[0,[]]]);
+  const seen=new Set<string>();
+  let best=0;
+  for(const group of [...groups].sort((a,b)=>b.seeds.length-a.seeds.length)){
+    const n=group.seeds.length;
+    if(!n||group.reason||seen.has(group.id)||n>target)continue;
+    seen.add(group.id);
+    for(const [count,ids] of [...choices]){
+      const next=count+n;
+      if(next>target||ids.length>=25||(choices.get(next)?.length??26)<=ids.length+1)continue;
+      choices.set(next,[...ids,group.id]);
+      best=Math.max(best,next);
+    }
+    if(best===target)break;
   }
-  return selected;
+  return choices.get(best)!;
 }

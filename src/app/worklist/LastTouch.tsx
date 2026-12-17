@@ -4,12 +4,22 @@ import { useEffect, useState } from 'react'
 import { ChevronDown, Mail, MessageCircle, MessageSquare, NotebookPen, Phone, RefreshCw } from 'lucide-react'
 import type { WorkspaceTask } from '@/lib/workspace-task-types'
 import type { HistoryEntry, WorklistHistory } from '@/lib/worklist-history'
+import { reviewEvent, tabReviews } from '@/lib/channel-review'
+import {
+  callAttemptLabel, canRecoverContact, channelStatus, messageSteps, recommendTouch, stepLabels,
+} from '@/lib/worklist-sequence'
+import type { Kind } from './queue'
 import type { WorkSession } from './Gate'
 import { NextSteps, type StepContext } from './NextSteps'
 import styles from './LastTouch.module.css'
 import { CareerCallDelta } from './CareerIntel'
 
-type Props = { task: WorkspaceTask; session: WorkSession } & StepContext
+type Props = {
+  task: WorkspaceTask
+  session: WorkSession
+  overview?: boolean
+  onReview?: (step: Kind) => void
+} & StepContext
 
 const clock = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'Asia/Riyadh',
@@ -22,10 +32,14 @@ const clock = new Intl.DateTimeFormat('en-GB', {
 })
 const icons = { Email: Mail, WhatsApp: MessageCircle, LinkedIn: MessageSquare, Call: Phone, Note: NotebookPen }
 function practice(task: WorkspaceTask): WorklistHistory {
-  if (task.lastContacted==='')return {partial:false,messages:[]}
+  if (task.lastContacted === '') return {
+    partial: false, messages: [],
+    coverage: { outboundCalls: 0, email: 'none', whatsapp: 'none', linkedin: 'none' },
+  }
   const due = Math.min(Date.now(), Date.parse(task.due) || Date.now())
   return {
     partial: false,
+    coverage: { outboundCalls: 1, email: 'received', whatsapp: 'none', linkedin: 'logged' },
     messages: [
       {
         channel: 'Email',
@@ -78,8 +92,18 @@ function Entry({ entry, compact = false }: { entry: HistoryEntry; compact?: bool
   )
 }
 
-function History({ task, session, reload, ...steps }: Props & { reload: () => void }) {
+function History({ task, session, reload, overview, onReview, ...steps }: Props & { reload: () => void }) {
   const demo = session.actor === 'demo'
+  const mode = session.actor === 'manager' ? 'live' : undefined
+  const active = !demo && !session.preview && !!onReview
+  const [pending, setPending] = useState(() => active ? tabReviews(task, mode)[0]?.channel : undefined)
+  useEffect(() => {
+    if (!active) return
+    const check = () => setPending(tabReviews(task, mode)[0]?.channel)
+    window.addEventListener(reviewEvent, check)
+    return () => window.removeEventListener(reviewEvent, check)
+  }, [active, task, mode])
+  const [now] = useState(() => Date.now())
   const { id, contactId, companyId } = task
   const [result, save] = useState<WorklistHistory | 'failed' | 'changed' | null>(() =>
     demo ? practice(task) : null,
@@ -97,7 +121,7 @@ function History({ task, session, reload, ...steps }: Props & { reload: () => vo
           signal: abort.signal,
         })
         const value = response.ok ? await response.json() : response.status === 409 ? 'changed' : 'failed'
-        if (!abort.signal.aborted) save(value)
+        if (!abort.signal.aborted) save(value === 'changed' || Array.isArray(value?.messages) ? value : 'failed')
       } catch {
         if (!abort.signal.aborted) save('failed')
       }
@@ -115,10 +139,32 @@ function History({ task, session, reload, ...steps }: Props & { reload: () => vo
         .sort((a, b) => b.at - a.at)
     : []
   const entries = first || extras.length > 0
+  const calls = history?.coverage?.outboundCalls
+  const note = [history?.lastCall, history?.lastNote].filter((e): e is HistoryEntry => !!e?.text)
+    .sort((a, b) => b.at - a.at)[0]
+  const next = history && recommendTouch(task, history, steps.related ?? [], !!steps.incomplete, now)
+  const recovery = active && canRecoverContact(task)
+  const label = callAttemptLabel(task)
+  const messages = history && (
+    <>
+      {first && <Entry entry={first} compact={!expanded} />}
+      {expanded && extras.map((item, i) => <Entry key={i} entry={item} />)}
+      {entries && (
+        <button type="button" className={styles.toggle} onClick={() => toggle(!expanded)} aria-expanded={expanded}>
+          {expanded ? 'Show less' : extras.length ? 'Recent activity (' + (extras.length + Number(!!first)) + ')' : 'Read message'}
+          <ChevronDown size={14} />
+        </button>
+      )}
+      {!history.partial && history.lastCall && <CareerCallDelta task={task} lastCall={history.lastCall.at} />}
+      <NextSteps task={task} history={history} clock={clock} {...steps} />
+    </>
+  )
   return (
     <section className={styles.card} aria-label="Contact timeline" aria-busy={!result}>
       <div className={styles.head}>
-        <strong>{history?.partial ? 'Recent messages' : 'Last message'}</strong>
+        <strong title="Attempt in this task’s confirmed call sequence">
+          {task.type === 'CALL' ? label : 'Contact history'}
+        </strong>
         {demo ? (
           <span className={styles.practice}>Practice example</span>
         ) : (
@@ -133,6 +179,16 @@ function History({ task, session, reload, ...steps }: Props & { reload: () => vo
           </button>
         )}
       </div>
+      {active && pending && (
+        <button className={styles.review} type="button" onClick={() => onReview(stepLabels[pending])}>
+          Check {stepLabels[pending]} · send unconfirmed
+        </button>
+      )}
+      {recovery && (
+        <button className={styles.review} type="button" onClick={() => onReview('Call')}>
+          {task.trials?.wrong ? 'Find a better number' : 'Get another contact'}
+        </button>
+      )}
       {!result ? (
         <div role="status" className={styles.hint}>
           Checking HubSpot…
@@ -145,32 +201,37 @@ function History({ task, session, reload, ...steps }: Props & { reload: () => vo
         </div>
       ) : (
         <>
-          {first ? (
-            <Entry entry={first} compact={!expanded} />
-          ) : (
-            !history.partial && (
-              <div className={styles.hint}>No logged email, WhatsApp or LinkedIn messages.</div>
-            )
+          <div className={styles.hint}>
+            {calls == null ? 'Outbound count unavailable' : calls + ' outbound ' + (calls === 1 ? 'call' : 'calls') + ' on this contact'}
+            {history.lastCall?.title && ' · Last call · ' + history.lastCall.title}
+          </div>
+          <div className={styles.coverage} role="group" aria-label="HubSpot contact logs">
+            {messageSteps.map((key) => (
+              <div key={key}>
+                <strong>{stepLabels[key]}</strong>
+                <span>{channelStatus(task, history, key)}</span>
+              </div>
+            ))}
+          </div>
+          {overview && note && (
+            <div className={styles.clamp} dir="auto">
+              <strong>{note.channel === 'Call' ? 'Call comment' : 'Last note'} · {clock.format(note.at)} KSA</strong>
+              {note.text}
+            </div>
           )}
-          {history.partial && <div className={styles.hint}>Some HubSpot activity could not be verified.</div>}
-          {expanded && extras.map((item, i) => <Entry key={i} entry={item} />)}
-          {entries && (
-            <button
-              type="button"
-              className={styles.toggle}
-              onClick={() => toggle(!expanded)}
-              aria-expanded={expanded}
-            >
-              {expanded
-                ? 'Show less'
-                : extras.length
-                  ? 'Recent activity (' + (extras.length + Number(!!first)) + ')'
-                  : 'Read message'}
-              <ChevronDown size={14} />
+          {!recovery && !pending && next && <div className={styles.hint}>{next.hint}</div>}
+          {active && !pending && next?.step && (
+            <button className={styles.review} type="button" onClick={() => onReview(stepLabels[next.step!])}>
+              Review {stepLabels[next.step]} draft
             </button>
           )}
-          {!history.partial && history.lastCall && <CareerCallDelta task={task} lastCall={history.lastCall.at} />}
-          <NextSteps task={task} history={history} clock={clock} {...steps} />
+          {history.partial && <div className={styles.hint}>Some HubSpot activity could not be verified.</div>}
+          {overview ? (
+            <details className={styles.history}>
+              <summary>Messages &amp; next steps</summary>
+              {messages}
+            </details>
+          ) : messages}
         </>
       )}
     </section>
@@ -197,6 +258,9 @@ export default function LastTouch({ task, session, ...steps }: Props) {
     task.companyId,
     task.mailReceipt,
     task.trials?.lastAttempt,
+    task.trials?.wrong,
+    task.trials?.connected,
+    task.trials?.replied,
     task.trials?.email,
     task.trials?.whatsapp,
     task.trials?.linkedin,

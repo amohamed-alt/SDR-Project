@@ -10,7 +10,7 @@ import s from "./TaskPlanner.module.css";
 
 type Inventory=ReturnType<typeof summarizeInventory>;
 type Props={initial:NumberOwner;onChanged:()=>void};
-const categories=["Net-new candidates","Follow-ups","All open"] as const;
+const categories=["Net-new candidates","Follow-ups","All open","Shared companies"] as const;
 
 async function readOwner(owner:NumberOwner,signal:AbortSignal,progress:(n:number,total:number)=>void) {
   const rows=new Map<string,LeadRow>();
@@ -71,7 +71,8 @@ function InventoryDialog({initial,onChanged,close}:Props&{close:()=>void}) {
   const chosen=data?.[from].candidates.filter(group=>selected.includes(group.id))??[];
   const amount=chosen.reduce((n,g)=>n+g.seeds.length,0);
   const groups=(data?.[from].all??[]).filter(g=>(filter===categories[2]||
-    (filter===categories[0]?!g.reason:g.followups>0))&&[g.name,g.id,g.country].join(" ").toLowerCase().includes(term.trim().toLowerCase()));
+    filter===categories[3]&&g.reason==="Open tasks with both SDRs"||
+    (filter===categories[0]?!g.reason:filter===categories[1]&&g.followups>0))&&[g.name,g.id,g.country].join(" ").toLowerCase().includes(term.trim().toLowerCase()));
   const suggested=data?balanceSelection(groups,data[from].total,data[to].total):[];
   return <dialog className={s.dialog} ref={modal} aria-labelledby={title} onCancel={close}>
     <header className={s.row}>
@@ -107,6 +108,8 @@ function InventoryDialog({initial,onChanged,close}:Props&{close:()=>void}) {
               </div>}
             </div>
             {filter===categories[0]&&<p>Suggest up to 25 whole companies to narrow the task gap. Preview checks the full account history.</p>}
+            {filter===categories[3]&&<p>Both reps have open work here. Review the original owner and contact history. These companies are excluded from transfers.</p>}
+            {filter===categories[0]&&amount>0&&<p role="status">After selection · {SDR_OWNERS[from].shortName} {data[from].total-amount} open · {SDR_OWNERS[to].shortName} {data[to].total+amount} open</p>}
             <div className={s.taskList}>
               {groups.slice(0,limit).map(group=><label className={s.task} key={group.id}>
                 <input type="checkbox" checked={selected.includes(group.id)} disabled={!!group.reason||(!selected.includes(group.id)&&selected.length>=25)}

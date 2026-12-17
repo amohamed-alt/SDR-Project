@@ -26,6 +26,14 @@ export type WorklistHistory = {
   lastCall?: HistoryEntry
   lastNote?: HistoryEntry
   partial: boolean
+  coverage?: {
+    // Contact-level evidence is separate from this task's confirmed trial journal.
+    // null means the CRM could not establish an answer, never "no contact".
+    outboundCalls: number | null
+    email: 'sent' | 'received' | 'logged' | 'none' | null
+    whatsapp: 'logged' | 'none' | null
+    linkedin: 'logged' | 'none' | null
+  }
 }
 
 export function historyMatches(task: WorkspaceTask | null, selected: Selection) {
@@ -117,6 +125,14 @@ export async function worklistHistory(
   directory = '/app/data/workspace-activities',
 ): Promise<WorklistHistory> {
   let partial = false
+  const uncertain = new Set<Kind>()
+  const coverage: NonNullable<WorklistHistory['coverage']> = {
+    outboundCalls: null, email: null, whatsapp: null, linkedin: null,
+  }
+  function incomplete(kind: Kind) {
+    uncertain.add(kind)
+    partial = true
+  }
   const person = task.contactId
   async function idsFor(kind: Kind) {
     if (kind !== 'notes') return crm.activityIds('contacts', person, kind)
@@ -127,21 +143,43 @@ export async function worklistHistory(
     return links.get(person) ?? ((await crm.confirmEmptyHistory('contacts', 'notes', person)) ? [] : undefined)
   }
 
-  async function recent(kind: Kind, ids: string[], properties: string[]) {
+  async function recent(kind: Kind, ids: string[], properties: string[], summarize: boolean) {
     const linked = new Set(ids)
-    if (!linked.size) return []
     signal?.throwIfAborted()
-    const rows = await crm.batchRead(kind, [...linked], ['hs_timestamp', ...properties])
+    const rows = linked.size ? await crm.batchRead(kind, [...linked], ['hs_timestamp', ...properties]) : []
     const matches = rows.filter(({ id, archived, properties: p }) => {
-      if (archived || !linked.delete(id) || !supported(kind, p)) return false
+      if (archived || !linked.delete(id)) return false
+      if ((kind === 'communications' && !p.hs_communication_channel_type) ||
+          (kind === 'emails' && !p.hs_email_status && p.hs_email_direction !== 'INCOMING_EMAIL')) {
+        incomplete(kind)
+        return false
+      }
+      if (!supported(kind, p)) return false
       const at = messageAt(p)
       if (!Number.isFinite(at) || at <= 0 || at > Date.now()) {
-        partial = true
+        incomplete(kind)
         return false
       }
       return true
     })
-    if (linked.size) partial = true
+    if (linked.size) incomplete(kind)
+    if (summarize) {
+      // Count all linked metadata before trimming to the six most recent messages.
+      // Never use an association or an app's "logged from" field as proof of a send.
+      if (kind === 'communications') {
+        const types = new Set(matches.map((r) => r.properties.hs_communication_channel_type))
+        coverage.whatsapp = types.has('WHATS_APP') ? 'logged' : 'none'
+        coverage.linkedin = types.has('LINKEDIN_MESSAGE') ? 'logged' : 'none'
+      } else if (kind === 'emails') {
+        const directions = new Set(matches.map((r) => emailDirection(r.properties)))
+        coverage.email = directions.has('Sent') ? 'sent' : directions.has('Received') ? 'received'
+          : matches.length ? 'logged' : 'none'
+      } else if (kind === 'calls') {
+        const attempts = matches.filter((r) => r.properties.hs_call_direction !== 'INBOUND')
+        if (attempts.every((r) => r.properties.hs_call_direction === 'OUTBOUND' &&
+          callOutcome(r.properties) !== 'Outcome unavailable')) coverage.outboundCalls = attempts.length
+      }
+    }
     const limit = kind === 'emails' || kind === 'communications' ? 6 : 1
     return matches.sort((a, b) => messageAt(b.properties) - messageAt(a.properties)).slice(0, limit)
   }
@@ -158,10 +196,10 @@ export async function worklistHistory(
           ? fields.emails.slice(0, 2)
           : kind === 'communications'
             ? fields.communications.slice(0, 1)
-            : []
-      const newest = ids.length > 12 ? await recent(kind, ids, metadata) : null
-      const rows = await recent(kind, newest?.map((r) => r.id) ?? ids, fields[kind])
-      if (newest && rows.length !== newest.length) partial = true
+            : kind === 'calls' ? fields.calls.slice(0, 3) : []
+      const newest = ids.length > 12 ? await recent(kind, ids, metadata, true) : null
+      const rows = await recent(kind, newest?.map((r) => r.id) ?? ids, fields[kind], !newest)
+      if (newest && rows.length !== newest.length) incomplete(kind)
       const [whatsapp, linkedin] =
         kind === 'communications'
           ? await Promise.all([outgoing(task, 'whatsapp', directory), outgoing(task, 'linkedin', directory)])
@@ -203,7 +241,7 @@ export async function worklistHistory(
       }
       return entries
     } catch {
-      partial = true
+      incomplete(kind)
       return []
     }
   }
@@ -214,7 +252,11 @@ export async function worklistHistory(
     read('notes'),
   ])
   signal?.throwIfAborted()
+  if (uncertain.has('calls')) coverage.outboundCalls = null
+  if (uncertain.has('emails')) coverage.email = null
+  if (uncertain.has('communications')) coverage.whatsapp = coverage.linkedin = null
   return {
+    coverage,
     messages: [...email, ...chat].sort((a, b) => b.at - a.at).slice(0, 6),
     lastCall: calls[0],
     lastNote: notes[0],

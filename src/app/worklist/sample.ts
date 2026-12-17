@@ -1,7 +1,7 @@
 import type { WorkspaceTask } from '@/lib/workspace-task-types'
 import { dateFrom, mapQueue, type Kind } from './queue'
 import type { SdrSummary } from '@/lib/sdr-comparison'
-// Local visual QA only. Gate only enters this branch on an explicitly enabled loopback preview.
+// Synthetic data only, for loopback QA and time-limited guest simulations.
 export function sample() {
   const rows: [string, string, string, Kind, number, string][] = [
     ['Maya Hassan', 'Head of People', 'Acme Labs', 'Call', -1, '10:00'],
@@ -68,6 +68,10 @@ export function sample() {
     priority: [0, 2, 3, 6].includes(i) ? 'HIGH' : 'MEDIUM',
     subject: channel + ' · ' + name,
     kind: [0, 1, 3].includes(i) ? 'followup' : 'new',
+    trials: i === 0 || i === 4 ? {
+      attempts:i === 0 ? 1 : 2, lastAttempt: Date.now()-86400000, connected:false, replied:false,
+      wrong:false, exhausted:false, email:true, whatsapp:false, linkedin:false,
+    } : undefined,
     type: channel === 'Call' ? 'CALL' : channel === 'Email' ? 'EMAIL' : 'TODO',
     due: dateFrom(day) + 'T' + time + ':00+03:00',
     context:

@@ -88,6 +88,7 @@ test('merges only logged messages by CRM timestamp and separates contact notes a
   )
   assert.equal(result.lastNote.text, 'Contact note')
   assert.equal(result.lastCall.title, 'Unanswered')
+  assert.deepEqual(result.coverage, { outboundCalls: 1, whatsapp: 'logged', linkedin: 'logged', email: 'sent' })
   const other = await worklistHistory(crm, { ...selected, id: '11' }, undefined, directory)
   assert.equal(other.messages[0].direction, 'Unknown')
 })
@@ -140,4 +141,26 @@ test('empty history and cancelled requests make no text reads', async () => {
   assert.equal((await worklistHistory(crm, selected)).partial, false)
   await assert.rejects(() => worklistHistory(crm, selected, AbortSignal.abort()), { name: 'AbortError' })
   assert.equal(reads, 0)
+})
+
+test('coverage includes older metadata without loading extra message bodies or counting inbound calls', async () => {
+  const social = (id, channel) => row(id, { hs_communication_channel_type: channel })
+  const call = (id, direction) => row(id, { hs_call_direction: direction, hs_call_status: 'NO_ANSWER' })
+  const history = await worklistHistory(source({
+    emails: [row(1, { hs_email_direction: 'INCOMING_EMAIL' })],
+    communications: [social(2, 'WHATS_APP'), ...Array.from({length: 14}, (_, i) => social(i + 3, 'LINKEDIN_MESSAGE'))],
+    calls: [call(1, 'OUTBOUND'), call(2, 'OUTBOUND'), ...Array.from({length: 12}, (_, i) => call(i + 3, 'INBOUND'))],
+  }), selected)
+  assert.equal(history.messages.length, 6)
+  assert.ok(history.messages.every(m => m.channel === 'LinkedIn' && m.direction === 'Unknown'))
+  assert.deepEqual(history.coverage, { outboundCalls: 2, whatsapp: 'logged', linkedin: 'logged', email: 'received' })
+})
+
+test('missing associations or direction are unknown and never proof of an untouched channel', async () => {
+  const crm = source({ communications: [row(1)], calls: [row(3, { hs_call_status: 'COMPLETED' })] })
+  const history = await worklistHistory(crm, selected)
+  assert.deepEqual(history.coverage, { outboundCalls: null, whatsapp: null, linkedin: null, email: 'none' })
+  assert.equal(history.partial, true)
+  const missing = await worklistHistory({ ...crm, activityIds: async () => undefined }, selected)
+  assert.deepEqual(missing.coverage, { outboundCalls: null, whatsapp: null, linkedin: null, email: null })
 })

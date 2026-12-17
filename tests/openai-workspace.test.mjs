@@ -168,6 +168,102 @@ test("one OpenAI request covers all channels, names stay local, and workspace an
   await assert.rejects(commandCodeOutreach({...task,company:"Other",brand:"Evalufy"}),/daily message limit/);
   assert.equal(outreachUsage().draft,1);
   assert.equal(outreachUsage().workspace,1);
+  const usage=outreachUsage();
+  assert.equal(usage.workspaceCacheHits,2); // concurrent join + stored pack
+  assert.equal(usage.workspacePromptTokens,350);
+  assert.equal(usage.workspaceCompletionTokens,50);
+  assert.equal(usage.workspaceMeasured,1);
+  assert.equal(usage.workspaceFailed,0);
+});
+
+test("a provider pause conserves new calls and search credits, preserving a cached draft and not exposing errors",async t=>{
+  const {requests,state}=await fixture(t);
+  const good=await draftTask(task,"ar",false);
+  globalThis.fetch=async()=>{requests.push("attempt");return Response.json({error:{code:"insufficient_quota",message:"sensitive failure text"}},{status:429})};
+  const blocked=await draftTask({...task,company:"First Other"},"ar",false);
+  assert.equal(blocked.local,true);
+  assert.equal(requests.length,2);
+  const reuse=await draftTask(task,"ar",false);
+  assert.deepEqual(reuse.draft,good.draft);
+  assert.equal(reuse.cached,true);
+  const saved=await draftTask({...task,company:"Second Other",domain:"example.net"},"ar",true);
+  assert.equal(saved.local,true);
+  assert.equal(saved.newsStatus,"disabled");
+  assert.match(saved.newsReason,/No search credit/);
+  assert.equal(requests.length,2);
+  const usage=outreachUsage();
+  assert.equal(usage.workspace,2);
+  assert.equal(usage.workspaceFailed,1);
+  assert.equal(usage.workspaceCacheHits,1);
+  assert.equal(usage.workspaceMeasured,1);
+  assert.equal(usage.news,0);
+  assert.doesNotMatch(JSON.stringify([usage,saved,blocked])+await readFile(state+".stats","utf8"),/test-secret|sensitive failure text|private-notes|Saud|123456789/);
+  process.env.OPENAI_API_KEY="replacement-test-only";
+  await draftTask({...task,company:"Second Other"},"ar",false);
+  assert.equal(requests.length,3);
+});
+
+test("provider counters never fabricate tokens, expire by Riyadh day and ignore legacy volumes",async t=>{
+  const {state}=await fixture(t);
+  globalThis.fetch=async()=>Response.json({choices:[{message:{content:JSON.stringify(ar)},finish_reason:"stop"}]});
+  const result=await draftTask(task,"ar",false);
+  assert.equal(result.local,false);
+  const usage=outreachUsage();
+  assert.equal(usage.workspace,1);
+  assert.equal(usage.workspaceMeasured,0);
+  assert.equal(usage.workspacePromptTokens,0);
+  assert.equal(usage.workspaceCompletionTokens,0);
+  await writeFile(state+".stats",JSON.stringify({day:"2000-01-01",workspaceCacheHits:80,workspacePromptTokens:10000,workspaceMeasured:10}));
+  assert.equal(outreachUsage().workspaceCacheHits,0);
+  assert.equal(outreachUsage().workspacePromptTokens,0);
+  assert.equal((await draftTask(task,"ar",false)).cached,true);
+  assert.equal(outreachUsage().workspaceCacheHits,1);
+});
+
+test("workspace reservations default to 600 across the team and stop research when no generation can be booked",async t=>{
+  const {state,requests}=await fixture(t);
+  const {day}=outreachUsage();
+  await writeFile(state,JSON.stringify({day,workspace:599,draft:0,news:0,cache:{}}));
+  const first=await draftTask(task,"ar",false);
+  assert.equal(first.local,false);
+  const limit=await draftTask({...task,owner:"marita"},"ar",true);
+  assert.equal(limit.newsStatus,"disabled");
+  assert.equal(limit.local,true);
+  assert.equal((await draftTask(task,"ar",false)).cached,true);
+  assert.equal(outreachUsage().workspace,600);
+  assert.equal(outreachUsage().news,0);
+  assert.equal(requests.length,1);
+  process.env.OPENAI_WORKSPACE_DAILY_LIMIT="601";
+  await draftTask({...task,owner:"marita"},"ar",false);
+  assert.equal(requests.length,2);
+});
+
+test("retry framing stays local to each call while a second and third try reuse one checked pack",async t=>{
+  const {requests}=await fixture(t);
+  for(const owner of ["marita","daniel"]){
+    const lead={...task,owner,company:"شركة نور",country:"SA"};
+    const second=await draftTask({...lead,trials:{attempts:1,email:true}},"ar",false);
+    const third=await draftTask({...lead,trials:{attempts:2,email:true}},"ar",false);
+    assert.equal(third.cached,true);
+    assert.notEqual(second.draft.call,third.draft.call);
+    assert.equal(second.draft.whatsapp,third.draft.whatsapp);
+    assert.match(second.draft.call,/سؤالي عن/);
+    assert.match(third.draft.call,/عندي مثال/);
+    assert.match(third.draft.call,/شركة نور/);
+    assert.doesNotMatch(third.draft.call,/حاولت|كلمتك|شفت رسالتي/);
+    assert.doesNotMatch(JSON.stringify(requests.at(-1)),/lastAttempt|contactId|attempts|private-notes|Saud/);
+  }
+  assert.equal(requests.length,2);
+});
+
+test("a generated claim of a prior read or of a vendor is repaired locally without another provider call",async t=>{
+  await fixture(t);
+  let calls=0;
+  globalThis.fetch=async()=>{calls++;return completion({...ar,call:"بما أنكم تستخدمون نظام تقييم، كيف تقارنون بين مرشحين؟",whatsapp:"شفت رسالتي عن التقييم؟"})};
+  const {draft}=await draftTask(task,"ar",false);
+  assert.doesNotMatch(draft.call,/بما أنكم/);
+  assert.doesNotMatch(draft.whatsapp,/شفت رسالتي/);
+  assert.equal(calls,1);
 });
 
 test("no-news drafts use a fixed role example and a locally spelled employer, with no CRM notes in the prompt",async t=>{
@@ -368,7 +464,7 @@ test("task drafts pass 100, respect the optional ceiling and expire after 30 day
   const {requests,state}=await fixture(t);
   const {day}=outreachUsage();
   await writeFile(state,JSON.stringify({day,workspace:100,draft:100,news:15,cache:{}}));
-  assert.equal(commandCodeConfig().workspaceDailyLimit,null);
+  assert.equal(commandCodeConfig().workspaceDailyLimit,600);
   const first=await draftTask(task,"ar",false);
   assert.equal(first.local,false);
   assert.equal(outreachUsage().workspace,101);

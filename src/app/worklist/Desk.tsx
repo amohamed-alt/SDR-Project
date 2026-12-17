@@ -50,6 +50,8 @@ import {
   ExternalLink,
 } from 'lucide-react'
 import type { WorkSession } from './Gate'
+import { TeamPulse } from '@/components/TeamPulse'
+import { callAttemptLabel } from '@/lib/worklist-sequence'
 import { Badge, Face, Company, Logo, CheckBox, Hero, Pop, Modal, spring, typeIcon } from './ui'
 import { kinds, dateFrom, due, niceDate, niceTime, order, type Task, type Kind } from './queue'
 import { segments, inView, useWorkspace, write, hubLink, type Dialog, type Page } from './model'
@@ -136,7 +138,12 @@ export default function Desk({ session }: { session: WorkSession }) {
     readOnly = session.preview && !demo
   const owner = SDR_OWNERS[session.owner as SdrKey]?.name || session.name
   const ns = 'talentera/worklist/' + session.actor + '/' + session.owner + (session.preview ? '/preview' : '')
-  const [stars, setStars] = useState(() => loadStars(ns))
+  const [stars, setStars] = useState(() => demo ? [] : loadStars(ns))
+  const [attention, setAttention] = useState(() => {
+    const query = new URLSearchParams(window.location.search)
+    const id = query.get('task') || ''
+    return session.actor === 'manager' && query.get('rep') === session.owner && /^[1-9]\d{0,19}$/.test(id) ? id : ''
+  })
   const [page, setPage] = useState<Page>(session.initialScope === 'overdue' ? 'Overdue' : 'Worklist'),
     [selected, setSelected] = useState('')
   const [side, sidebar] = useState(true),
@@ -209,7 +216,7 @@ export default function Desk({ session }: { session: WorkSession }) {
   const applied = filterCount(advanced)
   const allOpen = page === 'Worklist' && allDates
   const basePage = all.filter(
-    (t) => (allOpen || inView(page, t, stars)) && (filter === 'All tasks' || inView(filter, t, stars)),
+    (t) => (!attention || t.id === attention) && (allOpen || inView(page, t, stars)) && (filter === 'All tasks' || inView(filter, t, stars)),
   )
   const forPage =
     trigger === 'All signals' ? basePage : basePage.filter((t) => matchesSignal(trigger, t, briefs.get(t.id)))
@@ -270,6 +277,12 @@ export default function Desk({ session }: { session: WorkSession }) {
     detail(true)
   }
   function go(n: Page) {
+    if (attention) {
+      setAttention('')
+      const url = new URL(window.location.href)
+      url.searchParams.delete('task')
+      window.history.replaceState(window.history.state, '', url)
+    }
     setPage(n)
     mobile(false)
     detail(false)
@@ -293,7 +306,7 @@ export default function Desk({ session }: { session: WorkSession }) {
     setStars((prev) => {
       const next = prev.includes(pid) ? prev.filter((id) => id !== pid) : [...prev, pid]
       try {
-        localStorage.setItem(ns, JSON.stringify(next))
+        if (!demo) localStorage.setItem(ns, JSON.stringify(next))
       } catch {}
       return next
     })
@@ -357,7 +370,8 @@ export default function Desk({ session }: { session: WorkSession }) {
       if (!plan) {
         if (!demo) await write(session, 'tasks', { action: 'complete', taskId: t.id })
         remove(t)
-        msg(demo ? 'Sample task completed' : 'Completed in HubSpot')
+        msg(demo ? 'Sample task completed' : countDone !== undefined && (countDone + 1) % 10 === 0
+          ? 'Completed in HubSpot · Another 10 down. Nice work!' : 'Completed in HubSpot')
       } else {
         const when = new Date(plan.day + 'T' + plan.time + ':00+03:00')
         if (!(when.getTime() > Date.now())) throw Error('Choose a future time in Riyadh.')
@@ -575,6 +589,8 @@ export default function Desk({ session }: { session: WorkSession }) {
   }
   function row(t: Task) {
     const brief = briefs.get(t.id)
+    const attempt = t.raw.type === 'CALL' ? callAttemptLabel(t.raw) : ''
+    const reason = attempt ? attempt + ' · ' + t.reason : t.reason
     const p = byId.get(t.pid)!
     const link = hubLink(t.raw.contactUrl || t.raw.taskUrl)
     return (
@@ -611,7 +627,7 @@ export default function Desk({ session }: { session: WorkSession }) {
               {t.leadLabel === 'Unknown' ? p.title || 'Status not set' : t.leadLabel}
             </small>
             <small className="row-mobile">
-              {p.company || p.title} · {t.reason}
+              {attempt ? attempt + ' · ' : ''}{p.company || p.title} · {t.reason}
               {brief?.badge && ' · ' + brief.badge}
             </small>
           </span>
@@ -651,8 +667,8 @@ export default function Desk({ session }: { session: WorkSession }) {
         </div>
         <div className="task-kind">
           <Badge type={t.type} />
-          <small title={t.reason} className={t.followup ? 'revisit' : t.online ? 'online' : ''}>
-            {t.reason}
+          <small title={reason} className={t.followup ? 'revisit' : t.online ? 'online' : ''}>
+            {reason}
           </small>
         </div>
         <div
@@ -749,14 +765,17 @@ export default function Desk({ session }: { session: WorkSession }) {
     (reduced ? 'reduce' : '')
   return (
     <MotionConfig reducedMotion={reduced ? 'always' : 'user'}>
-      <div className="twApp" id="tw-portal">
+      <div className="twApp" id="tw-portal" onClickCapture={session.guest ? e => {
+        if (e.target instanceof Element && e.target.closest('a')) {e.preventDefault();e.stopPropagation();msg('Links are disabled in simulation.')}
+      } : undefined}>
+        {(session.teamPulse || session.guest) && <TeamPulse area={session.guest ? 'Simulation' : run ? 'Outreach' : 'Worklist'}/>}
         <div className={cls}>
           {menu && (
             <button className="mobile-shade" aria-label="Close navigation" onClick={() => mobile(false)} />
           )}
           <aside className="rail">
             <div className="brand">
-              <Logo />
+              <Logo inert={demo}/>
               <button className="icon nav-close" onClick={() => mobile(false)} aria-label="Close menu">
                 <X />
               </button>
@@ -799,13 +818,16 @@ export default function Desk({ session }: { session: WorkSession }) {
                   )
                 })}
               </nav>
+              {session.actor === 'manager' && <Link className="nav" href={'/?team=usage&signin=manager&rep=' + encodeURIComponent(session.owner)} prefetch={false}>
+                <UsersRound size={18}/><span>Team View</span>
+              </Link>}
             </div>
             <div className="rail-base">
               <div className="footactions">
-                <Link href={demo ? '/' : '/?rep=' + encodeURIComponent(session.owner)} title="Command Center" className="nav">
+                {!demo && <Link href={'/?rep=' + encodeURIComponent(session.owner)} title="Command Center" className="nav">
                   <ArrowUpRight size={17} />
                   <span>Command Center</span>
-                </Link>
+                </Link>}
                 <button className="icon" title="Help & shortcuts" onClick={() => dialog('help')}>
                   <CircleHelp size={17} />
                 </button>
@@ -957,6 +979,10 @@ export default function Desk({ session }: { session: WorkSession }) {
               </div>
             </header>
             <div className="content">
+              {attention && <div className="loadline" role="status">
+                {basePage.length ? 'Team View · Selected task' : loading ? 'Locating the selected task…' : 'This task is no longer in this view.'}
+                {' '}<button className="btn" onClick={() => go('Worklist')}>Show full worklist</button>
+              </div>}
               {error && (
                 <div className="problem" role="alert">
                   {error} <button onClick={refresh}>Retry</button>

@@ -9,12 +9,16 @@ import { repHeaders, type ManagerMode } from '@/lib/rep-view'
 import { isRep, worklistHref } from '@/lib/worklist-entry'
 import type { WorkspaceScope } from '@/lib/workspace-task-types'
 import { usesWorkGoogle } from '@/components/TeamAccess'
+import { TeamPulse } from '@/components/TeamPulse'
 import styles from './Gate.module.css'
 
 type Actor = SdrKey | 'manager'
 type Destination = { rep?: SdrKey; scope?: WorkspaceScope }
 type Login = {
   actor: Actor | null
+  guestDomains?: ('bayt' | 'talentera')[]
+  guestExpiresAt?: number
+  teamPulse?: boolean
   picture?: string
   performanceOnly?: boolean
   managerName?: string
@@ -27,6 +31,8 @@ type Login = {
 }
 export type WorkSession = {
   actor: string
+  guest?: boolean
+  teamPulse?: boolean
   owner: string
   initialScope?: WorkspaceScope
   name: string
@@ -46,6 +52,8 @@ const previewSession: Login = { actor: null, ai: false, demo: true }
 const authHeaders = { 'Content-Type': 'application/json' }
 const returnKey = 'talentera/worklist/google-return'
 const returnLifetime = 10 * 60 * 1000
+const failedGuest = 'Simulation could not start. Choose your Bayt or Talentera work account and try again.'
+const expiredGuest = 'Your 20-minute simulation ended. Sign in again to try another session.'
 
 function single(params: URLSearchParams, key: string) {
   const values = params.getAll(key)
@@ -161,6 +169,8 @@ export default function Gate({ children }: { children: (session: WorkSession) =>
           setAs(signin ?? requested.rep ?? 'manager')
           if (single(params, 'login') === 'error')
             setError('Sign-in was cancelled or the Google account did not match. Please try again.')
+          if (!state.actor && single(params, 'guest') === 'error') setError(failedGuest)
+          if (!state.actor && single(params, 'guest') === 'expired') setError(expiredGuest)
           const result = single(params, 'gmail')
           if (state.actor && (!params.has('signin') || who === state.actor)) {
             if (result === 'connected')
@@ -168,7 +178,7 @@ export default function Gate({ children }: { children: (session: WorkSession) =>
             if (result === 'error' || result === 'denied')
               setError('Gmail was not connected. Choose the displayed account and allow sending.')
           }
-          if (params.has('login') || params.has('gmail')) {
+          if (params.has('login') || params.has('gmail') || params.has('guest')) {
             const clean = worklistHref({ ...requested, signin: state.actor ? undefined : signin })
             window.history.replaceState(window.history.state, '', clean)
           }
@@ -235,7 +245,7 @@ export default function Gate({ children }: { children: (session: WorkSession) =>
       return
     }
     try {
-      const result = await fetch(url, {
+      const result = await fetch(login?.guestExpiresAt ? '/api/workspace/guest' : url, {
         method: 'POST',
         headers: authHeaders,
         body: JSON.stringify({ action: 'logout' }),
@@ -246,10 +256,21 @@ export default function Gate({ children }: { children: (session: WorkSession) =>
     } catch {
       setError('Could not sign out. Check your connection and try again.')
     }
-  }, [local])
+  }, [local, login])
   const chooseOwner = useCallback(() => setMode(undefined), [])
   const restricted = login?.performanceOnly || login?.managerName === 'Bassam'
   const session = useMemo<WorkSession | undefined>(() => {
+    if (login?.guestExpiresAt)
+      return {
+        actor: 'demo',
+        owner: 'marita',
+        name: 'Guest',
+        preview: true,
+        guest: true,
+        headers: {},
+        ai: false,
+        logout,
+      }
     if (local && entered)
       return {
         actor: 'demo',
@@ -266,6 +287,7 @@ export default function Gate({ children }: { children: (session: WorkSession) =>
       if (login.managerName !== 'Abdullah' || !owner || !mode) return
       return {
         actor,
+        teamPulse: login.teamPulse,
         owner,
         initialScope: owner === target.rep ? target.scope : undefined,
         name: previewName,
@@ -280,6 +302,7 @@ export default function Gate({ children }: { children: (session: WorkSession) =>
     if (!isRep(actor)) return
     return {
       actor,
+      teamPulse: login.teamPulse,
       owner: actor,
       initialScope: !target.rep || actor === target.rep ? target.scope : undefined,
       name: SDR_OWNERS[actor].name,
@@ -307,6 +330,9 @@ export default function Gate({ children }: { children: (session: WorkSession) =>
     return (
       <>
         {feedback}
+        {session.guest && login?.guestExpiresAt && (
+          <GuestStrip expiresAt={login.guestExpiresAt} exit={logout} />
+        )}
         <Fragment key={session.actor + ':' + session.owner + ':' + session.preview}>
           {children(session)}
         </Fragment>
@@ -329,6 +355,7 @@ export default function Gate({ children }: { children: (session: WorkSession) =>
           : 'Sign in to your worklist'
   return (
     <main className={styles.frame}>
+      {login?.teamPulse && <TeamPulse area="Command Center" />}
       <section className={styles.card}>
         <Image
           src="/talentera-logo-light.svg"
@@ -462,6 +489,23 @@ export default function Gate({ children }: { children: (session: WorkSession) =>
                 )}
               </form>
             )}
+            {!!login.guestDomains?.length && (
+              <details className={styles.guest} open={error === failedGuest || error === expiredGuest}>
+                <summary>Try a 20-minute simulation</summary>
+                <p>Practice with sample contacts. No calls, messages or CRM changes.</p>
+                <div className={styles.guestLinks}>
+                  {login.guestDomains.map((domain) => (
+                    <a key={domain} className={styles.light} href={'/api/workspace/guest/google?domain=' + domain}>
+                      <GoogleIcon />
+                      {domain === 'bayt' ? 'Bayt' : 'Talentera'}
+                    </a>
+                  ))}
+                </div>
+                <p className={styles.hint}>
+                  Guest access, active time and last visit are visible to the workspace administrator.
+                </p>
+              </details>
+            )}
           </>
         ) : (
           <p>Unable to open this worklist. Sign out to use a different account.</p>
@@ -479,6 +523,29 @@ export default function Gate({ children }: { children: (session: WorkSession) =>
         </footer>
       </section>
     </main>
+  )
+}
+
+function GuestStrip({ expiresAt, exit }: { expiresAt: number; exit: () => void }) {
+  const [minutes, setMinutes] = useState(() => Math.max(1, Math.ceil((expiresAt - Date.now()) / 60_000)))
+  useEffect(() => {
+    const tick = () => {
+      const remaining = expiresAt - Date.now()
+      if (remaining <= 0) window.location.replace('/worklist?guest=expired')
+      else setMinutes(Math.ceil(remaining / 60_000))
+    }
+    const timer = window.setInterval(tick, 1000)
+    document.addEventListener('visibilitychange', tick)
+    return () => {
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', tick)
+    }
+  }, [expiresAt])
+  return (
+    <div className={styles.guestStrip}>
+      <span>Simulation · Sample data · {minutes} min left</span>
+      <button type="button" onClick={exit} aria-label="Exit simulation">Exit</button>
+    </div>
   )
 }
 

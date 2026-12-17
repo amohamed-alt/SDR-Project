@@ -265,6 +265,7 @@
   font-size: 16px;
 }
 .draftActions {
+  flex-wrap: wrap;
   background: #fafcfb;
   padding: 8px 10px 8px 15px;
   color: var(--muted);
