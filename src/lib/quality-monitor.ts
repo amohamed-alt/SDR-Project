@@ -103,6 +103,21 @@ function evidence(record:Call,body:string){
   return {negative,sentiment,tags,cue,hasTranscript:!!transcript,summary:excerpt(summary,320),notes:excerpt(body,350),
     recording:false,noteStatus:record.hubspotNoteStatus||"not_applicable"};
 }
+
+// Shared server-side evidence for the daily brief. Neither dialled numbers
+// nor matching IDs leave the server. Avoid examining historical transcripts.
+export function briefCallSamples(records:Call[],start:number,today:number,end:number){
+  return providerCalls(records,start,end).map(call=>{
+    const ts=at(call);
+    const signal=ts>=today?evidence(call,""):null;
+    return {
+      at:ts,owner:identity(call),phone:phone(call.phone),
+      contact:call.matchStatus==="matched"?digits(call.hubspotContactId):"",
+      answered:isCompletedMaqsamCall(call)&&(call.durationSeconds??0)>0,
+      negative:!!signal?.negative,cue:signal?.cue?.title,
+    };
+  });
+}
 function linked(links:Links|null,record?:HubSpotRecord){
   if(!record||!links)return "";
   const ids=links.get(record.id)??[];

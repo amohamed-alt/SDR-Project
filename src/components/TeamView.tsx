@@ -7,9 +7,11 @@ import {checkTeamQueues,type TeamQueues} from "@/lib/team-attention";
 import {SDR_OWNERS} from "@/lib/sdr-owners";
 import {worklistHref} from "@/lib/worklist-entry";
 import {LeadInventory} from "./LeadInventory";
+import {ManagerDailyBrief} from "./ManagerDailyBrief";
 import s from "./TeamView.module.css";
 
 type Usage={day:string;model:string;configured:boolean;workspace:number;workspaceDailyLimit:number|null;
+  monthly?:{month:string;limitUsd:number;usedUsd:number;availableUsd:number;heldUsd:number;blocked:boolean;status:string};
   workspaceCacheHits:number;workspacePromptTokens:number;workspaceCompletionTokens:number;workspaceMeasured:number;workspaceFailed:number};
 const time=new Intl.DateTimeFormat("en-GB",{timeZone:"Asia/Riyadh",hour:"2-digit",minute:"2-digit"});
 function duration(ms:number){
@@ -23,10 +25,20 @@ async function read<T,>(path:string,signal:AbortSignal):Promise<T>{
 }
 function Budget({data}:{data:Usage}){
   const cap=data.workspaceDailyLimit;
+  const m=data.monthly;
   const cost=data.model==="gpt-6-luna"&&data.workspaceMeasured>0?
     (data.workspacePromptTokens*0.10+data.workspaceCompletionTokens*0.50)/1_000_000:null;
   return <section className={s.usage} aria-label="AI usage">
     <div className={s.heading}><h3>AI drafts · {data.day}</h3><small>{data.configured?data.model:"Provider offline"}</small></div>
+    {m&&m.status!=="storage"&&m.status!=="unpriced"?<>
+      <div className={s.heading}>
+        <strong>OpenAI · {m.month} · ${m.usedUsd.toFixed(2)} of ${m.limitUsd} allocated</strong>
+        <small>${m.availableUsd.toFixed(2)} left · includes ${m.heldUsd.toFixed(2)} reserved in the allocation</small>
+      </div>
+      <progress aria-label="Monthly OpenAI allocation" style={{width:"100%",accentColor:"#067458"}} max={m.limitUsd} value={m.usedUsd}/>
+      {(m.blocked||m.availableUsd<=m.limitUsd*0.2)&&<p className={s.warn}>{m.blocked?"Monthly limit reached. Saved and local drafts are available.":"20% or less remains this month."}</p>}
+      <small>Shared dashboard text usage since tracking started. Riyadh calendar month. External providers and usage outside the dashboard are separate.</small>
+    </>:<small>Monthly allocation unavailable. Check storage and model pricing.</small>}
     <div className={s.metrics}>
       <div><b>{data.workspace}{cap!=null?" / "+cap:""}</b>New requests</div>
       <div><b>{data.workspaceCacheHits}</b>Saved drafts reused</div>
@@ -126,6 +138,7 @@ export function TeamView({quality,changed}:{quality:()=>void;changed:()=>void}){
           </div>)}</div><small>Checked at {time.format(queues.checkedAt)} · Open tasks due today. Counts exclude shared companies, shared numbers and blocked calls. Completed calls are tracked separately.</small></>:
           <small>Check both reps for overlapping companies, missing numbers, callbacks and replies. This check never moves tasks.</small>}
       </section>
+      <ManagerDailyBrief/>
       {aiFailed?<p className={s.warn}>AI usage is unavailable.</p>:usage&&<Budget data={usage}/>}
     </>}
   </section>

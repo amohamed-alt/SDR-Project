@@ -10,7 +10,7 @@ import { draftTask } from "../src/lib/workspace-copy-ai.ts";
 async function preview(t, lang, scenario, fragments) {
   const dir = await mkdtemp(join(tmpdir(), "worklist-prompt-"));
   const env = {
-    DEMO_MODE: "false", OPENAI_API_KEY: "mock", OPENAI_MODEL: "mock-model",
+    DEMO_MODE: "false", OPENAI_API_KEY: "mock", OPENAI_MODEL: "gpt-6-luna",
     OPENAI_STATE_PATH: join(dir, "usage.json"), OPENAI_DAILY_LIMIT: "1", OPENAI_WORKSPACE_DAILY_LIMIT: "1",
   };
   const original = Object.keys(env).map(key => [key, process.env[key]]);

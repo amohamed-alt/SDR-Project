@@ -69,7 +69,19 @@ const filters={
 type Filter=keyof typeof filters;
 
 function Conversation({row,days}:{row:QualityRow;days:number}){
-  const [detail,set]=useState<{text:string;summary:string;truncated:boolean}>();
+  const [detail,set]=useState<{text:string;summary:string;basis:string;truncated:boolean}>();
+  const [guide,guideSet]=useState<{mode:string;focus:string;signals:{topic:string;line:number;prompt:string}[];practice?:string;example?:string}>();
+  const [reviewing,reviewSet]=useState(false);
+  async function review(){
+    if(!detail?.text||reviewing)return;
+    reviewSet(true);fail(false);
+    try{
+      const r=await fetch("/api/workspace/quality/practice",{method:"POST",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({id:row.id,days,basis:detail.basis}),signal:AbortSignal.timeout(35000)});
+      if(!r.ok)throw Error();
+      guideSet(await r.json());
+    }catch{fail(true)}finally{reviewSet(false)}
+  }
   const [loading,busy]=useState(false),[error,fail]=useState(false);
   async function load(){
     busy(true);fail(false);
@@ -85,6 +97,18 @@ function Conversation({row,days}:{row:QualityRow;days:number}){
     {!detail&&<button className={ui.secondary} type="button" disabled={loading} onClick={load}>
       {loading?"Opening…":"Read Maqsam conversation"}</button>}
     {error&&<small role="alert">Conversation unavailable. Check the original Maqsam history.</small>}
+    {detail?.text&&!guide&&<button type="button" className={ui.secondary} disabled={reviewing} onClick={review}>{reviewing?"Reviewing cues…":"Coach this call"}</button>}
+    {guide&&<div className={s.conversation}>
+      <strong>{guide.mode==="local"?"Transcript cues":guide.mode==="saved"?"Saved AI coaching":"AI coaching"}</strong>
+      <small>Check the speaker and wording. Only topic labels go to the model. This does not score the rep or change CRM records.</small>
+      {!guide.signals.length&&<p>No clear cues. Review the conversation manually.</p>}
+      {guide.signals.map(c=><details key={c.topic} open={c.topic===guide.focus}>
+        <summary>{c.topic} · line {c.line}</summary>
+        <p dir="auto">{detail?.text.split("\n")[c.line-1]?.slice(0,300)}</p>
+        <small>{c.prompt}</small></details>)}
+      {guide.practice&&<p>{guide.practice}</p>}
+      {guide.example&&<p><strong>Try in practice</strong> “{guide.example}”</p>}
+    </div>}
     {detail&&<div className={s.conversation}>
       {detail.summary&&<><strong>Maqsam summary</strong><p dir="auto">{detail.summary}</p></>}
       {detail.text&&<><strong>Maqsam transcript</strong><p dir="auto">{detail.text}</p></>}

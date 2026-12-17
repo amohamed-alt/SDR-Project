@@ -4,10 +4,12 @@ import {workspaceActor} from "@/lib/workspace-auth";
 import {commandCodeCompletion} from "@/lib/commandcode-gateway";
 import {outreachUsage} from "@/lib/commandcode-outreach";
 import {openAIConfig} from "@/lib/openai-provider";
+import {monthlySnapshot} from "@/lib/openai-monthly";
 
 export const runtime="nodejs";
 const reply=(body:unknown,status=200)=>NextResponse.json(body,{status,headers:{"Cache-Control":"private, no-store"}});
 const permitted=(request:NextRequest)=>workspaceActor(request)==="manager" || sdrAdminAuthorized(request);
+const budgetPause=()=>reply({provider:"openai",verified:false,skipped:true,error:"monthly_limit"},429);
 
 export function GET(req:NextRequest) {
   if(!permitted(req))return reply({error:"forbidden"},403);
@@ -24,6 +26,9 @@ export async function POST(req:NextRequest) {
   if(process.env.DEMO_MODE==="true" || !openAIConfig().apiKey)return reply({error:"configuration"},503);
   const input=await req.json().catch(()=>null);
   if(input?.action!=="verify")return reply({error:"invalid"},400);
+  const budget=monthlySnapshot();
+  if(budget.status==="limit")return budgetPause();
+  if(budget.blocked)return reply({error:budget.status==="storage"?"storage":"model"},503);
   try {
     const result=await commandCodeCompletion({
       cacheKey:"openai-check:"+(process.env.SDR_BUILD_REF||"development")+":"+new Date().toISOString().slice(0,10),
@@ -34,6 +39,7 @@ export async function POST(req:NextRequest) {
     return reply({provider:"openai",verified:true,model:result.model,cached:result.cached});
   }catch(error){
     const message=error instanceof Error?error.message:"";
+    if(message==="OpenAI monthly limit reached." && monthlySnapshot().status==="limit")return budgetPause();
     const reason=message.includes("insufficient_quota")?"quota":message.includes("HTTP 401")?"key":
       message.includes("HTTP 429")||message.includes("limit reached")?"limit":message.includes("HTTP 404")?"model":"provider";
     return reply({error:reason},503);

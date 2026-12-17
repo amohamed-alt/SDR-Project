@@ -101,6 +101,14 @@ export function createPhoneLedger(dir=phoneDirectory(),provider:PhoneProvider=le
     });
   }
   function budget(owner:NumberOwner){return usage(read(),owner,clock());}
+  // Local joins only. Never query the provider or expose the phone list in
+  // the manager response. A missing ledger is different from a zero yield.
+  function briefMatches(){
+    const data=read();
+    if(!data.version)return null;
+    return Object.values(data.entries).flatMap(e=>e.status==="found"&&e.phone?
+      [{owner:e.owner,started:e.started,phone:e.phone}]:[]);
+  }
   function cached(scope:PhoneScope){
     const row=inspect(read(),scope);
     if(!row)return undefined;
@@ -164,6 +172,6 @@ export function createPhoneLedger(dir=phoneDirectory(),provider:PhoneProvider=le
       return e;
     });
   }
-  return {settings,configure,budget,cached,start,poll};
+  return {settings,configure,budget,cached,start,poll,briefMatches};
 }
 export type PhoneLedger=ReturnType<typeof createPhoneLedger>;

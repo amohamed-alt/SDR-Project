@@ -4,6 +4,7 @@ import { mkdtemp,rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createTrialRecovery } from "../src/lib/trial-recovery.ts";
+import { recoverySuggestion } from "../src/lib/recovery-role.ts";
 import { SDR_OWNERS } from "../src/lib/sdr-owners.ts";
 import { taskKind } from "../src/lib/workspace-task-kind.ts";
 
@@ -55,6 +56,29 @@ async function fixture(t){
   return {task,db,edges,crm,writes,find:(wrong=false)=>recover(task,wrong),create:(choice,wrong=false)=>recover(task,wrong,choice)};
 }
 
+test("rank eligible hiring contacts before the five-choice cutoff without unblocking old outreach",async t=>{
+  const f=await fixture(t);
+  f.db.contacts[3].jobtitle="HR assistant";
+  for (const [id,title] of Object.entries({11:"HR officer",12:"HR analyst",13:"HR manager",14:"Recruiter",
+    15:"Talent Assessment",16:"مدير التوظيف",17:"Head of Talent Acquisition",18:"Sales Director"})) {
+    f.db.contacts[id]={...f.db.contacts[3],firstname:"Person "+id,jobtitle:title,mobilephone:"+9715000000"+id};
+    f.edges["companies/contacts"][1].push(id);
+    f.edges["contacts/companies"][id]=["1"];
+    f.edges["contacts/tasks"][id]=[];
+    f.edges["contacts/calls"][id]=id==="17"?["91"]:[];
+  }
+  const {options}=await f.find();
+  assert.deepEqual(options.map(row=>row.label),["Person 16","Person 15","Person 14","Person 13","Alternate"]);
+  assert.match(recoverySuggestion(options[0].detail,"daniel").why,/screening criteria/);
+  assert.match(recoverySuggestion(options[0].detail,"marita").why,/shortlist to interview/);
+  assert.equal(recoverySuggestion("HR systems · +971500000333","marita").role,"Hiring systems");
+  assert.equal(recoverySuggestion("No eligible alternative in HubSpot · Research task only","daniel"),null);
+  assert.equal(f.writes.length,0);
+  f.edges["contacts/calls"][16]=["92"];
+  await assert.rejects(f.create(options[0].id),{status:409});
+  assert.equal(f.writes.length,0);
+});
+
 test("after all trials a reviewed new HR contact gets one verified protected follow-up",async t=>{
   const f=await fixture(t);
   const [{id,label,detail}]=(await f.find()).options;
@@ -82,6 +106,7 @@ test("wrong number offers a same-person alternate for manual verification only",
   const {options}=await f.find(true);
   assert.equal(options.length,1);
   assert.match(options[0].detail,/444/);
+  assert.equal(recoverySuggestion(options[0].detail,"daniel"),null);
   await assert.rejects(f.create(options[0].id,false),{status:409});
   const result=await f.create(options[0].id,true);
   assert.equal(result.createdId,"5");

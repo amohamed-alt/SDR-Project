@@ -34,6 +34,20 @@ Abdullah can open Team View from the Worklist sidebar or the Team tab. The activ
 
 The AI panel counts draft attempts, reuse, failures and reported tokens. Its Luna estimate applies standard text rates before discounts. It excludes search, other tools and unreported tokens. Check the provider account for actual spend and remaining credit.
 
+### Preparing a contact
+
+Select a person in a live Daniel or Marita worklist. Contact brief shows the Task note, source when verified, and a suggested way into the conversation. The first row shown automatically does not start a paid request. The selection must stay visible for 650 ms. Pause stops new automatic preparations in this worklist. Changing the language may use another generation. Late results require review when a rep has already edited the draft. Outreach and CRM actions still require their usual confirmations.
+
+The server re-reads the owned task and checks stops before preparation. Business cues are derived locally from the first 800 characters of task notes. The model receives controlled themes, a role perspective and company evidence. No raw CRM notes or private LinkedIn data are sent. Prefer dated vacancies verified by the careers worker. Otherwise try cached or bounded public search, including indexed LinkedIn company posts and a direct check for dated employer announcements. Treat a missing source as an invitation to test a hypothesis. No automatic phone or email enrichment runs when a task opens.
+
+All OpenAI text paths in the deployed dashboard share a conservative USD 30 allocation per Riyadh calendar month from installation. A persistent ledger reserves before each request, then releases unused funds on receipt of coherent standard Luna usage. A missing receipt leaves the full reservation held. Unpriced models and storage errors stop new requests. Preserve the persistent workspace volume. The allocation excludes earlier spend, other clients, external enrichment and search, and separate CI probes. Set SDR_AUTO_PREP=false to stop the automatic flow.
+
+### Reviewing results
+
+The daily brief compares Maqsam dials and pickups with HubSpot logs, dispositions, and meetings booked that day. The suggested hour uses the previous 28 full Riyadh days when evidence is sufficient. Review no-shows only after checking for a rebooking. In Quality & sync, open a conversation to run Coach this call. Only ordered cue categories leave the server. Check the original wording and speaker before any human review. This action does not change scores or send messages.
+
+The existing authenticated morning reader can also read a fixed numeric projection of the daily brief with no query parameters or workspace session. The first row is Marita and the second is Daniel. Missing metrics stay null. The day follows Riyadh time. The projection excludes contacts, phone numbers, email addresses, company details, hook labels and transcript text.
+
 Under **Assign → Hook performance**, review the last 30 days of confirmed messages. The sender can mark a reply or positive response by channel before pausing outreach. Replies use the last confirmed message to the same recipient by the same SDR on that channel within 14 days. Workspace bookings use the latest qualifying message across channels. A booking alone does not imply a message reply. Duplicate acknowledgements do not increase counts. The tracker stores fingerprints and grouping labels without storing raw recipients or message text. Edited copy is grouped separately. The Gmail grant permits sending only. There is no inbox scan, retrospective reply import or inference that a particular hook caused a meeting.
 
 ## Conversations and sales review

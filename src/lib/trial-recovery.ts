@@ -6,6 +6,7 @@ import { OPEN, riyadhDay } from "./workspace-task-store.ts";
 import { protectedContact, STOCK_CONTACT_FIELDS } from "./workspace-country.ts";
 import { workspaceDisallows } from "./workspace-contact-stop.ts";
 import { maqsamPhone } from "./maqsam-phone.ts";
+import { recoveryRole } from "./recovery-role.ts";
 import type { WorkspaceTask } from "./workspace-task-types.ts";
 import type { HubSpotRecord } from "./types.ts";
 
@@ -106,7 +107,10 @@ export function createTrialRecovery(crm:Crm,directory="/app/data/workspace-tasks
           !!phones(p)[0]&&!original.includes(phones(p)[0]));
         const calls=candidates.length?await links("contacts","calls",candidates.map(p=>p.id)):new Map<string,string[]>();
         const used=new Set<string>();
-        for(const person of candidates){
+        // Rank before phone de-duplication and the five-choice cutoff. All
+        // existing eligibility checks still run, including on confirmation.
+        const rank=(p:HubSpotRecord)=>recoveryRole(clean(get(p,"jobtitle")).slice(0,90),task.owner).rank;
+        for(const person of candidates.sort((a,b)=>rank(a)-rank(b))){
           const number=phones(person)[0];
           const name=clean(get(person,"firstname")+" "+get(person,"lastname")).slice(0,90);
           if(!name||used.has(number)||calls.get(person.id)?.length||await workspaceDisallows(person.id,"call"))continue;

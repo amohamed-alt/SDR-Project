@@ -1,0 +1,98 @@
+.card {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 5px;
+  overflow-wrap: anywhere;
+  margin-bottom: 10px;
+  padding: 10px 12px;
+  border: 1px solid #cde6db;
+  border-radius: 14px;
+  background: linear-gradient(135deg, #ecfaf3, #f9fcfa);
+  font-size: 13px;
+  color: #183d31;
+  line-height: 1.45;
+}
+.card .header, .header strong, .card a {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: #086340;
+}
+.card .header {flex-wrap: wrap}
+.header strong {margin-right: auto}
+.header svg, .card a svg {flex-shrink: 0}
+.card button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 28px;
+  min-width: 28px;
+  border: 1px solid #d1e3da;
+  background: #fff;
+  color: #095337;
+  border-radius: 9px;
+  padding: 3px 7px;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  font-weight: 600;
+}
+.card button:hover { background: #def3e5 }
+.card button.action { justify-self: start }
+.card p {margin: 0; white-space: pre-wrap}
+.card .hook {font-weight: 650}
+.card small, .body summary {color: #47645a; font-size: 12px}
+.card a {
+  width: fit-content;
+  max-width: 100%;
+  line-height: 1.5;
+  font-size: 12px;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.card a span {min-width: 0}
+.body {
+  padding: 4px 0;
+  border-block: 1px solid #dbebe4;
+}
+.body summary {cursor: pointer}
+.body summary span {font-weight: 650; margin-right: 5px}
+.body summary bdi {
+  white-space: pre-wrap;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.body[open] bdi {display: none}
+.body[open] p {margin-top: 4px}
+.preview {
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: #ffffff;
+}
+.preview summary {
+  color: #086340;
+  font-size: 12px;
+  font-weight: 650;
+  cursor: pointer;
+}
+.preview bdi, .preview p {
+  font-size: 13px;
+  color: #16342b;
+  display: block;
+  margin-top: 3px;
+}
+.preview:not([open]) bdi {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+.preview[open] bdi {display: none}
+.preview[open][data-email] bdi {display: block}
+@media (prefers-reduced-motion: no-preference) {
+  .spin {animation: spin 1.4s linear infinite}
+}
+@keyframes spin {to {transform: rotate(1turn)}}

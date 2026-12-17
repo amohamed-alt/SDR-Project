@@ -16,13 +16,13 @@ import {
 import { motion, useReducedMotion } from 'motion/react'
 import { channelBlocked } from '@/lib/channel-preferences'
 import { clearReview, tabReviews, type ReturnTicket } from '@/lib/channel-review'
-import { replyDraft, type ReplyQuestions } from '@/lib/draft-asks'
+import { replyDraft } from '@/lib/draft-asks'
 import { exampleDraft } from '@/lib/example-draft'
 import { chooseCase } from '@/lib/conversation-kit'
 import { productReview } from '@/lib/inbound-evidence'
+import { canPrepare as eligibleForPrep, reviewTaskNote } from '@/lib/prep-eligibility'
 import { safeLinkedInProfileUrl } from '@/lib/linkedin-profile'
 import { publicAtsLink } from '@/lib/workspace-ats-fields'
-import type { NewsResult } from '@/lib/workspace-news'
 import { maqsamPhone } from '@/lib/maqsam-phone'
 import {
   channelUrl,
@@ -50,6 +50,7 @@ import { MessageCoach } from '@/components/MessageCoach'
 import { defaultOpening, messageOption } from '@/lib/message-options'
 import original from '@/components/OutreachHome.module.css'
 import type { WorkSession } from './Gate'
+import { ContactBrief, readGeneration, type Generation, type Prep } from './ContactPrep'
 import s from './Outreach.module.css'
 
 const channels = { Call: 'call', Email: 'email', LinkedIn: 'linkedin', WhatsApp: 'whatsapp' } as const
@@ -57,6 +58,7 @@ const icons = { call: PhoneCall, email: Mail, linkedin: Linkedin, whatsapp: Mess
 const channelNames = { call: 'Call', email: 'Email', linkedin: 'LinkedIn', whatsapp: 'WhatsApp' } as const
 type Props = {
   session: WorkSession
+  prep?: Prep
   task: WorkspaceTask
   channel: keyof typeof channels
   close: () => void
@@ -64,19 +66,8 @@ type Props = {
   next?: () => void
   followUp?: () => void
 }
-type Generation = Partial<NewsResult> & {
-  draft: DraftSet
-  questions?: ReplyQuestions
-  local?: boolean
-  cached?: boolean
-  localChannels?: Channel[]
-  newsChannels?: Channel[]
-  angle?: number
-  angleCount?: number
-  fallbackReason?: 'limit' | 'validation' | 'unavailable'
-}
 type OpenMessage = ReturnTicket & { active?: PendingMessage }
-type Draft = { text: DraftSet; source?: Generation; edited?: boolean }
+type Draft = { text: DraftSet; source?: Generation; edited?: boolean; held?: boolean }
 
 function restricted(task: WorkspaceTask, session: WorkSession) {
   if (session.actor === 'demo') return 'This sample has no access to live outreach.'
@@ -91,6 +82,8 @@ function restricted(task: WorkspaceTask, session: WorkSession) {
     return 'Another SDR owns this contact or company. Resolve ownership before reaching out.'
   if (task.doNotContact !== false || task.workspaceStop)
     return 'Outreach is stopped for this contact. Review their preferences in HubSpot.'
+  if (reviewTaskNote(task))
+    return 'Check the task note for a contact restriction or wrong number before continuing.'
   if (task.trials?.replied || task.trials?.evidenceUnavailable)
     return 'Outreach is paused. Review the reply in the original workspace before continuing.'
   if (
@@ -132,6 +125,17 @@ export function readyForFocus(task: WorkspaceTask, session: WorkSession, kind: k
     (kind !== 'WhatsApp' || task.whatsappOptIn) &&
     (kind !== 'Email' || task.mailReceipt !== 'logged')
   )
+}
+
+export function canPrepare(task: WorkspaceTask, session: WorkSession) {
+  if (!session.autoPrep || !session.ai || session.preview || session.guest || session.actor === 'demo' ||
+      !eligibleForPrep(task) || !task.insights || restricted(task, session) ||
+      task.mailReceipt && task.mailReceipt !== 'logged' ||
+      tabReviews(task, session.actor === 'manager' ? 'live' : undefined).length) return false
+  return (Object.keys(channels) as (keyof typeof channels)[]).some((kind) => {
+    const c = channels[kind]
+    return readyForFocus(task, session, kind) && (c === 'call' || !task.trials?.[c])
+  })
 }
 
 function fallback(task: WorkspaceTask, lang: OutreachLanguage): Draft {
@@ -261,7 +265,7 @@ function PracticeCall({ complete }: { complete: () => void }) {
   )
 }
 
-function OutreachDialog({ session, task, channel, close, onLogged, next, followUp }: Props) {
+function OutreachDialog({ session, task, channel, close, onLogged, next, followUp, prep }: Props) {
   const demo = session.actor === 'demo'
   const mode: ManagerMode | undefined = session.preview
     ? 'simulate'
@@ -273,7 +277,7 @@ function OutreachDialog({ session, task, channel, close, onLogged, next, followU
   const [current, setCurrent] = useState<Channel>(channels[channel])
   const step = pending?.channel ?? current
   const external = step === 'whatsapp' || step === 'linkedin'
-  const [lang, setLang] = useState<OutreachLanguage>('en')
+  const [lang, setLang] = useState<OutreachLanguage>(prep?.lang ?? 'en')
   const [versions, setVersions] = useState(() => ({
     en: fallback(task, 'en'),
     ar: fallback(task, 'ar'),
@@ -284,7 +288,7 @@ function OutreachDialog({ session, task, channel, close, onLogged, next, followU
   const [consent, setConsent] = useState(false)
   const [status, inform] = useState('')
   const [ctaTest, setCtaTest] = useState<import('@/lib/cta-test').CtaReceipt>()
-  const [replace, setReplace] = useState<false | 'angle' | 'research'>(false)
+  const [replace, setReplace] = useState<false | 'angle' | 'research' | 'prepared'>(false)
   const [logged, setLogged] = useState<Channel[]>([])
   const [dialedAt, setDialed] = useState(0)
   const comment = useCallComment()
@@ -293,7 +297,9 @@ function OutreachDialog({ session, task, channel, close, onLogged, next, followU
   const controller = useRef<AbortController | null>(null)
   const dialog = useRef<HTMLDialogElement>(null)
   const reduced = useReducedMotion()
-  const version = versions[lang]
+  const saved = versions[lang]
+  const prepared = prep?.lang === lang ? prep.draft : undefined
+  const version: Draft = !saved.edited && !saved.held && !saved.source && prepared ? prepared : saved
   const draft = version.text
   const previous = version.source
   const local =
@@ -359,16 +365,23 @@ function OutreachDialog({ session, task, channel, close, onLogged, next, followU
     if (!session.preview) onLogged(false, channelNames[c], reused)
   }
   function edit(key: keyof DraftSet, value: string) {
-    setVersions((prev) => ({
-      ...prev,
-      [lang]: { ...prev[lang], edited: true, text: { ...prev[lang].text, [key]: value } },
-    }))
+    setVersions((prev) => {
+      const base = prev[lang].edited ? prev[lang] : version
+      return { ...prev, [lang]: { ...base, edited: true, text: { ...base.text, [key]: value } } }
+    })
     setReplace(false)
     inform('')
+  }
+  // Do not swap the text after an external handoff, Gmail review or call
+  // starts. The user should always log the exact text that was reviewed.
+  function holdDraft() {
+    if (prep && !saved.held && !saved.edited)
+      setVersions((prev) => ({ ...prev, [lang]: { ...version, held: true } }))
   }
   async function generate(research = false, confirmed = false) {
     if (
       controller.current ||
+      prep?.pending ||
       locked ||
       (!canGenerate && !demo) ||
       pending ||
@@ -413,15 +426,7 @@ function OutreachDialog({ session, task, channel, close, onLogged, next, followU
         signal: AbortSignal.any([request.signal, AbortSignal.timeout(45000)]),
         body: JSON.stringify({ taskId: task.id, lang, research, ...angle }),
       })
-      if (!res.ok) throw Error(res.status === 429 ? 'limit' : 'unavailable')
-      const result = (await res.json()) as Generation
-      if (
-        !result.draft ||
-        !([...Object.values(channels), 'subject'] as const).every(
-          (k) => typeof result.draft[k] === 'string' && result.draft[k].trim(),
-        )
-      )
-        throw Error()
+      const result = await readGeneration(res)
       if (request.signal.aborted) return
       const text = replyDraft(task, lang, result.draft, result.questions)
       setVersions((prev) => ({ ...prev, [lang]: { text, source: result } }))
@@ -497,6 +502,9 @@ function OutreachDialog({ session, task, channel, close, onLogged, next, followU
             <span>{task.type === 'CALL' && callAttemptLabel(task) + ' · '}{task.subject}</span>
           </div>
           <OutreachContext task={task} />
+          {prep && !pending && !paused && !waiting && (
+            <ContactBrief task={task} prep={prep} source={previous} compact />
+          )}
           <div className={s.channels} role="group" aria-label="Outreach channel">
             {(Object.keys(channels) as (keyof typeof channels)[]).map((label) => {
               const c = channels[label],
@@ -575,6 +583,7 @@ function OutreachDialog({ session, task, channel, close, onLogged, next, followU
                       disabled={locked}
                       onClick={() => {
                         setLang(l)
+                        prep?.setLang(l)
                         inform('')
                         setReplace(false)
                       }}
@@ -584,6 +593,18 @@ function OutreachDialog({ session, task, channel, close, onLogged, next, followU
                   ))}
                 </div>
               </div>
+              {prep && prep.result && prep.reply && !call && version === prepared && !hasReceipt && !alreadyTouched &&
+                prep.reply[step] !== prep.result.draft[step] && (
+                <div className={s.toolbar}>
+                  <small>Closing question</small>
+                  <div role="group" aria-label="Closing question">
+                    <button type="button" disabled={locked} aria-pressed={prep.meeting}
+                      onClick={() => {prep.setMeeting(true);setCtaTest(undefined)}}>Meet · 10 min</button>
+                    <button type="button" disabled={locked} aria-pressed={!prep.meeting}
+                      onClick={() => {prep.setMeeting(false);setCtaTest(undefined)}}>Reply</button>
+                  </div>
+                </div>
+              )}
               {!hasReceipt && !internal && (
                 <HiringEditor
                   key={'hiring-' + lang + step}
@@ -629,13 +650,13 @@ function OutreachDialog({ session, task, channel, close, onLogged, next, followU
                 <div className={s.draftActions}>
                   <span>{!session.ai && !demo ? source + ' · AI offline' : source}</span>
                   {(demo || canGenerate) && (
-                    <button className={s.generate} type="button" disabled={locked} onClick={() => generate()}>
+                    <button className={s.generate} type="button" disabled={locked || prep?.pending} onClick={() => generate()}>
                       {writing ? <LoaderCircle className={s.spin} size={15} /> : <Sparkles size={15} />}
                       {demo ? 'New template' : writing ? 'Writing…' : previous ? 'New angle' : 'AI draft'}
                     </button>
                   )}
                   {!demo && canGenerate && (
-                    <button type="button" disabled={locked || !task.domain}
+                    <button type="button" disabled={locked || prep?.pending || !task.domain}
                       title={task.domain ? 'Look for dated company news and draft all channels. Uses the shared search allowance when uncached.' : 'A company domain is required for news research.'}
                       onClick={() => generate(true)}>Find news &amp; draft</button>
                   )}
@@ -646,6 +667,7 @@ function OutreachDialog({ session, task, channel, close, onLogged, next, followU
                       title="Copy draft"
                       disabled={internal || !draft[step].trim() || locked}
                       onClick={async () => {
+                        holdDraft()
                         try {
                           await navigator.clipboard.writeText(draft[step])
                           inform('Draft copied.')
@@ -659,7 +681,7 @@ function OutreachDialog({ session, task, channel, close, onLogged, next, followU
                   )}
                 </div>
               </div>
-              {previous?.newsStatus && <p className={s.note} role="status">
+              {!prep && previous?.newsStatus && <p className={s.note} role="status">
                 {previous.source && publicAtsLink(previous.source.url) && (
                   <><a target="_blank" rel="noreferrer" href={publicAtsLink(previous.source.url)}>{previous.source.title}</a>
                   {' · '}{previous.source.date}{' · '}</>
@@ -667,7 +689,7 @@ function OutreachDialog({ session, task, channel, close, onLogged, next, followU
                 {previous.newsReason}
               </p>}
               {external && (
-                <div className={s.external}>
+                <div className={s.external} onClickCapture={holdDraft}>
                   {session.preview ? (
                     <ExternalAction channel={step} />
                   ) : (
@@ -723,20 +745,32 @@ function OutreachDialog({ session, task, channel, close, onLogged, next, followU
                   }}
                 />
               )}
+              {prepared && (version.edited || version.held) && !previous && !replace && !waiting && !hasReceipt && (
+                <div className={s.replace}>
+                  Kept your current draft.
+                  <button type="button" disabled={locked} onClick={() => setReplace('prepared')}>Review prepared drafts</button>
+                </div>
+              )}
               {replace && (
                 <div className={s.replace}>
+                  {replace === 'prepared' && prepared && <p dir="auto">{prepared.text[step]}</p>}
                   Replace your edits for all four {lang === 'ar' ? 'Arabic' : 'English'} drafts?
                   <button type="button" onClick={() => setReplace(false)}>
                     Keep edits
                   </button>
-                  <button type="button" onClick={() => generate(replace === 'research', true)}>
+                  <button type="button" disabled={locked || (replace === 'prepared' && !prepared)} onClick={() => {
+                    if (replace !== 'prepared') return generate(replace === 'research', true)
+                    if (prepared) setVersions((prev) => ({...prev, [lang]: prepared}))
+                    setReplace(false)
+                    inform('')
+                  }}>
                     Replace drafts
                   </button>
                 </div>
               )}
               {failure && (
                 <p className={s.note}>
-                  {failure === 'limit'
+                  {failure === 'budget' ? 'Monthly AI budget reached.' : failure === 'limit'
                     ? 'AI limit reached.'
                     : failure === 'validation'
                       ? 'AI text did not pass review.'
@@ -785,7 +819,7 @@ function OutreachDialog({ session, task, channel, close, onLogged, next, followU
                 </>
               ) : (
                 !external && (
-                  <div className={original.app + ' ' + s.operations}>
+                  <div className={original.app + ' ' + s.operations} onClickCapture={holdDraft}>
                     {call ? (
                       <>
                         <MaqsamCallButton
@@ -835,7 +869,7 @@ function OutreachDialog({ session, task, channel, close, onLogged, next, followU
             !logged.includes('call') &&
             (call || waiting) &&
             !unavailable(task, 'call') && (
-              <div hidden={!call} className={original.app + ' ' + s.operations}>
+              <div hidden={!call} className={original.app + ' ' + s.operations} onClickCapture={holdDraft} onChangeCapture={holdDraft}>
                 <WorkspaceLog
                   key={dialedAt}
                   comment={comment}
