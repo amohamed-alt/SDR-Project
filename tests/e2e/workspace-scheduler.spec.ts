@@ -67,7 +67,8 @@ test("scheduler checks both calendars, previews the exact guest and books only a
   await dialog.getByRole("button", { name: "Save host & duration" }).click();
   await expect(dialog.getByText("Saved in this browser.")).toBeVisible();
   await dialog.getByRole("button", { name: "Close scheduler" }).click();
-  await page.getByRole("button", { name: "Worklist", exact: true }).click();
+  await page.getByRole("button", { name: "Outreach", exact: true }).click();
+  await page.getByRole("button", { name: "Review a contact", exact: true }).click();
   const gmail = page.getByRole("link", { name: "Open Gmail" });
   await page.getByRole("button",{name:"Verify email",exact:true}).click();
   await expect(gmail).toHaveAttribute("href", /^https:\/\/mail\.google\.com/);
@@ -217,8 +218,7 @@ test("two free host calendars give a proposal and a private brief, with no invit
      connected:true,timeZone:"Asia/Riyadh",bassamEmail,salesOwners:[sales]});
    return json({items:[],dailyActivities:[],status:"unavailable"});
  });
- await page.goto("/?signin=daniel&rep=daniel&screen=worklist");
- await page.getByRole("button",{name:"Worklist",exact:true}).click();
+ await page.goto("/?signin=daniel&rep=daniel&screen=outreach&review=contact");
  await page.getByRole("button",{name:"Schedule meeting",exact:true}).click();
  const d=page.getByRole("dialog",{name:"Schedule meeting"});
  await d.getByLabel(/Sales host/).selectOption(sales.id);

@@ -6,10 +6,13 @@ import Link from 'next/link'
 import { ArrowRight, Check, LoaderCircle, LogOut, ShieldCheck } from 'lucide-react'
 import { SDR_OWNERS, type SdrKey } from '@/lib/sdr-owners'
 import { repHeaders, type ManagerMode } from '@/lib/rep-view'
+import { isRep, worklistHref } from '@/lib/worklist-entry'
+import type { WorkspaceScope } from '@/lib/workspace-task-types'
 import { usesWorkGoogle } from '@/components/TeamAccess'
 import styles from './Gate.module.css'
 
 type Actor = SdrKey | 'manager'
+type Destination = { rep?: SdrKey; scope?: WorkspaceScope }
 type Login = {
   actor: Actor | null
   picture?: string
@@ -25,6 +28,7 @@ type Login = {
 export type WorkSession = {
   actor: string
   owner: string
+  initialScope?: WorkspaceScope
   name: string
   picture?: string
   ai: boolean
@@ -40,6 +44,61 @@ const names = [{ key: 'manager' as const, shortName: 'Manager', initials: 'M' },
 const previewName = 'Abdullah Muhammed'
 const previewSession: Login = { actor: null, ai: false, demo: true }
 const authHeaders = { 'Content-Type': 'application/json' }
+const returnKey = 'talentera/worklist/google-return'
+const returnLifetime = 10 * 60 * 1000
+
+function single(params: URLSearchParams, key: string) {
+  const values = params.getAll(key)
+  return values.length === 1 ? values[0] : undefined
+}
+
+// Only navigation hints survive Google sign-in. The session always supplies the actor
+// and Abdullah must choose a mode in this tab, even when returning from a live view.
+function destination(params: URLSearchParams): Destination {
+  const rep = single(params, 'rep')
+  if (params.has('rep') && !isRep(rep)) return {}
+  const scope = single(params, 'scope')
+  return {
+    rep: isRep(rep) ? rep : undefined,
+    scope: scope === 'today' || scope === 'overdue' || scope === 'all' ? scope : undefined,
+  }
+}
+
+function rememberDestination(actor: Actor, target: Destination) {
+  try {
+    const params = new URL(worklistHref({ ...target, signin: actor }), window.location.origin).searchParams
+    params.set('expires', String(Date.now() + returnLifetime))
+    window.sessionStorage.setItem(returnKey, params.toString())
+  } catch {
+    // Sign-in still works when tab storage is unavailable.
+  }
+}
+
+function readDestination(params: URLSearchParams, actor: Login['actor']): Destination {
+  const signin = single(params, 'signin')
+  const login = single(params, 'login')
+  if (login === 'success' || login === 'error') {
+    try {
+      const saved = new URLSearchParams(window.sessionStorage.getItem(returnKey) ?? '')
+      window.sessionStorage.removeItem(returnKey)
+      const remaining = Number(single(saved, 'expires')) - Date.now()
+      if (
+        !params.has('rep') &&
+        !params.has('scope') &&
+        signin &&
+        signin === single(saved, 'signin') &&
+        (login === 'success' ? actor === signin : !actor) &&
+        remaining > 0 &&
+        remaining <= returnLifetime
+      )
+        return destination(saved)
+    } catch {
+      // Fall back to the link itself.
+    }
+  }
+  return destination(params)
+}
+
 const isPreview = () =>
   process.env.NEXT_PUBLIC_WORKLIST_PREVIEW === '1' &&
   ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname)
@@ -49,6 +108,8 @@ export default function Gate({ children }: { children: (session: WorkSession) =>
   const [local, setLocal] = useState(false)
   const [entered, setEntered] = useState(true)
   const [as, setAs] = useState<Actor>('manager')
+  const [target, setTarget] = useState<Destination>({})
+  const [gmail, setGmail] = useState('')
   const [owner, setOwner] = useState<SdrKey>()
   const [mode, setMode] = useState<ManagerMode>()
   const [busy, setBusy] = useState(false)
@@ -58,11 +119,14 @@ export default function Gate({ children }: { children: (session: WorkSession) =>
   const changing = useRef(false)
   const lastActor = useRef<Login['actor']>(null)
 
-  const apply = useCallback((state: Login) => {
-    if (lastActor.current !== state.actor || state.performanceOnly) {
+  const apply = useCallback((state: Login, requested?: SdrKey) => {
+    const reportsOnly = state.performanceOnly || state.managerName === 'Bassam'
+    if (lastActor.current !== state.actor || reportsOnly) {
       setMode(undefined)
-      setOwner(undefined)
+      const manager = state.actor === 'manager' && state.managerName === 'Abdullah' && !reportsOnly
+      setOwner(manager ? requested : undefined)
     }
+    if (reportsOnly && state.actor === 'manager') window.location.replace('/?signin=manager')
     lastActor.current = state.actor
     setLogin((prev) => (prev && JSON.stringify(prev) === JSON.stringify(state) ? prev : state))
   }, [])
@@ -72,7 +136,8 @@ export default function Gate({ children }: { children: (session: WorkSession) =>
     const controller = new AbortController()
     const localPreview = isPreview()
     const params = new URLSearchParams(window.location.search)
-    async function load(first: boolean) {
+    let first = true
+    async function load() {
       if (localPreview) {
         await Promise.resolve()
         if (active) {
@@ -87,13 +152,31 @@ export default function Gate({ children }: { children: (session: WorkSession) =>
         if (!response.ok) throw new Error()
         const state: Login = await response.json()
         if (!active || current !== epoch.current) return
-        apply(state)
         if (first) {
-          const who = params.get('signin')
-          if (who && (who === 'manager' || Object.hasOwn(SDR_OWNERS, who))) setAs(who as Actor)
-          if (params.get('login') === 'error')
+          const who = single(params, 'signin')
+          const signin = who === 'manager' || isRep(who) ? who : undefined
+          const requested = readDestination(params, state.actor)
+          if (!requested.rep && requested.scope && isRep(who)) requested.rep = who
+          setTarget(requested)
+          setAs(signin ?? requested.rep ?? 'manager')
+          if (single(params, 'login') === 'error')
             setError('Sign-in was cancelled or the Google account did not match. Please try again.')
-          if (params.has('login')) window.history.replaceState(window.history.state, '', '/worklist')
+          const result = single(params, 'gmail')
+          if (state.actor && (!params.has('signin') || who === state.actor)) {
+            if (result === 'connected')
+              setGmail('Gmail connected. Return to the original tab to review your draft.')
+            if (result === 'error' || result === 'denied')
+              setError('Gmail was not connected. Choose the displayed account and allow sending.')
+          }
+          if (params.has('login') || params.has('gmail')) {
+            const clean = worklistHref({ ...requested, signin: state.actor ? undefined : signin })
+            window.history.replaceState(window.history.state, '', clean)
+          }
+          first = false
+          apply(state, requested.rep)
+        } else {
+          if (state.actor !== lastActor.current) setGmail('')
+          apply(state)
         }
       } catch {
         if (active && current === epoch.current) {
@@ -103,9 +186,9 @@ export default function Gate({ children }: { children: (session: WorkSession) =>
         }
       }
     }
-    void load(true)
+    void load()
     const inspect = () => {
-      if (!document.hidden && !localPreview && !changing.current) void load(false)
+      if (!document.hidden && !localPreview && !changing.current) void load()
     }
     document.addEventListener('visibilitychange', inspect)
     const interval = window.setInterval(inspect, 120000)
@@ -135,7 +218,7 @@ export default function Gate({ children }: { children: (session: WorkSession) =>
           throw new Error('Could not sign in. Check the selected account and code.')
         }
         const state: Login = await result.json()
-        if (current === epoch.current) apply(state)
+        if (current === epoch.current) apply(state, target.rep)
       } catch (e) {
         if (current === epoch.current)
           setError(e instanceof Error ? e.message : 'Please check your connection.')
@@ -144,7 +227,7 @@ export default function Gate({ children }: { children: (session: WorkSession) =>
         setBusy(false)
       }
     },
-    [local, as, apply],
+    [local, as, apply, target.rep],
   )
   const logout = useCallback(async () => {
     if (local) {
@@ -184,6 +267,7 @@ export default function Gate({ children }: { children: (session: WorkSession) =>
       return {
         actor,
         owner,
+        initialScope: owner === target.rep ? target.scope : undefined,
         name: previewName,
         picture: login.picture,
         ai: login.ai,
@@ -193,10 +277,11 @@ export default function Gate({ children }: { children: (session: WorkSession) =>
         chooseOwner,
       }
     }
-    if (!Object.hasOwn(SDR_OWNERS, actor)) return
+    if (!isRep(actor)) return
     return {
       actor,
       owner: actor,
+      initialScope: !target.rep || actor === target.rep ? target.scope : undefined,
       name: SDR_OWNERS[actor].name,
       picture: login.picture,
       ai: login.ai,
@@ -204,17 +289,24 @@ export default function Gate({ children }: { children: (session: WorkSession) =>
       headers: repHeaders(actor),
       logout,
     }
-  }, [entered, local, login, mode, owner, restricted, logout, chooseOwner])
+  }, [entered, local, login, mode, owner, restricted, logout, chooseOwner, target])
+
+  const feedback = (error || gmail) && (
+    <div
+      className={`${styles.banner} ${error ? '' : styles.success}`}
+      role={error ? 'alert' : 'status'}
+    >
+      {error || gmail}
+      {login && (
+        <button onClick={() => (error ? setError('') : setGmail(''))}>Dismiss</button>
+      )}
+    </div>
+  )
 
   if (session)
     return (
       <>
-        {error && (
-          <div className={styles.banner} role="alert">
-            {error}
-            <button onClick={() => setError('')}>Dismiss</button>
-          </div>
-        )}
+        {feedback}
         <Fragment key={session.actor + ':' + session.owner + ':' + session.preview}>
           {children(session)}
         </Fragment>
@@ -225,6 +317,7 @@ export default function Gate({ children }: { children: (session: WorkSession) =>
   const google = usesWorkGoogle(as, login?.pinsPaused)
   const additionalGoogle = login?.pinsPaused && login.googleExtra && (as === 'zein' || as === 'ursula')
   const googleUrl = '/api/workspace/google?worklist=1&actor=' + as
+  const remember = () => rememberDestination(as, target)
   const heading = local
     ? 'Local preview'
     : !login
@@ -246,11 +339,7 @@ export default function Gate({ children }: { children: (session: WorkSession) =>
           unoptimized
         />
         <h1>{heading}</h1>
-        {error && (
-          <p className={styles.error} role="alert">
-            {error}
-          </p>
-        )}
+        {feedback}
         {!login ? (
           error ? (
             <button
@@ -331,17 +420,17 @@ export default function Gate({ children }: { children: (session: WorkSession) =>
             </div>
             {(google || additionalGoogle) && (
               <>
-                <a className={styles.primary} href={googleUrl}>
+                <a className={styles.primary} href={googleUrl} onClick={remember}>
                   <GoogleIcon />
                   {as === 'daniel' ? 'Continue with Bayt' : 'Continue with Google'}
                 </a>
                 {as === 'daniel' && login.googleTalentera && (
-                  <a className={styles.light} href={googleUrl + '&account=talentera'}>
+                  <a className={styles.light} href={googleUrl + '&account=talentera'} onClick={remember}>
                     Continue with Talentera
                   </a>
                 )}
                 {as === 'daniel' && login.googleEvalufy && (
-                  <a className={styles.light} href={googleUrl + '&account=evalufy'}>
+                  <a className={styles.light} href={googleUrl + '&account=evalufy'} onClick={remember}>
                     Continue with Evalufy
                   </a>
                 )}

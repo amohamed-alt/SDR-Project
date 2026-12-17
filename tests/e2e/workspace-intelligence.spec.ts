@@ -22,9 +22,8 @@ test("second attempt offers call and one WhatsApp, history is separate and angle
   if(p.endsWith("/dashboard"))return json({meta:{},kpis:{calls:0,connectedCalls:0},dailyActivities:[]});
   return json({items:[],results:[],status:"unavailable"});
  });
- await page.goto("/?signin=marita&rep=marita&screen=worklist");
+ await page.goto("/?signin=marita&rep=marita&screen=outreach&review=contact");
  await expect(page.getByRole("button",{name:"Sign out"})).toBeVisible();
- await page.getByRole("button",{name:"Worklist",exact:true}).click();
  await expect(page.getByText("Company-linked calls · connected")).toBeVisible();
  await expect(page.getByText("Call after meeting",{exact:true})).toBeVisible();
  const sequence=page.getByLabel("Outreach sequence");

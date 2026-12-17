@@ -27,7 +27,7 @@ for (const status of ["preview", "protected", "insufficient"] as const) {
       }
       return route.fulfill({ json: { items: [] } });
     });
-    await page.goto("/?signin=manager&rep=daniel&screen=worklist");
+    await page.goto("/?signin=manager&rep=daniel&screen=outreach&review=contact");
     const panel = page.getByRole("region", { name: "Company hiring tools" });
     await expect(panel.getByRole("button",{name:"Search ATS & save"})).toBeVisible();
     await page.getByRole("button",{name:"Start simulation",exact:true}).click();
@@ -78,7 +78,8 @@ test("the rep sees the linked company, requests one ATS lookup and gets a verifi
   });
   await page.goto("/");
   await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
-  await page.getByRole("button", { name: "Worklist", exact: true }).click();
+  await page.getByRole("button", { name: "Outreach", exact: true }).click();
+  await page.getByRole("button", { name: "Review a contact", exact: true }).click();
   const panel = page.getByRole("region", { name: "Company hiring tools" });
   await expect(panel).toContainText("auto-save");
   expect(lookups).toBe(0);

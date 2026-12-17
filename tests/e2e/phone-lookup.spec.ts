@@ -48,8 +48,7 @@ async function prepare(page:Page,manager=false){
     }
     return send({items:[],results:[],dailyActivities:[]});
   });
-  await page.goto(manager?"/?signin=daniel":"/");
-  await button(page,"Worklist").click();
+  await page.goto(manager?"/?signin=manager&rep=daniel&screen=outreach&review=contact":"/?rep=daniel&screen=outreach&review=contact");
   return actions;
 }
 for(const width of [1440,390])test("free preview, single phone request and contact review at "+width,async({page})=>{

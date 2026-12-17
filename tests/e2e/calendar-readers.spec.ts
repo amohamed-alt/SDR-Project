@@ -124,7 +124,7 @@ for (const [result, message] of [
 for (const context of ["delegated", "Bassam", "SDR"] as const) {
   test(context + " Scheduler cannot access team reader settings", async ({ page }) => {
     const requests = await mock(page, { manager: context === "Bassam" ? "Bassam" : "Abdullah", rep: context === "SDR" });
-    await page.goto(context === "delegated" ? "/?signin=daniel" : "/");
+    await page.goto(context === "delegated" ? "/?signin=manager&rep=daniel&screen=outreach&review=contact" : "/");
     if(context==="Bassam"){
       await expect(page.getByText("Bassam · Performance only")).toBeVisible();
       await expect(page.getByRole("button",{name:"Scheduler"})).toHaveCount(0);

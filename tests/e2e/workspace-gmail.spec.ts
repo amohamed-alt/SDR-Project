@@ -86,8 +86,7 @@ async function workspace(page: Page, options: {
     }
     return send({ items: [] });
   });
-  await page.goto(actor === "manager" ? "/?signin=daniel" : "/");
-  if (actor !== "manager") await button(page, "Worklist").click();
+  await page.goto("/?signin=" + actor + "&rep=daniel&screen=outreach&review=contact");
   return { sends, reads, deletes, checks, repairs, connectedNow:()=>{connected=true;},ownConnected:()=>{own=true;} };
 }
 
@@ -124,7 +123,7 @@ test("Abdullah can connect and review his own sender on an unconnected rep workl
   await expect(connect).toHaveAttribute("href","/api/google/gmail/connect?organizer=abdullah&delegate=0&worklist=daniel");
   await expect(connect).toHaveAttribute("target","_blank");
   await expect(page.getByRole("checkbox",{name:/allow Abdullah/i})).toHaveCount(0);
-  await button(page,"English").click();
+  await page.getByRole("group",{name:"Draft language"}).getByRole("button",{name:"English",exact:true}).click();
   const body="Hi Saud,\nWould a skills test help?\n\nDaniel\nEvalufy";
   const draft=page.getByLabel("Draft",{exact:true});
   await draft.fill(body);
@@ -212,7 +211,7 @@ test("a live manager reviews the rep sender and final draft before one Gmail sen
     from: account("daniel"), to: task.email, subject, body, confirm: true }]);
 });
 
-test("manager switching worklists never reuses another sender or sends without delegation", async ({ page }) => {
+test("switching reps in contact review never reuses another sender or sends without delegation", async ({ page }) => {
   const { reads, sends } = await workspace(page, { delegated: false });
   await expect(page.getByText(/Daniel must allow manager sending/)).toBeVisible();
   await page.getByRole("combobox", { name: "SDR", exact: true }).selectOption("marita");

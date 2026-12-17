@@ -32,8 +32,7 @@ async function example(page:Page,settings:{stale?:boolean,requested?:boolean,blo
      email:"test@bayt.net",bassamEmail:"lead@talentera.com",timeZone:"Asia/Riyadh",salesOwners:[{id:"76369995",name:"Sales One",email:"sales@talentera.com",secondaryEmail:"sales@bayt.net"}]});
    return json({items:[],results:[],status:"unavailable",dailyActivities:[]});
  });
- await page.goto("/?signin=daniel&rep=daniel&screen=worklist");
- await page.getByRole("button",{name:"Worklist",exact:true}).click();
+ await page.goto("/?signin=daniel&rep=daniel&screen=outreach&review=contact");
  await expect(page.getByRole("heading",{name:"Omar",exact:true})).toBeVisible();
  return posts;
 }
@@ -63,7 +62,7 @@ test("a buyer-selected example becomes a local email or a reviewed ten-minute ag
  const posts=await example(page,{connected:true,ai:true});
  const guide=page.getByRole("dialog",{name:"Conversation guide"});
  const talk=page.getByRole("button",{name:"Talk track",exact:true});
- await page.getByRole("button",{name:"English",exact:true}).click();
+ await page.getByRole("group",{name:"Draft language"}).getByRole("button",{name:"English",exact:true}).click();
  await talk.click();
  await guide.getByLabel("Work example").selectOption("refund");
  await guide.getByRole("button",{name:"Send an example"}).click();
@@ -143,7 +142,7 @@ test("job evidence is rep-checked and language-specific, costs no credits and re
  await page.getByLabel(/I checked this wording today/).check();
  await use.click();
  await expect(page.getByLabel("Draft",{exact:true})).toHaveValue(/لفتتني عبارة «متابعة شكاوى العملاء»/);
- await page.getByRole("button",{name:"English",exact:true}).last().click();
+ await page.getByRole("group",{name:"Draft language"}).getByRole("button",{name:"English",exact:true}).click();
  await expect(page.getByLabel("Draft",{exact:true})).not.toHaveValue(/لفتتني/);
  expect(posts).toHaveLength(0);
 });
@@ -273,7 +272,7 @@ test("email only removes other channels across the contact and never sends or ma
 test("a requested sample is available while paused but a channel stop never resumes or schedules it",async({page})=>{
  await page.setViewportSize({width:1440,height:960});
  const posts=await example(page);
- await page.getByRole("button",{name:"English",exact:true}).click();
+ await page.getByRole("group",{name:"Draft language"}).getByRole("button",{name:"English",exact:true}).click();
  await page.getByRole("button",{name:"Talk track",exact:true}).click();
  await page.getByLabel("Work example").selectOption("refund");
  await page.keyboard.press("Escape");
@@ -319,7 +318,7 @@ test("keep a process description, a shared problem and an agreed meeting distinc
  const posts=await example(page,{connected:true});
  const guide=page.getByRole("dialog",{name:"Conversation guide"});
  const choose=(name:string)=>guide.getByRole("button",{name,exact:true}).click();
- await page.getByRole("button",{name:"English",exact:true}).click();
+ await page.getByRole("group",{name:"Draft language"}).getByRole("button",{name:"English",exact:true}).click();
  await page.getByRole("button",{name:"Talk track",exact:true}).click();
  await guide.getByLabel("Work example").selectOption("refund");
  for(const name of ["Explained their process","Answered the exercise","Already covered","Shared a problem"]){

@@ -9,7 +9,7 @@ for (const [rep, expectedEmail] of [
   ["daniel", "test-daniel@bayt.net"],
   ["marita", "test-marita@talentera.com"],
 ] as const) {
-  test("Abdullah checks both host calendars in " + rep + "’s live worklist without a connected rep calendar", async ({ page }) => {
+  test("Abdullah checks both host calendars in " + rep + "’s live contact review without a connected rep calendar", async ({ page }) => {
     const posts: string[] = [];
     await page.route("**/api/**", route => {
       const request = route.request();
@@ -42,7 +42,7 @@ for (const [rep, expectedEmail] of [
       if (request.method() !== "GET") return route.abort();
       return reply({ items: [], dailyActivities: [], status: "unavailable", enabled: false });
     });
-    await page.goto("/?signin=manager&rep=" + rep + "&screen=worklist");
+    await page.goto("/?signin=manager&rep=" + rep + "&screen=outreach&review=contact");
     await expect(page.getByRole("region", { name: "Manager controls" })).toContainText("Live");
     await page.getByRole("button", { name: "Scheduler", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Scheduler settings" });

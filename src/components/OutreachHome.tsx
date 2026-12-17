@@ -30,6 +30,7 @@ import {WorkspaceScheduler} from "./WorkspaceScheduler";
 import {ManagerView,RepShortcuts} from "./ManagerView";
 import type {ManagerMode} from "@/lib/rep-view";
 import {worklistPosition} from "@/lib/worklist-position";
+import {worklistHref} from "@/lib/worklist-entry";
 import {useTaskStream} from "./useTaskStream";
 import type {DemoReview,OpenOnlineTask} from "@/lib/demo-reply";
 import {OnlineLeads} from "./OnlineLeads";
@@ -40,7 +41,7 @@ import styles from "./OutreachHome.module.css";
 
 type ManagerName="Abdullah"|"Bassam";
 type Session={actor:WorkspaceActor|null;managerName?:ManagerName;ai:boolean;demo:boolean;access?:Record<WorkspaceActor,boolean>;pinsPaused?:boolean;googleReady?:boolean;googleTalentera?:boolean;googleEvalufy?:boolean;googleExtra?:boolean};
-type Tab="today"|"tasks"|"outreach"|"goals"|"performance"|"team"|"assign";
+type Tab="today"|"review"|"outreach"|"goals"|"performance"|"team"|"assign";
 const reps=Object.keys(SDR_OWNERS) as SdrKey[];
 const returnKey="sdr-manager-return";
 // Store only an explicit opt-in to practice. A tab can never grant manager
@@ -65,7 +66,8 @@ function managerDestination() {
    }
  }catch{ /* A blocked session store simply returns to Assign. */ }
  if(!rep||!Object.hasOwn(SDR_OWNERS,rep))return;
- if(screen==="worklist"||screen==="outreach")return {owner:rep as SdrKey,tab:screen==="worklist"?"tasks" as const:"outreach" as const};
+ if(screen==="worklist")return {owner:rep as SdrKey,tab:"worklist" as const};
+ if(screen==="outreach")return {owner:rep as SdrKey,tab:params.get("review")==="contact"?"review" as const:"outreach" as const};
 }
 const categories={all:"All types",followup:"Follow-up",new:"New",unknown:"Check history"} as const;
 type Meetings={status:string;performance?:{booked:number;held:number;inbound:number;outbound:number};syncedAt:string};
@@ -155,7 +157,7 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
  const [simulation,setSimulation]=useState(0);
  const [working,setWorking]=useState(false);
  const [draftDirty,setDraftDirty]=useState(false);
- const mode:ManagerMode|undefined=administrator&&(tab==="tasks"||tab==="outreach")?workMode:undefined;
+ const mode:ManagerMode|undefined=administrator&&(tab==="review"||tab==="outreach")?workMode:undefined;
  const canLeave=()=>!working&&(!draftDirty||window.confirm("Leave this draft? Unsaved edits will be lost."));
  const resetSimulation=()=>{setSimDone([]);setDraftDirty(false);setWorking(false);setSimulation(n=>n+1);setStatus("")};
  const changeMode=(next:ManagerMode)=>{
@@ -184,13 +186,13 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
 
  const end=new Date(Date.UTC(+today.slice(0,4),+today.slice(5,7),0)).toISOString().slice(0,10);
  const summary=useResource<DashboardData>(checked&&!viewer&&(tab==="today"||showAsk)?"/api/dashboard?profile=summary&"+range:"",revision);
- const meetings=useResource<Meetings>(checked&&!viewer&&(owner==="marita"||owner==="daniel")&&["today","tasks","outreach"].includes(tab)?"/api/dashboard/meeting-sheet?ownerId="+oid+"&from="+month+"&to="+end:"",revision);
- const tasks=useTaskStream(owner,scope,revision,logged&&!viewer&&(tab==="tasks"||showAsk&&tab!=="outreach"),mode);
+ const meetings=useResource<Meetings>(checked&&!viewer&&(owner==="marita"||owner==="daniel")&&["today","review","outreach"].includes(tab)?"/api/dashboard/meeting-sheet?ownerId="+oid+"&from="+month+"&to="+end:"",revision);
+ const tasks=useTaskStream(owner,scope,revision,logged&&!viewer&&(tab==="review"||showAsk&&tab!=="outreach"),mode);
  const days=summary.data?.dailyActivities,loggedToday=days?.find(x=>x.date===today)?.calls??(days?0:undefined);
  const targetLeft=loggedToday===undefined?undefined:Math.max(0,CALL_TARGET-loggedToday);
  const performance=meetings.data?.status==="unavailable"?undefined:meetings.data?.performance;
- const country=tab==="tasks"?worklistCountry:"";
- const countries=tab==="tasks"?[...new Set([KSA,UAE,country,...(tasks.data?.tasks||[]).map(task=>normalizeCountry(task.country||""))].filter(Boolean))]:[];
+ const country=tab==="review"?worklistCountry:"";
+ const countries=tab==="review"?[...new Set([KSA,UAE,country,...(tasks.data?.tasks||[]).map(task=>normalizeCountry(task.country||""))].filter(Boolean))]:[];
  const includesSearch=(x:WorkspaceTasksResponse["tasks"][number],value:string)=>
    [x.firstName,x.lastName,x.subject,x.company,x.phone,x.email,x.title,x.country].join(" ").toLowerCase().includes(value.trim().toLowerCase());
  const matches=tasks.data?.tasks.filter(x=>x.owner===owner&&(!mode||mode==="live"||!simDone.includes(x.id))&&(!country||normalizeCountry(x.country||"")===country)&&(!fromManager||x.assignedByAbdullah)&&includesSearch(x,search))||[];
@@ -198,9 +200,9 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
  const active=wanted?rows.find(row=>row.id===wanted):rows.find(x=>x.id===selected)||rows[0];
  // A later page may contain an earlier due time. Never swap the contact under an active draft.
  if(active&&(active.id!==selected||wanted)){select(active.id);if(wanted)openWanted("")}
- // Only the active Worklist card is opened. Keep local history while the
+ // Only the active contact card is opened. Keep local history while the
  // filters change. A new scan, role or scope starts an independent pass.
- const viewKey=tab==="tasks"&&logged?[tasks.key,simulation].join("/"):"";
+ const viewKey=tab==="review"&&logged?[tasks.key,simulation].join("/"):"";
  const visibleId=viewKey&&active?.id;
  const viewed=opened.key===viewKey?opened.ids:new Set<string>();
  if(opened.key!==viewKey||visibleId&&!viewed.has(visibleId)){
@@ -227,10 +229,13 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
  const navigate=(s:Tab)=>{
    if(tab!==s&&!canLeave())return;
    if(tab!==s){setDraftDirty(false);reviewEnquiry(undefined)}
-   if(s!=="tasks"&&s!=="outreach")resetSimulation();
+   if(s!=="review"&&s!=="outreach")resetSimulation();
    ask(false);setTab(s);setStatus("");window.scrollTo(0,0)
  };
- const openRep=(s:SdrKey)=>{if(!working){switchOwner(s);navigate("tasks")}};
+ const openRep=(rep:SdrKey,scope?:WorkspaceScope)=>{
+   if(!canLeave())return;
+   window.location.assign(worklistHref({rep,scope,signin:manager?"manager":rep}));
+ };
  const leaveTask=()=>{
    if(!canLeave())return false;
    reviewEnquiry(undefined);setDraftDirty(false);
@@ -247,7 +252,7 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
  const switchScope=(s:WorkspaceScope)=>{if(!leaveTask())return;clear();setScope(s)};
  const openOnlineTask:OpenOnlineTask=(id,review)=>{
    if(!leaveTask())return false;
-   clear();reviewEnquiry(review);setScope("all");openWanted(id);setTab("tasks");ask(false);reload();return true;
+   clear();reviewEnquiry(review);setScope("all");openWanted(id);setTab("review");ask(false);reload();return true;
  };
  const nextTask=()=>{
    if(!following||!leaveTask())return;
@@ -268,15 +273,19 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
   const ticker=setInterval(()=>setClock(Date.now()),60_000);
   request("/api/workspace/session").then((s:Session)=>{
     if(open){setClock(Date.now());setWorkMode(managerModeFor(s));setSession(s);setChecked(true);if(s.actor&&s.actor!=="manager")setOwner(s.actor);
-      const result=new URLSearchParams(window.location.search).get("login");
+      const params=new URLSearchParams(window.location.search);
+      const result=params.get("login");
       const target=s.actor==="manager"?managerDestination():undefined;
       if(s.managerName==="Bassam"){setTab("performance");ask(false);return;}
       if(s.actor==="manager"&&(target||initialLogin&&initialLogin!=="manager")){
-        setOwner(target?.owner||initialOwner);
-        setTab(target?.tab||"tasks");
-        const gmail=new URLSearchParams(window.location.search).get("gmail");
-        if(gmail==="connected")setStatus("Gmail connected. Return to the original tab to review your draft.");
-        if(gmail==="error"||gmail==="denied")setStatus("Gmail was not connected. Choose the displayed account and allow sending.");
+        if(!target||target.tab==="worklist"){
+          window.location.replace(worklistHref({rep:target?.owner||initialOwner,signin:"manager"}));
+          return;
+        }
+        setOwner(target.owner);
+        setTab(target.tab);
+      }else if(s.actor&&s.actor!=="manager"&&params.get("screen")==="outreach"){
+        setTab(params.get("review")==="contact"?"review":"outreach");
       }else if(result==="error"&&!initialLogin){
         if(s.actor)setStatus("The Google sign-in link expired. Your current account is still signed in.");
         else{
@@ -310,14 +319,18 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
    clear();resetSimulation();ask(false);setCheck("idle");setWorkMode(managerModeFor(data));setSession({...data,ai:data.ai??session.ai,demo:data.demo??session.demo,pinsPaused:data.pinsPaused??session.pinsPaused});
    if(data.actor&&data.actor!=="manager")setOwner(data.actor);
    const dest=data.actor&&returnTab!=="assign"?returnTab:data.actor==="manager"?(data.managerName==="Bassam"?"performance":"assign"):"today";
-   const target=data.actor==="manager"?managerDestination():undefined;
+   const target=data.actor==="manager"&&data.managerName!=="Bassam"?managerDestination():undefined;
+   if(target?.tab==="worklist"){
+     window.location.replace(worklistHref({rep:target.owner,signin:"manager"}));
+     return;
+   }
    if(target)setOwner(target.owner);
    setTab(target?.tab||dest);dialog.current?.close();reload();
   }catch(e){const msg=e instanceof Error&&e.message==="429"?"Too many attempts. Wait five minutes before trying again.":googleLogin?"Check the admin password and try again.":"Check your code or ask Abdullah for a new one.";if(action==="login")setError(msg);else setStatus("Could not sign out. Check your connection and try again.")}
   finally{setBusy(false)}
  }
- const nav:[Tab,string,typeof Target][]=[
-  ["today","My day",LayoutDashboard],["tasks","Worklist",ListChecks],["outreach","Outreach",Send],["goals","Goals",Target],["performance","Performance",ChartNoAxesCombined]
+ const nav:[Tab|"worklist",string,typeof Target][]=[
+  ["today","My day",LayoutDashboard],["worklist","Worklist",ListChecks],["outreach","Outreach",Send],["goals","Goals",Target],["performance","Performance",ChartNoAxesCombined]
  ];
  if(administrator)nav.push(["team","Team",UsersRound]);
  if(administrator||!actor)nav.push(["assign","Assign",Inbox]);
@@ -337,9 +350,15 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
    </main>
  </div>;
  const goal=(title:string,value:number|undefined,limit:number)=><div className={styles.goal}><div className={styles.row}><strong>{title}</strong><bdi dir="ltr">{fmt(value)} / {fmt(limit)}</bdi></div><progress max={limit} value={Math.min(limit,value??0)}/></div>;
- const work=<div className={styles.work}>
+ const signInPrompt=<section className={styles.card}>
+   <div className={styles.empty}><LockKeyhole size={25}/><strong>{"Sign in for your tasks"}</strong>
+    <p>{!checked?"Checking sign-in options…":usesWorkGoogle(owner,session.pinsPaused)?"Use your work Google account.":"Choose your name and enter your private workspace code."}</p>
+    <div className={styles.inline}><button className={styles.primary} disabled={!checked} onClick={()=>startLogin(owner,tab)}>{"Sign in as "+repLabel(owner,lang)}</button>
+    <button className={styles.secondary} disabled={!checked} onClick={()=>startLogin("manager",tab)}>Sign in as manager</button></div></div>
+ </section>;
+ const contactReview=<div className={styles.review}>
   <section className={styles.card+" "+styles.taskList} inert={working}>
-   <div className={styles.row}><h2>HubSpot tasks</h2>{mode==="live"&&planner}{logged&&<OnlineLeads key={owner+":"+mode} owner={owner} openTask={openOnlineTask} disabled={working}/>}{logged&&<WorkspaceAssign key={simulation} owner={owner} manager={false} managerMode={mode} today={today} onChanged={manager?()=>{}:reload} lang={lang}/>}</div>
+   <div className={styles.row}><h2>Contact review</h2>{mode==="live"&&planner}{logged&&<OnlineLeads key={owner+":"+mode} owner={owner} openTask={openOnlineTask} disabled={working}/>}{logged&&<WorkspaceAssign key={simulation} owner={owner} manager={false} managerMode={mode} today={today} onChanged={manager?()=>{}:reload} lang={lang}/>}</div>
    {logged&&tasks.data&&<section className={styles.pace} aria-label="Task progress">
     <div className={styles.row}><strong>{fmt(remaining)} open</strong>
      <small>{completed} {mode==="simulate"?"simulated":"done"}{moved?" · "+moved+" moved":""} in this view</small>
@@ -360,17 +379,15 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
     <progress aria-label="Tasks resolved in this view" max={remaining+handled||1} value={handled}/>
     {tasks.scan==="loading"&&<small role="status">Loading more · {fmt(tasks.data.tasks.length)} of {fmt(tasks.data.total)} loaded</small>}
    </section>}
+   <details className={styles.contactPicker}>
+    <summary>Find another task</summary>
+    <div className={styles.pickerControls}>
    <div className={styles.filters}>
      {(["today","overdue","all"] as const).map((s,i)=><button key={s} aria-pressed={scope===s} onClick={()=>switchScope(s)}>{["Today","Overdue","All open"][i]} {scope===s&&logged&&tasks.data?fmt(tasks.data.total):""}</button>)}
    </div>
-   {!actor?<div className={styles.empty}><LockKeyhole size={25}/><strong>{"Sign in for your tasks"}</strong>
-    <p>{!checked?"Checking sign-in options…":usesWorkGoogle(owner,session.pinsPaused)?"Use your work Google account.":"Choose your name and enter your private workspace code."}</p>
-    <div className={styles.inline}><button className={styles.primary} disabled={!checked} onClick={()=>startLogin(owner,tab)}>{"Sign in as "+repLabel(owner,lang)}</button>
-    <button className={styles.secondary} disabled={!checked} onClick={()=>startLogin("manager",tab)}>Sign in as manager</button></div></div>:
-   <>
     <div className={styles.row}><label className={styles.find}><Search size={15}/><input type="search" value={search} onChange={e=>filterWorklist(!!active&&includesSearch(active,e.target.value),()=>setSearch(e.target.value))} placeholder="Search all tasks in this view" aria-label="Search tasks"/></label>
     <button className={styles.light} aria-pressed={fromManager} onClick={()=>filterWorklist(fromManager||!!active?.assignedByAbdullah,()=>filterByManager(!fromManager))}>{"From Abdullah"}</button></div>
-    {tab==="tasks"&&<div className={styles.countryFilter}>
+    {tab==="review"&&<div className={styles.countryFilter}>
       <label>Country
         <select value={country} onChange={e=>filterWorklist(!e.target.value||normalizeCountry(active?.country||"")===e.target.value,()=>{filterCountry(e.target.value);setStatus("")})}>
           <option value="">All countries</option>
@@ -384,8 +401,6 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
       {categories[key]}{tasks.data&&<b>{key==="all"?matches.length:matches.filter(x=>(x.kind??"unknown")===key).length}</b>}
      </button>)}
     </div>
-    {tasks.error&&<p className={styles.warning} role="alert">{tasks.data?"Only part of the list loaded.":"Could not load tasks."} Refresh and check your sign-in.</p>}
-    {wanted&&tasks.scan!=="loading"&&!active&&<div className={styles.warning}>{tasks.error?"Could not check the selected task.":"This task is no longer available."} <button onClick={()=>{reviewEnquiry(undefined);openWanted("")}}>Show current tasks</button></div>}
     {!tasks.data?(!tasks.error&&<p>{loading}</p>):
     <div ref={list} className={styles.list}>{rows.map(x=>{
      const overdue=!!x.due&&Date.parse(x.due)<clock;
@@ -400,7 +415,11 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
        {country?<button className={styles.secondary} onClick={()=>{filterCountry("");select("")}}>Clear country filter</button>:
          <button className={styles.secondary} onClick={()=>switchScope(scope==="all"?"today":"all")}>{scope==="all"?"Today":"All open"}</button>}</div>}
     </div>}
-   </>}
+    </div>
+   </details>
+    {tasks.error&&<p className={styles.warning} role="alert">{tasks.data?"Only part of the list loaded.":"Could not load tasks."} Refresh and check your sign-in.</p>}
+    {wanted&&tasks.scan!=="loading"&&!active&&<div className={styles.warning}>{tasks.error?"Could not check the selected task.":"This task is no longer available."} <button onClick={()=>{reviewEnquiry(undefined);openWanted("")}}>Show current tasks</button></div>}
+   {tasks.data&&!rows.length&&!wanted&&<p role="status">No matching tasks. Use Find another task to change the filters.</p>}
   </section>
   <div ref={contact} className={styles.side}>
    {active?<WorkspaceContact key={[owner,active.id,mode,simulation].join(":")} task={active} demoReview={enquiry} siblings={tasks.data?.tasks} lang={lang} ai={session.ai} canWork={manager||actor===active.owner}
@@ -418,11 +437,11 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
   </div>
  </div>;
 
- const worklist=(s:WorkspaceScope)=>{switchScope(s);if(!logged)startLogin(owner,"tasks");else navigate("tasks")};
- return <div className={styles.app} data-sdr-workspace="daily" data-focus={logged&&!showAsk&&(tab==="tasks"||tab==="outreach")?"work":undefined} lang="en" dir="ltr" translate="no">
+ const worklist=(scope:WorkspaceScope)=>openRep(owner,scope);
+ return <div className={styles.app} data-sdr-workspace="daily" data-focus={logged&&!showAsk&&(tab==="review"||tab==="outreach")?"work":undefined} lang="en" dir="ltr" translate="no">
   <header className={styles.bar}><div className={styles.wrap}>
     <button className={styles.brand} onClick={()=>navigate("today")}><Image src="/talentera-logo-light.svg" alt="Talentera" width={123} height={35} unoptimized priority/></button>
-    <nav aria-label="Workspace">{nav.map(([k,text,Icon])=><button key={k} aria-current={tab===k?"page":undefined} onClick={()=>k==="assign"&&!manager?startLogin("manager","assign"):navigate(k)}><Icon size={16}/>{text}</button>)}</nav>
+    <nav aria-label="Workspace">{nav.map(([k,text,Icon])=><button key={k} aria-current={(tab==="review"?"outreach":tab)===k?"page":undefined} onClick={()=>k==="worklist"?openRep(owner):k==="assign"&&!manager?startLogin("manager","assign"):navigate(k)}><Icon size={16}/>{text}</button>)}</nav>
     <div className={styles.inline}><button disabled={!checked} aria-expanded={showAsk} onClick={()=>ask(!showAsk)}><Sparkles size={16}/>Ask Talentera</button></div>
   </div></header>
   <main className={styles.wrap}>
@@ -450,12 +469,16 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
       logged={logged} signIn={()=>startLogin(owner)} worklist={worklist} plan={()=>navigate("goals")} reload={reload}
       start={()=>logged?navigate("outreach"):startLogin(owner,"outreach")}/>}
     {(tab==="goals"||tab==="team"||tab==="performance")&&<WorkspaceReports tab={tab} owner={owner} today={today} from={from} to={to} revision={revision}/>}
-    {(tab==="tasks"||tab==="outreach")&&<>
-      <div className={styles.row+" "+styles.workTitle}><h1>{tab==="tasks"?"Worklist":"Outreach"}</h1>
-       <p>{tab==="tasks"?"Choose a task to review the contact and next step.":mode==="simulate"?"Practice the sequence and move through today’s queue.":"Call, email, WhatsApp or LinkedIn. You choose when to send."}</p></div>
-      {tab==="outreach"&&logged?<TodayQueue key={[owner,revision,mode,simulation].join(":")} owner={owner} today={today} ai={session.ai}
+    {(tab==="review"||tab==="outreach")&&<>
+      <div className={styles.row+" "+styles.workTitle}>
+       <h1>Outreach</h1>
+       {logged&&<button type="button" className={styles.secondary} disabled={working} onClick={()=>navigate(tab==="review"?"outreach":"review")}>
+         {tab==="review"?"Back to today’s queue":"Review a contact"}
+       </button>}
+      </div>
+      {!logged?signInPrompt:tab==="review"?contactReview:<TodayQueue key={[owner,revision,mode,simulation].join(":")} owner={owner} today={today} ai={session.ai}
         managerMode={mode} onPending={setWorking} onDirty={setDraftDirty} openOnlineTask={openOnlineTask}
-        simulationDone={simDone} simulateDone={id=>setSimDone(ids=>[...ids,id])} refresh={reload}/>:work}</>}
+        simulationDone={simDone} simulateDone={id=>setSimDone(ids=>[...ids,id])} refresh={reload}/>}</>}
     {tab==="assign"&&administrator&&<>
       <div className={styles.row}><h1>Assign tasks</h1>{planner}</div>
       <div className={styles.categories} role="group" aria-label="Manager tools">
@@ -517,8 +540,8 @@ export function OutreachHome({today,from,to,initialOwner,initialLogin}:{today:st
          "Choose the work Google account linked to "+repLabel(loginAs,lang)+"."}</small>
        <a className={styles.primary} href={"/api/workspace/google?actor="+loginAs} onClick={()=>{
          try{
-           const target=managerDestination()??(returnTab==="tasks"||returnTab==="outreach"?{owner,tab:returnTab}:undefined);
-           if(loginAs==="manager"&&target)sessionStorage.setItem(returnKey,JSON.stringify({rep:target.owner,screen:target.tab==="tasks"?"worklist":"outreach",expires:Date.now()+600_000}));
+           const target=managerDestination()??(returnTab==="review"||returnTab==="outreach"?{owner,tab:returnTab}:undefined);
+           if(loginAs==="manager"&&target)sessionStorage.setItem(returnKey,JSON.stringify({rep:target.owner,screen:target.tab==="worklist"?"worklist":"outreach",expires:Date.now()+600_000}));
          }catch{ /* Continue sign-in even if browser storage is disabled. */ }
        }}><ShieldCheck size={17}/>{loginAs==="daniel"?"Continue with Bayt":"Continue with Google"}</a>
        {loginAs==="daniel"&&<>

@@ -64,9 +64,9 @@ async function worklist(page: Page, writes: "forbid" | "confirm" | "reject" = "f
     }
     return route.fulfill({ status: 503, json: {} });
   });
-  await page.goto("/?rep=daniel");
+  await page.goto("/?rep=daniel&screen=outreach&review=contact");
   await expect(button(page, "Sign out")).toBeVisible();
-  await button(page, "Worklist").click();
+  await page.getByText("Find another task", { exact: true }).click();
   await expect(page.getByText("4 of 4 shown", { exact: true })).toBeVisible();
   return { reads, leadReads, posts, unexpected };
 }
