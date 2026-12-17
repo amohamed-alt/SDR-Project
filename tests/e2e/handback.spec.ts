@@ -182,6 +182,13 @@ for(const view of ["Contact review","Outreach"] as const)test(view+" returns to 
  else{
   await button("Next task").click();
   await expect(page.getByRole("heading",{name:"Omar",exact:true})).toBeVisible();
+  await expect(page.getByRole("region",{name:"Review WhatsApp message"})).toBeVisible();
+  // An unconfirmed handoff also protects the card when skipping it.
+  page.once("dialog", async dialog => {
+    expect(dialog.type()).toBe("confirm");
+    expect(dialog.message()).toContain("Leave this draft?");
+    await dialog.accept();
+  });
   await button("Next task").click();
   await button("Return to skipped · 2").click();
  }
