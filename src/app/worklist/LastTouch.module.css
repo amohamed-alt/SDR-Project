@@ -21,6 +21,53 @@
   font-size: 13px;
   min-height: 22px;
 }
+.coverage {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(68px, 1fr));
+  gap: 4px;
+  margin: 8px 0;
+  padding: 7px 0;
+  border-block: 1px solid #dcebe3;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.coverage strong,
+.coverage span {
+  display: block;
+}
+.coverage span {
+  color: #455e55;
+}
+.history summary {
+  cursor: pointer;
+  color: #076645;
+  font-size: 12px;
+  font-weight: 650;
+  padding: 9px 0 2px;
+}
+.card .review {
+  width: 100%;
+  margin-top: 8px;
+  min-height: 36px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: #e4f5ed;
+  color: #06583d;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 650;
+  white-space: normal;
+  cursor: pointer;
+}
+.card .review:hover {
+  background: #ceecdf;
+}
+@media (pointer: coarse) {
+  .card .review,
+  .history summary {
+    min-height: 44px;
+  }
+}
 .card .refresh,
 .card .toggle {
   display: inline-flex;

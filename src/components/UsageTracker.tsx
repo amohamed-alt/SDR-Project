@@ -43,6 +43,12 @@ type UsageDetail = {
 
 export function UsageTracker() {
   const pathname = usePathname();
+  // Worklist activity uses a verified session and a strict area allowlist.
+  if (pathname === "/worklist") return null;
+  return <ReportUsage pathname={pathname}/>;
+}
+
+function ReportUsage({pathname}:{pathname:string}) {
   const [displayName, setDisplayName] = useState("");
   const [draftName, setDraftName] = useState("");
   const [ready, setReady] = useState(false);

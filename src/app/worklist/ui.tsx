@@ -50,7 +50,8 @@ export function Face({ id, size = 36, picture }: { id: string; size?: number; pi
     </span>
   )
 }
-export function Logo() {
+export function Logo({inert=false}:{inert?:boolean}) {
+  if (inert) return <span className="tlogo"><Image unoptimized src="/talentera-logo-light.svg" width={144} height={40} alt="Talentera" /></span>
   return (
     <Link href="/" title="Open SDR Command Center" className="tlogo">
       <Image unoptimized src="/talentera-logo-light.svg" width={144} height={40} alt="Talentera" />

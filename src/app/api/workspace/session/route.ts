@@ -3,7 +3,8 @@ import { validActor, issueSession, rotateCode, SESSION, workspaceActor, workspac
 import { openAIConfig } from "@/lib/openai-provider";
 import { googleActor, outreachActor, pinsPaused, setPinsPaused, workspaceManagerName } from "@/lib/workspace-auth";
 import { pinnedGoogleEmail } from "@/lib/workspace-identities";
-import { googleSignInConfigured, evalufySignInConfigured, talenteraSignInConfigured } from "@/lib/workspace-google";
+import { googleSignInConfigured, evalufySignInConfigured, talenteraSignInConfigured, guestSignInOptions } from "@/lib/workspace-google";
+import { guestFromRequest } from "@/lib/workspace-guest";
 import { avatarCookie, avatarOptions, sessionPicture } from "@/lib/workspace-avatar";
 
 const reply=(body:unknown,status=200)=>NextResponse.json(body,{status,headers:{"Cache-Control":"private, no-store"}});
@@ -13,6 +14,7 @@ const cooldown=5*60_000;
 function sessionInfo(actor:WorkspaceActor|null,managerName:"Abdullah"|"Bassam"|null="Abdullah") {
   const demo=process.env.DEMO_MODE==="true";
   return {actor,ai:!demo&&!!openAIConfig().apiKey,demo,pinsPaused:!demo&&pinsPaused(),
+    ...(actor && !demo ? {teamPulse:true} : {}),
     googleEvalufy:!demo&&pinsPaused()&&evalufySignInConfigured(),
     googleTalentera:!demo&&pinsPaused()&&talenteraSignInConfigured(),
     googleExtra:!demo&&pinsPaused()&&!!pinnedGoogleEmail("zein")&&!!pinnedGoogleEmail("ursula"),
@@ -25,11 +27,14 @@ function signedIn(req:NextRequest,session:string,body:unknown) {
   return out;
 }
 export function GET(req:NextRequest) {
+  const guest=guestFromRequest(req);
+  if(guest)return reply({actor:null,ai:false,demo:false,guestExpiresAt:guest.expiresAt});
   const name=workspaceManagerName(req);
-  if(name==="Bassam")return reply({actor:"manager",managerName:name,performanceOnly:true,ai:false,demo:false,pinsPaused:true});
+  if(name==="Bassam")return reply({actor:"manager",managerName:name,performanceOnly:true,ai:false,demo:false,pinsPaused:true,teamPulse:true});
   const actor=outreachActor(req);
   const picture = actor ? sessionPicture(req.cookies.get(SESSION)?.value, req.cookies.get(avatarCookie)?.value) : undefined;
-  return reply({...sessionInfo(actor,name), ...(picture ? {picture} : {})});
+  const guestDomains = !actor ? guestSignInOptions() : [];
+  return reply({...sessionInfo(actor,name), ...(picture ? {picture} : {}), ...(guestDomains.length ? {guestDomains} : {})});
 }
 export async function POST(req:NextRequest) {
   const body=await req.json().catch(()=>null);

@@ -2,12 +2,38 @@ import { NextRequest, NextResponse } from "next/server";
 import { verifyCalendarGrant } from "@/lib/calendar-access";
 import { connectGoogleCalendar } from "@/lib/google-calendar";
 import { issueVerifiedSession, pinsPaused, SESSION } from "@/lib/workspace-auth";
+import { guestCookie, guestOptions, prepareGuest } from "@/lib/workspace-guest";
+import { recordGuestEntry } from "@/lib/team-presence";
 import {
   isSignInState, signInCookie, signInCookieOptions, signInRole, verifyGoogleSignIn, worklistSignIn,
+  guestVerifierCookie, isGuestSignInState, verifyGuestSignIn,
 } from "@/lib/workspace-google";
 import { avatarCookie, avatarOptions, signPicture } from "@/lib/workspace-avatar";
 
 export const runtime = "nodejs";
+
+async function enterSimulation(request: NextRequest, state: string) {
+  const params = request.nextUrl.searchParams;
+  const verifier = request.cookies.get(guestVerifierCookie)?.value || "";
+  const redirect = new URL("/worklist", process.env.GOOGLE_REDIRECT_URI || "https://sdr.dashboardtalentera.tech");
+  let token = "";
+  try {
+    if (!params.has("error") && params.getAll("state").length === 1 && params.getAll("code").length === 1) {
+      const email = await verifyGuestSignIn(state, verifier, params.get("code") ?? "");
+      const prepared = email && prepareGuest(email);
+      if (prepared && recordGuestEntry(prepared.guest)) token = prepared.token;
+    }
+  } catch {
+    // Unavailable secure storage or audit trail means no guest admission.
+  }
+  if (!token) redirect.searchParams.set("guest", "error");
+  const response = NextResponse.redirect(redirect);
+  response.headers.set("Cache-Control", "private, no-store");
+  response.headers.set("Referrer-Policy", "no-referrer");
+  response.cookies.set(guestVerifierCookie, "", { ...signInCookieOptions, secure: true, maxAge: 0 });
+  if (token) response.cookies.set(guestCookie, token, guestOptions);
+  return response;
+}
 
 async function signIn(request: NextRequest, state: string) {
   const params = request.nextUrl.searchParams;
@@ -44,6 +70,7 @@ async function signIn(request: NextRequest, state: string) {
 export async function GET(request: NextRequest) {
   const params = request.nextUrl.searchParams;
   const state = params.get("state") ?? "";
+  if (isGuestSignInState(state)) return enterSimulation(request, state);
   if (isSignInState(state)) return signIn(request, state);
   if (state.startsWith("sdr-reader-v1.")) {
     const {readerGrant,readerCookie,readerCookieOptions,connectReader}=await import("@/lib/domain-freebusy");

@@ -143,6 +143,58 @@
 .card details[open] summary {
   margin-bottom: 12px;
 }
+.guest {
+  padding: 13px;
+  background: #effaf4;
+  border: 1px solid #d2e9dd;
+  border-radius: 14px;
+}
+.card .guest summary {
+  color: #075339;
+  font-weight: 700;
+}
+.guestLinks {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(124px, 1fr));
+  margin: 12px 0 15px;
+  gap: 8px;
+}
+.guestStrip {
+  height: 44px;
+  position: sticky;
+  top: 0;
+  z-index: 16;
+  background: #074833;
+  color: #fff;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 12px;
+  font: 650 13px/1.3 var(--font-dm-sans), sans-serif;
+}
+.guestStrip button {
+  cursor: pointer;
+  background: #fff;
+  color: #074833;
+  border-radius: 8px;
+  border: 0;
+  min-height: 32px;
+  padding: 4px 14px;
+  font: inherit;
+}
+.guestStrip button:focus-visible {
+  outline: 3px solid #54bc97;
+  outline-offset: 2px;
+}
+.guestStrip ~ :global(.twApp) :global(.rail) {
+  top: 44px;
+}
+@media (min-width: 1120px) {
+  .guestStrip ~ :global(.twApp) :global(.details) {
+    top: 54px;
+    max-height: calc(100dvh - 70px);
+  }
+}
 .card .text {
   align-self: center;
   padding: 7px;

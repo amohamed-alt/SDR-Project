@@ -21,6 +21,8 @@ import { exampleDraft } from '@/lib/example-draft'
 import { chooseCase } from '@/lib/conversation-kit'
 import { productReview } from '@/lib/inbound-evidence'
 import { safeLinkedInProfileUrl } from '@/lib/linkedin-profile'
+import { publicAtsLink } from '@/lib/workspace-ats-fields'
+import type { NewsResult } from '@/lib/workspace-news'
 import { maqsamPhone } from '@/lib/maqsam-phone'
 import {
   channelUrl,
@@ -39,6 +41,8 @@ import { MaqsamCallButton } from '@/components/MaqsamCallButton'
 import { ReturnedMessage } from '@/components/ReturnedMessage'
 import { WorkspaceGmail } from '@/components/WorkspaceGmail'
 import { WorkspaceLog } from '@/components/WorkspaceLog'
+import { TrialRecovery } from '@/components/TrialRecovery'
+import { callAttemptLabel, canRecoverContact } from '@/lib/worklist-sequence'
 import { CommentField, SyncedComment, useCallComment } from '@/components/CallComment'
 import { HiringEditor } from '@/components/HiringBrief'
 import { hiringBrief, firstTouch, hiringDraft } from '@/lib/recruiting-brief'
@@ -60,7 +64,7 @@ type Props = {
   next?: () => void
   followUp?: () => void
 }
-type Generation = {
+type Generation = Partial<NewsResult> & {
   draft: DraftSet
   questions?: ReplyQuestions
   local?: boolean
@@ -94,7 +98,7 @@ function restricted(task: WorkspaceTask, session: WorkSession) {
     task.trials?.exhausted ||
     (task.type === 'TODO' && /^Follow-up · (Wrong number|All trials) ·/i.test(task.subject))
   )
-    return 'The sequence has stopped. Review the number and previous attempts in the original workspace.'
+    return 'This sequence has stopped. Check the number and attempts before continuing.'
   if (productReview(task.form, task.owner))
     return 'Check which product this contact requested in the original workspace first.'
   if (/@(?:[a-z0-9-]+\.)*(?:talentera\.com|evalufy\.com|bayt\.net|bayt\.com)$/i.test(task.email))
@@ -280,7 +284,7 @@ function OutreachDialog({ session, task, channel, close, onLogged, next, followU
   const [consent, setConsent] = useState(false)
   const [status, inform] = useState('')
   const [ctaTest, setCtaTest] = useState<import('@/lib/cta-test').CtaReceipt>()
-  const [replace, setReplace] = useState(false)
+  const [replace, setReplace] = useState<false | 'angle' | 'research'>(false)
   const [logged, setLogged] = useState<Channel[]>([])
   const [dialedAt, setDialed] = useState(0)
   const comment = useCallComment()
@@ -311,6 +315,7 @@ function OutreachDialog({ session, task, channel, close, onLogged, next, followU
     .map((word) => word[0])
     .join('')
   const paused = demo ? '' : restricted(task, session)
+  const recovery = !demo && !session.preview && session.owner === task.owner && canRecoverContact(task)
   const blocked = demo ? '' : unavailable(task, step)
   const email = step === 'email'
   const call = step === 'call'
@@ -361,7 +366,7 @@ function OutreachDialog({ session, task, channel, close, onLogged, next, followU
     setReplace(false)
     inform('')
   }
-  async function generate() {
+  async function generate(research = false, confirmed = false) {
     if (
       controller.current ||
       locked ||
@@ -372,8 +377,8 @@ function OutreachDialog({ session, task, channel, close, onLogged, next, followU
       alreadyTouched
     )
       return
-    if (version.edited && !replace) {
-      setReplace(true)
+    if (version.edited && !confirmed) {
+      setReplace(research ? 'research' : 'angle')
       return
     }
     setReplace(false)
@@ -395,7 +400,7 @@ function OutreachDialog({ session, task, channel, close, onLogged, next, followU
     setWriting(true)
     inform('')
     try {
-      const angle = previous?.angleCount
+      const angle = research ? {angle: previous?.angle ?? 0} : previous?.angleCount
         ? { angle: ((previous.angle ?? 0) + 1) % previous.angleCount }
         : previous
           ? { alternate: true }
@@ -406,7 +411,7 @@ function OutreachDialog({ session, task, channel, close, onLogged, next, followU
         redirect: 'error',
         headers: { 'Content-Type': 'application/json', ...session.headers },
         signal: AbortSignal.any([request.signal, AbortSignal.timeout(45000)]),
-        body: JSON.stringify({ taskId: task.id, lang, research: false, ...angle }),
+        body: JSON.stringify({ taskId: task.id, lang, research, ...angle }),
       })
       if (!res.ok) throw Error(res.status === 429 ? 'limit' : 'unavailable')
       const result = (await res.json()) as Generation
@@ -489,7 +494,7 @@ function OutreachDialog({ session, task, channel, close, onLogged, next, followU
             <span>
               {session.preview ? 'Preview only' : 'Live'} · {repLabel(task.owner, 'en')}
             </span>
-            <span>{task.subject}</span>
+            <span>{task.type === 'CALL' && callAttemptLabel(task) + ' · '}{task.subject}</span>
           </div>
           <OutreachContext task={task} />
           <div className={s.channels} role="group" aria-label="Outreach channel">
@@ -517,7 +522,11 @@ function OutreachDialog({ session, task, channel, close, onLogged, next, followU
             })}
           </div>
           {external && !pending && (paused || blocked || alreadyTouched) && <ExternalAction channel={step} />}
-          {paused ? (
+          {recovery ? (
+            <div className={original.app + ' ' + s.operations}>
+              <TrialRecovery task={task} wrong={!!task.trials?.wrong} disabled={busy} mode={mode} lock={lock} />
+            </div>
+          ) : paused ? (
             <p className={s.warning} role="alert">
               {paused}
             </p>
@@ -547,6 +556,13 @@ function OutreachDialog({ session, task, channel, close, onLogged, next, followU
             </p>
           ) : (
             <>
+              {call && (task.trials?.attempts === 1 || task.trials?.attempts === 2) && (
+                <p className={s.note}>
+                  {task.trials.attempts === 1
+                    ? '2nd call · Check previous messages first. Try one short question about their hiring priorities.'
+                    : '3rd call · Check who owns hiring. If there is no answer, log the outcome and review another contact.'}
+                </p>
+              )}
               <div className={s.toolbar}>
                 <strong>{call ? 'Call opener' : email ? 'Email draft' : 'Message draft'}</strong>
                 <div role="group" aria-label="Draft language">
@@ -613,10 +629,15 @@ function OutreachDialog({ session, task, channel, close, onLogged, next, followU
                 <div className={s.draftActions}>
                   <span>{!session.ai && !demo ? source + ' · AI offline' : source}</span>
                   {(demo || canGenerate) && (
-                    <button className={s.generate} type="button" disabled={locked} onClick={generate}>
+                    <button className={s.generate} type="button" disabled={locked} onClick={() => generate()}>
                       {writing ? <LoaderCircle className={s.spin} size={15} /> : <Sparkles size={15} />}
                       {demo ? 'New template' : writing ? 'Writing…' : previous ? 'New angle' : 'AI draft'}
                     </button>
+                  )}
+                  {!demo && canGenerate && (
+                    <button type="button" disabled={locked || !task.domain}
+                      title={task.domain ? 'Look for dated company news and draft all channels. Uses the shared search allowance when uncached.' : 'A company domain is required for news research.'}
+                      onClick={() => generate(true)}>Find news &amp; draft</button>
                   )}
                   {!session.preview && !hasReceipt && (
                     <button
@@ -638,6 +659,13 @@ function OutreachDialog({ session, task, channel, close, onLogged, next, followU
                   )}
                 </div>
               </div>
+              {previous?.newsStatus && <p className={s.note} role="status">
+                {previous.source && publicAtsLink(previous.source.url) && (
+                  <><a target="_blank" rel="noreferrer" href={publicAtsLink(previous.source.url)}>{previous.source.title}</a>
+                  {' · '}{previous.source.date}{' · '}</>
+                )}
+                {previous.newsReason}
+              </p>}
               {external && (
                 <div className={s.external}>
                   {session.preview ? (
@@ -701,7 +729,7 @@ function OutreachDialog({ session, task, channel, close, onLogged, next, followU
                   <button type="button" onClick={() => setReplace(false)}>
                     Keep edits
                   </button>
-                  <button type="button" onClick={generate}>
+                  <button type="button" onClick={() => generate(replace === 'research', true)}>
                     Replace drafts
                   </button>
                 </div>
