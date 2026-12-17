@@ -52,7 +52,7 @@ async function setup(page:Page,mode:"success"|"partial"|"wrong"|"failed-week"|"b
     if(path.endsWith("/dashboard"))return send({meta:{},kpis:{calls:0,connectedCalls:0},dailyActivities:[]});
     return send({items:[],results:[],status:"unavailable",dailyActivities:[]});
   });
-  await page.goto("/?signin=manager&rep=daniel&screen=worklist");
+  await page.goto("/?signin=manager&rep=daniel&screen=outreach&review=contact");
   await expect(page.getByRole("heading",{name:"Saud",exact:true})).toBeVisible();
   return {posts,reads};
 }

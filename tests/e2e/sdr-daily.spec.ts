@@ -42,9 +42,8 @@ for(const wrong of [false,true]){
    }
    return reply({items:[],dailyActivities:[],status:"unavailable"});
  });
- await page.goto("/");
+ await page.goto("/?rep=marita&screen=outreach&review=contact");
  await expect(page.getByRole("button",{name:"Sign out"})).toBeVisible();
- await page.getByRole("button",{name:"Worklist"}).click();
  await expect(page.getByRole("region",{name:"Contact recovery"})).toBeVisible();
  await expect(page.getByRole("button",{name:/Call via/})).toHaveCount(0);
  if(!wrong){expect(actions).toEqual([]);await page.getByRole("button",{name:"Get another contact"}).click()}

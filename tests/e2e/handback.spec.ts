@@ -34,10 +34,9 @@ async function channel(page:Page,which:"whatsapp"|"linkedin",restore:"ok"|"confl
  });
  const button=(name:string)=>page.getByRole("button",{name,exact:true});
  const ready=async()=>{
-   await button("Worklist").click();
    await expect(page.getByRole("heading",{name:"Alex",exact:true})).toBeVisible();
  };
- await page.goto("/");await ready();
+ await page.goto("/?rep=daniel&screen=outreach&review=contact");await ready();
  const label=which==="whatsapp"?"WhatsApp":"LinkedIn";
  await page.getByRole("list",{name:"Outreach sequence"}).getByRole("button",{name:label,exact:true}).click();
  await page.getByLabel("Draft",{exact:true}).fill(sample);
@@ -150,7 +149,7 @@ test("the tab badge follows a real handoff and clearing it never logs a message"
  expect(h.posts).toHaveLength(0);
 });
 
-for(const view of ["Worklist","Outreach"] as const)test(view+" returns to another task without sending, overwriting edits or rescheduling",async({page})=>{
+for(const view of ["Contact review","Outreach"] as const)test(view+" returns to another task without sending, overwriting edits or rescheduling",async({page})=>{
  await page.setViewportSize({width:360,height:740});
  const at=Date.now(),due=(offset:number)=>new Date(at+offset).toISOString();
  const row={owner:"daniel",id:"320",contactId:"31",companyId:"33",company:"North Store",firstName:"Anne",
@@ -173,12 +172,23 @@ for(const view of ["Worklist","Outreach"] as const)test(view+" returns to anothe
  });
  await page.goto("/");
  const button=(name:string)=>page.getByRole("button",{name,exact:true});
- await button(view).click();
+ await button("Outreach").click();
+ if(view==="Contact review")await button("Review a contact").click();
  await expect(page.getByRole("heading",{name:"Anne",exact:true})).toBeVisible();
- if(view==="Worklist")await page.getByRole("searchbox",{name:"Search tasks"}).fill("Anne");
+ if(view==="Contact review"){
+  await page.getByText("Find another task",{exact:true}).click();
+  await page.getByRole("searchbox",{name:"Search tasks"}).fill("Anne");
+ }
  else{
   await button("Next task").click();
   await expect(page.getByRole("heading",{name:"Omar",exact:true})).toBeVisible();
+  await expect(page.getByRole("region",{name:"Review WhatsApp message"})).toBeVisible();
+  // An unconfirmed handoff also protects the card when skipping it.
+  page.once("dialog", async dialog => {
+    expect(dialog.type()).toBe("confirm");
+    expect(dialog.message()).toContain("Leave this draft?");
+    await dialog.accept();
+  });
   await button("Next task").click();
   await button("Return to skipped · 2").click();
  }

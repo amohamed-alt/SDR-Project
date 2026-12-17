@@ -1,5 +1,7 @@
 import { AcquisitionDashboard } from "@/components/AcquisitionDashboard";
 import localFont from "next/font/local";
+import { redirect } from "next/navigation";
+import { legacyWorklistHref } from "@/lib/worklist-entry";
 import { OutreachHome } from "@/components/OutreachHome";
 import { projectDashboardSummary, projectDashboardWorkspace } from "@/lib/dashboard-payload";
 import { dashboardFilterSchema } from "@/lib/dashboard-query";
@@ -46,6 +48,7 @@ export default async function Home({
   const report = ["acq","view","studio","tab","present","workspace","tier","country","persona","ownerId"].some(k=>!!params[k])
     || (!!params.mode && !workLink);
   if(!report){
+    if (params.screen === "worklist") redirect(legacyWorklistHref(params));
     const range=dashboardMonthRange();
     const valid=(x:unknown):x is string=>typeof x==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(x)&&Number.isFinite(Date.parse(x));
     const from=valid(params.from)?params.from:range.from;

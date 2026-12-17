@@ -27,8 +27,7 @@ async function session(page:Page,options:{ai?:boolean,unknown?:boolean}={}){
    if(path.endsWith("/context"))return json({contact:"none",company:"none",count:0,notesChecked:true});
    return json({items:[],results:[],status:"unavailable",dailyActivities:[]});
  });
- await page.goto("/?signin=daniel&rep=daniel&screen=worklist");
- await page.getByRole("button",{name:"Worklist",exact:true}).click();
+ await page.goto("/?signin=daniel&rep=daniel&screen=outreach&review=contact");
  await expect(page.getByRole("heading",{name:"Noura",exact:true})).toBeVisible();
  const draft=page.getByLabel("Draft",{exact:true});
  return {release,posts,draft};

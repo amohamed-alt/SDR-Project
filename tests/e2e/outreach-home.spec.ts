@@ -22,7 +22,8 @@ test("the default landing keeps manual contact channels independent and confirms
  await page.goto("/?from=2026-12-01&to=2026-12-13");
  await expect(page.getByText(/1,650/).first()).toBeVisible();
  await expect(page.getByRole("button",{name:"Sign out"})).toBeVisible();
- await page.getByRole("button",{name:"Worklist",exact:true}).click();
+ await page.getByRole("button",{name:"Outreach",exact:true}).click();
+ await page.getByRole("button",{name:"Review a contact",exact:true}).click();
  const draft=page.getByLabel("Draft",{exact:true});
  const language=page.getByRole("group",{name:"Draft language"});
  const channel=(name:string)=>page.getByRole("list",{name:"Outreach sequence"}).getByRole("button",{name,exact:true});

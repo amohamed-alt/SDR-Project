@@ -137,7 +137,7 @@ export default function Desk({ session }: { session: WorkSession }) {
   const owner = SDR_OWNERS[session.owner as SdrKey]?.name || session.name
   const ns = 'talentera/worklist/' + session.actor + '/' + session.owner + (session.preview ? '/preview' : '')
   const [stars, setStars] = useState(() => loadStars(ns))
-  const [page, setPage] = useState<Page>('Worklist'),
+  const [page, setPage] = useState<Page>(session.initialScope === 'overdue' ? 'Overdue' : 'Worklist'),
     [selected, setSelected] = useState('')
   const [side, sidebar] = useState(true),
     [menu, mobile] = useState(false),
@@ -145,8 +145,10 @@ export default function Desk({ session }: { session: WorkSession }) {
     [drawer, detail] = useState(false)
   const [tab, chooseTab] = useState<(typeof tabs)[number]>('All tasks'),
     [filter, filterBy] = useState<(typeof filters)[number]>('All tasks')
-  const [advanced, setAdvanced] = useState<Filters>(blankFilters)
-  const [allDates, setAllDates] = useState(false)
+  const [advanced, setAdvanced] = useState<Filters>(() =>
+    session.initialScope === 'today' ? { ...blankFilters, from: today, to: today } : blankFilters,
+  )
+  const [allDates, setAllDates] = useState(session.initialScope === 'all')
   const [grid, setGrid] = useState(false),
     [sort, sortBy] = useState(4),
     [trigger, setTrigger] = useState<Trigger>('All signals'),
@@ -800,9 +802,9 @@ export default function Desk({ session }: { session: WorkSession }) {
             </div>
             <div className="rail-base">
               <div className="footactions">
-                <Link href="/" title="Classic workspace" className="nav">
+                <Link href={demo ? '/' : '/?rep=' + encodeURIComponent(session.owner)} title="Command Center" className="nav">
                   <ArrowUpRight size={17} />
-                  <span>Classic workspace</span>
+                  <span>Command Center</span>
                 </Link>
                 <button className="icon" title="Help & shortcuts" onClick={() => dialog('help')}>
                   <CircleHelp size={17} />

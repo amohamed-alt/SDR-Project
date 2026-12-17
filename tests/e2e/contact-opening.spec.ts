@@ -49,9 +49,8 @@ async function openContact(page: Page, language: "en" | "default" = "en") {
     unexpected.push(path);
     return route.fulfill({ status: 403, json: {} });
   });
-  await page.goto("/?rep=daniel");
+  await page.goto("/?rep=daniel&screen=outreach&review=contact");
   await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
-  await page.getByRole("button", { name: "Worklist", exact: true }).click();
   const draft = page.getByLabel("Draft", { exact: true });
   await expect(draft).toBeVisible();
   if(language==="en") await page.getByRole("group", {name:"Draft language"}).getByRole("button",{name:"English"}).click();
@@ -142,6 +141,7 @@ test("a local detail follows the editable body across channels, without leaking 
   await expect(draft).not.toHaveValue(/Jamie|Thanks/);
   await languages.getByRole("button", { name: "English" }).click();
   await expect(draft).toHaveValue(/One extra line\.$/);
+  await page.getByText("Find another task", { exact: true }).click();
   const second=page.getByRole("button", { name: /Second Office/ });
   page.once("dialog",async dialog=>{expect(dialog.message()).toContain("Unsaved edits");await dialog.dismiss()});
   await second.click();
