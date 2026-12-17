@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { openAIChat, openAIConfig } from "./openai-provider.ts";
+import { monthlySnapshot } from "./openai-monthly.ts";
 import { contactName } from "./outreach-copy.ts";
 import { TASK_OUTREACH_SYSTEM, parseOutreachDraft, type OutreachEvidence, type OutreachDraft } from "./task-outreach.ts";
 
@@ -42,7 +43,7 @@ export function outreachUsage() {
   const {statePath,dailyLimit,workspaceDailyLimit}=commandCodeConfig();
   const {day,draft,news,workspace}=readState(statePath);
   const research=!!process.env.TAVILY_API_KEY?.trim()&&process.env.DEMO_MODE!=="true";
-  return {day,draft,news,workspace,workspaceDailyLimit,dailyLimit,newsLimit:15,research,...usageStats(statePath,day),
+  return {day,draft,news,workspace,workspaceDailyLimit,dailyLimit,newsLimit:15,research,monthly:monthlySnapshot(),...usageStats(statePath,day),
     researchState:!research?"disabled":news>=15?"limit":"configured"};
 }
 
@@ -118,7 +119,7 @@ function pausedProvider(key:string) {
 export function workspaceCanResearch() {
   const {statePath,workspaceDailyLimit,model,apiKey}=commandCodeConfig();
   if(!apiKey||!workspaceDailyLimit||pausedProvider(memoKey("workspace",[statePath,model,apiKey])))return false;
-  try{return readState(statePath).workspace<workspaceDailyLimit}
+  try{return !monthlySnapshot(model).blocked && readState(statePath).workspace<workspaceDailyLimit}
   catch{return false}
 }
 function fresh(kind:Kind,entry?:Entry):entry is Entry {
@@ -171,6 +172,10 @@ export async function outreachMemo<T>(
   const limit=kind==="news"?15:kind==="workspace"?workspaceDailyLimit:dailyLimit;
   if (state[kind]>=limit) {
     throw new Error(kind === "news" ? "Daily news limit reached." : "OpenAI daily message limit reached.");
+  }
+  if (kind!=="news") {
+    const budget=monthlySnapshot(model);
+    if (budget.blocked) throw Error(budget.status==="limit" ? "OpenAI monthly limit reached." : "OpenAI monthly budget unavailable.");
   }
   // Cache hits remain available during a provider outage. A new model or
   // credential bypasses the pause. Never persist the key or an upstream body.

@@ -14,7 +14,9 @@ const cooldown=5*60_000;
 function sessionInfo(actor:WorkspaceActor|null,managerName:"Abdullah"|"Bassam"|null="Abdullah") {
   const demo=process.env.DEMO_MODE==="true";
   return {actor,ai:!demo&&!!openAIConfig().apiKey,demo,pinsPaused:!demo&&pinsPaused(),
-    ...(actor && !demo ? {teamPulse:true} : {}),
+    ...(actor && !demo ? {teamPulse:true,autoPrep:!!openAIConfig().apiKey &&
+      (actor==="daniel"||actor==="marita"||managerName==="Abdullah"&&actor==="manager") &&
+      process.env.SDR_AUTO_PREP!=="false"} : {}),
     googleEvalufy:!demo&&pinsPaused()&&evalufySignInConfigured(),
     googleTalentera:!demo&&pinsPaused()&&talenteraSignInConfigured(),
     googleExtra:!demo&&pinsPaused()&&!!pinnedGoogleEmail("zein")&&!!pinnedGoogleEmail("ursula"),

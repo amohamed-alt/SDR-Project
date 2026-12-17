@@ -41,7 +41,7 @@ async function setup(page:Page,mode:"success"|"partial"|"wrong"|"failed-week"|"b
       expect(request.headers()["x-workspace-owner"]).toBeUndefined();
       if(url.searchParams.has("conversation")){
         reads.push("conversation");
-        return send({text:"Prospect · Next Thursday is better.",truncated:false});
+        return send({basis:"y".repeat(43),text:"Prospect · Next Thursday is better.",truncated:false});
       }
       reads.push("quality");
       return send({from:"2026-12-15",days:1,generatedAt:now,warnings:[],messages:[],team:[
@@ -71,6 +71,15 @@ test("manager checks a missing call and reads the selected conversation without 
   await button(page,"Read Maqsam conversation").click();
   await expect(panel).toContainText("Next Thursday is better");
   expect(reads).toEqual(["quality","conversation"]);
+  expect(posts).toEqual([]);
+  await page.route("**/api/workspace/quality/practice",async route=>{
+    expect(route.request().postDataJSON()).toEqual({days:1,id:row.id,basis:"y".repeat(43)});
+    return route.fulfill({json:{mode:"ai",focus:"Timing",signals:[{topic:"Timing",line:1,prompt:"Check the time."}],
+      practice:"Listen for the next step.",example:"Is the morning convenient?"}});
+  });
+  await button(page,"Coach this call").click();
+  await expect(panel).toContainText("Timing · line 1");
+  await expect(panel).toContainText("Is the morning convenient?");
   expect(posts).toEqual([]);
 });
 

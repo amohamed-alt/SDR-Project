@@ -6,6 +6,8 @@ export type News = {
   kind: "graduates" | "hiring" | "leadership" | "expansion";
   publisher: "company" | "linkedin" | "press";
   topics?:string[];
+  /** A verified dated vacancy, never inferred from a news snippet. */
+  posting?:boolean;
 };
 export type NewsResult = {
   source: News | null;

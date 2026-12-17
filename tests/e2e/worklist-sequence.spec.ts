@@ -29,7 +29,7 @@ async function open(page: Page, attempts: number, partial = false, ai = false) {
       coverage:{outboundCalls:attempts, email:'sent', whatsapp:partial ? null : 'none', linkedin:partial ? null : 'none'},
     })
     if (path.endsWith('/trials')) return req.postDataJSON().action === 'find'
-      ? reply({options:[{id:'a'.repeat(32),label:'Another recruiter',detail:'Existing contact'}]})
+      ? reply({options:[{id:'a'.repeat(32),label:'Another recruiter',detail:'Head of Talent Acquisition · +12025550102'}]})
       : reply({createdId:'987'})
     return route.fulfill({status:503,json:{}})
   })
@@ -84,6 +84,8 @@ test('exhausted call task only creates recovery after a separate confirmation',a
   await card.getByRole('button',{name:'Get another contact'}).click()
   const dialog = page.getByRole('dialog',{name:/Outreach for/})
   await dialog.getByRole('button',{name:'Get another contact'}).click()
+  await expect(dialog.getByRole('group',{name:'Eligible alternatives'})).toContainText('Ask who sets the screening criteria.')
+  await expect(dialog.getByRole('button',{name:'Confirm new HubSpot task'})).toHaveCount(0)
   await dialog.getByRole('button',{name:/Another recruiter/}).click()
   expect(posts.map(x=>x.action)).toEqual(['find'])
   await dialog.getByRole('button',{name:'Confirm new HubSpot task'}).click()

@@ -268,6 +268,7 @@ export function Shine() {
 export function Hero({
   name,
   pending,
+  verified,
   partial,
   done,
   total,
@@ -276,6 +277,7 @@ export function Hero({
 }: {
   name: string
   pending: boolean
+  verified?: boolean
   partial: boolean
   done: number
   total: number
@@ -381,7 +383,9 @@ export function Hero({
           )}
         </div>
         <div>
-          <h3>Daily progress</h3>
+            <h3>Daily progress{verified && done >= 25 && (
+              <span title="Tasks completed today in HubSpot"> · ★ {Math.min(75, Math.floor(done / 25) * 25)}</span>
+            )}</h3>
           <p>
             {pending
               ? 'Progress unavailable'

@@ -57,7 +57,8 @@ import { kinds, dateFrom, due, niceDate, niceTime, order, type Task, type Kind }
 import { segments, inView, useWorkspace, write, hubLink, type Dialog, type Page } from './model'
 import { SDR_OWNERS, type SdrKey } from '@/lib/sdr-owners'
 import { TaskEditor, type Plan } from './TaskEditor'
-import Outreach, { readyForFocus } from './Outreach'
+import Outreach, { readyForFocus, canPrepare } from './Outreach'
+import { useContactPrep } from './ContactPrep'
 import Report from './Report'
 import { hiringBrief } from '@/lib/recruiting-brief'
 import { dailyOrder, matchesSignal, triggers, type Trigger } from './daily-order'
@@ -271,6 +272,14 @@ export default function Desk({ session }: { session: WorkSession }) {
         )
   const showing = page === 'Contacts' ? suggestions.map((p) => contactTasks.get(p.id)!) : tasks
   const task = showing.find((t) => t.id === selected) ?? showing[0]
+  const expanded = modal && typeof modal === 'object' && modal.kind === 'profile' ? modal.task : undefined
+  const visible = (isList || page === 'Contacts') && (!small || drawer) && !modal
+  const current = run?.t ?? expanded ?? (visible ? task : undefined)
+  const prep = useContactPrep(
+    session,
+    current && !error && canPrepare(current.raw, session) ? current.raw : undefined,
+    !!run || !!expanded || (!!current && (current.id === selected || current.id === attention)),
+  )
   const bucketsFor = (t: Task) => groupOf(t)
   function choose(t: Task) {
     setSelected(t.id)
@@ -558,6 +567,8 @@ export default function Desk({ session }: { session: WorkSession }) {
       <Profile
         key={t.id}
         session={session}
+        prep={prep?.id === t.id ? prep : undefined}
+        selectForPrep={() => choose(t)}
         p={p}
         t={t}
         receipts={logged.filter(
@@ -996,6 +1007,7 @@ export default function Desk({ session }: { session: WorkSession }) {
               {page === 'Worklist' && (
                 <Hero
                   done={countDone ?? 0}
+                    verified={!demo && !pending && !reportError && countDone !== undefined}
                   total={(countDone ?? 0) + queue.length}
                   overdue={late.length}
                   name={session.name}
@@ -1613,6 +1625,7 @@ export default function Desk({ session }: { session: WorkSession }) {
             key={run.t.id}
             task={run.t.raw}
             session={session}
+            prep={prep}
             channel={run.k}
             close={() => engage(null)}
             followUp={readOnly || demo ? undefined : () => {

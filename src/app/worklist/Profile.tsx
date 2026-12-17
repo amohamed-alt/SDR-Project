@@ -22,6 +22,7 @@ import {
   RefreshCw,
 } from 'lucide-react'
 import type { ContactHistory } from '@/lib/workspace-history'
+import { reviewTaskNote } from '@/lib/prep-eligibility'
 import type { WorkSession } from './Gate'
 import { Face, Shine, spring, typeIcon } from './ui'
 import {
@@ -36,6 +37,8 @@ import {
   type SessionActivity,
 } from './queue'
 import LastTouch from './LastTouch'
+import { ContactBrief, type Prep } from './ContactPrep'
+import { readyForFocus } from './Outreach'
 import { TaskHiringBrief } from '@/components/HiringBrief'
 import { CareerJourney } from './CareerIntel'
 import { RepTools } from './RepTools'
@@ -45,6 +48,8 @@ import { hubLink } from './model'
 
 type Props = {
   session: WorkSession
+  prep?: Prep
+  selectForPrep: () => void
   others: Task[]
   partial: boolean
   openTask: (task: Task) => void
@@ -81,6 +86,8 @@ export default function Profile({
   notes,
   save,
   session,
+  prep,
+  selectForPrep,
   notify,
 }: Props) {
   const [tab, select] = useState('Overview'),
@@ -95,6 +102,7 @@ export default function Profile({
   const record = demo ? '' : hubLink(contactUrl || taskUrl)
   const disabled = !!(doNotContact || ownershipConflict || !contactId || !companyId)
   const I = typeIcon[channel]
+  const draftChannel = ({ Call: 'call', Email: 'email', WhatsApp: 'whatsapp', LinkedIn: 'linkedin' } as const)[channel]
   const followups = others.filter((o) => o.followup)
   const next = [
     ...followups.filter((o) => o.raw.due && !due(o)),
@@ -227,7 +235,7 @@ export default function Profile({
                 <button
                   key={k}
                   aria-pressed={channel === k}
-                  onClick={() => setChannel(k)}
+                  onClick={() => { setChannel(k); if (prep) selectForPrep() }}
                   aria-label={'Choose ' + k}
                   title={k}
                 >
@@ -292,6 +300,13 @@ export default function Profile({
           )
         ) : tab === 'Overview' ? (
           <>
+            {!demo && reviewTaskNote(t.raw) && <div role="status" className="problem">
+              <strong>Review the contact restriction or wrong number before continuing.</strong>
+              <p dir="auto">{t.raw.context}</p>
+            </div>}
+            {prep && <ContactBrief task={t.raw} prep={prep} choose={selectForPrep}
+              channel={readyForFocus(t.raw, session, channel) &&
+                (draftChannel === 'call' || !t.raw.trials?.[draftChannel]) ? draftChannel : undefined}/>}
             {timeline}
             <TaskHiringBrief task={t.raw} />
             {(linked || demo) && <CareerJourney task={t.raw} />}
@@ -312,7 +327,7 @@ export default function Profile({
                 {t.type} · {niceDate(t.day)}
                 {t.time ? ' · ' + niceTime(t.time) + ' KSA' : ''}
               </p>
-              {t.raw.context && (
+              {t.raw.context && !prep && (
                 <p className="follow-note" dir="auto">
                   {t.raw.context}
                 </p>

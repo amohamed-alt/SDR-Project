@@ -29,6 +29,27 @@ try {
       }
       console.log('Verified four synthetic channels',owner,lang);
     }
+    // Exercise preparation and replay using a synthetic vacancy. No real
+    // prospect data, unbounded web search, or outbound channel connection.
+    stage='contact preparation and usage receipt';
+    const {monthlySnapshot}=await import('../src/lib/openai-monthly.ts');
+    const {contactBrief}=await import('../src/lib/contact-prep.ts');
+    const now=new Date().toISOString();
+    const task={owner:'marita',firstName:'Lina',company:'Demo Retail',domain:'example.org',country:'SA',
+      title:'Recruiting Manager',context:'Several branches need interview feedback.',status:'NOT_STARTED',
+      ats:{linked:true},hiring:{status:'verified',checkedAt:now,activeJobs:1,
+        jobs:[{title:'Store Supervisor',url:'https://example.org/careers/store-supervisor',postedAt:now}]}};
+    const prepared=await draftTask(task,'en',true,undefined,0,true);
+    assert.equal(prepared.source?.posting,true);
+    assert.equal(prepared.local,false);
+    assert.match(contactBrief(task,prepared.source,prepared.draft,'en').basis,/Task notes/);
+    assert.ok(Object.values(prepared.draft).every(s=>s.trim().length>0));
+    const cost=monthlySnapshot();
+    assert.ok(cost.usedUsd>0&&cost.usedUsd<=cost.limitUsd);
+    const replay=await draftTask(task,'en',true,undefined,0,true);
+    assert.equal(replay.cached,true);
+    assert.equal(monthlySnapshot().usedUsd,cost.usedUsd);
+    console.log('Verified synthetic career trigger and cached replay. Outstanding holds',cost.heldUsd);
   }else{
     const token=process.env.ACQUISITION_OWNER_TOKEN || process.env.SDR_ADMIN_PASSWORD;
     assert.ok(token);
@@ -38,11 +59,13 @@ try {
     stage='production OpenAI probe';
     const response=await post('/api/workspace/ai-check',{action:'verify'});
     const answer=await response.json();
-    if(response.status!==200 || answer.verified!==true || answer.provider!=='openai'){
+    if(response.status===429 && answer.provider==='openai' && answer.verified===false &&
+      answer.skipped===true && answer.error==='monthly_limit'){
+      console.log('Production OpenAI probe skipped at the dashboard monthly budget limit. Provider not verified.');
+    }else if(response.status!==200 || answer.verified!==true || answer.provider!=='openai'){
       console.error('Probe HTTP',response.status,['quota','configuration','model','key','limit','forbidden'].includes(answer.error)?answer.error:'provider');
       throw Error('Probe failed');
-    }
-    console.log('Production OpenAI verified. Cached',answer.cached===true);
+    }else console.log('Production OpenAI verified. Cached',answer.cached===true);
     stage='protected CRM input rejection';
     const invalid=await post('/api/ai/task-message',{contactId:'invalid-smoke-id'});
     assert.equal(invalid.status,400);

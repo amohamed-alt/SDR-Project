@@ -1,8 +1,9 @@
 import {openAIModelOptions} from "./commandcode-model-options.ts";
+import { completionLimit, DEFAULT_OPENAI_MODEL, reserveMonthly } from "./openai-monthly.ts";
 // Only import from server-side modules. No customer data, upstream error bodies
 // or credentials may reach logs. Never send the key to a caller-provided host.
 const CHAT_ENDPOINT = "https://api.openai.com/v1/chat/completions";
-export const DEFAULT_OPENAI_MODEL = "gpt-6-luna";
+export { DEFAULT_OPENAI_MODEL };
 
 export function openAIConfig() {
   if (typeof window !== "undefined") throw new Error("OpenAI is server-only.");
@@ -30,7 +31,7 @@ export async function openAIChat(input: Options): Promise<Reply> {
   if (!apiKey) throw new Error("OpenAI is not configured.");
   const {model,system,user,maxOutputTokens,json=false,timeoutMs=25000} = input;
   if (!/^[a-z0-9][a-z0-9._-]{1,90}$/i.test(model) ||
-      !Number.isSafeInteger(maxOutputTokens) || maxOutputTokens < 1 || maxOutputTokens > 2000 ||
+      !Number.isSafeInteger(maxOutputTokens) || maxOutputTokens < 1 || maxOutputTokens > completionLimit ||
       !system.trim() || !user.trim() || system.length + user.length > 100000) {
     throw new Error("OpenAI request exceeds allowed limits.");
   }
@@ -45,13 +46,14 @@ export async function openAIChat(input: Options): Promise<Reply> {
     },
   } : {type:"json_object"};
   let response: Response;
+  const settle = reserveMonthly(model,maxOutputTokens);
   try {
     response = await fetch(CHAT_ENDPOINT, {
       method:"POST", cache:"no-store", redirect:"error",
       headers: { Authorization: `Bearer ${apiKey}`, "Content-Type":"application/json" },
       signal: AbortSignal.timeout(Math.max(1000,Math.min(timeoutMs,120000))),
       body: JSON.stringify({
-        model, store:false, n:1, max_completion_tokens:maxOutputTokens,
+        model, service_tier:"default", store:false, n:1, max_completion_tokens:maxOutputTokens,
         ...openAIModelOptions(model),
         ...(json ? {response_format:format} : {}),
         messages:[
@@ -71,6 +73,7 @@ export async function openAIChat(input: Options): Promise<Reply> {
     throw new Error(`OpenAI unavailable (HTTP ${response.status}).${kind ? " "+kind : ""}`);
   }
   const payload = await response.json().catch(()=>null);
+  settle(payload);
   const first = payload?.choices?.[0];
   const content = first?.message?.content;
   if (!first || first.finish_reason !== "stop" || first.message?.refusal ||

@@ -2,6 +2,7 @@
 import {useEffect,useState} from "react";
 import type {WorkspaceTask} from "@/lib/workspace-task-types";
 import {repHeaders,type ManagerMode} from "@/lib/rep-view";
+import {recoverySuggestion} from "@/lib/recovery-role";
 import ui from "./OutreachHome.module.css";
 
 type ResponseData={error?:string;options?:{id:string;label:string;detail:string}[];createdId?:string};
@@ -46,8 +47,18 @@ export function TrialRecovery({task,wrong,mode,disabled,lock}:{
     {!find?<button type="button" className={ui.secondary} disabled={disabled} onClick={()=>{setData({});setFind(true)}}>
       {wrong?"Find a better number":"Get another contact"}</button>:!data.options?<p role="status">Checking the company’s HubSpot contacts…</p>:
       data.options.length===0?<p>No eligible contact. Review the company in HubSpot.</p>:<>
-      {data.options.map(item=><button type="button" key={item.id} aria-pressed={item.id===choice} disabled={busy} className={ui.secondary}
-        onClick={()=>select(item.id)}>{item.label} · {item.detail}</button>)}
+      {data.options.some(item=>recoverySuggestion(item.detail,task.owner))&&
+        <small>Suggested by job title. Confirm who makes the decision.</small>}
+      <div className={ui.list} role="group" aria-label="Eligible alternatives">
+        {data.options.map(item=>{
+          const fit=recoverySuggestion(item.detail,task.owner);
+          return <button type="button" key={item.id} aria-pressed={item.id===choice} disabled={busy||disabled} className={ui.secondary}
+            onClick={()=>select(item.id)}>
+            <span><bdi>{item.label}</bdi> · <bdi>{item.detail}</bdi></span>
+            {fit&&<span><strong>{fit.role}</strong> · {fit.why}</span>}
+          </button>;
+        })}
+      </div>
       {chosen&&<><small>New task for {task.owner} · {chosen.label} · This leaves the original task open.</small>
         <button type="button" disabled={busy||disabled} className={ui.primary} onClick={create}>{busy?"Creating…":"Confirm new HubSpot task"}</button></>}
     </>}

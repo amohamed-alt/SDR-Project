@@ -19,6 +19,7 @@ type Login = {
   guestDomains?: ('bayt' | 'talentera')[]
   guestExpiresAt?: number
   teamPulse?: boolean
+  autoPrep?: boolean
   picture?: string
   performanceOnly?: boolean
   managerName?: string
@@ -33,6 +34,7 @@ export type WorkSession = {
   actor: string
   guest?: boolean
   teamPulse?: boolean
+  autoPrep?: boolean
   owner: string
   initialScope?: WorkspaceScope
   name: string
@@ -288,6 +290,7 @@ export default function Gate({ children }: { children: (session: WorkSession) =>
       return {
         actor,
         teamPulse: login.teamPulse,
+        autoPrep: mode === 'live' && login.autoPrep === true,
         owner,
         initialScope: owner === target.rep ? target.scope : undefined,
         name: previewName,
@@ -303,6 +306,7 @@ export default function Gate({ children }: { children: (session: WorkSession) =>
     return {
       actor,
       teamPulse: login.teamPulse,
+      autoPrep: login.autoPrep === true,
       owner: actor,
       initialScope: !target.rep || actor === target.rep ? target.scope : undefined,
       name: SDR_OWNERS[actor].name,
