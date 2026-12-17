@@ -41,6 +41,7 @@ export type Prep = NonNullable<ReturnType<typeof useContactPrep>>
 // hidden tab and a quick pass through the list never trigger a paid request.
 export function useContactPrep(session: WorkSession, task: WorkspaceTask | undefined, selected: boolean) {
   const [lang, setLang] = useState<OutreachLanguage>('en')
+  const [meeting, setMeeting] = useState(true)
   const [paused, setPaused] = useState(false)
   const [entries, save] = useState<Entry[]>([])
   const id = task?.id
@@ -94,9 +95,10 @@ export function useContactPrep(session: WorkSession, task: WorkspaceTask | undef
 
   if (!id || !task) return
   const result = entry?.result
+  const reply = result && replyDraft(task, lang, result.draft, result.questions)
   return {
-    id, lang, setLang, paused, setPaused, pending, result, error: entry?.error,
-    draft: result && { source: result, text: replyDraft(task, lang, result.draft, result.questions) },
+    id, lang, setLang, paused, setPaused, pending, result, meeting, setMeeting, reply, error: entry?.error,
+    draft: result && { source: result, text: meeting || !reply ? result.draft : reply },
     retry: () => save((prev) => prev.filter((e) => e.key !== key)),
   }
 }

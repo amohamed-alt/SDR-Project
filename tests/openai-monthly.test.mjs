@@ -99,6 +99,13 @@ test("corrupt, missing and locked data and unknown rates cannot open new spend",
   assert.equal(mock.mock.callCount(),0);
 });
 
+test("multi-byte text cannot enter long-context pricing",async t=>{
+  let requests=0;
+  await fixture(t,async()=>{requests++;return Response.json(receipt())});
+  await assert.rejects(openAIChat({model,system:"sample",user:"合".repeat(85000),maxOutputTokens:45}),/exceeds allowed limits/);
+  assert.equal(requests,0);
+  assert.equal(monthlySnapshot().usedUsd,0);
+});
 test("no refunds on unknown tokens, contradictory receipts, failures or duplicate settlements",async t=>{
   await fixture(t,async()=>{ throw new Error("timeout"); });
   await assert.rejects(openAIChat(input),/did not complete/);

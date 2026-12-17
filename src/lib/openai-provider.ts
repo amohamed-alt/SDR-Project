@@ -45,6 +45,10 @@ export async function openAIChat(input: Options): Promise<Reply> {
         required:fields,additionalProperties:false},
     },
   } : {type:"json_object"};
+  // Remain below the long-context pricing threshold, even for multi-byte
+  // text and structured output schemas. Leave room for message framing.
+  if (Buffer.byteLength(system)+Buffer.byteLength(user)+Buffer.byteLength(JSON.stringify(format))>240_000)
+    throw Error("OpenAI request exceeds allowed limits.");
   let response: Response;
   const settle = reserveMonthly(model,maxOutputTokens);
   try {

@@ -110,7 +110,7 @@ export function reserveMonthly(model:string, maxOutput:number, now=Date.now()) {
     if (!parsed.success) return;
     const {prompt_tokens:prompt,completion_tokens:completion,total_tokens:total,prompt_tokens_details:details} = parsed.data.usage;
     const writes = details?.cache_write_tokens ?? prompt;
-    if (prompt + completion !== total || completion > maxOutput || writes > prompt) return;
+    if (prompt + completion !== total || completion > maxOutput || writes > prompt || prompt > 272000) return;
     try {
       update(loc, state => {
         state.pending--;

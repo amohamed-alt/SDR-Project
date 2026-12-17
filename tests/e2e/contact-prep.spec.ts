@@ -1,4 +1,5 @@
 import { expect, test, type Page, type Route } from '@playwright/test'
+import { invitation } from '../../src/lib/outreach-copy'
 
 const example = {
   id: '301', contactId: '421', companyId: '513', insights: true, owner: 'marita',
@@ -84,6 +85,23 @@ test('explicit selection prepares one complete pack, with task evidence, a sourc
   await dialog.getByRole('button', {name:'English'}).click()
   await expect(draft).toHaveValue(pack.draft.call)
   expect(posts).toHaveLength(2)
+})
+
+test('prepared drafts start with the meeting ask and change closing locally without overwriting edits', async ({page}) => {
+  const meeting = 'One candidate is on two lists. '+invitation(example,'en','whatsapp')
+  const { posts, view, dialog } = await worklist(page, route => route.fulfill({json:{...pack,draft:{...pack.draft,whatsapp:meeting}}}))
+  await view('Lina').click()
+  await page.getByRole('button', {name:'Start call', exact:true}).click()
+  await dialog.getByRole('button',{name:'WhatsApp',exact:true}).click()
+  const draft = dialog.getByLabel('Draft', {exact:true})
+  await expect(draft).toHaveValue(meeting)
+  await dialog.getByRole('button',{name:'Reply',exact:true}).click()
+  await expect(draft).not.toHaveValue(meeting)
+  await dialog.getByRole('button',{name:'Meet · 10 min',exact:true}).click()
+  await expect(draft).toHaveValue(meeting)
+  await draft.fill('A personal note')
+  await expect(dialog.getByRole('group',{name:'Closing question'})).toHaveCount(0)
+  expect(posts).toHaveLength(1)
 })
 
 test('an in-flight preparation never replaces typed text and applying it requires explicit confirmation', async ({page}) => {

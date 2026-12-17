@@ -593,6 +593,18 @@ function OutreachDialog({ session, task, channel, close, onLogged, next, followU
                   ))}
                 </div>
               </div>
+              {prep && prep.result && prep.reply && !call && version === prepared && !hasReceipt && !alreadyTouched &&
+                prep.reply[step] !== prep.result.draft[step] && (
+                <div className={s.toolbar}>
+                  <small>Closing question</small>
+                  <div role="group" aria-label="Closing question">
+                    <button type="button" disabled={locked} aria-pressed={prep.meeting}
+                      onClick={() => {prep.setMeeting(true);setCtaTest(undefined)}}>Meet · 10 min</button>
+                    <button type="button" disabled={locked} aria-pressed={!prep.meeting}
+                      onClick={() => {prep.setMeeting(false);setCtaTest(undefined)}}>Reply</button>
+                  </div>
+                </div>
+              )}
               {!hasReceipt && !internal && (
                 <HiringEditor
                   key={'hiring-' + lang + step}
