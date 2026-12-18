@@ -48,7 +48,7 @@ export const actionLabel = (type: Kind) =>
   type === 'Call' ? 'Start call' : type === 'Email' ? 'Write email' : 'Draft ' + type
 
 // A calendar selection is a local wall date. HubSpot timestamps, in contrast,
-// belong to the same Riyadh business day as WorkspaceReports and TodayQueue.
+// belong to the same Riyadh business day as WorkspaceReports.
 const pad = (n: number) => String(n).padStart(2, '0')
 export const dateKey = (date: Date) =>
   [date.getFullYear(), pad(date.getMonth() + 1), pad(date.getDate())].join('-')
@@ -135,7 +135,7 @@ export function channelFor(task: WorkspaceTask): Kind {
   if (task.email && !channelBlocked(task, 'email')) return 'Email'
   if (task.linkedin && !channelBlocked(task, 'linkedin')) return 'LinkedIn'
   if (task.phone && task.whatsappOptIn && !channelBlocked(task, 'whatsapp')) return 'WhatsApp'
-  // Follow the classic workspace's default review tab for an untyped task.
+  // Untyped tasks default to a call review, subject to the contact checks.
   return 'Call'
 }
 
@@ -160,7 +160,7 @@ function reasonFor(raw: WorkspaceTask, online: boolean, followup: boolean, newAc
   if (!raw.contactId) return 'Unlinked task'
   if (followup) return 'Follow-up'
   // A missing Last Contacted field is unknown. Only an explicitly empty
-  // value means HubSpot has no logged date, as in the classic online view.
+  // value means HubSpot has no logged date.
   const untouched = raw.lastContacted === '' && !started
   if (online) return untouched ? 'Online lead · No contact' : 'Online lead'
   if (newAccount) return 'New account'
@@ -270,19 +270,37 @@ function reportOwner(session: WorkSession) {
     throw Error('Select a valid workspace first.')
   return SDR_OWNERS[session.owner as SdrKey].ownerId
 }
-async function read<T>(url: string, session: WorkSession, signal: AbortSignal) {
-  signal.throwIfAborted()
-  const response = await fetch(url, {
-    headers: session.headers,
-    cache: 'no-store',
-    credentials: 'same-origin',
-    signal: AbortSignal.any([signal, AbortSignal.timeout(65000)]),
-  })
-  if (response.status === 401 || response.status === 403)
-    throw Error('Sign in and check your workspace access.')
-  if (response.status === 409) throw Error('The snapshot changed. Refresh your workspace.')
-  if (!response.ok) throw Error('Could not verify HubSpot data. Refresh to retry.')
-  return response.json() as Promise<T>
+async function read<T>(url: string, session: WorkSession, signal: AbortSignal, retries = 0) {
+  // Only the current GET page may be retried. Never repeat a write or
+  // continue a scan after the rep, scope or refresh generation changes.
+  for (let attempt = 0; ; attempt++) {
+    signal.throwIfAborted()
+    const response = await fetch(url, {
+      headers: session.headers,
+      cache: 'no-store',
+      credentials: 'same-origin',
+      signal: AbortSignal.any([signal, AbortSignal.timeout(65000)]),
+    }).catch(() => null)
+    signal.throwIfAborted()
+    if (response?.ok) return response.json() as Promise<T>
+    if (response?.status === 401 || response?.status === 403)
+      throw Error('Sign in and check your workspace access.')
+    if (response?.status === 409) throw Error('The snapshot changed. Refresh your workspace.')
+    if (attempt >= retries || (response && response.status !== 429 && response.status < 500)) break
+    const after = response?.headers.get('Retry-After') || ''
+    const wait = /^\d+$/.test(after) ? Number(after) * 1000 : Date.parse(after) - Date.now()
+    if (wait > 60000) break
+    await new Promise<void>((resolve) => {
+      const finish = () => {
+        clearTimeout(timer)
+        signal.removeEventListener('abort', finish)
+        resolve()
+      }
+      const timer = setTimeout(finish, Math.max(1000 * 2 ** attempt, wait || 0))
+      signal.addEventListener('abort', finish, { once: true })
+    })
+  }
+  throw Error('Could not verify HubSpot data. Refresh to retry.')
 }
 export async function fetchQueue(
   session: WorkSession,
@@ -297,7 +315,7 @@ export async function fetchQueue(
   const params = new URLSearchParams({ owner: session.owner, scope: 'all', paging: 'stable' })
   // Use the CRM object-ID cursor even for pages emptied by the ownership recheck.
   for (;;) {
-    const page = await read<WorkspaceTasksResponse>('/api/workspace/tasks?' + params, session, signal)
+    const page = await read<WorkspaceTasksResponse>('/api/workspace/tasks?' + params, session, signal, 3)
     signal.throwIfAborted()
     if (
       page.owner !== session.owner ||

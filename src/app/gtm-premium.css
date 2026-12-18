@@ -66,21 +66,20 @@ select:focus-visible, textarea:focus-visible {
 .eyebrow { font-size: 11px; line-height: 1.4; letter-spacing: .1em; }
 
 /* A restrained hierarchy of white surfaces and clear section boundaries. */
-.kpi-card, .panel, .execution-focus, .workspace-card, .workspace-stat,
-.mini-metric, .quality-card, .source-audit > button {
+.kpi-card, .panel, .execution-focus, .mini-metric, .quality-card, .source-audit > button {
   background: #fff;
   border-color: var(--border);
   border-radius: 14px;
   box-shadow: var(--shadow);
 }
-.panel, .workspace-card, .execution-focus { padding: 20px; }
+.panel, .execution-focus { padding: 20px; }
 .kpi-card { min-height: 140px; padding: 18px; }
 .kpi-card::before, .kpi-card::after, .source-audit > button::after { content: none; }
 .kpi-card > strong { margin: 14px 0 10px; font-size: clamp(26px, 2.2vw, 32px); font-weight: 700; }
 .kpi-top { font-size: 11px; line-height: 1.4; letter-spacing: .045em; gap: 8px; }
 .kpi-top svg { flex-shrink: 0; }
 .kpi-card small { font-size: 11px; color: var(--muted); line-height: 1.45; }
-.kpi-card strong, .mini-metric strong, .focus-metric strong, .workspace-stat strong {
+.kpi-card strong, .mini-metric strong, .focus-metric strong {
   font-variant-numeric: tabular-nums;
 }
 .panel-heading { align-items: flex-start; gap: 16px; margin-bottom: 18px; }
@@ -112,16 +111,12 @@ select:focus-visible, textarea:focus-visible {
   background: color-mix(in srgb, var(--green), #000 12%);
   box-shadow: none;
 }
-.page-mode-tabs { max-width: 100%; flex-wrap: wrap; box-shadow: none; background: #fff; }
-.page-mode-tabs button { min-height: 40px; height: auto; font-size: 12px; padding: 9px 14px; }
-.page-mode-tabs button.active { background: var(--green); box-shadow: none; }
 .preset-row { flex-wrap: wrap; }
 .preset-row button { min-height: 36px; font-size: 12px; padding: 7px 12px; }
 .filter-drawer { backdrop-filter: none; -webkit-backdrop-filter: none; box-shadow: var(--shadow); }
 .filter-drawer.open { background: #fff; max-height: 920px; }
-.filter-field input, .filter-field select,
-.meeting-composer input, .meeting-composer select { min-height: 40px; font-size: 13px; background: #fff; }
-.filter-field span, .meeting-composer label > span { font-size: 11px; letter-spacing: .035em; }
+.filter-field input, .filter-field select { min-height: 40px; font-size: 13px; background: #fff; }
+.filter-field span { font-size: 11px; letter-spacing: .035em; }
 .filter-note { font-size: 12px; line-height: 1.5; }
 
 /* Tables remain compact, with readable context and stable rows. */
@@ -137,29 +132,11 @@ select:focus-visible, textarea:focus-visible {
 .legend-list { font-size: 12px; }
 .empty-state { font-size: 12px; color: var(--muted); }
 
-/* Daily workspace shares the same controls and readable supporting text. */
-.workspace-hero { box-shadow: none; border-radius: 14px; }
-.workspace-hero p { font-size: 12px; line-height: 1.6; }
-.workspace-card-heading h3 { font-size: 16px; }
-.workspace-card-heading p, .queue-item-main strong { font-size: 12px; }
-.queue-item-main span { font-size: 11px; }
-.queue-item { min-height: 64px; padding: 10px; }
-.queue-tabs button { min-height: 40px; height: auto; font-size: 12px; }
-.queue-quick-actions { flex-wrap: wrap; }
-.queue-quick-actions > a:not(.workspace-record-action) { width: 36px; height: 36px; }
-.queue-view-all, .meeting-preview-button, .meeting-connect-button { min-height: 40px; font-size: 12px; }
-.priority-lead-actions { grid-template-columns: repeat(auto-fit, minmax(65px, 1fr)); }
-.priority-lead-actions a { min-height: 36px; height: auto; font-size: 11px; }
-
 /* Remove delayed entrances and lift effects that distract from comparing data. */
-.page-title, .page-mode-tabs, .kpi-grid, .execution-focus, .source-audit,
-.two-column, .three-column, .activity-kpis, .quality-grid, .marita-workspace,
-.sdr-tab-panel:not([hidden]) { animation: none; }
-.kpi-card, .source-audit > button, .focus-metric, .mini-metric,
-.quality-card, .workspace-stat { transition: border-color 140ms ease, box-shadow 140ms ease; }
+.page-title, .kpi-grid, .execution-focus, .source-audit, .two-column, .three-column, .activity-kpis, .quality-grid, .sdr-tab-panel:not([hidden]) { animation: none; }
+.kpi-card, .source-audit > button, .focus-metric, .mini-metric, .quality-card { transition: border-color 140ms ease, box-shadow 140ms ease; }
 @media (hover: hover) {
-  .kpi-card:hover, .source-audit > button:hover, .focus-metric:hover,
-  .mini-metric:hover, .quality-card:hover, .workspace-stat:hover {
+  .kpi-card:hover, .source-audit > button:hover, .focus-metric:hover, .mini-metric:hover, .quality-card:hover {
     transform: none; border-color: var(--border-strong); box-shadow: var(--shadow-hover);
   }
 }
@@ -171,7 +148,6 @@ select:focus-visible, textarea:focus-visible {
   color: #fff; background: rgba(255,255,255,.13); box-shadow: inset 3px 0 #b9a0f0;
 }
 [data-brand="evalufy"] .sidebar nav button.active svg:first-child { color: #d1bafa; }
-[data-brand="evalufy"] .page-mode-tabs button.active { box-shadow: none; }
 
 @media (min-width: 1281px) { .kpi-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 @media (max-width: 1100px) {
@@ -188,20 +164,17 @@ select:focus-visible, textarea:focus-visible {
   .page-title { gap: 12px; }
   .page-title h1 { font-size: 27px; }
   .page-title p { font-size: 12px; }
-  .panel, .workspace-card, .execution-focus { padding: 16px; }
+  .panel, .execution-focus { padding: 16px; }
   .kpi-grid { gap: 10px; }
   .kpi-card { padding: 14px; min-height: 140px; }
   .kpi-card > strong { font-size: 26px; }
   .kpi-top { font-size: 11px; text-transform: none; letter-spacing: 0; }
   .filter-drawer.open { max-height: 1200px; }
-  .page-mode-tabs button { flex: 1 1 auto; }
   .focus-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (pointer: coarse) {
-  .icon-button, .refresh-button, .primary-button, .secondary-button,
-  .preset-row button, .queue-quick-actions > a:not(.workspace-record-action),
-  .priority-lead-actions a { min-height: 44px; }
-  .icon-button, .queue-quick-actions > a:not(.workspace-record-action) { min-width: 44px; }
+  .icon-button, .refresh-button, .primary-button, .secondary-button, .preset-row button { min-height: 44px; }
+  .icon-button { min-width: 44px; }
 }
 
 /* Shared navigation geometry covers every workspace, including standalone

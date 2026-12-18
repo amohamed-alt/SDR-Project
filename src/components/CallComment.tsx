@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { repHeaders, type ManagerMode } from '@/lib/rep-view'
 import type { WorkspaceTask } from '@/lib/workspace-task-types'
-import ui from './OutreachHome.module.css'
+import ui from './WorkspaceTools.module.css'
 import s from './WorkspaceLog.module.css'
 
 // Keep the draft with this task, above both the channel switch and the

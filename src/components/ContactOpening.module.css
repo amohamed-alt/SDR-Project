@@ -1,3 +1,23 @@
+.tools, .extras {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+  container: outreach / inline-size;
+}
+.tools :where(select, input), .extras :where(select, input) {
+  min-width: 0;
+  max-width: 100%;
+}
+.extras { margin: 8px 0; }
+.extras .fields :where(a, p) { grid-column: 1/-1; }
+.extras .fields :where(input:not([type=checkbox]), select) {
+  border: 1px solid #bad8ce;
+  background: white;
+  color: #114538;
+  padding: 8px;
+  border-radius: 8px;
+}
 .fold {
   padding: 9px 13px;
   background: #f3faf7;

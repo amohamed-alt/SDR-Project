@@ -696,3 +696,17 @@
     font-size: 11px;
   }
 }
+
+.twApp .modal.desk-contact{width:min(760px,calc(100vw - 20px))}
+.twApp .modal.desk-report{width:min(1390px,calc(100vw - 20px))}
+.twApp .desk-utilities{margin:0 0 12px;gap:8px}
+.twApp .contact-tools{width:100%;margin:6px 0 0;min-height:32px;font-size:13px}
+.twApp .scheduler-button>button{color:inherit}
+@media(min-width:901px){.twApp .collapsed .scheduler-button{display:none}}
+@media(max-width:650px){.twApp .modal:is(.desk-contact,.desk-report){padding:14px}}
+
+.twApp .call-coverage{display:flex;gap:4px 9px;align-items:center;flex-wrap:wrap;margin-right:auto}
+.twApp .call-coverage>span{font-weight:650;font-size:13px}
+.twApp .call-coverage>button{color:#0b5943;border:1px solid #d4e7df;background:white;padding:6px 10px}
+.twApp .call-coverage>button[aria-pressed="true"]{background:#09583b;color:white}
+@media(max-width:620px){.twApp .call-coverage{width:100%;justify-content:flex-start;gap:6px}.twApp .call-coverage>button{font-size:12px}.twApp .call-coverage>span{flex-basis:100%}}

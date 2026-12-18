@@ -5,9 +5,9 @@ const bassamEmail = "bassam@talentera.com";
 test("scheduler checks both calendars, previews the exact guest and books only after explicit review", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   const task = {
-    id: "77", owner: "daniel", contactId: "21", companyId: "42", email: "prospect@example.org", status: "NOT_STARTED",
+    id: "77", owner: "daniel", contactId: "21", companyId: "42", email: "prospect@example.org", status: "NOT_STARTED", doNotContact:false,
     firstName: "Amir", company: "Practice", subject: "Follow up", country: "UAE", type: "EMAIL",
-    due: "2026-12-12T08:00:00Z", phone: "", linkedin: "", kind: "followup",
+    due: new Date(Date.now()-3600000).toISOString(), phone: "", linkedin: "", kind: "followup",
   };
   const sales = { id: "76369995", name: "Sales One", email: "sales@talentera.com", secondaryEmail: "sales@bayt.net" };
   const email = "test@bayt.net";
@@ -59,22 +59,27 @@ test("scheduler checks both calendars, previews the exact guest and books only a
     }
     return route.abort();
   });
-  await page.goto("/");
+  await page.goto("/worklist");
+  await page.getByRole("button",{name:"Toggle menu"}).click();
   await page.getByRole("button", { name: "Scheduler", exact: true }).click();
-  const dialog = page.getByRole("dialog");
+  const dialog = page.getByRole("dialog",{name:/^(Scheduler settings|Schedule meeting)$/});
   await dialog.getByLabel(/Sales host/).selectOption(sales.id);
   await dialog.getByLabel("Duration").selectOption("45");
   await dialog.getByRole("button", { name: "Save host & duration" }).click();
   await expect(dialog.getByText("Saved in this browser.")).toBeVisible();
   await dialog.getByRole("button", { name: "Close scheduler" }).click();
-  await page.getByRole("button", { name: "Outreach", exact: true }).click();
-  await page.getByRole("button", { name: "Review a contact", exact: true }).click();
+  const menu = page.getByRole("button",{name:"Close menu"});
+  if(await menu.isVisible())await menu.click();
+  await page.getByRole("button",{name:"View Amir"}).click();
+  await page.getByRole("button",{name:"Write email",exact:true}).click();
   const gmail = page.getByRole("link", { name: "Open Gmail" });
   await page.getByRole("button",{name:"Verify email",exact:true}).click();
   await expect(gmail).toHaveAttribute("href", /^https:\/\/mail\.google\.com/);
   const href = new URL((await gmail.getAttribute("href"))!);
   expect(href.searchParams.get("to")).toBe(task.email);
   expect(href.searchParams.get("authuser")).toBe(email);
+  await page.getByRole("button",{name:"Close outreach"}).click();
+  await page.getByRole("button",{name:"Contact tools"}).click();
   await page.getByRole("button", { name: "Schedule meeting", exact: true }).click();
   await expect(dialog.getByLabel(/Sales host/)).toHaveValue(sales.id);
   const guests = dialog.getByRole("region", { name: "Meeting guests" });
@@ -162,7 +167,7 @@ test("New invitation needs a manual guest and keeps Bassam as host without a dup
     if (path.endsWith("/tasks")) return reply({ tasks: [], total: 0, after: null, owner: "marita" });
     return reply({ items: [], dailyActivities: [], status: "unavailable" });
   });
-  await page.goto("/?signin=marita");
+  await page.goto("/worklist?signin=marita");
   await page.getByRole("button", { name: "Scheduler", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Scheduler settings" });
   await dialog.getByRole("button", { name: "New invitation" }).click();
@@ -195,8 +200,8 @@ test("New invitation needs a manual guest and keeps Bassam as host without a dup
 test("two free host calendars give a proposal and a private brief, with no invitation or CRM write", async ({page})=>{
  await page.setViewportSize({width:375,height:812});
  await page.context().grantPermissions(["clipboard-read","clipboard-write"]);
- const contact={id:"77",owner:"daniel",contactId:"21",companyId:"42",email:"sample@example.invalid",status:"NOT_STARTED",
-   firstName:"Amir",company:"Practice Retail",subject:"Call",country:"UAE",type:"EMAIL",due:"2026-12-14T08:00:00Z",
+ const contact={id:"77",owner:"daniel",contactId:"21",companyId:"42",email:"sample@example.invalid",status:"NOT_STARTED",doNotContact:false,
+   firstName:"Amir",company:"Practice Retail",subject:"Call",country:"UAE",type:"EMAIL",due:new Date(Date.now()-3600000).toISOString(),
    phone:"",linkedin:"",kind:"new",context:"PRIVATE CRM NOTE"};
  const sales={id:"76369995",name:"Sales One",email:"sales@talentera.com",secondaryEmail:"sales@bayt.net"};
  const posts:{path:string;body:Record<string,unknown>}[]=[];
@@ -218,7 +223,9 @@ test("two free host calendars give a proposal and a private brief, with no invit
      connected:true,timeZone:"Asia/Riyadh",bassamEmail,salesOwners:[sales]});
    return json({items:[],dailyActivities:[],status:"unavailable"});
  });
- await page.goto("/?signin=daniel&rep=daniel&screen=outreach&review=contact");
+ await page.goto("/worklist?rep=daniel");
+ await page.getByRole("button",{name:"View Amir"}).click();
+ await page.getByRole("button",{name:"Contact tools"}).click();
  await page.getByRole("button",{name:"Schedule meeting",exact:true}).click();
  const d=page.getByRole("dialog",{name:"Schedule meeting"});
  await d.getByLabel(/Sales host/).selectOption(sales.id);

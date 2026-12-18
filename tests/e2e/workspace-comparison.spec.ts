@@ -8,7 +8,7 @@ for(const width of [1440,390])test("Team inventory loads on demand, changes quot
     const owner=url.searchParams.get("owner")||"";
     const marita=owner==="marita";
     if(req.method()==="POST")posts.push(req.postDataJSON());
-    if(url.pathname.endsWith("/session"))return r.fulfill({json:{actor:"manager",demo:false,ai:false}});
+    if(url.pathname.endsWith("/session"))return r.fulfill({json:{actor:"manager",managerName:"Abdullah",demo:false,ai:false}});
     if(url.pathname.endsWith("/plan")){
       scans.push(owner);
       const items=(marita?[1,2,3]:[4]).map(id=>({id:String(id),companyId:String(id+100),kind:"new",due:"2026-12-10T12:00:00Z",country:"Saudi Arabia"}));

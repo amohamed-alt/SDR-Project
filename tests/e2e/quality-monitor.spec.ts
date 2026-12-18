@@ -52,11 +52,16 @@ async function setup(page:Page,mode:"success"|"partial"|"wrong"|"failed-week"|"b
     if(path.endsWith("/dashboard"))return send({meta:{},kpis:{calls:0,connectedCalls:0},dailyActivities:[]});
     return send({items:[],results:[],status:"unavailable",dailyActivities:[]});
   });
-  await page.goto("/?signin=manager&rep=daniel&screen=outreach&review=contact");
-  await expect(page.getByRole("heading",{name:"Saud",exact:true})).toBeVisible();
+  await page.goto("/worklist?signin=manager&rep=daniel");
   return {posts,reads};
 }
 
+async function openReschedule(page:Page) {
+  await button(page,"Open live worklist").click();
+  await page.getByRole("button",{name:/View Saud/}).first().click();
+  await button(page,"Contact tools").click();
+  await button(page,"Reschedule").click();
+}
 test("manager checks a missing call and reads the selected conversation without writing",async({page})=>{
   const {posts,reads}=await setup(page);
   await button(page,"Assign").click();
@@ -87,7 +92,7 @@ test("workload opens on demand and only both verified next-call changes advance 
   await page.setViewportSize({width:390,height:844});
   const {posts,reads}=await setup(page);
   expect(reads).toEqual([]);
-  await button(page,"Reschedule").click();
+  await openReschedule(page);
   const modal=page.getByRole("dialog",{name:"Reschedule task"});
   const weekGrid=modal.getByRole("region",{name:"Next 7 days"});
   await expect(weekGrid.getByRole("button")).toHaveCount(7);
@@ -99,42 +104,44 @@ test("workload opens on demand and only both verified next-call changes advance 
   await button(page,"Done today + schedule next call").click();
   expect(posts).toEqual([]);
   await button(page,"Confirm done + next call").click();
-  await expect(page.getByRole("heading",{name:"Lina",exact:true})).toBeVisible();
+  await expect(page.getByText("Completed in HubSpot · Next call scheduled")).toBeVisible();
+  await expect(page.getByRole("button",{name:/View Lina/})).toBeVisible();
   expect(posts).toEqual([{action:"nextCall",taskId:"501",companyId:"41",contactId:"33",expectedDue:prior,due:"2026-12-17T10:30:00.000Z",confirm:true}]);
 });
 
 for(const mode of ["partial","wrong"] as const)test("next-call "+mode+" result keeps both the task and progress unchanged",async({page})=>{
   const {posts}=await setup(page,mode);
-  await button(page,"Reschedule").click();
+  await openReschedule(page);
   await button(page,"Done today + schedule next call").click();
   await button(page,"Confirm done + next call").click();
   const modal=page.getByRole("dialog",{name:"Reschedule task"});
   await expect(modal.getByRole("alert")).toContainText("check both tasks");
   await expect(button(page,"Confirm done + next call")).toBeDisabled();
   await button(page,"Close reschedule").click();
-  await expect(page.getByRole("heading",{name:"Saud",exact:true})).toBeVisible();
-  await expect(page.getByRole("progressbar",{name:"Tasks resolved in this view"})).toHaveAttribute("value","0");
+  await expect(page.getByRole("dialog",{name:"Contact tools"})).toContainText("Saud");
+  await expect(page.getByText(/Completed in HubSpot/)).toHaveCount(0);
   expect(posts).toHaveLength(1);
 });
 
 test("a failed workload read leaves custom dates available and simulation never offers a new live call",async({page})=>{
   const {posts}=await setup(page,"failed-week");
-  await button(page,"Reschedule").click();
+  await openReschedule(page);
   const dialog=page.getByRole("dialog",{name:"Reschedule task"});
   await expect(dialog).toContainText("Workload unavailable");
   await dialog.getByLabel("Due date").fill("2026-12-24");
   await expect(button(page,"Confirm reschedule in HubSpot")).toBeEnabled();
   await button(page,"Close reschedule").click();
-  await button(page,"Start simulation").click();
-  await button(page,"Reschedule").click();
+  await page.reload();
+  await button(page,"Preview without writes").click();
+  await button(page,"Contact tools").click();
   await expect(button(page,"Done today + schedule next call")).toHaveCount(0);
-  await expect(button(page,"Simulate reschedule")).toBeVisible();
+  await expect(button(page,"Reschedule")).toHaveCount(0);
   expect(posts).toEqual([]);
 });
 
 test("a do-not-contact task cannot schedule a new call",async({page})=>{
   const {posts}=await setup(page,"blocked");
-  await button(page,"Reschedule").click();
+  await openReschedule(page);
   await expect(button(page,"Done today + schedule next call")).toHaveCount(0);
   expect(posts).toEqual([]);
 });
@@ -144,7 +151,7 @@ test("heavy days show the projected load, a lighter choice stays optional, and c
  await page.route("**/api/workspace/context?week=1",route=>route.fulfill({json:{
    days:week.map((d,i)=>i?d:{...d,open:88,calls:80}),suggested:week[1].date,
  }}));
- await button(page,"Reschedule").click();
+ await openReschedule(page);
  const modal=page.getByRole("dialog",{name:"Reschedule task"});
  await expect(modal.getByText(/Busy day.*89 open tasks/)).toBeVisible({timeout:3000});
  await expect(modal).toContainText("81 calls after this change");

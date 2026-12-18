@@ -3,7 +3,7 @@ import {useEffect,useRef,useState} from "react";
 import {CheckCircle2,Coins,KeyRound,ShieldCheck} from "lucide-react";
 import {defaultLimits,maxDailyCredits,phonePrice,type PhoneLimits,type PhoneSettings} from "@/lib/phone-lookup";
 import {SDR_OWNERS} from "@/lib/sdr-owners";
-import ui from "./OutreachHome.module.css";
+import ui from "./WorkspaceTools.module.css";
 import s from "./PhoneCredits.module.css";
 
 const endpoint="/api/workspace/phones/settings";

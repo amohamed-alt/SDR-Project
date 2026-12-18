@@ -9,7 +9,7 @@ import { canInvite, gmailCompose, schedulerEmail } from "@/lib/workspace-schedul
 import type { WorkspaceTask } from "@/lib/workspace-task-types";
 import { ctaHeaders, type CtaReceipt } from "@/lib/cta-test";
 import { repairMailLog, type MailReceipt, type ReceiptUpdate } from "@/lib/mail-repair";
-import ui from "./OutreachHome.module.css";
+import ui from "./WorkspaceTools.module.css";
 import preview from "./RepMessagePreview.module.css";
 import styles from "./WorkspaceGmail.module.css";
 
@@ -34,7 +34,7 @@ type Props = {
   lang?: OutreachLanguage;
   managerMode?: ManagerMode;
   onPending?: (value: boolean) => void;
-  onSent?: () => void;
+  onSent?: (reused: boolean) => void;
   onReceipt?: ReceiptUpdate;
   disabled?: boolean;
 };
@@ -321,11 +321,11 @@ function GmailAction({ task, draft, lang="en", managerMode, onPending, onSent, o
         onClick={()=>checkEmail()}>Verify email</button>}
       {href && <a className={ui.secondary} href={href} target="_blank" rel="noreferrer"
         onClick={event=>{if (!verification || verification.expiresAt<=Date.now()) {event.preventDefault();setVerification(undefined);}}}>
-        <Mail size={15} aria-hidden/>Open Gmail <ExternalLink size={14} aria-hidden/>
+        <Mail size={15} aria-hidden/>Open Gmail · Untracked <ExternalLink size={14} aria-hidden/>
       </a>}
       {(!status?.configured||sender!=="abdullah")&&<small>{!status?.configured?"Gmail unavailable · Check Scheduler settings.":managerMode?
         name+(status.connected?" must allow manager sending in Scheduler before you can send.":" must connect Gmail from Email or Scheduler and allow Abdullah to send."):
-        "Connect Gmail to send and log automatically. External drafts cannot be tracked here."}</small>}
+        "Connect Gmail to send and log in HubSpot. Drafts sent outside this workspace require a manual CRM log."}</small>}
     </div>;
   }
   // Only the connected sender or their explicit delegate reaches this review.
@@ -356,7 +356,7 @@ function GmailAction({ task, draft, lang="en", managerMode, onPending, onSent, o
           (data.logged===true ? " · Logged in HubSpot." : " · HubSpot logging unconfirmed. Do not resend."));
         setDelivery(data.logged===true?"logged":"retry");
         setError("");
-        onSent?.();
+        onSent?.(data.reused === true);
       } else {
         if(response.status>=500||response.ok||response.status===409&&/Sent folder|delivery unconfirmed/i.test(data.error||""))setDelivery("uncertain");
         setError(data.error || "Delivery unconfirmed. Check Gmail’s Sent folder before trying again.");

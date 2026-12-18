@@ -413,7 +413,12 @@
 }
 .twApp main {
   margin-left: var(--rail);
-  transition: margin-left 0.28s cubic-bezier(0.2, 0.8, 0.3, 1);
+}
+/* The mobile drawer overlays content. Never animate the desktop offset into a narrow viewport. */
+@media (min-width: 901px) {
+  .twApp main {
+    transition: margin-left 0.28s cubic-bezier(0.2, 0.8, 0.3, 1);
+  }
 }
 .twApp .topbar {
   height: var(--head);

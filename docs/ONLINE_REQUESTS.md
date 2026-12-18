@@ -1,6 +1,6 @@
 # Reviewing online requests
 
-The Online leads dialog in Today and Worklist reads HubSpot. It does not place calls, send messages, book meetings, register consent, reassign people or create tasks.
+The Online leads dialog in Worklist reads HubSpot. It does not place calls, send messages, book meetings, register consent, reassign people or create tasks.
 
 ## Start with the signal
 

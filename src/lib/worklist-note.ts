@@ -1,0 +1,83 @@
+import { createJournaledTask, FollowupTaskError } from "./rm-task-journal.ts";
+import { SDR_OWNERS, type SdrKey } from "./sdr-owners.ts";
+import type { WorkspaceTask } from "./workspace-task-types.ts";
+
+type Crm = Pick<typeof import("./hubspot.ts"),
+  "getPropertyDefinitions" | "activityLink" | "activityIds" | "batchRead" | "createActivityOnce" | "readActivity">;
+type Lookup = (owner: SdrKey, taskId: string) => Promise<WorkspaceTask | null>;
+type Note = { taskId: string; contactId: string; companyId: string; body: string; confirm: true };
+const fields = ["hs_note_body", "hubspot_owner_id", "hs_timestamp"];
+
+// HubSpot note bodies support rich text. Only our own line breaks may be markup.
+function noteHtml(text: string) {
+  return text.trim().replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
+    .replace(/\r\n?|\n/g, "<br>");
+}
+
+export async function saveWorklistNote(
+  owner: SdrKey, input: Note, crm: Crm, lookup: Lookup, directory = "/app/data/worklist-notes",
+) {
+  const { taskId, contactId, companyId } = input;
+  if (input.confirm !== true || !input.body.trim() || input.body.length > 4000)
+    throw new FollowupTaskError("Confirm a note of up to 4,000 characters.", 400);
+  const ownerId = SDR_OWNERS[owner].ownerId;
+  const body = noteHtml(input.body);
+  const task = await lookup(owner, taskId);
+  if (!task || task.id !== taskId || task.owner !== owner || task.contactId !== contactId ||
+      task.companyId !== companyId || !task.insights || task.ownershipConflict ||
+      !["NOT_STARTED", "IN_PROGRESS", "WAITING", "DEFERRED"].includes(task.status))
+    throw new FollowupTaskError("The task, contact or company changed. Refresh your worklist.");
+
+  const [contacts, companies, linked] = await Promise.all([
+    crm.batchRead("contacts", [contactId], ["sdr_owner", "associatedcompanyid"]),
+    crm.batchRead("companies", [companyId], ["sdr_owner"]),
+    crm.activityIds("contacts", contactId, "companies"),
+  ]);
+  const person = contacts[0], company = companies[0];
+  if (contacts.length !== 1 || person?.id !== contactId || person.archived ||
+      person.properties.sdr_owner !== ownerId || !linked.includes(companyId) ||
+      (person.properties.associatedcompanyid && person.properties.associatedcompanyid !== companyId) ||
+      companies.length !== 1 || company?.id !== companyId || company.archived ||
+      (company.properties.sdr_owner && company.properties.sdr_owner !== ownerId))
+    throw new FollowupTaskError("Check the contact's owner and company in HubSpot before saving.");
+
+  const links: { id: string; typeId: number }[] = [];
+  // A double-click, reopened tab or lost response must not create two notes.
+  // The journal persists hashes and a record ID, never the text.
+  const payload = { ownerId, taskId, contactId, companyId, body };
+  const journal = await createJournaledTask({
+    directory, key: JSON.stringify(payload), lockKey: contactId, payload,
+    async check() {
+      const [defs, contactLink, companyLink] = await Promise.all([
+        crm.getPropertyDefinitions("notes", fields), crm.activityLink("notes", "contacts"),
+        crm.activityLink("notes", "companies"),
+      ]);
+      if (!fields.every(name => defs.some(d => d.name === name && !d.archived && !d.calculated &&
+          !d.modificationMetadata?.readOnlyValue)) || contactLink === companyLink)
+        throw new FollowupTaskError("HubSpot note fields or associations could not be verified.", 502);
+      links.push({ id: contactId, typeId: contactLink }, { id: companyId, typeId: companyLink });
+      const fresh = await lookup(owner, taskId);
+      if (!fresh || fresh.owner !== owner || fresh.id !== taskId || fresh.contactId !== contactId ||
+          fresh.companyId !== companyId || !fresh.insights || fresh.ownershipConflict || fresh.status !== task.status)
+        throw new FollowupTaskError("The task changed. Refresh before saving.");
+    },
+    create: () => crm.createActivityOnce("notes", {
+      hs_note_body: body, hubspot_owner_id: ownerId, hs_timestamp: new Date().toISOString(),
+    }, links),
+    async verify(id) {
+      const row = await crm.readActivity("notes", id, fields);
+      if (row.id !== id || row.archived || !row.properties.hs_timestamp ||
+          row.properties.hubspot_owner_id !== ownerId ||
+          row.properties.hs_note_body?.replace(/<br\s*\/?>/gi, "<br>") !== body ||
+          !row.associations?.contacts?.results.some(r => r.id === contactId) ||
+          !row.associations?.companies?.results.some(r => r.id === companyId))
+        throw new FollowupTaskError("Check the HubSpot timeline. The note and both links could not be confirmed.", 502);
+      return row;
+    },
+  }).catch(error => {
+    if (error instanceof FollowupTaskError && !/task creation|task create|task ID|meeting/i.test(error.message))
+      throw error;
+    throw new FollowupTaskError("Note not confirmed. Check the HubSpot timeline before retrying.", 502);
+  });
+  return { verified: true, noteId: journal.task.id, reused: journal.reused };
+}

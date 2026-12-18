@@ -2,7 +2,7 @@
 
 ## Rep workflow
 
-In Worklist or Outreach, open a task assigned to you. Keep your Maqsam dialer online. A single click on **Call via Maqsam** requests a live call on the named rep's dialer. A successful request does not prove a call was answered. The existing sync reconciles final outcomes against HubSpot. A pending or uncertain request must be checked before redialing.
+In Worklist, open a task assigned to you. Keep your Maqsam dialer online. A single click on **Call via Maqsam** requests a live call on the named rep's dialer. A successful request does not prove a call was answered. The existing sync reconciles final outcomes against HubSpot. A pending or uncertain request must be checked before redialing.
 
 The first time you use **Email**, choose **Set up Gmail** from your own task. Pick your work account and approve sending in the new tab. Return to your draft and choose **Check Gmail connection** if it has not refreshed. You can also connect or disconnect in **Scheduler**. Choose the optional manager permission only if you want Abdullah to send individual emails for you.
 

@@ -2,7 +2,7 @@
 import {useState} from "react";
 import {ExternalLink} from "lucide-react";
 import type {MeetingReview, MeetingSummary} from "@/lib/meeting-feedback";
-import ui from "./OutreachHome.module.css";
+import ui from "./WorkspaceTools.module.css";
 import s from "./HookPerformance.module.css";
 
 const labels={pending:"Awaiting feedback",qualified:"Qualified",no_fit:"Not a fit",

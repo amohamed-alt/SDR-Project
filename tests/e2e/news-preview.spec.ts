@@ -7,7 +7,7 @@ test("managers can rehearse a stated need for both products without a domain, AI
   const req=route.request(),path=new URL(req.url()).pathname;
   const json=(data:object)=>route.fulfill({json:data});
   if(req.method()==="POST"){posts.push(path);return route.fulfill({status:400})}
-  if(path.endsWith("/session"))return json({actor:"manager",demo:false,ai:true});
+  if(path.endsWith("/session"))return json({actor:"manager",managerName:"Abdullah",demo:false,ai:true});
   if(path.endsWith("/ai-check"))return json({configured:true,model:"test",draft:0,dailyLimit:100,news:0,newsLimit:15,research:true});
   return json({items:[],tasks:[],total:0,after:null});
  });
@@ -54,7 +54,7 @@ test("manager compares both reps on one announcement without any channel or CRM 
     const request=route.request();
     const path=new URL(request.url()).pathname;
     if(request.method()==="POST") posts.push(path);
-    if(path.endsWith("/session"))return route.fulfill({json:{actor:"manager",demo:false,ai:true}});
+    if(path.endsWith("/session"))return route.fulfill({json:{actor:"manager",managerName:"Abdullah",demo:false,ai:true}});
     if(path.endsWith("/ai-check"))return route.fulfill({json:{configured:true,model:"test",draft:0,dailyLimit:100,news:0,newsLimit:15,research:true}});
     if(path.endsWith("/preview")){
       expect(request.postDataJSON()).toEqual({domain:"example.org",country:"AE",lang:"ar"});
@@ -65,7 +65,7 @@ test("manager compares both reps on one announcement without any channel or CRM 
     return route.fulfill({json:{items:[],tasks:[],total:0,after:null}});
   });
   await page.goto("/");
-  await expect(page.getByText(/1,650/).first()).toBeVisible();
+
   await expect(page.getByRole("button",{name:"Sign out"})).toBeVisible();
   await page.getByRole("button",{name:"Assign",exact:true}).click();
   const preview=page.locator("details").filter({hasText:"Preview without sending"});
@@ -114,7 +114,7 @@ test("a manager rehearses all four channels with one example and changes the ask
    const req=route.request(),path=new URL(req.url()).pathname;
    const json=(body:object)=>route.fulfill({json:body});
    if(req.method()==="POST")posts.push(req.postDataJSON());
-   if(path.endsWith("/session"))return json({actor:"manager",demo:false,ai:true});
+   if(path.endsWith("/session"))return json({actor:"manager",managerName:"Abdullah",demo:false,ai:true});
    if(path.endsWith("/ai-check"))return json({configured:true,model:"test",draft:0,dailyLimit:100,news:0,newsLimit:15,research:true});
    if(path.endsWith("/preview")){
     const draft={email:"Hi,\n\nAn example.\n\nMeet for 10 minutes?",subject:"Test",call:"Hi, a call opener",whatsapp:"Hi, one case",linkedin:"Hi, a peer note"};

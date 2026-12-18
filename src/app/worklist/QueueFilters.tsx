@@ -8,6 +8,7 @@ import {
   Users,
   BadgeCheck,
   Factory,
+  Globe2,
   X,
   ListFilter,
   ArrowRight,
@@ -22,9 +23,11 @@ import {
   type FilterOptions,
 } from './filters'
 import { dateFrom, type Task } from './queue'
+import { normalizeCountry } from '@/lib/country-normalization'
 import { Modal } from './ui'
 
 const facets = [
+  ['country', 'Country', Globe2],
   ['reason', 'Task type', Layers3],
   ['status', 'Lead status', BadgeCheck],
   ['industry', 'Industry', Factory],
@@ -129,12 +132,13 @@ export function QueueFilters({ initial, value, apply, close, tasks, scope, parti
     ['Next 7 days', dateFrom(1), dateFrom(7)],
   ]
   function optionsList(k: keyof FilterOptions) {
+    const term = query.trim().toLowerCase()
     const values = Array.from(new Set([...options[k], ...draft[k]])).filter((v) =>
-      v.toLowerCase().includes(query.trim().toLowerCase()),
+      v.toLowerCase().includes(term) || (k === 'country' && v === normalizeCountry(term)),
     )
     return (
       <>
-        {(k === 'company' || k === 'industry' || options[k].length > 10) && (
+        {(k === 'company' || k === 'country' || k === 'industry' || options[k].length > 10) && (
           <label className="refine-search">
             <Search size={16} />
             <input

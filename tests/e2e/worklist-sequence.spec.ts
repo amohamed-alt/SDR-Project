@@ -23,6 +23,7 @@ async function open(page: Page, attempts: number, partial = false, ai = false) {
       newsStatus:'found',newsReason:'Check the original announcement.',angle:0,angleCount:3,
     })
     if (path.endsWith('/tasks')) return reply({tasks:[task], after:null, owner:'daniel', total:1})
+    if (path.endsWith('/activity')) return reply({logged:true, activityId:'121'})
     if (path.endsWith('/worklist/history')) return reply({
       partial, messages:[],
       lastCall:{channel:'Call', direction:'Outgoing', title:'Unanswered', at:Date.now()-10000, text:'No answer on direct line'},
@@ -92,4 +93,24 @@ test('exhausted call task only creates recovery after a separate confirmation',a
   await expect(dialog).toContainText('HubSpot confirmed task 987')
   expect(posts.map(x=>x.action)).toEqual(['find','create'])
   expect(posts[1].confirm).toBe(true)
+})
+
+for (const [outcome, attempts, status] of [
+  ['wrong_number', 0, 'Wrong number · Dialing stopped'],
+  ['no_answer', 2, 'All trials done · 3 unsuccessful calls'],
+] as const) test('a confirmed ' + outcome + ' stops further outreach even while refreshed tasks are stale', async ({page}) => {
+  const { posts } = await open(page, attempts)
+  await page.getByRole('button',{name:'Choose Call',exact:true}).click()
+  await page.getByRole('button',{name:'Start call',exact:true}).click()
+  const dialog = page.getByRole('dialog',{name:/Outreach for/})
+  await dialog.getByLabel('Call outcome').selectOption(outcome)
+  await dialog.getByRole('button',{name:'Log call in HubSpot'}).click()
+  await expect(dialog).toContainText('Call logged in HubSpot')
+  await expect(dialog).toContainText(status)
+  expect(posts[0]).toMatchObject({taskId:'764', channel:'call', outcome, confirm:true})
+  await expect(dialog.getByRole('button',{name:'Schedule follow-up'})).toHaveCount(0)
+  await dialog.getByRole('button',{name:'WhatsApp',exact:true}).click()
+  await expect(dialog).toContainText(status)
+  await expect(dialog.getByRole('button',{name:'Open WhatsApp'})).toBeDisabled()
+  expect(posts.filter(post => post.confirm)).toHaveLength(1)
 })

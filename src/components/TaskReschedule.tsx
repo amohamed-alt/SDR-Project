@@ -5,7 +5,7 @@ import {CalendarClock,X} from "lucide-react";
 import type {WorkspaceTask} from "@/lib/workspace-task-types";
 import {projectedLoad} from "@/lib/workspace-queue";
 import {repHeaders,type ManagerMode} from "@/lib/rep-view";
-import ui from "./OutreachHome.module.css";
+import ui from "./WorkspaceTools.module.css";
 import s from "./WorkActions.module.css";
 import schedule from "./TaskReschedule.module.css";
 

@@ -11,7 +11,7 @@ const saudiDraft = {
 async function openContact(page: Page, language: "en" | "default" = "en") {
   const task = {
     id: "123", contactId:"41",companyId:"52",status:"NOT_STARTED",firstName: "Jordan", subject: "Follow up with the recruiting team", owner: "daniel",
-    company: "Example Group", country: "Saudi Arabia", type: "CALL", due: "2026-12-14T09:00:00Z",
+    company: "Example Group", country: "Saudi Arabia", type: "CALL", due: new Date(Date.now()-3600000).toISOString(), domain:"example.org", doNotContact:false,
     phone: "+966500000000", email: "test@example.invalid", linkedin: "https://www.linkedin.com/in/example-test/",
     whatsappOptIn: true, assignedByAbdullah: false, kind: "followup",
   };
@@ -27,7 +27,7 @@ async function openContact(page: Page, language: "en" | "default" = "en") {
       if (path === "/api/workspace/requests") return route.fulfill({ json: { items: [] } });
       if (path === "/api/workspace/tasks") return route.fulfill({ json: {
         owner: "daniel", total: 2, after: null,
-        tasks: [task, { ...task, id: "456", company: "Second Office", firstName: "Sam" }],
+        tasks: [task, { ...task, id: "456", contactId:"42", company: "Second Office", firstName: "Sam" }],
       } });
       return route.fulfill({ status: 503, json: {} });
     }
@@ -42,23 +42,25 @@ async function openContact(page: Page, language: "en" | "default" = "en") {
       const draft = { call: body, whatsapp: body, linkedin: body, email: body, subject: "Hiring" };
       if (calls.length === 1) return route.fulfill({ json: {
         draft, local: false, localChannels: ["linkedin"], newsStatus: "found",
-        source: { kind: "hiring", title: "Opening a new office", url: "https://example.invalid/news", date: "2026-12-08" },
+        source: { kind: "hiring", title: "Opening a new office", url: "https://example.org/news", date: "2026-12-08" },
       } });
       return route.fulfill({ json: { draft, local: calls.length === 2, source: null } });
     }
     unexpected.push(path);
     return route.fulfill({ status: 403, json: {} });
   });
-  await page.goto("/?rep=daniel&screen=outreach&review=contact");
-  await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
+  await page.setViewportSize({width:1440,height:900});
+  await page.goto("/worklist?rep=daniel");
+  await page.getByRole("button",{name:"View Jordan",exact:true}).click();
+  await page.getByRole("button",{name:"Start call",exact:true}).click();
   const draft = page.getByLabel("Draft", { exact: true });
   await expect(draft).toBeVisible();
-  if(language==="en") await page.getByRole("group", {name:"Draft language"}).getByRole("button",{name:"English"}).click();
+  if(language==="default") await page.getByRole("group", {name:"Draft language"}).getByRole("button",{name:"العربية"}).click();
   const name = page.getByLabel("Recipient first name", { exact: true });
   const opening = page.getByLabel("Personal opening", { exact: true });
   await expect(opening).toBeHidden();
   await page.getByText("Personalize", { exact: true }).click();
-  const step = (name: string) => page.getByRole("list", { name: "Outreach sequence" }).getByRole("button", { name, exact: true });
+  const step = (name: string) => page.getByRole("group", { name: "Outreach channel" }).getByRole("button", { name, exact: true });
   return { draft, name, opening, step, calls, unexpected };
 }
 
@@ -73,11 +75,12 @@ async function verifyWhatsAppTarget(page:Page){
   return target;
 }
 
-test("a Saudi task prepares one Arabic draft set on the first written step and keeps the destination fixed",async({page})=>{
+test("a Saudi task uses one Arabic draft set across written channels and keeps the destination fixed",async({page})=>{
   const {draft,step,calls,unexpected}=await openContact(page,"default");
   expect(calls).toEqual([]);
   await step("Email").click();
   await expect(draft).toHaveAttribute("lang","ar");
+  await page.getByRole("button",{name:"AI draft",exact:true}).click();
   await expect(draft).toHaveValue(saudiDraft.email);
   await expect(page.getByLabel("Subject",{exact:true})).toHaveValue(saudiDraft.subject);
   await expect(page.getByRole("link",{name:"Open Gmail"})).toHaveCount(0);
@@ -132,7 +135,7 @@ test("a local detail follows the editable body across channels, without leaking 
   const languages = page.getByRole("group", { name: "Draft language" });
   // Set up the Arabic opening before entering a written channel, just as for English.
   await step("Call").click();
-  await languages.getByRole("button", { name: "Arabic" }).click();
+  await languages.getByRole("button", { name: "العربية" }).click();
   await expect(opening).toHaveValue("");
   await name.fill("جود");
   await opening.fill("شكرًا على وقتك في اللقاء الأخير.");
@@ -141,14 +144,15 @@ test("a local detail follows the editable body across channels, without leaking 
   await expect(draft).not.toHaveValue(/Jamie|Thanks/);
   await languages.getByRole("button", { name: "English" }).click();
   await expect(draft).toHaveValue(/One extra line\.$/);
-  await page.getByText("Find another task", { exact: true }).click();
-  const second=page.getByRole("button", { name: /Second Office/ });
-  page.once("dialog",async dialog=>{expect(dialog.message()).toContain("Unsaved edits");await dialog.dismiss()});
-  await second.click();
+  const close = page.getByRole("button",{name:"Close outreach"});
+  page.once("dialog",async dialog=>{expect(dialog.message()).toContain("unsaved draft edits");await dialog.dismiss()});
+  await close.click();
   await expect(draft).toHaveValue(/One extra line\.$/);
   page.once("dialog",async dialog=>dialog.accept());
-  await second.click();
-  await expect(page.getByRole("heading",{name:"Sam",exact:true})).toBeVisible();
+  await close.click();
+  await page.getByRole("button",{name:"View Sam",exact:true}).click();
+  await page.getByRole("button",{name:"Start call",exact:true}).click();
+  await expect(page.getByRole("dialog",{name:"Outreach for Sam"})).toBeVisible();
   await expect(draft).not.toHaveValue(/Jamie|Thanks|One extra line/);
   expect(calls).toEqual([]);
   expect(unexpected).toEqual([]);
@@ -184,15 +188,19 @@ test("generation omits local details, protects manual edits and clears stale new
   await expect(page.getByRole("link", { name: "Opening a new office" })).toBeVisible();
   await expect(draft).toHaveValue(/Hi Jamie, Daniel here from Evalufy\. Thanks for visiting our stand\./);
   await step("LinkedIn").click();
-  await expect(page.getByText("Local draft · review the details")).toBeVisible();
+  await expect(page.getByText("Local draft",{exact:true})).toBeVisible();
   await expect(page.getByRole("link", { name: "Opening a new office" })).toHaveCount(0);
   await step("Call").click();
   await expect(page.getByRole("link", { name: "Opening a new office" })).toBeVisible();
   await research.click();
-  await expect(page.getByText("Local draft · review the details")).toBeVisible();
+  await expect(page.getByText("Local draft",{exact:true})).toBeVisible();
   await expect(page.getByRole("link", { name: "Opening a new office" })).toHaveCount(0);
-  await page.getByRole("button", { name: "AI draft", exact: true }).click();
-  await expect(page.getByText("AI draft · no news used")).toBeVisible();
-  expect(calls).toEqual([true, true, false].map(research => ({ taskId: "123", lang: "en", research })));
+  await page.getByRole("button", { name: "New angle", exact: true }).click();
+  await expect(page.getByText("AI draft",{exact:true})).toBeVisible();
+  expect(calls).toEqual([
+    { taskId:"123", lang:"en", research:true, angle:0 },
+    { taskId:"123", lang:"en", research:true, angle:0 },
+    { taskId:"123", lang:"en", research:false, alternate:true },
+  ]);
   expect(unexpected).toEqual([]);
 });

@@ -3,7 +3,7 @@ import {useEffect,useState} from "react";
 import type {WorkspaceTask} from "@/lib/workspace-task-types";
 import {repHeaders,type ManagerMode} from "@/lib/rep-view";
 import {recoverySuggestion} from "@/lib/recovery-role";
-import ui from "./OutreachHome.module.css";
+import ui from "./WorkspaceTools.module.css";
 
 type ResponseData={error?:string;options?:{id:string;label:string;detail:string}[];createdId?:string};
 export function TrialRecovery({task,wrong,mode,disabled,lock}:{

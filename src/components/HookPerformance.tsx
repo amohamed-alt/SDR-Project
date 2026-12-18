@@ -5,7 +5,7 @@ import {MeetingFeedback} from "./MeetingFeedback";
 import {caseOptions} from "@/lib/conversation-examples";
 import {replyKinds,replyLabels,type ReplyKind} from "@/lib/reply-options";
 import type {HookRow} from "@/lib/workspace-hooks";
-import styles from "./OutreachHome.module.css";
+import styles from "./WorkspaceTools.module.css";
 import css from "./HookPerformance.module.css";
 
 function count(r: HookRow,k: ReplyKind){

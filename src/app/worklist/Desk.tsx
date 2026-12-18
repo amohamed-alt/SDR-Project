@@ -1,12 +1,32 @@
 'use client'
-import Link from 'next/link'
+import dynamic from 'next/dynamic'
+import type { ComponentProps } from 'react'
+import type { OpenOnlineTask } from '@/lib/demo-reply'
+import type { ReceiptUpdate } from '@/lib/mail-repair'
+import { tabReviews } from '@/lib/channel-review'
+import { orderQueue, priorityReason } from '@/lib/workspace-queue'
+import { queueCapacity } from '@/lib/queue-capacity'
+import { reflectStop, reflectTrials } from '@/lib/trial-sequence'
+import { SendChecks } from '@/components/SendChecks'
+import { TaskReschedule } from '@/components/TaskReschedule'
+import { WorkspaceAssign } from '@/components/WorkspaceAssign'
+import { OnlineLeads } from '@/components/OnlineLeads'
+import { WorkspaceScheduler } from '@/components/WorkspaceScheduler'
+import common from '@/components/WorkspaceTools.module.css'
+import panels from './Panels.module.css'
+const ContactTools = dynamic(() => import('@/components/ContactTools').then((m) => m.ContactTools), {
+  loading: () => <p role="status">Opening contact tools…</p>,
+})
+const Reports = dynamic(() => import('./Panels').then((m) => m.Reports), {
+  loading: () => <p role="status">Opening report…</p>,
+})
 import { useEffect, useRef, useState, useMemo } from 'react'
 import { motion, AnimatePresence, MotionConfig } from 'motion/react'
 import {
   Activity,
   BriefcaseBusiness,
   ArrowDownUp,
-  ArrowUpRight,
+  Sparkles,
   Bell,
   CalendarDays,
   Check,
@@ -63,6 +83,7 @@ import Report from './Report'
 import { hiringBrief } from '@/lib/recruiting-brief'
 import { dailyOrder, matchesSignal, triggers, type Trigger } from './daily-order'
 import Profile from './Profile'
+import { createNoteDrafts } from './SaveNote'
 import { Insights } from './Insights'
 import { subscribeHiringReview } from '@/lib/rep-coach'
 import { mapQueue, type SessionActivity } from './queue'
@@ -128,10 +149,10 @@ export default function Desk({ session }: { session: WorkSession }) {
     setLocalDone,
   } = useWorkspace(session)
   const today = dateFrom()
-  const [clock, tick] = useState(0)
+  const [clock, tick] = useState(() => Date.now())
   useEffect(() => {
     const timer = setInterval(() => {
-      if (!document.hidden) tick((n) => n + 1)
+      if (!document.hidden) tick(Date.now())
     }, 30000)
     return () => clearInterval(timer)
   }, [])
@@ -139,12 +160,15 @@ export default function Desk({ session }: { session: WorkSession }) {
     readOnly = session.preview && !demo
   const owner = SDR_OWNERS[session.owner as SdrKey]?.name || session.name
   const ns = 'talentera/worklist/' + session.actor + '/' + session.owner + (session.preview ? '/preview' : '')
-  const [stars, setStars] = useState(() => demo ? [] : loadStars(ns))
+  const [stars, setStars] = useState(() => (demo ? [] : loadStars(ns)))
   const [attention, setAttention] = useState(() => {
     const query = new URLSearchParams(window.location.search)
     const id = query.get('task') || ''
-    return session.actor === 'manager' && query.get('rep') === session.owner && /^[1-9]\d{0,19}$/.test(id) ? id : ''
+    return session.actor === 'manager' && query.get('rep') === session.owner && /^[1-9]\d{0,19}$/.test(id)
+      ? id
+      : ''
   })
+  const [lane, filterLane] = useState<'calls' | 'replies'>()
   const [page, setPage] = useState<Page>(session.initialScope === 'overdue' ? 'Overdue' : 'Worklist'),
     [selected, setSelected] = useState('')
   const [side, sidebar] = useState(true),
@@ -165,15 +189,55 @@ export default function Desk({ session }: { session: WorkSession }) {
   const [modal, dialog] = useState<Dialog | null>(null),
     [busy, saving] = useState(false),
     [failure, problem] = useState('')
-  const [run, engage] = useState<{ t: Task; k: Kind; rest: Task[] } | null>(null)
+  const [run, engage] = useState<{
+    t: Task
+    k: Kind
+    rest: Task[]
+    seed?: ComponentProps<typeof Outreach>['seed']
+  } | null>(null)
   const [muted, seen] = useState(''),
     [reduced, motionOff] = useState(false),
     [compact, dense] = useState(false)
   const [toast, msg] = useState(''),
     [notes, record] = useState<Record<string, string[]>>({})
+  const [noteDrafts] = useState(createNoteDrafts)
   const [logged, log] = useState<SessionActivity[]>([]),
     mutex = useRef(false)
   const { people, tasks: all, partial } = data
+  const rep = session.owner as SdrKey
+  const mode = session.actor === 'manager' ? (session.preview ? 'simulate' : 'live') : undefined
+  const raw = useMemo(() => all.map((t) => t.raw), [all])
+  const recordMail: ReceiptUpdate = (task, mailReceipt) => {
+    setData((prev) => {
+      const index = prev.tasks.findIndex(
+        (t) =>
+          t.id === task.id &&
+          t.raw.owner === task.owner &&
+          t.raw.contactId === task.contactId &&
+          t.raw.companyId === task.companyId,
+      )
+      if (index === -1) return prev
+      const t = prev.tasks[index]
+      if (t.raw.mailReceipt === 'logged' || t.raw.mailReceipt === mailReceipt) return prev
+      const tasks = [...prev.tasks]
+      tasks[index] = { ...t, raw: { ...t.raw, mailReceipt } }
+      return { ...prev, tasks }
+    })
+  }
+  const openOnline: OpenOnlineTask = (id, review) => {
+    const t = all.find((t) => t.id === id)
+    if (!t) {
+      msg(
+        partial
+          ? 'Still loading the queue. Try again in a moment.'
+          : 'No matching open task in this worklist.',
+      )
+      return false
+    }
+    jump(t)
+    dialog({ kind: 'tools', task: t, review })
+    return true
+  }
   useEffect(
     () =>
       subscribeHiringReview((companyId, hiringReview) => {
@@ -216,14 +280,34 @@ export default function Desk({ session }: { session: WorkSession }) {
   const isList = page === 'Worklist' || segments.some((n) => page === n && n !== 'Completed')
   const applied = filterCount(advanced)
   const allOpen = page === 'Worklist' && allDates
+  const coverage = useMemo(() => {
+    const now = clock
+    const { ready, later } = orderQueue(
+      all.filter((t) => !t.day || t.day <= today).map((t) => t.raw),
+      now,
+      true,
+    )
+    // A future follow-up reserves the number even if a new-account task is due today.
+    const reservations = all.filter((t) => t.day > today && t.followup).map((t) => t.raw)
+    const handled = logged.filter((a) => a.channel === 'Call').map((a) => a.t.raw)
+    const cap = queueCapacity(ready, [...later, ...reservations], new Set(), now, handled)
+    const daily = reservations.length ? queueCapacity(ready, later, new Set(), now, handled) : cap
+    return { ...daily, queue: cap.queue, now: cap.now, held: daily.held + daily.now - cap.now }
+  }, [clock, all, today, logged])
+  const visibleLane = lane === 'calls' ? coverage.queue : lane === 'replies' ? coverage.replies : null
   const basePage = all.filter(
-    (t) => (!attention || t.id === attention) && (allOpen || inView(page, t, stars)) && (filter === 'All tasks' || inView(filter, t, stars)),
+    (t) =>
+      (!visibleLane || visibleLane.has(t.id)) &&
+      (!attention || t.id === attention) &&
+      (allOpen || inView(page, t, stars)) &&
+      (filter === 'All tasks' || inView(filter, t, stars)),
   )
   const forPage =
     trigger === 'All signals' ? basePage : basePage.filter((t) => matchesSignal(trigger, t, briefs.get(t.id)))
   const pool = applied ? forPage.filter((t) => matchesFilters(t, advanced)) : forPage
   const refine = (field: Facet) => dialog({ kind: 'filters', field })
   function applyFilters(v: Filters) {
+    filterLane(undefined)
     setAdvanced(v)
     if (page === 'Worklist' && (v.from || v.to || v.undated)) setAllDates(true)
     limit(50)
@@ -272,6 +356,15 @@ export default function Desk({ session }: { session: WorkSession }) {
         )
   const showing = page === 'Contacts' ? suggestions.map((p) => contactTasks.get(p.id)!) : tasks
   const task = showing.find((t) => t.id === selected) ?? showing[0]
+  const toolsTask =
+    modal && typeof modal === 'object' && modal.kind === 'tools'
+      ? all.find(
+          (t) =>
+            t.id === modal.task.id &&
+            t.pid === modal.task.pid &&
+            t.raw.companyId === modal.task.raw.companyId,
+        )
+      : undefined
   const expanded = modal && typeof modal === 'object' && modal.kind === 'profile' ? modal.task : undefined
   const visible = (isList || page === 'Contacts') && (!small || drawer) && !modal
   const current = run?.t ?? expanded ?? (visible ? task : undefined)
@@ -292,6 +385,7 @@ export default function Desk({ session }: { session: WorkSession }) {
       url.searchParams.delete('task')
       window.history.replaceState(window.history.state, '', url)
     }
+    filterLane(undefined)
     setPage(n)
     mobile(false)
     detail(false)
@@ -335,6 +429,10 @@ export default function Desk({ session }: { session: WorkSession }) {
     dialog({ kind: 'editor', task: t, source })
   }
   function mark(t: Task) {
+    if (!demo && !readOnly && tabReviews(t.raw, mode).length && !t.raw.trials?.replied) {
+      start(t)
+      return
+    }
     if (readOnly) {
       msg('Preview is read-only.')
       return
@@ -348,8 +446,17 @@ export default function Desk({ session }: { session: WorkSession }) {
   }
   function focus() {
     const list = (isList ? tasks : page === 'Contacts' ? showing : queue)
-      .filter((t) => (!t.day || due(t)) && readyForFocus(t.raw, session, t.type))
-      .sort(sort === 4 ? ranked : (a, b) => Number(b.urgent) - Number(a.urgent) || order(a, b))
+      .filter(
+        (t) =>
+          (demo || t.type !== 'Call' ? !t.day || due(t) : !partial && coverage.queue.has(t.id)) &&
+          readyForFocus(t.raw, session, t.type),
+      )
+      .sort(
+        (a, b) =>
+          Number(priorityReason(b.raw) === 'Scheduled callback') -
+            Number(priorityReason(a.raw) === 'Scheduled callback') ||
+          (sort === 4 ? ranked(a, b) : Number(b.urgent) - Number(a.urgent) || order(a, b)),
+      )
     if (!list.length) {
       msg('No eligible tasks are due yet. Check upcoming times and contact preferences.')
       return
@@ -357,9 +464,20 @@ export default function Desk({ session }: { session: WorkSession }) {
     start(list[0], list[0].type, list.slice(1))
   }
   function next() {
-    const t = run?.rest[0]
-    if (t) start(t, t.type, run!.rest.slice(1))
-    else engage(null)
+    if (!run) return
+    const byTaskId = new Map(all.map((t) => [t.id, t]))
+    for (const [index, item] of run.rest.entries()) {
+      const t = byTaskId.get(item.id)
+      if (!t || t.pid !== item.pid || t.raw.companyId !== item.raw.companyId) continue
+      if (
+        !readyForFocus(t.raw, session, t.type) ||
+        (!demo && t.type === 'Call' && (partial || !coverage.queue.has(t.id)))
+      )
+        continue
+      start(t, t.type, run.rest.slice(index + 1))
+      return
+    }
+    engage(null)
   }
   function remove(t: Task) {
     setData((prev) => {
@@ -379,8 +497,13 @@ export default function Desk({ session }: { session: WorkSession }) {
       if (!plan) {
         if (!demo) await write(session, 'tasks', { action: 'complete', taskId: t.id })
         remove(t)
-        msg(demo ? 'Sample task completed' : countDone !== undefined && (countDone + 1) % 10 === 0
-          ? 'Completed in HubSpot · Another 10 down. Nice work!' : 'Completed in HubSpot')
+        msg(
+          demo
+            ? 'Sample task completed'
+            : countDone !== undefined && (countDone + 1) % 10 === 0
+              ? 'Completed in HubSpot · Another 10 down. Nice work!'
+              : 'Completed in HubSpot',
+        )
       } else {
         const when = new Date(plan.day + 'T' + plan.time + ':00+03:00')
         if (!(when.getTime() > Date.now())) throw Error('Choose a future time in Riyadh.')
@@ -563,9 +686,10 @@ export default function Desk({ session }: { session: WorkSession }) {
   function profile(t: Task, expanded = false) {
     const p = byId.get(t.pid)
     if (!p) return null
+    const contact = JSON.stringify([p.id, t.raw.companyId])
     return (
       <Profile
-        key={t.id}
+        key={t.id + ':' + contact}
         session={session}
         prep={prep?.id === t.id ? prep : undefined}
         selectForPrep={() => choose(t)}
@@ -585,6 +709,7 @@ export default function Desk({ session }: { session: WorkSession }) {
         partial={partial}
         openTask={jump}
         editStatus={() => statusEditor(t)}
+        tools={() => dialog({ kind: 'tools', task: t })}
         starred={stars.includes(p.id)}
         star={() => star(p.id)}
         expand={expanded ? undefined : () => dialog({ kind: 'profile', task: t })}
@@ -592,8 +717,9 @@ export default function Desk({ session }: { session: WorkSession }) {
         start={(k) => start(t, k)}
         complete={() => mark(t)}
         create={() => editor(undefined, t)}
-        notes={notes[p.id] || []}
-        save={(v) => record((o) => ({ ...o, [p.id]: [v, ...(o[p.id] || [])] }))}
+        drafts={noteDrafts}
+        notes={notes[contact] || []}
+        save={(v) => record((o) => ({ ...o, [contact]: [v, ...(o[contact] || []).filter((note) => note !== v)] }))}
         notify={msg}
       />
     )
@@ -638,7 +764,8 @@ export default function Desk({ session }: { session: WorkSession }) {
               {t.leadLabel === 'Unknown' ? p.title || 'Status not set' : t.leadLabel}
             </small>
             <small className="row-mobile">
-              {attempt ? attempt + ' · ' : ''}{p.company || p.title} · {t.reason}
+              {attempt ? attempt + ' · ' : ''}
+              {p.company || p.title} · {t.reason}
               {brief?.badge && ' · ' + brief.badge}
             </small>
           </span>
@@ -776,17 +903,31 @@ export default function Desk({ session }: { session: WorkSession }) {
     (reduced ? 'reduce' : '')
   return (
     <MotionConfig reducedMotion={reduced ? 'always' : 'user'}>
-      <div className="twApp" id="tw-portal" onClickCapture={session.guest ? e => {
-        if (e.target instanceof Element && e.target.closest('a')) {e.preventDefault();e.stopPropagation();msg('Links are disabled in simulation.')}
-      } : undefined}>
-        {(session.teamPulse || session.guest) && <TeamPulse area={session.guest ? 'Simulation' : run ? 'Outreach' : 'Worklist'}/>}
+      <div
+        className="twApp"
+        id="tw-portal"
+        onClickCapture={
+          session.guest
+            ? (e) => {
+                if (e.target instanceof Element && e.target.closest('a')) {
+                  e.preventDefault()
+                  e.stopPropagation()
+                  msg('Links are disabled in simulation.')
+                }
+              }
+            : undefined
+        }
+      >
+        {(session.teamPulse || session.guest) && (
+          <TeamPulse area={session.guest ? 'Simulation' : run ? 'Outreach' : 'Worklist'} />
+        )}
         <div className={cls}>
           {menu && (
             <button className="mobile-shade" aria-label="Close navigation" onClick={() => mobile(false)} />
           )}
           <aside className="rail">
             <div className="brand">
-              <Logo inert={demo}/>
+              <Logo inert={demo} />
               <button className="icon nav-close" onClick={() => mobile(false)} aria-label="Close menu">
                 <X />
               </button>
@@ -829,16 +970,55 @@ export default function Desk({ session }: { session: WorkSession }) {
                   )
                 })}
               </nav>
-              {session.actor === 'manager' && <Link className="nav" href={'/?team=usage&signin=manager&rep=' + encodeURIComponent(session.owner)} prefetch={false}>
-                <UsersRound size={18}/><span>Team View</span>
-              </Link>}
+              {!demo && (
+                <nav aria-label="Tools">
+                  <div className="rail-title">Tools</div>
+                  {session.manage && (
+                    <>
+                      <button className="nav" title="Team View" onClick={() => session.manage?.('Team View')}>
+                        <UsersRound size={18} />
+                        <span>Team View</span>
+                      </button>
+                      <button className="nav" title="Assign" onClick={() => session.manage?.('Assign')}>
+                        <Layers size={18} />
+                        <span>Assign</span>
+                      </button>
+                    </>
+                  )}
+                  {(['My day', 'Goals', 'Performance', 'Ask Talentera'] as const).map((name) => {
+                    const Icon =
+                      name === 'Ask Talentera'
+                        ? Sparkles
+                        : name === 'My day'
+                          ? CalendarDays
+                          : name === 'Goals'
+                            ? Flag
+                            : ChartNoAxesCombined
+                    return (
+                      <button
+                        className="nav"
+                        key={name}
+                        title={name}
+                        onClick={() => {
+                          mobile(false)
+                          dialog({ kind: 'report', name })
+                        }}
+                      >
+                        <Icon size={18} />
+                        <span>{name}</span>
+                      </button>
+                    )
+                  })}
+                </nav>
+              )}
             </div>
             <div className="rail-base">
               <div className="footactions">
-                {!demo && <Link href={'/?rep=' + encodeURIComponent(session.owner)} title="Command Center" className="nav">
-                  <ArrowUpRight size={17} />
-                  <span>Command Center</span>
-                </Link>}
+                {!demo && (
+                  <div className={common.app + ' ' + panels.tools + ' scheduler-button'}>
+                    <WorkspaceScheduler actor={rep} managerMode={mode} />
+                  </div>
+                )}
                 <button className="icon" title="Help & shortcuts" onClick={() => dialog('help')}>
                   <CircleHelp size={17} />
                 </button>
@@ -882,7 +1062,13 @@ export default function Desk({ session }: { session: WorkSession }) {
                 <button
                   className={'sync ' + (demo || readOnly ? 'preview' : '')}
                   aria-label={demo ? 'Local preview · Sample data only' : undefined}
-                  title={demo ? 'Local preview · Sample data only' : stamp ? 'Last sync ' + stamp + ' · Refresh' : 'Refresh data'}
+                  title={
+                    demo
+                      ? 'Local preview · Sample data only'
+                      : stamp
+                        ? 'Last sync ' + stamp + ' · Refresh'
+                        : 'Refresh data'
+                  }
                   onClick={refresh}
                   disabled={loading || demo}
                 >
@@ -990,10 +1176,72 @@ export default function Desk({ session }: { session: WorkSession }) {
               </div>
             </header>
             <div className="content">
-              {attention && <div className="loadline" role="status">
-                {basePage.length ? 'Team View · Selected task' : loading ? 'Locating the selected task…' : 'This task is no longer in this view.'}
-                {' '}<button className="btn" onClick={() => go('Worklist')}>Show full worklist</button>
-              </div>}
+              {!demo && !readOnly && isList && (
+                <div className={common.app + ' ' + panels.tools + ' desk-utilities'}>
+                  {page === 'Worklist' && !allOpen && !attention && (
+                    <section className="call-coverage" aria-label="Call coverage">
+                      <span>{partial ? 'Checking numbers…' : coverage.numbers === 1 ? '1 distinct number' : coverage.numbers + ' distinct numbers'}</span>
+                      {(['calls', 'replies'] as const).map((k) => (
+                        <button
+                          key={k}
+                          type="button"
+                          aria-pressed={lane === k}
+                          disabled={partial}
+                          onClick={() => {
+                            go('Worklist')
+                            filterLane(k === lane ? undefined : k)
+                          }}
+                        >
+                          {k === 'calls'
+                            ? 'Distinct calls · ' + coverage.now
+                            : 'Replies · ' + coverage.replies.size}
+                        </button>
+                      ))}
+                      {!partial && (
+                        <small>
+                          {coverage.timed} later · {coverage.held} held
+                        </small>
+                      )}
+                    </section>
+                  )}
+                  <WorkspaceAssign
+                    owner={rep}
+                    manager={false}
+                    managerMode={mode}
+                    today={today}
+                    onChanged={refresh}
+                    lang="en"
+                  />
+                  <OnlineLeads owner={rep} openTask={openOnline} disabled={busy} />
+                  <SendChecks
+                    owner={rep}
+                    mode={mode}
+                    tasks={raw}
+                    incomplete={partial}
+                    busy={busy || !!run}
+                    onReceipt={recordMail}
+                    openTask={(id) => {
+                      const t = all.find((t) => t.id === id)
+                      if (!t) return false
+                      jump(t)
+                      start(t, t.raw.mailReceipt && t.raw.mailReceipt !== 'logged' ? 'Email' : t.type)
+                      return true
+                    }}
+                  />
+                </div>
+              )}
+              {attention && (
+                <div className="loadline" role="status">
+                  {basePage.length
+                    ? 'Team View · Selected task'
+                    : loading
+                      ? 'Locating the selected task…'
+                      : 'This task is no longer in this view.'}{' '}
+                  <button className="btn" onClick={() => go('Worklist')}>
+                    Show full worklist
+                  </button>
+                </div>
+              )}
               {error && (
                 <div className="problem" role="alert">
                   {error} <button onClick={refresh}>Retry</button>
@@ -1007,7 +1255,7 @@ export default function Desk({ session }: { session: WorkSession }) {
               {page === 'Worklist' && (
                 <Hero
                   done={countDone ?? 0}
-                    verified={!demo && !pending && !reportError && countDone !== undefined}
+                  verified={!demo && !pending && !reportError && countDone !== undefined}
                   total={(countDone ?? 0) + queue.length}
                   overdue={late.length}
                   name={session.name}
@@ -1140,6 +1388,7 @@ export default function Desk({ session }: { session: WorkSession }) {
                                   <button
                                     key={String(v)}
                                     onClick={() => {
+                                      filterLane(undefined)
                                       setAllDates(v)
                                       if (!v) setAdvanced({ ...advanced, from: '', to: '', undated: false })
                                       limit(50)
@@ -1481,6 +1730,99 @@ export default function Desk({ session }: { session: WorkSession }) {
                 {profile(modal.task, true)}
               </Modal>
             )}
+            {typeof modal === 'object' && modal?.kind === 'report' && !demo && (
+              <Modal title={modal.name} cls="desk-report" close={close}>
+                <div className={common.app + ' ' + panels.sheet}>
+                  <Reports
+                    area={modal.name}
+                    enabled={session.ai}
+                    owner={rep}
+                    revision={clock}
+                    reload={() => tick(Date.now())}
+                    plan={() => dialog({ kind: 'report', name: 'Goals' })}
+                    enter={(scope) => {
+                      go(scope === 'overdue' ? 'Overdue' : 'Worklist')
+                      if (scope === 'all') setAllDates(true)
+                      if (scope === 'today') setAdvanced({ ...blankFilters, from: today, to: today })
+                    }}
+                  />
+                </div>
+              </Modal>
+            )}
+            {typeof modal === 'object' && modal?.kind === 'tools' && !demo && (
+              <Modal title="Contact tools" cls="desk-contact" close={close}>
+                <div className={common.app + ' ' + panels.sheet}>
+                  <strong dir="auto">
+                    {byId.get(modal.task.pid)?.name} · {modal.task.raw.company}
+                  </strong>
+                  {!toolsTask && <p role="alert">This task changed. Close and refresh the worklist.</p>}
+                  {toolsTask && !readOnly && !toolsTask.raw.ownershipConflict && (
+                    <TaskReschedule
+                      task={toolsTask.raw}
+                      mode={mode}
+                      disabled={busy}
+                      lock={(value) => {
+                        mutex.current = value
+                        saving(value)
+                      }}
+                      onSaved={() => {
+                        dialog(null)
+                        refresh()
+                        msg('Task rescheduled in HubSpot')
+                      }}
+                      onComplete={() => {
+                        remove(modal.task)
+                        dialog(null)
+                        refresh()
+                        msg('Completed in HubSpot · Next call scheduled')
+                      }}
+                    />
+                  )}
+                  {toolsTask && (
+                    <ContactTools
+                      disabled={busy}
+                      task={toolsTask.raw}
+                      session={session}
+                      siblings={raw}
+                      refresh={() => {
+                        dialog(null)
+                        refresh()
+                      }}
+                      demoReview={modal.review}
+                      lock={(value) => {
+                        mutex.current = value
+                        saving(value)
+                      }}
+                      openDraft={(k, seed) => {
+                        const current = all.find((t) => t.id === modal.task.id)
+                        if (
+                          !current ||
+                          current.raw.contactId !== modal.task.raw.contactId ||
+                          current.raw.companyId !== modal.task.raw.companyId
+                        ) {
+                          msg('The contact changed. Reopen the task before drafting.')
+                          return
+                        }
+                        dialog(null)
+                        engage({ t: current, k, rest: [], seed })
+                      }}
+                      apply={(progress, stop, keys) =>
+                        setData((prev) => {
+                          const rows = prev.tasks.map((t) => t.raw)
+                          const updated =
+                            stop || keys
+                              ? reflectStop(rows, modal.task.raw.contactId, stop || '', keys)
+                              : progress
+                                ? reflectTrials(rows, toolsTask.raw, progress)
+                                : rows
+                          return { ...mapQueue(updated), partial: prev.partial }
+                        })
+                      }
+                    />
+                  )}
+                </div>
+              </Modal>
+            )}
             {typeof modal === 'object' && modal?.kind === 'editor' && (
               <TaskEditor
                 close={close}
@@ -1503,18 +1845,30 @@ export default function Desk({ session }: { session: WorkSession }) {
                   {modal.task.raw.subject}
                   <br />
                   <br />
+                  {modal.task.raw.mailReceipt && modal.task.raw.mailReceipt !== 'logged' && (
+                    <strong>
+                      Check sends first. This email is unconfirmed and will leave the review list.
+                    </strong>
+                  )}
                   This closes only this task. It won’t schedule a follow-up, send a message or log one.
                   <br />
-                  Saved HubSpot notes stay on the timeline. Session notes stay in this tab only.
-                  {modal.task.raw.contactId && modal.task.raw.companyId && all.some(
-                    (t) => t.id !== modal.task.id && t.pid === modal.task.pid &&
-                      t.raw.companyId === modal.task.raw.companyId && t.followup,
-                  ) && (
-                    <>
-                      <br />
-                      <strong>Another follow-up is open. Check Overview before scheduling another.</strong>
-                    </>
-                  )}
+                  {demo
+                    ? 'Practice notes stay in this tab only.'
+                    : 'Saved HubSpot notes stay on the timeline.'}
+                  {modal.task.raw.contactId &&
+                    modal.task.raw.companyId &&
+                    all.some(
+                      (t) =>
+                        t.id !== modal.task.id &&
+                        t.pid === modal.task.pid &&
+                        t.raw.companyId === modal.task.raw.companyId &&
+                        t.followup,
+                    ) && (
+                      <>
+                        <br />
+                        <strong>Another follow-up is open. Check Overview before scheduling another.</strong>
+                      </>
+                    )}
                 </p>
                 {failure && (
                   <p role="alert" className="problem">
@@ -1585,7 +1939,10 @@ export default function Desk({ session }: { session: WorkSession }) {
                 <p className="explain">
                   Worklist includes today’s open tasks and past deadlines. Smart views cover the full loaded
                   queue. Use the contact panel to review a message, open its channel and record the actual
-                  outcome. Stars stay on this browser and private notes stay in this tab.
+                  outcome. Stars stay on this browser.{' '}
+                  {demo || readOnly
+                    ? 'Practice notes stay in this session only.'
+                    : 'Saved notes are shared with your team on the HubSpot contact and company. Unsaved drafts stay in this session only.'}
                 </p>
                 {[
                   ['Search', 'Ctrl K'],
@@ -1624,14 +1981,20 @@ export default function Desk({ session }: { session: WorkSession }) {
           <Outreach
             key={run.t.id}
             task={run.t.raw}
+            seed={run.seed}
+            onReceipt={recordMail}
             session={session}
             prep={prep}
             channel={run.k}
             close={() => engage(null)}
-            followUp={readOnly || demo ? undefined : () => {
-              engage(null)
-              editor(undefined, run.t)
-            }}
+            followUp={
+              readOnly || demo
+                ? undefined
+                : () => {
+                    engage(null)
+                    editor(undefined, run.t)
+                  }
+            }
             next={run.rest.length ? next : undefined}
             onLogged={(complete, channel, reused) => {
               // A rep can open a call task and switch to a different channel.

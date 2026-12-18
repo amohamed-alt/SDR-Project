@@ -1,7 +1,6 @@
 import type { DashboardFilters } from "@/lib/types";
 
 export type DashboardViewTab = "overview" | "attribution" | "activities" | "quality" | "companies" | "pipeline";
-export type DashboardViewMode = "analytics" | "workspace";
 
 const TAB_VALUES = new Set<DashboardViewTab>(["overview", "attribution", "activities", "quality", "companies", "pipeline"]);
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
@@ -45,7 +44,6 @@ export function readDashboardView(search: string, defaults: DashboardFilters) {
   return {
     filters,
     tab: TAB_VALUES.has(rawTab) ? rawTab : "overview" as DashboardViewTab,
-    mode: params.get("workspace") === "1" ? "workspace" as DashboardViewMode : "analytics" as DashboardViewMode,
   };
 }
 
@@ -55,7 +53,7 @@ function setOrDelete(params: URLSearchParams, key: string, value?: string) {
   else params.delete(key);
 }
 
-export function syncDashboardView(filters: DashboardFilters, mode: DashboardViewMode, tab: DashboardViewTab) {
+export function syncDashboardView(filters: DashboardFilters, tab: DashboardViewTab) {
   if (typeof window === "undefined") return;
   const url = new URL(window.location.href);
   url.searchParams.set("from", filters.from);
@@ -67,7 +65,6 @@ export function syncDashboardView(filters: DashboardFilters, mode: DashboardView
   setOrDelete(url.searchParams, "persona", filters.persona);
   if (tab === "overview") url.searchParams.delete("tab");
   else url.searchParams.set("tab", tab);
-  if (mode === "workspace") url.searchParams.set("workspace", "1");
-  else url.searchParams.delete("workspace");
+  url.searchParams.delete("workspace");
   window.history.replaceState({}, "", url);
 }

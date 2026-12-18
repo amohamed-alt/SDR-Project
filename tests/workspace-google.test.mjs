@@ -345,6 +345,14 @@ test("Bassam signs in through Manager for reporting only", async t => {
   assert.equal(workspaceActor(req),null);
   assert.equal(outreachActor(req),null);
   assert.equal(workspaceManagerName(req),"Bassam");
+  const visit=path=>proxy(new NextRequest(origin+path,{headers:req.headers}));
+  assert.equal(visit("/worklist?signin=manager&login=success").status,200);
+  assert.equal(visit("/api/dashboard?profile=summary").status,200);
+  assert.equal(visit("/api/workspace/tasks").status,403);
+  assert.equal(visit("/api/dashboard/records").status,403);
+  const redirect=visit("/worklist?team=usage&rep=daniel");
+  assert.equal(redirect.headers.get("location"),origin+"/worklist?signin=manager");
+  assert.equal(visit("/worklist?signin=manager").status,200);
   assert.equal(repScope(req,outreachActor(req),"dial"),null);
   assert.equal((await taskApi(req,"manager",async()=>Response.json({}))).status,401);
   assert.equal((await taskApi(req,"either",async()=>Response.json({}))).status,401);

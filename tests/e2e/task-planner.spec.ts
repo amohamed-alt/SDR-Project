@@ -22,7 +22,7 @@ async function openPlanner(page: Page, failedBatch = false, size = 56, today = "
     const { pathname, searchParams } = new URL(request.url());
     if (request.method() === "GET") {
       if (pathname === "/api/workspace/session") return route.fulfill({ json: {
-        actor: "manager", demo: false, ai: false, access: { manager: true, marita: true, daniel: true },
+        actor:"manager",managerName:"Abdullah",demo: false, ai: false, access: { manager: true, marita: true, daniel: true },
       } });
       if (pathname === "/api/workspace/requests") return route.fulfill({ json: { items: [] } });
       if (pathname === "/api/workspace/plan") {

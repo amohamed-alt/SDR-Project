@@ -184,7 +184,7 @@ async function cachedReference<T>(key: string, loader: () => Promise<T>, ttlMs =
   return inflight;
 }
 
-type OutreachObject = "calls" | "communications" | "emails";
+type OutreachObject = "calls" | "communications" | "emails" | "notes";
 
 // Resolve the direction-specific, unlabeled type in this portal. Never reuse
 // reverse association IDs or attach to a convenient first custom label.

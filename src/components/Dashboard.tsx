@@ -2,6 +2,7 @@
 import { DashboardSidebar } from "./DashboardSidebar";
 
 import Image from "next/image";
+import Link from "next/link";
 import { DashboardDisclosure } from "./DashboardDisclosure";
 import { MeetingSheetEvidence } from "./MeetingSheetEvidence";
 import { MonthlyMission } from "./MonthlyMission";
@@ -24,7 +25,6 @@ import {
 import type { Drilldown } from "@/components/DrilldownDrawer";
 const DrilldownDrawer = dynamic(() => import("@/components/DrilldownDrawer").then(module => module.DrilldownDrawer));
 const DashboardRecordsTable = dynamic(() => import("@/components/DashboardRecordsTable").then(module => module.DashboardRecordsTable));
-const MaritaWorkspace = dynamic(() => import("@/components/MaritaWorkspace").then(module => module.MaritaWorkspace));
 import { DonutChart, HorizontalBars } from "@/components/dashboard/DashboardCharts";
 import {
   DrilldownHint,
@@ -38,16 +38,12 @@ import {
 } from "@/components/dashboard/DashboardPrimitives";
 import { ShareViewButton } from "@/components/ShareViewButton";
 import { readDashboardView, syncDashboardView } from "@/lib/dashboard-url-state";
-import {
-  calendarOrganizerId,
-  type CalendarOrganizerId,
-} from "@/lib/calendar-organizers";
+import { worklistHref } from "@/lib/worklist-entry";
 import type {
   ActivityRow, DashboardData, DashboardFilters,
 } from "@/lib/types";
 
 type Tab = "overview" | "attribution" | "activities" | "quality" | "companies" | "pipeline";
-type PageMode = "analytics" | "workspace";
 
 const tabs: Array<{ id: Tab; label: string; icon: LucideIcon }> = [
   { id: "overview", label: "Overview", icon: Gauge },
@@ -80,8 +76,6 @@ export function Dashboard({
   const defaults: DashboardFilters = { from: defaultStart, to: today, ownerId: owner.ownerId };
   const initialView = readDashboardView(initialSearch, defaults);
   const [activeTab, setActiveTab] = useState<Tab>(initialView.tab);
-  const [pageMode, setPageMode] = useState<PageMode>(initialView.mode);
-  const [organizerId, setOrganizerId] = useState<CalendarOrganizerId>(() => calendarOrganizerId(new URLSearchParams(initialSearch).get("organizer")));
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [refreshKey, setRefreshKey] = useState(0);
   const [drilldown, setDrilldown] = useState<Drilldown | null>(null);
@@ -89,7 +83,7 @@ export function Dashboard({
   const [applied, setApplied] = useState<DashboardFilters>(draft);
   const invalidDateRange = !draft.from || !draft.to || draft.from > draft.to;
 
-  // Restore a shareable dashboard view while preserving Google organizer/OAuth parameters.
+  // Restore the shared reporting filters and tab.
   useEffect(() => {
     const defaults: DashboardFilters = { from: defaultStart, to: today, ownerId: owner.ownerId };
     const view = readDashboardView(window.location.search, defaults);
@@ -97,13 +91,10 @@ export function Dashboard({
     setDraft(view.filters);
     setApplied(view.filters);
     setActiveTab(view.tab);
-    setPageMode(view.mode);
-    const query = new URLSearchParams(window.location.search);
-    setOrganizerId(calendarOrganizerId(query.get("organizer")));
-    syncDashboardView(view.filters, view.mode, view.tab);
+    syncDashboardView(view.filters, view.tab);
   }, [owner.ownerId, today, defaultStart]);
 
-  const { data, loading, error, requesting, refreshing } = useDashboard(applied, refreshKey, active, pageMode === "workspace" ? "workspace" : "summary", initialSnapshot);
+  const { data, loading, error, requesting, refreshing } = useDashboard(applied, refreshKey, active, "summary", initialSnapshot);
   const refreshBusy = requesting || refreshing;
   const responseTiming = data?.quality.find(metric => metric.key === "hs_time_to_first_engagement");
   const responseEligible = responseTiming?.total ?? 0;
@@ -166,25 +157,18 @@ export function Dashboard({
     const reset: DashboardFilters = { from: defaultStart, to: today, ownerId: owner.ownerId };
     setDraft(reset);
     setApplied(reset);
-    syncDashboardView(reset, pageMode, activeTab);
+    syncDashboardView(reset, activeTab);
   }
 
   function applyFilters() {
     if (invalidDateRange) return;
     setApplied(draft);
-    syncDashboardView(draft, pageMode, activeTab);
+    syncDashboardView(draft, activeTab);
   }
 
   function selectTab(tab: Tab) {
     setActiveTab(tab);
-    setPageMode("analytics");
-    syncDashboardView(applied, "analytics", tab);
-  }
-
-  function selectPageMode(mode: PageMode) {
-    setPageMode(mode);
-    if (mode === "workspace") setFiltersOpen(false);
-    syncDashboardView(applied, mode, activeTab);
+    syncDashboardView(applied, tab);
   }
 
   const kpis = data ? [
@@ -213,25 +197,21 @@ export function Dashboard({
   ] : [];
 
   return <main className="app-shell">
-    <header className="topbar"><div className="top-title"><strong>SDR Command Center</strong><span>Live HubSpot performance & attribution</span></div><div className="top-actions"><span className={"status-pill " + (data?.meta.isDemo ? "demo" : "live")}><i/>{data?.meta.isDemo ? "Demo data" : refreshBusy ? "UPDATING · HUBSPOT" : "HUBSPOT SNAPSHOT"}</span><ShareViewButton/>{pageMode === "analytics" && <button className="icon-button" onClick={() => setFiltersOpen(!filtersOpen)} aria-label="Toggle filters" aria-controls="dashboard-filters" aria-expanded={filtersOpen}><Filter size={18}/></button>}<button className="refresh-button" onClick={() => setRefreshKey((key) => key + 1)} disabled={refreshBusy}><RefreshCw size={16} className={refreshBusy ? "spin" : ""}/>{refreshBusy ? "Refreshing…" : "Refresh data"}</button></div></header>
+    <header className="topbar"><div className="top-title"><strong>SDR Command Center</strong><span>Live HubSpot performance & attribution</span></div><div className="top-actions"><span className={"status-pill " + (data?.meta.isDemo ? "demo" : "live")}><i/>{data?.meta.isDemo ? "Demo data" : refreshBusy ? "UPDATING · HUBSPOT" : "HUBSPOT SNAPSHOT"}</span><ShareViewButton/><button className="icon-button" onClick={() => setFiltersOpen(!filtersOpen)} aria-label="Toggle filters" aria-controls="dashboard-filters" aria-expanded={filtersOpen}><Filter size={18}/></button><button className="refresh-button" onClick={() => setRefreshKey((key) => key + 1)} disabled={refreshBusy}><RefreshCw size={16} className={refreshBusy ? "spin" : ""}/>{refreshBusy ? "Refreshing…" : "Refresh data"}</button></div></header>
 
     <div className="workspace">
-      <DashboardSidebar><div className="brand">{sdr === "daniel" ? <span className="evalufy-brand-mark"><Image src="/evalufy-transparent.png" sizes="176px" alt="Evalufy" width={2048} height={688} className="evalufy-logo" priority/><Image src="/evalufy-transparent.png" sizes="176px" alt="" aria-hidden="true" width={2048} height={688} className="evalufy-logo evalufy-symbol" priority/></span> : <div className="brand-logo" role="img" aria-label="Talentera ATS"/>}<span className="brand-subtitle">SDR Intelligence</span></div><div className="nav-label">MAIN</div><nav>{tabs.map(({ id, label, icon: Icon }) => <button key={id} className={pageMode === "analytics" && activeTab === id ? "active" : ""} onClick={() => selectTab(id)}><Icon size={17}/><span>{label}</span>{pageMode === "analytics" && activeTab === id && <ChevronRight size={15}/>}</button>)}</nav>{onOpenMotion ? <><div className="nav-label">ANALYSIS</div><nav><button type="button" onClick={onOpenMotion}><PhoneIncoming size={17}/><span>Inbound vs Outbound</span></button>{onOpenMaqsam ? <button type="button" onClick={onOpenMaqsam}><Phone size={17}/><span>Maqsam Calls</span></button> : null}</nav></> : null}{workspaceNavigation}<div className="nav-label owner-label">SDR OWNER</div><div className="owner-card"><div className="avatar">{owner.initials}</div><div><span>Reporting for</span><strong>{data?.meta.ownerName ?? owner.name}</strong></div><BadgeCheck size={17}/></div>{sidebarTools}<div className="sync-card"><Database size={18}/><div><strong>Reporting snapshot</strong><span>{data ? new Date(data.meta.generatedAt).toLocaleString("en-GB", { timeZone: data.meta.timezone }) + " · " + data.meta.timezone : "Loading…"}</span></div></div></DashboardSidebar>
+      <DashboardSidebar><div className="brand">{sdr === "daniel" ? <span className="evalufy-brand-mark"><Image src="/evalufy-transparent.png" sizes="176px" alt="Evalufy" width={2048} height={688} className="evalufy-logo" priority/><Image src="/evalufy-transparent.png" sizes="176px" alt="" aria-hidden="true" width={2048} height={688} className="evalufy-logo evalufy-symbol" priority/></span> : <div className="brand-logo" role="img" aria-label="Talentera ATS"/>}<span className="brand-subtitle">SDR Intelligence</span></div><div className="nav-label">MAIN</div><nav>{tabs.map(({ id, label, icon: Icon }) => <button key={id} className={activeTab === id ? "active" : ""} onClick={() => selectTab(id)}><Icon size={17}/><span>{label}</span>{activeTab === id && <ChevronRight size={15}/>}</button>)}</nav>{onOpenMotion ? <><div className="nav-label">ANALYSIS</div><nav><button type="button" onClick={onOpenMotion}><PhoneIncoming size={17}/><span>Inbound vs Outbound</span></button>{onOpenMaqsam ? <button type="button" onClick={onOpenMaqsam}><Phone size={17}/><span>Maqsam Calls</span></button> : null}</nav></> : null}{workspaceNavigation}<div className="nav-label owner-label">SDR OWNER</div><div className="owner-card"><div className="avatar">{owner.initials}</div><div><span>Reporting for</span><strong>{data?.meta.ownerName ?? owner.name}</strong></div><BadgeCheck size={17}/></div>{sidebarTools}<div className="sync-card"><Database size={18}/><div><strong>Reporting snapshot</strong><span>{data ? new Date(data.meta.generatedAt).toLocaleString("en-GB", { timeZone: data.meta.timezone }) + " · " + data.meta.timezone : "Loading…"}</span></div></div></DashboardSidebar>
 
-      <div className="content"><div className="page-title"><div><span className="eyebrow">{owner.brand.toUpperCase()} · SDR PERFORMANCE</span><h1>{pageMode === "workspace" ? `${owner.shortName} Workspace` : tabs.find((tab) => tab.id === activeTab)?.label}</h1><p>{data ? pageMode === "workspace" ? "Daily execution center · Live HubSpot data" : shortDate(data.meta.from) + " – " + shortDate(data.meta.to) + " · " + data.meta.timezone : "Loading dashboard data…"}</p></div></div>
+      <div className="content"><div className="page-title"><div><span className="eyebrow">{owner.brand.toUpperCase()} · SDR PERFORMANCE</span><h1>{tabs.find((tab) => tab.id === activeTab)?.label}</h1><p>{data ? shortDate(data.meta.from) + " – " + shortDate(data.meta.to) + " · " + data.meta.timezone : "Loading dashboard data…"}</p></div>
+          <Link className="secondary-button worklist-link" href={worklistHref({ rep: sdr })} prefetch={false}><ListTodo size={15}/>{owner.shortName} Worklist</Link>
+        </div>
 
-        <div className="page-mode-tabs"><button className={pageMode === "analytics" ? "active" : ""} onClick={() => selectPageMode("analytics")}><Gauge size={15}/><span>Analytics Dashboard</span></button><button className={pageMode === "workspace" ? "active" : ""} onClick={() => selectPageMode("workspace")}><UsersRound size={15}/><span>{owner.shortName} Workspace</span></button></div>
-
-        {pageMode === "analytics" && <div id="dashboard-filters" className={"filter-drawer " + (filtersOpen ? "open" : "")} inert={!filtersOpen}><div className="preset-row"><span>Quick range</span><button onClick={() => setPreset("today")}>Today</button><button onClick={() => setPreset("week")}>This week</button><button onClick={() => setPreset("month")}>This month</button><button onClick={() => setPreset("sinceJuly")}>Since 1 July</button></div><div className="filter-grid"><label className="filter-field"><span>From</span><input type="date" value={draft.from} onChange={(event) => setDraft({ ...draft, from: event.target.value })}/></label><label className="filter-field"><span>To</span><input type="date" value={draft.to} onChange={(event) => setDraft({ ...draft, to: event.target.value })}/></label><FilterSelect label="Country" value={draft.country ?? ""} options={data?.filterOptions.countries ?? []} onChange={(country) => setDraft({ ...draft, country })}/><FilterSelect label="Original Traffic Source" value={draft.originalSource ?? ""} options={data?.filterOptions.originalSources ?? []} onChange={(originalSource) => setDraft({ ...draft, originalSource })}/><FilterSelect label="Latest Traffic Source" value={draft.latestSource ?? ""} options={data?.filterOptions.latestSources ?? []} onChange={(latestSource) => setDraft({ ...draft, latestSource })}/><FilterSelect label="ICP Tier" value={draft.tier ?? ""} options={data?.filterOptions.tiers ?? []} onChange={(tier) => setDraft({ ...draft, tier })}/><FilterSelect label="Persona" value={draft.persona ?? ""} options={data?.filterOptions.personas ?? []} onChange={(persona) => setDraft({ ...draft, persona })}/><div className="filter-actions"><button className="secondary-button" onClick={resetFilters}>Reset</button><button className="primary-button" onClick={applyFilters} disabled={invalidDateRange}><Search size={15}/>Apply</button></div></div><p className="filter-note" role={invalidDateRange ? "alert" : undefined}>{invalidDateRange ? "Choose both dates. From must be on or before To." : "Labels are loaded from HubSpot."}</p></div>}
+        <div id="dashboard-filters" className={"filter-drawer " + (filtersOpen ? "open" : "")} inert={!filtersOpen}><div className="preset-row"><span>Quick range</span><button onClick={() => setPreset("today")}>Today</button><button onClick={() => setPreset("week")}>This week</button><button onClick={() => setPreset("month")}>This month</button><button onClick={() => setPreset("sinceJuly")}>Since 1 July</button></div><div className="filter-grid"><label className="filter-field"><span>From</span><input type="date" value={draft.from} onChange={(event) => setDraft({ ...draft, from: event.target.value })}/></label><label className="filter-field"><span>To</span><input type="date" value={draft.to} onChange={(event) => setDraft({ ...draft, to: event.target.value })}/></label><FilterSelect label="Country" value={draft.country ?? ""} options={data?.filterOptions.countries ?? []} onChange={(country) => setDraft({ ...draft, country })}/><FilterSelect label="Original Traffic Source" value={draft.originalSource ?? ""} options={data?.filterOptions.originalSources ?? []} onChange={(originalSource) => setDraft({ ...draft, originalSource })}/><FilterSelect label="Latest Traffic Source" value={draft.latestSource ?? ""} options={data?.filterOptions.latestSources ?? []} onChange={(latestSource) => setDraft({ ...draft, latestSource })}/><FilterSelect label="ICP Tier" value={draft.tier ?? ""} options={data?.filterOptions.tiers ?? []} onChange={(tier) => setDraft({ ...draft, tier })}/><FilterSelect label="Persona" value={draft.persona ?? ""} options={data?.filterOptions.personas ?? []} onChange={(persona) => setDraft({ ...draft, persona })}/><div className="filter-actions"><button className="secondary-button" onClick={resetFilters}>Reset</button><button className="primary-button" onClick={applyFilters} disabled={invalidDateRange}><Search size={15}/>Apply</button></div></div><p className="filter-note" role={invalidDateRange ? "alert" : undefined}>{invalidDateRange ? "Choose both dates. From must be on or before To." : "Labels are loaded from HubSpot."}</p></div>
 
         {data?.meta.warnings.length ? <div className="warning-banner"><AlertTriangle size={17}/><div><strong>{data.meta.isDemo ? "Demo mode" : "Data source notices"}</strong><DashboardDisclosure title={`${data.meta.warnings.length} notices · review details`}><ul>{data.meta.warnings.map((warning,index) => <li key={index}>{warning}</li>)}</ul></DashboardDisclosure></div></div> : null}
         {error && <div className="error-banner"><AlertTriangle size={20}/><div><strong>Dashboard failed to load</strong><span>{error}</span></div><button onClick={() => setRefreshKey(key => key + 1)}>Try again</button></div>}
 
-        {data && pageMode === "workspace" && <>
-          <DailyExecutionChart data={data} onOpen={showActivities}/>
-          <MaritaWorkspace data={data} filters={applied} onOpen={setDrilldown} organizerId={organizerId}/>
-        </>}
-        {data && pageMode === "analytics" && <>
+        {data && <>
           {activeTab === "overview" && <>
             <div className="kpi-grid">{[2,3,4,0].map(index => <KpiCard key={kpis[index].label} {...kpis[index]}/>)}</div>
             <DailyExecutionChart data={data} onOpen={showActivities}/>

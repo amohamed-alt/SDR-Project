@@ -17,7 +17,7 @@ import type { Ref } from "react";
 import type { WorkspaceTask } from "@/lib/workspace-task-types";
 import { GmailSettings } from "./WorkspaceGmail";
 import { CalendarReaders } from "./CalendarReaders";
-import ui from "./OutreachHome.module.css";
+import ui from "./WorkspaceTools.module.css";
 import styles from "./WorkspaceScheduler.module.css";
 
 type Slot = { date: string; time: string; durationMinutes: number; salesOwnerId: string; secondaryEmail?: string };

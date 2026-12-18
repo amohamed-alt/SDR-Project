@@ -1,6 +1,6 @@
 import type { DashboardData, DashboardFilters } from "@/lib/types";
 
-export type DashboardBrowserProfile = "summary" | "instant" | "workspace";
+export type DashboardBrowserProfile = "summary" | "instant";
 
 export type InitialDashboardSnapshot = {
   key: string;

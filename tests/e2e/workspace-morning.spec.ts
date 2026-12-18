@@ -10,7 +10,7 @@ async function dashboard(page:Page,report:unknown) {
   await page.clock.setFixedTime(new Date(day+"T07:30:00+03:00"));
   await page.route("**/api/**",route=>{
     const req=route.request(),path=new URL(req.url()).pathname;
-    if(path==="/api/workspace/session")return route.fulfill({json:{actor,demo:false,ai:false}});
+    if(path==="/api/workspace/session")return route.fulfill({json:{actor,managerName:actor==="manager"?"Abdullah":undefined,demo:false,ai:false}});
     if(path==="/api/workspace/morning"){
       reads.push(req.method());
       return route.fulfill({json:{day,enabled,report}});
@@ -31,7 +31,7 @@ async function dashboard(page:Page,report:unknown) {
     async signInAsRep(){
       actor="daniel";
       await page.reload();
-      await expect(page.getByRole("combobox",{name:"SDR",exact:true})).toBeDisabled();
+      await expect(page.getByRole("heading",{name:"My worklist"})).toBeVisible();
     },
   };
 }

@@ -5,7 +5,7 @@ import {caseOptions,forwardLine,liveResponse,responses,sampleText,type BuyerRepl
 import type {WorkspaceTask} from "@/lib/workspace-task-types";
 import type {OutreachLanguage} from "@/lib/outreach-copy";
 import {ReplyCoach} from "./ReplyCoach";
-import ui from "./OutreachHome.module.css";
+import ui from "./WorkspaceTools.module.css";
 import s from "./ConversationGuide.module.css";
 
 type Props={

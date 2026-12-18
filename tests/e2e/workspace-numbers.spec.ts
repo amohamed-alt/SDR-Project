@@ -8,7 +8,7 @@ test("new numbers suggest the call gap and skip numbers from both queues before 
   await page.route("**/api/**",async route=>{
     const req=route.request(),url=new URL(req.url());
     const owner=url.searchParams.get("owner")||"";
-    if(url.pathname.endsWith("/session"))return route.fulfill({json:{actor:"manager",demo:false,ai:false}});
+    if(url.pathname.endsWith("/session"))return route.fulfill({json:{actor:"manager",managerName:"Abdullah",demo:false,ai:false}});
     if(url.pathname.endsWith("/tasks")){
       const tasks=Array.from({length:owner==="marita"?73:1},(_,i)=>({
         ...candidate(1000+i,owner==="marita"?"+96650000"+String(i).padStart(4,"0"):"+971500000000"),owner,id:String(i+1),

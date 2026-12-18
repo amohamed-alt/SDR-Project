@@ -6,7 +6,7 @@ import type {QualityRow} from "@/lib/quality-monitor";
 import {allowedConcern,basisLabel,checks,criteria,flags,grades,concernLabels,gradeLabels,points,practiceLine,
  type Check,type Coaching,type Concern,type Grade,type ReviewEntry,type Observed} from "@/lib/quality-rubric";
 import s from "./CallReview.module.css";
-import ui from "./OutreachHome.module.css";
+import ui from "./WorkspaceTools.module.css";
 
 type Props={row:QualityRow;days:number;onSave:(entry:ReviewEntry)=>void};
 type Source=""|"recording"|"transcript"|"insufficient"|"sync";

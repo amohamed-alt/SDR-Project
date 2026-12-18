@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 
 const task = (id: string, company: string, firstName: string, country: string, due: string, followup = false) => ({
   id, company, firstName, country, due, owner: "daniel", contactId: "2" + id, companyId: "3" + id,
-  title: "Recruiter", type: "CALL", status: "NOT_STARTED", domain: "example.invalid",
+  title: "Recruiter", type: "CALL", priority: "MEDIUM", insights: true, status: "NOT_STARTED", domain: "example.invalid",
   subject: (followup ? "Follow-up · " : "[SDR · Abdullah] Call · ") + company,
   kind: followup ? "followup" : "new", assignedByAbdullah: !followup, managedNew: !followup,
   phone: "+966500000" + id, email: "sample" + id + "@example.invalid", linkedin: "",
@@ -14,168 +14,132 @@ const first = [
   task("102", "Hill Office", "Maya", "Egypt", "2026-12-15T09:00:00.000Z"),
 ];
 const last = task("104", "Palm Studio", "Ali", "UAE", "2026-12-15T10:00:00.000Z");
-const online = task("105", "Coral Foods", "Salma", "Qatar", "2026-12-16T10:00:00.000Z");
-const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
-const row = (page: Page, company: string) => page.getByRole("button", { name: new RegExp(company) });
-const country = (page: Page) => page.getByRole("combobox", { name: "Country", exact: true });
-const progress = (page: Page) => page.getByRole("progressbar", { name: "Tasks resolved in this view" });
+const online = { ...task("105", "Coral Foods", "Salma", "Qatar", "2026-12-16T10:00:00.000Z"),
+  onlineSource:true, form:{kind:"demo",product:"Evalufy",at:"2026-12-15T05:40:00Z"} };
 
-async function worklist(page: Page, writes: "forbid" | "confirm" | "reject" = "forbid", transient = false) {
-  const reads: string[] = [], leadReads: string[] = [], unexpected: string[] = [];
-  const posts: unknown[] = [];
+const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
+const view = (page: Page, firstName: string) => button(page, "View " + firstName);
+const onlineButton = (page:Page) => page.locator(".desk-utilities").getByRole("button",{name:"Online leads"});
+
+async function worklist(page: Page, mode: "normal"|"retry"|"partial" = "normal") {
+  const reads:string[]=[], leadReads:string[]=[], unexpected:string[]=[], posts:unknown[]=[];
+  let limited = mode === "retry";
   await page.clock.setFixedTime(new Date("2026-12-15T06:00:00Z"));
-  await page.route("**/api/**", route => {
-    const request = route.request();
-    const { pathname, searchParams } = new URL(request.url());
-    const send = (json: unknown) => route.fulfill({ json });
-    if (request.method() !== "GET") {
-      if (writes !== "forbid" && request.method() === "POST" && pathname === "/api/workspace/tasks") {
-        const body = request.postDataJSON();
-        posts.push(body);
-        if (body.action === "complete") return send({ completed: writes === "confirm", taskId: body.taskId });
-        if (body.action === "reschedule") return send({
-          rescheduled: true, taskId: writes === "confirm" ? body.taskId : "999", due: body.due,
-        });
+  await page.route("**/api/**",route=>{
+    const req=route.request();
+    const {pathname,searchParams}=new URL(req.url());
+    const send=(json:unknown)=>route.fulfill({json});
+    if(req.method()!=="GET"){
+      posts.push(req.postDataJSON());
+      unexpected.push(req.method()+" "+pathname);
+      return route.fulfill({status:403,json:{}});
+    }
+    if(pathname.endsWith("/session"))return send({actor:"daniel",demo:false,ai:false});
+    if(pathname.endsWith("/context"))return send({contact:"none",company:"none",count:0,notesChecked:true});
+    if(pathname.endsWith("/requests"))return send({items:[]});
+    const owner=searchParams.get("owner"), after=searchParams.get("after");
+    if(pathname==="/api/workspace/tasks"){
+      reads.push([owner,searchParams.get("scope"),searchParams.get("paging"),after??"first"].join("/"));
+      if(limited&&after){
+        limited=false;
+        return route.fulfill({status:429,json:{},headers:{"Retry-After":"1"}});
       }
-      unexpected.push(request.method() + " " + pathname);
-      return route.fulfill({ status: 403, json: {} });
+      if(mode==="partial"&&after)return route.fulfill({status:409,json:{}});
+      return send({owner,tasks:after?[last,online]:first,after:after?null:"102",total:5});
     }
-    if (pathname === "/api/workspace/session") return send({ actor: "daniel", demo: false, ai: false });
-    if (pathname === "/api/workspace/requests") return send({ items: [] });
-    if (pathname === "/api/dashboard") return send({ meta: {}, kpis: { calls: 0, connectedCalls: 0 }, dailyActivities: [] });
-    if (pathname === "/api/dashboard/meeting-sheet") return send({ status: "unavailable" });
-    const after = searchParams.get("after"), owner = searchParams.get("owner");
-    if (pathname === "/api/workspace/tasks") {
-      const scope = searchParams.get("scope");
-      reads.push([owner, scope, searchParams.get("paging"), after ?? "first"].join("/"));
-      if(transient&&after){
-        transient=false;
-        return route.fulfill({status:429,json:{error:"Try again"},headers:{"Retry-After":"1"}});
-      }
-      const tail = scope === "all" ? [last, online] : [last];
-      return send({ owner, tasks: after ? tail : first, after: after ? null : "102",
-        total: after ? tail.length : first.length + tail.length });
+    if(pathname.endsWith("/online-leads")){
+      leadReads.push(owner+"/"+(after??"first"));
+      const lead={...online,source:"ORGANIC_SEARCH",createdAt:"2026-12-14T10:00:00Z",leadStatus:"NEW"};
+      return send({owner,after:after?null:"207",scanned:after?2:7,unverified:0,
+        items:after?[{...lead,taskId:online.id},{...lead,form:undefined,firstName:"Noor",contactId:"999"}]:[]});
     }
-    if (pathname === "/api/workspace/online-leads") {
-      leadReads.push(owner + "/" + (after ?? "first"));
-      const lead = { ...online, source: "ORGANIC_SEARCH", createdAt: "2026-12-14T10:00:00Z", leadStatus: "NEW" };
-      return send({ owner, after: after ? null : "207", scanned: after ? 2 : 7, unverified: 0,
-        items: after ? [{ ...lead, taskId: online.id }, { ...lead, firstName: "Noor", contactId: "999" }] : [] });
-    }
-    return route.fulfill({ status: 503, json: {} });
+    return route.fulfill({status:503,json:{}});
   });
-  await page.goto("/?rep=daniel&screen=outreach&review=contact");
-  await expect(button(page, "Sign out")).toBeVisible();
-  await page.getByText("Find another task", { exact: true }).click();
-  await expect(page.getByText("4 of 4 shown", { exact: true })).toBeVisible();
-  return { reads, leadReads, posts, unexpected };
+  await page.goto("/worklist?rep=daniel");
+  await expect(view(page,mode==="partial"?"Maya":"Ali")).toBeVisible();
+  return {reads,leadReads,unexpected,posts};
 }
 
-test("a rate limit resumes only the current worklist page and never repeats a mutation",async({page})=>{
-  const {reads,posts,unexpected}=await worklist(page,"forbid",true);
-  expect(reads).toEqual(["daniel/today/stable/first","daniel/today/stable/102","daniel/today/stable/102"]);
+async function filterByCountry(page: Page, alias: string, label: string, count: number) {
+  await button(page,"Filter tasks").click();
+  const dialog=page.getByRole("dialog",{name:"Filter tasks"});
+  await dialog.getByRole("button",{name:"Country",exact:true}).click();
+  await dialog.getByLabel("Search filter options").fill(alias);
+  await dialog.getByRole("button",{name:label,exact:true}).click();
+  await dialog.getByRole("button",{name:"Show "+count+(count===1?" task":" tasks"),exact:true}).click();
+}
+
+test("a rate-limited page retries its own stable cursor only",async({page})=>{
+  const {reads,posts,unexpected}=await worklist(page,"retry");
+  expect(reads).toEqual(["daniel/all/stable/first","daniel/all/stable/102","daniel/all/stable/102"]);
+  await expect(view(page,"Ali")).toHaveCount(1);
   expect([...posts,...unexpected]).toEqual([]);
-  await expect(row(page,"Palm Studio")).toHaveCount(1);
 });
 
-test("country and search filters cover all HubSpot pages without manual paging", async ({ page }) => {
-  const { reads, unexpected } = await worklist(page);
-  await country(page).selectOption({ label: "Saudi Arabia" });
-  await expect(page.getByText("2 of 4 shown")).toBeVisible();
-  await expect(row(page, "Cedar Lab")).toBeVisible();
-  await expect(row(page, "Olive Works")).toBeVisible();
-  if (process.env.SDR_BRIEF_IMAGE) await page.screenshot({ path: process.env.SDR_BRIEF_IMAGE + "worklist-country.png" });
-  await country(page).selectOption({ label: "Egypt" });
-  await expect(row(page, "Hill Office")).toHaveAttribute("aria-pressed", "true");
-  await page.setViewportSize({ width: 390, height: 844 });
-  await country(page).selectOption({ label: "UAE" });
-  await expect(page.getByText("1 of 4 shown")).toBeVisible();
-  await expect(row(page, "Palm Studio")).toHaveAttribute("aria-pressed", "true");
-  await expect(country(page)).toHaveValue("United Arab Emirates");
-  const search = page.getByRole("searchbox", { name: "Search tasks" });
-  await search.fill("Cedar");
-  await button(page, "Clear country filter").click();
-  await expect(country(page)).toHaveValue("");
-  await expect(row(page, "Cedar Lab")).toHaveAttribute("aria-pressed", "true");
-  await search.fill("palm");
-  await expect(row(page, "Palm Studio")).toHaveAttribute("aria-pressed", "true");
-  await search.clear();
-  await expect(page.getByText("4 of 4 shown")).toBeVisible();
-  expect(reads).toEqual(["daniel/today/stable/first", "daniel/today/stable/102"]);
+test("a changed snapshot leaves the verified rows visible and marked partial",async({page})=>{
+  const {reads,posts}=await worklist(page,"partial");
+  await expect(page.getByText(/Partial results · 3 verified so far/)).toBeVisible();
+  await expect(page.getByText(/Could not verify the full HubSpot queue/)).toBeVisible();
+  await expect(view(page,"Ali")).toHaveCount(0);
+  expect(reads).toHaveLength(2);
+  expect(posts).toHaveLength(0);
+});
+
+test("country aliases, account search and date scope cover all HubSpot pages without writes",async({page})=>{
+  const {reads,unexpected}=await worklist(page);
+  await filterByCountry(page,"KSA","Saudi Arabia",2);
+  await expect(view(page,"Sam")).toBeVisible();
+  await expect(view(page,"Omar")).toBeVisible();
+  await expect(view(page,"Maya")).toHaveCount(0);
+  await button(page,"Filter tasks").click();
+  const dialog=page.getByRole("dialog",{name:"Filter tasks"});
+  await dialog.getByRole("button",{name:"Account",exact:true}).click();
+  await dialog.getByLabel("Search filter options").fill("olive");
+  await dialog.getByRole("button",{name:"Olive Works",exact:true}).click();
+  await dialog.getByRole("button",{name:"Show 1 task",exact:true}).click();
+  await expect(view(page,"Omar")).toBeVisible();
+  await expect(view(page,"Sam")).toHaveCount(0);
+  await button(page,"Clear filters").click();
+  await page.setViewportSize({width:390,height:844});
+  await filterByCountry(page,"UAE","United Arab Emirates",1);
+  await expect(view(page,"Ali")).toBeVisible();
+  await expect(view(page,"Sam")).toHaveCount(0);
+  await button(page,"Remove Country").click();
+  await expect(view(page,"Sam")).toBeVisible();
+  await expect(view(page,"Salma")).toHaveCount(0);
+  await button(page,"Date scope").click();
+  await button(page,"All open").click();
+  await expect(view(page,"Salma")).toBeVisible();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1)).toBe(true);
+  expect(reads).toEqual(["daniel/all/stable/first","daniel/all/stable/102"]);
   expect(unexpected).toEqual([]);
 });
 
-test("Next skips without writing and only confirmed moves and completions advance progress", async ({ page }) => {
-  const { posts, unexpected } = await worklist(page, "confirm");
-  await expect(progress(page)).toHaveAttribute("max", "4");
-  await expect(row(page, "Cedar Lab")).toHaveAttribute("aria-pressed", "true");
-  await button(page, "Next task").click();
-  await expect(row(page, "Olive Works")).toHaveAttribute("aria-pressed", "true");
-  await expect(progress(page)).toHaveAttribute("value", "0");
-  await button(page, "Reschedule").click();
-  const dialog = page.getByRole("dialog", { name: "Reschedule task" });
-  await dialog.getByRole("button", { name: "In a week" }).click();
-  await expect(dialog.getByLabel("Due date")).toHaveValue("2026-12-22");
-  await expect(dialog.getByLabel("Time in Riyadh")).toHaveValue("11:30");
-  expect(posts).toEqual([]);
-  await dialog.getByRole("button", { name: "Confirm reschedule in HubSpot" }).click();
-  await expect(page.getByText(/HubSpot confirmed reschedule · 2026-12-22 at 11:30 Riyadh/)).toBeVisible();
-  await expect(row(page, "Olive Works")).toHaveCount(0);
-  await expect(row(page, "Hill Office")).toHaveAttribute("aria-pressed", "true");
-  await expect(progress(page)).toHaveAttribute("value", "1");
-  await expect(page.getByText("3 open", { exact: true })).toBeVisible();
-  const move = { action: "reschedule", taskId: "101", expectedDue: first[1].due, due: "2026-12-22T08:30:00.000Z", confirm: true };
-  await button(page, "Mark done in HubSpot").click();
-  await expect(button(page, "Confirm completion")).toBeVisible();
-  expect(posts).toEqual([move]);
-  await button(page, "Confirm completion").click();
-  await expect(page.getByText(/HubSpot confirmed completion · Hill Office/)).toBeVisible();
-  await expect(row(page, "Hill Office")).toHaveCount(0);
-  await expect(row(page, "Palm Studio")).toHaveAttribute("aria-pressed", "true");
-  await expect(row(page, "Cedar Lab")).toBeVisible();
-  await expect(page.getByText("2 open", { exact: true })).toBeVisible();
-  await expect(page.getByText("1 done · 1 moved in this view")).toBeVisible();
-  await expect(progress(page)).toHaveAttribute("max", "4");
-  await expect(progress(page)).toHaveAttribute("value", "2");
-  expect(posts).toEqual([move, { action: "complete", taskId: "102", confirm: true }]);
-  expect(unexpected).toEqual([]);
-});
-
-test("unconfirmed HubSpot updates keep the same task selected and progress unchanged", async ({ page }) => {
-  const { posts, unexpected } = await worklist(page, "reject");
-  await button(page, "Reschedule").click();
-  const dialog = page.getByRole("dialog", { name: "Reschedule task" });
-  await dialog.getByRole("button", { name: "Confirm reschedule in HubSpot" }).click();
-  await expect(dialog.getByRole("alert")).toContainText("HubSpot did not confirm");
-  await button(page, "Close reschedule").click();
-  await button(page, "Mark done in HubSpot").click();
-  await button(page, "Confirm completion").click();
-  await expect(page.getByText(/HubSpot did not confirm completion/)).toBeVisible();
-  await expect(row(page, "Cedar Lab")).toHaveAttribute("aria-pressed", "true");
-  await expect(progress(page)).toHaveAttribute("value", "0");
-  await expect(page.getByText("4 open", { exact: true })).toBeVisible();
-  expect(posts).toHaveLength(2);
-  expect(unexpected).toEqual([]);
-});
-
-test("online leads find the linked task on a later All open page and clear stale filters", async ({ page }) => {
-  const { reads, leadReads, unexpected } = await worklist(page);
-  await country(page).selectOption({ label: "Egypt" });
-  await page.getByRole("searchbox", { name: "Search tasks" }).fill("Hill");
-  await button(page, "Online leads").click();
-  const dialog = page.getByRole("dialog", { name: "Online leads" });
-  await expect(dialog.getByText("Daniel · Online leads")).toBeVisible();
-  await expect(dialog.getByText("9 contacts checked")).toBeVisible();
-  await expect(dialog.getByText("No eligible linked task")).toBeVisible();
-  await dialog.getByRole("button", { name: "Open task" }).click();
-  await expect(dialog).not.toBeVisible();
-  await expect(row(page, "Coral Foods")).toHaveAttribute("aria-pressed", "true");
-  await expect(page.getByRole("heading", { name: "Salma", exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: "All open 5" })).toHaveAttribute("aria-pressed", "true");
-  await expect(country(page)).toHaveValue("");
-  await expect(page.getByRole("searchbox", { name: "Search tasks" })).toHaveValue("");
-  expect(leadReads).toEqual(["daniel/first", "daniel/207"]);
-  expect(reads.slice(2)).toEqual(["daniel/all/stable/first", "daniel/all/stable/102"]);
+for(const lang of ["English","Arabic"]) test("a linked form opens the later task in Contact tools with an editable "+lang+" reply",async({page})=>{
+  const {reads,leadReads,unexpected}=await worklist(page);
+  await filterByCountry(page,"Egypt","Egypt",1);
+  await onlineButton(page).click();
+  const onlineDialog=page.getByRole("dialog",{name:"Online leads"});
+  await expect(onlineDialog.getByText("9 contacts checked")).toBeVisible();
+  await expect(onlineDialog.getByText("No eligible linked task")).toBeVisible();
+  await onlineDialog.getByRole("button",{name:"Open task"}).click();
+  const tools=page.getByRole("dialog",{name:"Contact tools"});
+  await tools.getByRole("group",{name:"Guide language"}).getByRole("button",{name:lang}).click();
+  const note=tools.getByRole("note",{name:"Online request"});
+  await expect(note).toContainText("Evalufy");
+  await expect(note.getByText(/WhatsApp reply/)).toHaveCount(0);
+  await note.getByRole("button",{name:"Draft email reply"}).click();
+  const outreach=page.getByRole("dialog",{name:/Outreach for Salma/});
+  await expect(outreach.getByLabel("Subject",{exact:true})).toHaveValue(lang==="English"?/Evalufy/:/إيفاليوفاي/);
+  const draft=outreach.getByLabel("Draft",{exact:true});
+  await expect(draft).toHaveValue(lang==="English"?/refund/:/استرجاع/);
+  await expect(draft).toHaveValue(lang==="English"?/Daniel\nEvalufy$/:/دانيال\nإيفاليوفاي$/);
+  await draft.fill("Save these edits");
+  page.once("dialog",d=>d.dismiss());
+  await outreach.getByRole("button",{name:"Back to queue"}).click();
+  await expect(draft).toHaveValue("Save these edits");
+  expect(leadReads).toEqual(["daniel/first","daniel/207"]);
+  expect(reads).toHaveLength(2);
   expect(unexpected).toEqual([]);
 });
 
@@ -195,7 +159,7 @@ test("online forms separate product checks, repeat submissions and existing work
    return route.fulfill({json:{owner:"daniel",items,after:!after&&view==="forms"?"600":null,scanned:5,unverified:0}});
  });
  await page.setViewportSize({width:390,height:840});
- await button(page,"Online leads").click();
+ await onlineButton(page).click();
  const d=page.getByRole("dialog",{name:"Online leads"});
  await expect(d.getByRole("button",{name:"Forms · 90 days"})).toHaveAttribute("aria-pressed","true");
  await expect(d.getByText("Check product",{exact:true})).toHaveCount(1);
@@ -215,137 +179,4 @@ test("online forms separate product checks, repeat submissions and existing work
  await expect(d.getByText("Possible repeat",{exact:true})).toHaveCount(0);
  expect(views).toEqual(["forms","forms","forms","forms","all"]);
  expect(posts).toHaveLength(0);expect(unexpected).toEqual([]);
-});
-
-test("a checked product request can seed a local email in the linked task without sending or granting WhatsApp",async({page})=>{
- const {unexpected,posts}=await worklist(page);
- const lead={...online,form:{kind:"demo",product:"Evalufy",at:"2026-12-15T05:40:00Z"},taskId:online.id,leadStatus:"NEW",source:"Organic Search"};
- await page.route("**/api/workspace/online-leads?**",route=>route.fulfill({json:{items:[lead],owner:"daniel",after:null,scanned:1,unverified:0}}));
- await page.route("**/api/workspace/tasks?**",route=>route.fulfill({json:{tasks:[lead],owner:"daniel",total:1,after:null}}));
- await page.setViewportSize({width:390,height:840});
- await button(page,"Online leads").click();
- const dialog=page.getByRole("dialog",{name:"Online leads"});
- await dialog.getByRole("button",{name:"Open task"}).click();
- const note=page.getByRole("note",{name:"Online request"});
- await expect(note).toContainText("Evalufy");
- await expect(note.getByText(/WhatsApp reply/)).toHaveCount(0);
- await note.getByRole("button",{name:"Draft email reply"}).click();
- await expect(page.getByLabel("Subject",{exact:true})).toHaveValue(/Evalufy/);
- const draft=page.getByLabel("Draft",{exact:true});
- await expect(draft).toHaveValue(/refund/);
- await expect(draft).toHaveValue(/Daniel\nEvalufy$/);
- await expect(page.getByRole("status").filter({hasText:"Nothing sent"})).toBeVisible();
- await draft.fill("Save these edits");
- page.once("dialog",d=>d.dismiss());
- await note.getByRole("button",{name:"Draft email reply"}).click();
- await expect(draft).toHaveValue("Save these edits");
- await page.getByRole("group",{name:"Draft language"}).getByRole("button",{name:"Arabic"}).click();
- await note.getByRole("button",{name:"Draft email reply"}).click();
- await expect(draft).toHaveValue(/سلمى/);
- await expect(draft).toHaveValue(/دانيال\nإيفاليوفاي$/);
- expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
- expect(posts).toHaveLength(0);
- expect(unexpected).toEqual([]);
-});
-
-test("an earlier task arriving mid-scan stays discoverable under country and type filters without losing an edited draft",async({page})=>{
- const {posts,unexpected}=await worklist(page);
- let release!:()=>void;
- const pending=new Promise<void>(resolve=>{release=resolve});
- const pages:string[]=[];
- await page.route("**/api/workspace/tasks?**",async route=>{
-  const req=route.request(),u=new URL(req.url());
-  if(req.method()!=="GET"||u.searchParams.get("scope")!=="all")return route.fallback();
-  const after=u.searchParams.get("after");
-  pages.push(after||"first");
-  if(after)await pending;
-  const tail=[
-    task("103","Grove Place","Zain","Egypt","2026-12-15T05:00:00.000Z",true),
-    task("104","Old Town","Noor","KSA","2026-12-15T06:30:00.000Z",true),
-    task("105","River Lane","Adam","Saudi Arabia","2026-12-15T06:30:00.000Z",true),
-    task("106","Green Field","May","KSA","2026-12-15T06:40:00.000Z")
-  ];
-  return route.fulfill({json:{owner:"daniel",tasks:after?tail:first,total:after?4:7,after:after?null:"102"}});
- });
- try{
-  await button(page,"All open").click();
-  await expect(page.getByText("3 of 3 shown",{exact:true})).toBeVisible();
-  await country(page).selectOption({label:"Saudi Arabia"});
-  await page.getByRole("group",{name:"Task types"}).getByRole("button",{name:/Follow-up/}).click();
-  await expect(row(page,"Olive Works")).toHaveAttribute("aria-pressed","true");
-  const pos=page.getByLabel("Worklist position");
-  await expect(pos).toContainText("1 of 1 loaded");
-  await expect(button(page,"Next task")).toBeDisabled();
-  await expect(button(page,"Back to first")).toHaveCount(0);
-  const compose=page.getByLabel("Draft",{exact:true});
-  await compose.fill("Edited line waiting for review");
-  release();
-  await expect(page.getByText("3 of 7 shown",{exact:true})).toBeVisible();
-  await expect(pos).toContainText("3 of 3");
-  await expect(pos).toContainText("2 unopened above");
-  await expect(row(page,"Olive Works")).toHaveAttribute("aria-pressed","true");
-  await expect(compose).toHaveValue("Edited line waiting for review");
-  page.once("dialog",async d=>{expect(d.message()).toMatch(/Unsaved edits/);await d.dismiss()});
-  await button(page,"Open earlier task").click();
-  await expect(compose).toHaveValue("Edited line waiting for review");
-  page.once("dialog",d=>d.accept());
-  await button(page,"Open earlier task").click();
-  await expect(row(page,"Old Town")).toHaveAttribute("aria-pressed","true");
-  await expect(pos).toContainText("1 of 3");
-  await expect(pos).toContainText("1 unopened");
-  await button(page,"Next task").click();
-  await expect(row(page,"River Lane")).toHaveAttribute("aria-pressed","true");
-  await button(page,"Next task").click();
-  await expect(pos).toContainText("3 of 3");
-  await expect(pos).toContainText("All opened");
-  await button(page,"Back to first").click();
-  await expect(row(page,"Old Town")).toHaveAttribute("aria-pressed","true");
-  await expect(progress(page)).toHaveAttribute("value","0");
-  expect(pages).toEqual(["first","102"]);
-  expect([...posts,...unexpected]).toEqual([]);
- }finally{release()}
-});
-
-test("changing filters never claims a completion or counts a card outside the visible slice",async({page})=>{
- const {reads,unexpected,posts}=await worklist(page);
- const pos=page.getByLabel("Worklist position");
- await expect(pos).toContainText("1 of 4");
- await expect(pos).toContainText("3 unopened");
- await page.setViewportSize({width:390,height:844});
- await row(page,"Palm Studio").click();
- await expect(pos).toContainText("2 unopened above");
- await country(page).selectOption({label:"UAE"});
- await expect(pos).toContainText("1 of 1");
- await expect(button(page,"Next task")).toBeDisabled();
- await country(page).selectOption({label:"All countries"});
- await expect(pos).toContainText("2 unopened above");
- await button(page,"Open earlier task").click();
- await expect(row(page,"Olive Works")).toHaveAttribute("aria-pressed","true");
- await expect(pos).toContainText("2 of 4");
- await expect(progress(page)).toHaveAttribute("value","0");
- expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+2)).toBe(true);
- await button(page,"Refresh").click();
- await expect(page.getByText("4 of 4 shown",{exact:true})).toBeVisible();
- await expect(pos).toContainText("3 unopened");
- expect(reads.length).toBe(4);
- expect([...posts,...unexpected]).toEqual([]);
-});
-
-test("a failed page never turns the end of the loaded rows into a finished list",async({page})=>{
- const {posts,unexpected}=await worklist(page);
- await page.route("**/api/workspace/tasks?**",async route=>{
-  const req=route.request(),u=new URL(req.url());
-  if(req.method()!=="GET"||u.searchParams.get("scope")!=="overdue")return route.fallback();
-  if(u.searchParams.has("after"))return route.fulfill({status:403,json:{}});
-  return route.fulfill({json:{owner:"daniel",tasks:first,total:7,after:"102"}});
- });
- await button(page,"Overdue").click();
- await expect(page.getByText(/Only part of the list loaded/)).toBeVisible();
- await button(page,"Next task").click();
- await button(page,"Next task").click();
- await expect(page.getByLabel("Worklist position")).toContainText("3 of 3 loaded");
- await expect(button(page,"Next task")).toBeDisabled();
- await expect(button(page,"Back to first")).toHaveCount(0);
- await expect(page.getByLabel("Worklist position")).not.toContainText("All opened");
- expect([...posts,...unexpected]).toEqual([]);
 });

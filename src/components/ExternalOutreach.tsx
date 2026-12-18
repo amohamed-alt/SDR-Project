@@ -7,7 +7,7 @@ import {safeLinkedInProfileUrl} from "@/lib/linkedin-profile";
 import {repHeaders,type ManagerMode} from "@/lib/rep-view";
 import type {WorkspaceTask} from "@/lib/workspace-task-types";
 import {WorkspaceLog} from "./WorkspaceLog";
-import ui from "./OutreachHome.module.css";
+import ui from "./WorkspaceTools.module.css";
 import s from "./WorkspaceLog.module.css";
 import action from "./ExternalAction.module.css";
 

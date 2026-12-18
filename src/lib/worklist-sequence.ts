@@ -36,8 +36,11 @@ export function canRecoverContact(task: WorkspaceTask) {
 }
 
 export function channelStatus(task: WorkspaceTask, history: WorklistHistory, channel: MessageStep) {
-  if (task.trials?.[channel] || (channel === 'email' && task.mailReceipt === 'logged')) return 'Logged here'
-  if (channel === 'email' && task.mailReceipt) return 'Check receipt'
+  // Gmail records delivery before the HubSpot write. Only the CRM receipt
+  // confirms logging, even if the trial journal already shows a send.
+  if (channel === 'email' && task.mailReceipt)
+    return task.mailReceipt === 'logged' ? 'Logged here' : 'Check receipt'
+  if (task.trials?.[channel]) return channel === 'email' ? 'Sent' : 'Logged here'
   const proof = history.coverage?.[channel]
   if (proof === 'logged') return 'Logged'
   if (proof === 'sent') return 'Sent'

@@ -42,8 +42,8 @@ for (const [rep, expectedEmail] of [
       if (request.method() !== "GET") return route.abort();
       return reply({ items: [], dailyActivities: [], status: "unavailable", enabled: false });
     });
-    await page.goto("/?signin=manager&rep=" + rep + "&screen=outreach&review=contact");
-    await expect(page.getByRole("region", { name: "Manager controls" })).toContainText("Live");
+    await page.goto("/worklist?signin=manager&rep=" + rep);
+    await page.getByRole("button",{name:"Open live worklist"}).click();
     await page.getByRole("button", { name: "Scheduler", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Scheduler settings" });
     await expect(dialog).toContainText(expectedEmail);

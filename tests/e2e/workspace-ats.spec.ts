@@ -3,8 +3,8 @@ import { test, expect } from "@playwright/test";
 for (const status of ["preview", "protected", "insufficient"] as const) {
   test("manager ATS search shows safe, scoped evidence in simulation · " + status, async ({ page }) => {
     const ats = { vendor: "", status: "", careerUrl: "", evidenceUrl: "", linked: true };
-    const task = { id: "17", companyId: "8", owner: "daniel", company: "Example", firstName: "Sam", subject: "Call",
-      domain: "example.org", country: "Kuwait", type: "CALL", phone: "+96500000000", due: "2026-12-01T12:00:00Z", ats };
+    const task = { id: "17", companyId: "8", contactId:"33", doNotContact:false, status:"NOT_STARTED", owner: "daniel", company: "Example", firstName: "Sam", subject: "Call",
+      domain: "example.org", country: "Kuwait", type: "CALL", phone: "+96500000000", due: new Date(Date.now()-3600000).toISOString(), ats };
     const careerUrl = "https://career2.successfactors.eu/career?company=TestEmployer&site=VjItMjA";
     const vendor = "SAP SuccessFactors";
     const result = status === "insufficient" ? {
@@ -18,8 +18,8 @@ for (const status of ["preview", "protected", "insufficient"] as const) {
     await page.route("**/api/**", route => {
       const req = route.request(), path = new URL(req.url()).pathname;
       if (req.method() !== "GET") posts.push(path);
-      if (path.endsWith("/session")) return route.fulfill({ json: { actor: "manager", ai: true } });
-      if (path.endsWith("/tasks")) return route.fulfill({ json: { tasks: [task], owner: task.owner, total: 1 } });
+      if (path.endsWith("/session")) return route.fulfill({ json: { actor: "manager", managerName:"Abdullah", ai: true } });
+      if (path.endsWith("/tasks")) return route.fulfill({ json: { tasks: [task], owner: task.owner, total: 1, after:null } });
       if (path.endsWith("/ats")) {
         expect(req.headers()["x-workspace-mode"]).toBe("simulate");
         expect(req.headers()["x-workspace-owner"]).toBe(task.owner);
@@ -27,12 +27,14 @@ for (const status of ["preview", "protected", "insufficient"] as const) {
       }
       return route.fulfill({ json: { items: [] } });
     });
-    await page.goto("/?signin=manager&rep=daniel&screen=outreach&review=contact");
+    await page.goto("/worklist?rep=daniel&signin=manager");
+    await page.getByRole("button",{name:"Preview without writes"}).click();
+    await page.getByRole("button",{name:"View Sam"}).click();
+    await page.getByRole("button",{name:"Contact tools"}).click();
     const panel = page.getByRole("region", { name: "Company hiring tools" });
-    await expect(panel.getByRole("button",{name:"Search ATS & save"})).toBeVisible();
-    await page.getByRole("button",{name:"Start simulation",exact:true}).click();
+    await expect(panel.getByRole("button",{name:"Search ATS & save"})).toHaveCount(0);
     await expect(panel).toContainText("Real search");
-    await expect(panel).toContainText("Enable live actions");
+    await expect(panel).toContainText("Open live worklist");
     await panel.getByRole("button", { name: "Search ATS" }).click();
     const links = panel.getByRole("link");
     await expect(links).toHaveCount(1);
@@ -58,13 +60,13 @@ for (const status of ["preview", "protected", "insufficient"] as const) {
 
 test("the rep sees the linked company, requests one ATS lookup and gets a verified update without a Save step", async ({ page }) => {
   const ats = { vendor: "", status: "", careerUrl: "", evidenceUrl: "", linked: true };
-  const task = { id: "17", companyId: "8", owner: "daniel", company: "Example", firstName: "Sam", subject: "Call",
-    domain: "example.org", country: "Saudi Arabia", type: "CALL", phone: "+966500000001", due: "2026-12-01T12:00:00Z", ats };
+  const task = { id: "17", companyId: "8", contactId:"33", doNotContact:false, status:"NOT_STARTED", owner: "daniel", company: "Example", firstName: "Sam", subject: "Call",
+    domain: "example.org", country: "Saudi Arabia", type: "CALL", phone: "+966500000001", due: new Date(Date.now()-3600000).toISOString(), ats };
   let lookups = 0;
   await page.route("**/api/workspace/**", route => {
     const req = route.request(), path = new URL(req.url()).pathname;
     if (path.endsWith("/session")) return route.fulfill({ json: { actor: task.owner, ai: true } });
-    if (path.endsWith("/tasks")) return route.fulfill({ json: { tasks: [task], owner: task.owner, total: 1 } });
+    if (path.endsWith("/tasks")) return route.fulfill({ json: { tasks: [task], owner: task.owner, total: 1, after:null } });
     if (path.endsWith("/ats")) {
       lookups++;
       expect(req.method()).toBe("POST");
@@ -76,10 +78,9 @@ test("the rep sees the linked company, requests one ATS lookup and gets a verifi
     }
     return route.fulfill({ json: { items: [] } });
   });
-  await page.goto("/");
-  await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
-  await page.getByRole("button", { name: "Outreach", exact: true }).click();
-  await page.getByRole("button", { name: "Review a contact", exact: true }).click();
+  await page.goto("/worklist");
+  await page.getByRole("button",{name:"View Sam"}).click();
+  await page.getByRole("button",{name:"Contact tools"}).click();
   const panel = page.getByRole("region", { name: "Company hiring tools" });
   await expect(panel).toContainText("auto-save");
   expect(lookups).toBe(0);

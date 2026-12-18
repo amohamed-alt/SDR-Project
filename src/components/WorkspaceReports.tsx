@@ -24,7 +24,7 @@ const iso = (date: Date) => date.toISOString().slice(0, 10);
 const dateLabel = (date: string, options: Intl.DateTimeFormatOptions = { day: "numeric", month: "short" }) =>
   asDate(date).toLocaleDateString("en-GB", { ...options, timeZone: "UTC" });
 const period = ({ from, to }: Range) => from === to ? dateLabel(from) : dateLabel(from) + " – " + dateLabel(to);
-const details = (rep: SdrKey | "comparison", range: Range) => "?" + new URLSearchParams({ acq: rep, view: "core", ...range });
+const details = (rep: SdrKey | "comparison", range: Range) => "/?" + new URLSearchParams({ acq: rep, view: "core", ...range });
 const meeting = (data: SdrSummary) => data.meetingSheet?.status === "unavailable" ? undefined : data.meetingPerformance;
 
 function useReport(url: string, revision: number) {

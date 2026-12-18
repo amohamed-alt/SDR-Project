@@ -43,14 +43,17 @@ import { WorkspaceGmail } from '@/components/WorkspaceGmail'
 import { WorkspaceLog } from '@/components/WorkspaceLog'
 import { TrialRecovery } from '@/components/TrialRecovery'
 import { callAttemptLabel, canRecoverContact } from '@/lib/worklist-sequence'
+import { summarizeTrials } from '@/lib/trial-sequence'
+import type { ReceiptUpdate } from '@/lib/mail-repair'
 import { CommentField, SyncedComment, useCallComment } from '@/components/CallComment'
 import { HiringEditor } from '@/components/HiringBrief'
 import { hiringBrief, firstTouch, hiringDraft } from '@/lib/recruiting-brief'
 import { MessageCoach } from '@/components/MessageCoach'
 import { defaultOpening, messageOption } from '@/lib/message-options'
-import original from '@/components/OutreachHome.module.css'
+import sharedTools from '@/components/WorkspaceTools.module.css'
 import type { WorkSession } from './Gate'
 import { ContactBrief, readGeneration, type Generation, type Prep } from './ContactPrep'
+import { DraftExtras, useDraftExtras } from './DraftExtras'
 import s from './Outreach.module.css'
 
 const channels = { Call: 'call', Email: 'email', LinkedIn: 'linkedin', WhatsApp: 'whatsapp' } as const
@@ -59,15 +62,17 @@ const channelNames = { call: 'Call', email: 'Email', linkedin: 'LinkedIn', whats
 type Props = {
   session: WorkSession
   prep?: Prep
+  seed?: { lang: OutreachLanguage; draft: Partial<DraftSet> }
   task: WorkspaceTask
   channel: keyof typeof channels
   close: () => void
   onLogged: (complete: boolean, channel: keyof typeof channels, reused?: boolean) => void
+  onReceipt?: ReceiptUpdate
   next?: () => void
   followUp?: () => void
 }
 type OpenMessage = ReturnTicket & { active?: PendingMessage }
-type Draft = { text: DraftSet; source?: Generation; edited?: boolean; held?: boolean }
+type Draft = { text: DraftSet; source?: Generation; edited?: boolean; held?: Channel[]; changes?: Channel[] }
 
 function restricted(task: WorkspaceTask, session: WorkSession) {
   if (session.actor === 'demo') return 'This sample has no access to live outreach.'
@@ -85,7 +90,7 @@ function restricted(task: WorkspaceTask, session: WorkSession) {
   if (reviewTaskNote(task))
     return 'Check the task note for a contact restriction or wrong number before continuing.'
   if (task.trials?.replied || task.trials?.evidenceUnavailable)
-    return 'Outreach is paused. Review the reply in the original workspace before continuing.'
+    return 'Outreach is paused. Review the reply in Contact tools on this profile.'
   if (
     task.trials?.wrong ||
     task.trials?.exhausted ||
@@ -93,7 +98,7 @@ function restricted(task: WorkspaceTask, session: WorkSession) {
   )
     return 'This sequence has stopped. Check the number and attempts before continuing.'
   if (productReview(task.form, task.owner))
-    return 'Check which product this contact requested in the original workspace first.'
+    return 'Check the requested product in Contact tools on this profile first.'
   if (/@(?:[a-z0-9-]+\.)*(?:talentera\.com|evalufy\.com|bayt\.net|bayt\.com)$/i.test(task.email))
     return 'Outreach to an internal work address is unavailable.'
   return ''
@@ -265,7 +270,13 @@ function PracticeCall({ complete }: { complete: () => void }) {
   )
 }
 
-function OutreachDialog({ session, task, channel, close, onLogged, next, followUp, prep }: Props) {
+function OutreachDialog({ session, task: opened, channel, close, onLogged, onReceipt, next, followUp, prep, seed }: Props) {
+  // The queue refresh is asynchronous. Stop on this contact immediately when
+  // the confirmed outcome closes the sequence, even if another channel is open.
+  const [callStop, setCallStop] = useState<'wrong' | 'exhausted' | 'review'>()
+  const task = callStop === 'wrong' || callStop === 'exhausted'
+    ? { ...opened, trials: { ...(opened.trials ?? summarizeTrials([])), [callStop]: true } }
+    : opened
   const demo = session.actor === 'demo'
   const mode: ManagerMode | undefined = session.preview
     ? 'simulate'
@@ -277,11 +288,12 @@ function OutreachDialog({ session, task, channel, close, onLogged, next, followU
   const [current, setCurrent] = useState<Channel>(channels[channel])
   const step = pending?.channel ?? current
   const external = step === 'whatsapp' || step === 'linkedin'
-  const [lang, setLang] = useState<OutreachLanguage>(prep?.lang ?? 'en')
-  const [versions, setVersions] = useState(() => ({
-    en: fallback(task, 'en'),
-    ar: fallback(task, 'ar'),
-  }))
+  const [lang, setLang] = useState<OutreachLanguage>(seed?.lang ?? prep?.lang ?? 'en')
+  const [versions, setVersions] = useState(() => {
+    const initial = { en: fallback(task, 'en'), ar: fallback(task, 'ar') }
+    if (seed) initial[seed.lang] = { edited: true, text: { ...initial[seed.lang].text, ...seed.draft } }
+    return initial
+  })
   const [example, setExample] = useState({ en: false, ar: false })
   const [writing, setWriting] = useState(false)
   const [busy, lock] = useState(false)
@@ -290,20 +302,26 @@ function OutreachDialog({ session, task, channel, close, onLogged, next, followU
   const [ctaTest, setCtaTest] = useState<import('@/lib/cta-test').CtaReceipt>()
   const [replace, setReplace] = useState<false | 'angle' | 'research' | 'prepared'>(false)
   const [logged, setLogged] = useState<Channel[]>([])
+  const [replayed, setReplayed] = useState<Channel[]>([])
   const [dialedAt, setDialed] = useState(0)
   const comment = useCallComment()
   const [receipt, setReceipt] = useState(task.mailReceipt)
   const notifiedEmail = useRef(task.mailReceipt === 'logged')
+  const sentHere = useRef(false)
   const controller = useRef<AbortController | null>(null)
   const dialog = useRef<HTMLDialogElement>(null)
   const reduced = useReducedMotion()
   const saved = versions[lang]
   const prepared = prep?.lang === lang ? prep.draft : undefined
-  const version: Draft = !saved.edited && !saved.held && !saved.source && prepared ? prepared : saved
-  const draft = version.text
+  const version: Draft = !saved.edited && !saved.held?.includes(step) && !saved.source && prepared ? prepared : saved
+  const extras = useDraftExtras(version.text, lang)
+  const draft = extras.draft
   const previous = version.source
   const local =
     previous?.local || previous?.localChannels?.includes(step) || previous?.newsChannels?.includes(step)
+  const evidence = local && previous && !previous.newsChannels?.includes(step) && previous.source
+    ? { ...previous, source: null, newsReason: 'This channel uses a local draft without the news source.' }
+    : previous
   const source = version.edited
     ? 'Edited draft'
     : !previous
@@ -320,7 +338,9 @@ function OutreachDialog({ session, task, channel, close, onLogged, next, followU
     .slice(0, 2)
     .map((word) => word[0])
     .join('')
-  const paused = demo ? '' : restricted(task, session)
+  const paused = demo ? '' : callStop === 'review'
+    ? 'Call already logged. Reopen this task from the refreshed queue to check the outcome.'
+    : restricted(task, session)
   const recovery = !demo && !session.preview && session.owner === task.owner && canRecoverContact(task)
   const blocked = demo ? '' : unavailable(task, step)
   const email = step === 'email'
@@ -341,7 +361,15 @@ function OutreachDialog({ session, task, channel, close, onLogged, next, followU
   const alreadyTouched = loggedHere || (step !== 'call' && task.trials?.[step] && !hasReceipt)
   const waiting = Boolean(dialedAt && !logged.includes('call'))
   const canGenerate = session.ai && !!task.company && !waiting && !hasReceipt
-  const canLeave = () => !busy && (!comment.dirty || window.confirm('Discard your unsaved call comment? Cancel to keep editing.'))
+  const canLeave = () => {
+    if (busy) return false
+    if (comment.dirty) return window.confirm('Discard your unsaved call comment? Cancel to keep editing.')
+    if (waiting) return window.confirm('The call is not confirmed in HubSpot yet. Stop checking and close?')
+    const unsaved = (!pending && !logged.length && !receipt && extras.personalized) ||
+      Object.values(versions).some(v => v.changes?.some(c =>
+      !logged.includes(c) && c !== pending?.channel && !(c === 'email' && receipt)))
+    return !unsaved || window.confirm('Discard your unsaved draft edits? Cancel to keep editing.')
+  }
   const closeDialog = () => {
     if (canLeave()) close()
   }
@@ -362,12 +390,23 @@ function OutreachDialog({ session, task, channel, close, onLogged, next, followU
 
   function record(c: Channel, reused?: boolean) {
     setLogged((items) => (items.includes(c) ? items : [...items, c]))
+    if (reused) setReplayed((items) => [...items, c])
     if (!session.preview) onLogged(false, channelNames[c], reused)
   }
+  function recordCall(outcome?: string, reused?: boolean) {
+    if (reused || !outcome) setCallStop('review')
+    else if (outcome === 'wrong_number') setCallStop('wrong')
+    else if (['busy', 'voicemail', 'no_answer'].includes(outcome) && (task.trials?.attempts ?? 0) >= 2)
+      setCallStop('exhausted')
+    record('call', reused)
+  }
   function edit(key: keyof DraftSet, value: string) {
+    const raw = key === 'subject' ? value : extras.unformat(key, value)
     setVersions((prev) => {
       const base = prev[lang].edited ? prev[lang] : version
-      return { ...prev, [lang]: { ...base, edited: true, text: { ...base.text, [key]: value } } }
+      const c = key === 'subject' ? 'email' : key
+      const changes = base.changes?.includes(c) ? base.changes : [...(base.changes ?? []), c]
+      return { ...prev, [lang]: { ...base, changes, edited: true, text: { ...base.text, [key]: raw } } }
     })
     setReplace(false)
     inform('')
@@ -375,8 +414,8 @@ function OutreachDialog({ session, task, channel, close, onLogged, next, followU
   // Do not swap the text after an external handoff, Gmail review or call
   // starts. The user should always log the exact text that was reviewed.
   function holdDraft() {
-    if (prep && !saved.held && !saved.edited)
-      setVersions((prev) => ({ ...prev, [lang]: { ...version, held: true } }))
+    if (prep && !saved.held?.includes(step) && !saved.edited && !prepared)
+      setVersions((prev) => ({ ...prev, [lang]: { ...version, held: [...(version.held ?? []), step] } }))
   }
   async function generate(research = false, confirmed = false) {
     if (
@@ -503,7 +542,7 @@ function OutreachDialog({ session, task, channel, close, onLogged, next, followU
           </div>
           <OutreachContext task={task} />
           {prep && !pending && !paused && !waiting && (
-            <ContactBrief task={task} prep={prep} source={previous} compact />
+            <ContactBrief task={task} prep={prep} source={evidence} compact />
           )}
           <div className={s.channels} role="group" aria-label="Outreach channel">
             {(Object.keys(channels) as (keyof typeof channels)[]).map((label) => {
@@ -531,7 +570,8 @@ function OutreachDialog({ session, task, channel, close, onLogged, next, followU
           </div>
           {external && !pending && (paused || blocked || alreadyTouched) && <ExternalAction channel={step} />}
           {recovery ? (
-            <div className={original.app + ' ' + s.operations}>
+            <div className={sharedTools.app + ' ' + s.operations}>
+              {logged.includes('call') && <p role="status" className={s.success}>Call logged in HubSpot. The task stays open.</p>}
               <TrialRecovery task={task} wrong={!!task.trials?.wrong} disabled={busy} mode={mode} lock={lock} />
             </div>
           ) : paused ? (
@@ -539,7 +579,7 @@ function OutreachDialog({ session, task, channel, close, onLogged, next, followU
               {paused}
             </p>
           ) : pending ? (
-            <div className={original.app + ' ' + s.operations}>
+            <div className={sharedTools.app + ' ' + s.operations}>
               <ReturnedMessage
                 key={pending.channel}
                 task={task}
@@ -554,7 +594,7 @@ function OutreachDialog({ session, task, channel, close, onLogged, next, followU
           ) : alreadyTouched ? (
             <p className={s.success} role="status">
               <CheckCircle2 size={18} />
-              {loggedHere
+              {loggedHere && !replayed.includes(step)
                 ? channelNames[step] + ' logged in HubSpot. The task stays open.'
                 : channelNames[step] + ' already recorded. Check the timeline before contacting again.'}
             </p>
@@ -604,6 +644,9 @@ function OutreachDialog({ session, task, channel, close, onLogged, next, followU
                       onClick={() => {prep.setMeeting(false);setCtaTest(undefined)}}>Reply</button>
                   </div>
                 </div>
+              )}
+              {!hasReceipt && !internal && (
+                <DraftExtras task={task} lang={lang} step={step} extras={extras} disabled={locked} edit={edit} />
               )}
               {!hasReceipt && !internal && (
                 <HiringEditor
@@ -681,12 +724,12 @@ function OutreachDialog({ session, task, channel, close, onLogged, next, followU
                   )}
                 </div>
               </div>
-              {!prep && previous?.newsStatus && <p className={s.note} role="status">
-                {previous.source && publicAtsLink(previous.source.url) && (
-                  <><a target="_blank" rel="noreferrer" href={publicAtsLink(previous.source.url)}>{previous.source.title}</a>
-                  {' · '}{previous.source.date}{' · '}</>
+              {!prep && evidence?.newsStatus && <p className={s.note} role="status">
+                {evidence.source && publicAtsLink(evidence.source.url) && (
+                  <><a target="_blank" rel="noreferrer" href={publicAtsLink(evidence.source.url)}>{evidence.source.title}</a>
+                  {' · '}{evidence.source.date}{' · '}</>
                 )}
-                {previous.newsReason}
+                {evidence.newsReason}
               </p>}
               {external && (
                 <div className={s.external} onClickCapture={holdDraft}>
@@ -705,7 +748,7 @@ function OutreachDialog({ session, task, channel, close, onLogged, next, followU
                           This contact has already consented to WhatsApp messages.
                         </label>
                       )}
-                      <div className={original.app + ' ' + s.operations}>
+                      <div className={sharedTools.app + ' ' + s.operations}>
                         <ExternalOutreach
                           key={step}
                           task={details}
@@ -745,7 +788,7 @@ function OutreachDialog({ session, task, channel, close, onLogged, next, followU
                   }}
                 />
               )}
-              {prepared && (version.edited || version.held) && !previous && !replace && !waiting && !hasReceipt && (
+              {prepared && (version.edited || version.held?.includes(step)) && !previous && !replace && !waiting && !hasReceipt && (
                 <div className={s.replace}>
                   Kept your current draft.
                   <button type="button" disabled={locked} onClick={() => setReplace('prepared')}>Review prepared drafts</button>
@@ -819,7 +862,7 @@ function OutreachDialog({ session, task, channel, close, onLogged, next, followU
                 </>
               ) : (
                 !external && (
-                  <div className={original.app + ' ' + s.operations} onClickCapture={holdDraft}>
+                  <div className={sharedTools.app + ' ' + s.operations} onClickCapture={holdDraft}>
                     {call ? (
                       <>
                         <MaqsamCallButton
@@ -828,9 +871,9 @@ function OutreachDialog({ session, task, channel, close, onLogged, next, followU
                           phone={task.phone}
                           country={task.country}
                           managerMode={mode}
-                          className={original.primary}
+                          className={sharedTools.primary}
                           disabled={locked || waiting || internal}
-                          onPending={lock}
+                          onPending={(pending) => { if (pending) prep?.dialing(); lock(pending) }}
                           onAccepted={() => setDialed(Date.now())}
                         />
                         <small>
@@ -841,17 +884,21 @@ function OutreachDialog({ session, task, channel, close, onLogged, next, followU
                     ) : email && (href || hasReceipt) ? (
                       <WorkspaceGmail
                         ctaTest={ctaTest}
-                        task={task}
+                        task={receipt ? { ...task, mailReceipt: receipt } : task}
                         draft={draft}
                         lang={lang}
                         managerMode={mode}
                         onPending={lock}
                         disabled={locked || internal || !href}
+                        onSent={(reused) => { sentHere.current = !reused }}
                         onReceipt={(_, value) => {
                           setReceipt(value)
+                          onReceipt?.(task, value)
                           if (value === 'logged' && !notifiedEmail.current) {
                             notifiedEmail.current = true
-                            onLogged(false, 'Email')
+                            // Reading an existing receipt should refresh the
+                            // queue without creating a second session activity.
+                            onLogged(false, 'Email', !sentHere.current)
                           }
                         }}
                       />
@@ -869,7 +916,7 @@ function OutreachDialog({ session, task, channel, close, onLogged, next, followU
             !logged.includes('call') &&
             (call || waiting) &&
             !unavailable(task, 'call') && (
-              <div hidden={!call} className={original.app + ' ' + s.operations} onClickCapture={holdDraft} onChangeCapture={holdDraft}>
+              <div hidden={!call} className={sharedTools.app + ' ' + s.operations} onClickCapture={holdDraft} onChangeCapture={holdDraft}>
                 <WorkspaceLog
                   key={dialedAt}
                   comment={comment}
@@ -882,16 +929,16 @@ function OutreachDialog({ session, task, channel, close, onLogged, next, followU
                   lock={lock}
                   logged={false}
                   dialedAt={dialedAt}
-                  mark={(_, reused) => record('call', reused)}
+                  mark={recordCall}
                 />
               </div>
             )}
           {call && !session.preview && loggedHere && (
-            <div className={original.app + ' ' + s.operations}>
+            <div className={sharedTools.app + ' ' + s.operations}>
               <SyncedComment task={task} comment={comment} mode={mode} disabled={locked} lock={lock} />
-              {followUp && (
+              {followUp && !paused && (
                 <>
-                  <button type="button" className={original.secondary} disabled={locked || comment.dirty} onClick={followUp}>
+                  <button type="button" className={sharedTools.secondary} disabled={locked || comment.dirty} onClick={followUp}>
                     Schedule follow-up
                   </button>
                   <small>Creates a separate task. The current task stays open until you complete it.</small>

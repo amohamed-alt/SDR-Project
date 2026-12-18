@@ -5,7 +5,7 @@ import type {WorkspaceTask} from "@/lib/workspace-task-types";
 import type {ManagerMode} from "@/lib/rep-view";
 import {reviewEvent,reviewList} from "@/lib/channel-review";
 import {mailToCheck,repairMailLog,type ReceiptUpdate} from "@/lib/mail-repair";
-import ui from "./OutreachHome.module.css";
+import ui from "./WorkspaceTools.module.css";
 import s from "./SendChecks.module.css";
 
 type Props={

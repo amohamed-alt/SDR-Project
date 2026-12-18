@@ -9,7 +9,7 @@ import {
   MapPin,
   Maximize2,
   Phone,
-  Plus,
+  SlidersHorizontal,
   Star,
   Users,
   Factory,
@@ -44,6 +44,7 @@ import { CareerJourney } from './CareerIntel'
 import { RepTools } from './RepTools'
 import { CallWindow } from './InsightPlan'
 import { sizeLabel } from './filters'
+import { SaveNote, type createNoteDrafts } from './SaveNote'
 import { hubLink } from './model'
 
 type Props = {
@@ -54,6 +55,7 @@ type Props = {
   partial: boolean
   openTask: (task: Task) => void
   editStatus: () => void
+  tools: () => void
   p: Person
   t: Task
   receipts: SessionActivity[]
@@ -65,6 +67,7 @@ type Props = {
   complete: () => void
   create: () => void
   notes: string[]
+  drafts: ReturnType<typeof createNoteDrafts>
   save: (v: string) => void
   notify: (msg: string) => void
 }
@@ -76,6 +79,7 @@ export default function Profile({
   partial,
   openTask,
   editStatus,
+  tools,
   starred,
   star,
   expand,
@@ -84,14 +88,14 @@ export default function Profile({
   complete,
   create,
   notes,
+  drafts,
   save,
   session,
   prep,
   selectForPrep,
   notify,
 }: Props) {
-  const [tab, select] = useState('Overview'),
-    [text, setText] = useState('')
+  const [tab, select] = useState('Overview')
   const [history, setHistory] = useState<ContactHistory | null>(null),
     [error, setError] = useState(false),
     [retry, request] = useState(0)
@@ -102,7 +106,9 @@ export default function Profile({
   const record = demo ? '' : hubLink(contactUrl || taskUrl)
   const disabled = !!(doNotContact || ownershipConflict || !contactId || !companyId)
   const I = typeIcon[channel]
-  const draftChannel = ({ Call: 'call', Email: 'email', WhatsApp: 'whatsapp', LinkedIn: 'linkedin' } as const)[channel]
+  const draftChannel = (
+    { Call: 'call', Email: 'email', WhatsApp: 'whatsapp', LinkedIn: 'linkedin' } as const
+  )[channel]
   const followups = others.filter((o) => o.followup)
   const next = [
     ...followups.filter((o) => o.raw.due && !due(o)),
@@ -235,7 +241,10 @@ export default function Profile({
                 <button
                   key={k}
                   aria-pressed={channel === k}
-                  onClick={() => { setChannel(k); if (prep) selectForPrep() }}
+                  onClick={() => {
+                    setChannel(k)
+                    if (prep) selectForPrep()
+                  }}
                   aria-label={'Choose ' + k}
                   title={k}
                 >
@@ -278,6 +287,12 @@ export default function Profile({
           Follow-up
         </button>
       </div>
+      {!demo && (
+        <button className="btn contact-tools" onClick={tools}>
+          <SlidersHorizontal size={14} />
+          Contact tools
+        </button>
+      )}
       <LayoutGroup id={expand ? 'inspector' : 'expanded'}>
         <div className="tabs subtabs">
           {['Overview', 'Messages', 'Activity', 'Notes'].map((n) => (
@@ -300,13 +315,25 @@ export default function Profile({
           )
         ) : tab === 'Overview' ? (
           <>
-            {!demo && reviewTaskNote(t.raw) && <div role="status" className="problem">
-              <strong>Review the contact restriction or wrong number before continuing.</strong>
-              <p dir="auto">{t.raw.context}</p>
-            </div>}
-            {prep && <ContactBrief task={t.raw} prep={prep} choose={selectForPrep}
-              channel={readyForFocus(t.raw, session, channel) &&
-                (draftChannel === 'call' || !t.raw.trials?.[draftChannel]) ? draftChannel : undefined}/>}
+            {!demo && reviewTaskNote(t.raw) && (
+              <div role="status" className="problem">
+                <strong>Review the contact restriction or wrong number before continuing.</strong>
+                <p dir="auto">{t.raw.context}</p>
+              </div>
+            )}
+            {prep && (
+              <ContactBrief
+                task={t.raw}
+                prep={prep}
+                choose={selectForPrep}
+                channel={
+                  readyForFocus(t.raw, session, channel) &&
+                  (draftChannel === 'call' || !t.raw.trials?.[draftChannel])
+                    ? draftChannel
+                    : undefined
+                }
+              />
+            )}
             {timeline}
             <TaskHiringBrief task={t.raw} />
             {(linked || demo) && <CareerJourney task={t.raw} />}
@@ -454,27 +481,15 @@ export default function Profile({
             )}
             {tab === 'Notes' && (
               <div className="notes">
-                <textarea
-                  aria-label="Session note"
-                  className="text"
-                  placeholder="Private note for this session…"
-                  value={text}
-                  onChange={(e) => setText(e.target.value)}
-                />
-                <button
-                  className="btn"
-                  disabled={!text.trim()}
-                  onClick={() => {
-                    save(text.trim())
-                    setText('')
+                <SaveNote
+                  drafts={drafts}
+                  task={t.raw}
+                  session={session}
+                  saved={(value) => {
+                    save(value)
+                    request((n) => n + 1)
                   }}
-                >
-                  <Plus size={15} />
-                  Add session note
-                </button>
-                <p className="noticeText">
-                  Only visible in this tab. Use the activity log for a HubSpot note.
-                </p>
+                />
                 {notes.map((n, i) => (
                   <article dir="auto" key={i}>
                     {n}
@@ -482,7 +497,7 @@ export default function Profile({
                 ))}
               </div>
             )}
-            {history?.lastNote ? (
+            {history?.lastNote && notes[0] === history.lastNote.note ? null : history?.lastNote ? (
               <div className="insight">
                 <h4>Latest HubSpot note</h4>
                 <p dir="auto">{history.lastNote.note}</p>
