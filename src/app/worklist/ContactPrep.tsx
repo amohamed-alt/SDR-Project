@@ -13,6 +13,7 @@ import type { WorkSession } from './Gate'
 import s from './ContactPrep.module.css'
 
 export type Generation = Partial<NewsResult> & {
+  opportunity?: string
   intelligence?: PersonalizeEvidence & { news: NewsResult }
   draft: DraftSet
   questions?: ReplyQuestions

@@ -114,6 +114,12 @@ function Review({ result }: { result: Generation }) {
   return (
     <>
       <Evidence result={result} />
+      {result.opportunity && (
+        <div className={s.hook}>
+          <small>Opportunity to explore · Based on job title</small>
+          <p dir="auto">{result.opportunity}</p>
+        </div>
+      )}
       {result.brief && (
         <div className={s.hook}>
           <small>Suggested angle · {result.brief.basis}</small>
