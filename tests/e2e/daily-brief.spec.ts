@@ -22,11 +22,12 @@ test("daily brief opens real queue selections, separates goals and keeps sign-in
   return route.fulfill({json:{items:[],tasks:[],total:0}});
  });
  await page.goto("/?from=2026-12-01&to=2026-12-13");
+ await page.getByRole("button",{name:"My day",exact:true}).click();
  await expect(page.getByRole("heading",{name:/7 meetings to review today/i})).toBeVisible();
  await expect(page.getByRole("heading",{name:"Who’s next?"})).toBeVisible();
  await expect(page.getByText("12 / 40")).toBeVisible();
  await expect(page.getByText("23 / 75")).toBeVisible();
- await expect(page.getByRole("button",{name:"Sign out"})).toBeVisible();
+ await expect(page.getByRole("dialog",{name:"My day"})).toBeVisible();
  await expect(page.locator("[data-sdr-workspace]")).toHaveAttribute("lang","en");
  await page.evaluate(()=>document.fonts.ready);
  for(const width of [1440,1280,1024,390,320]){
@@ -45,12 +46,14 @@ test("daily brief opens real queue selections, separates goals and keeps sign-in
 });
 
 test("the English workspace opens each report and keeps search in the toolbar",async({page})=>{
+ await page.route("**/api/workspace/session",r=>r.fulfill({json:{actor:"marita",demo:false,ai:false}}));
  await page.goto("/");
  await expect(page.getByRole("button",{name:"Team",exact:true})).toHaveCount(0);
- await page.getByRole("button",{name:"Open GTM command palette"}).click();
- await expect(page.getByRole("dialog",{name:"GTM command palette"})).toBeVisible();
+ await page.getByRole("button",{name:"Search workspace"}).click();
+ await expect(page.getByRole("dialog")).toBeVisible();
  await page.keyboard.press("Escape");
  for(const [tab,heading] of [["Goals",/ goals$/i],["Performance",/Call performance/i]] as const){
+  await page.setViewportSize({width:1440,height:900});
   await page.getByRole("button",{name:tab,exact:true}).click();
   await expect(page.getByRole("heading",{name:heading,level:1})).toBeVisible();
   await expect(page.locator("main h2").first()).toBeVisible();
@@ -59,5 +62,6 @@ test("the English workspace opens each report and keeps search in the toolbar",a
    if(process.env.SDR_BRIEF_IMAGE)await page.screenshot({path:process.env.SDR_BRIEF_IMAGE+tab+width+".png",fullPage:true});
    expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
   }
+  await page.keyboard.press("Escape");
  }
 });

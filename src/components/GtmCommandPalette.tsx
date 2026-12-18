@@ -27,8 +27,8 @@ type Command = {
 };
 
 const COMMANDS: Command[] = [
-  { label: "SDR Command Center", description: "Open the live SDR analytics dashboard", href: "/", keywords: "dashboard analytics sdr overview", icon: BarChart3 },
-  { label: "Daily SDR Workspace", description: "Jump directly to the execution workspace", href: "/?workspace=1", keywords: "workspace tasks meetings daily execution", icon: UsersRound },
+  { label: "SDR Command Center", description: "Open the live SDR analytics dashboard", href: "/?acq=marita", keywords: "dashboard analytics sdr overview", icon: BarChart3 },
+  { label: "Worklist", description: "Open daily tasks and outreach", href: "/worklist", keywords: "workspace tasks meetings daily execution", icon: UsersRound },
   { label: "Account Intelligence", description: "Research and inspect account-level intelligence", href: "/account-intelligence", keywords: "account intelligence research company", icon: BrainCircuit },
   { label: "Best Accounts", description: "Open prioritized accounts and ranking signals", href: "/best-accounts", keywords: "best accounts ranking priority signals", icon: Sparkles },
   { label: "Prospecting", description: "Open the GTM prospecting workspace", href: "/prospecting", keywords: "prospecting leads linkedin salesnav", icon: Target },

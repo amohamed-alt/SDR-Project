@@ -27,9 +27,6 @@
       "@/components/Dashboard": [
         "./src/components/DashboardShell.tsx"
       ],
-      "@/components/MaritaWorkspace": [
-        "./src/components/MaritaWorkspaceCountry.tsx"
-      ],
       "@/*": [
         "./src/*"
       ]

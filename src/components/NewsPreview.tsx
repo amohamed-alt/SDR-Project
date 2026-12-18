@@ -8,7 +8,7 @@ import {workedReply} from "@/lib/worked-reply";
 import {ExternalLink,Mail,MessageCircle,Search,Phone,MessagesSquare} from "lucide-react";
 import {repBrand,repLabel,type DraftSet,type OutreachLanguage} from "@/lib/outreach-copy";
 import {localOpening} from "@/lib/local-opening";
-import styles from "./OutreachHome.module.css";
+import styles from "./WorkspaceTools.module.css";
 
 const markets=[
  ["AE","UAE"],["SA","Saudi Arabia"],["EG","Egypt"],

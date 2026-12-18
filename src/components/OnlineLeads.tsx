@@ -7,7 +7,7 @@ import {repLabel} from "@/lib/outreach-copy";
 import type {WorkspaceOnlineLeadsResponse} from "@/lib/workspace-task-types";
 import {attentionLabels,formSummary,productReview,possibleRepeats,sortEnquiries} from "@/lib/inbound-evidence";
 import local from "./OnlineLeads.module.css";
-import ui from "./OutreachHome.module.css";
+import ui from "./WorkspaceTools.module.css";
 
 type View="forms"|"all";
 type Filter="all"|"demo"|"product"|"repeats"|"activity"|"no-task";

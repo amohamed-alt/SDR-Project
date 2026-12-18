@@ -225,12 +225,13 @@ test("production coverage smoke authenticates protected acquisition reads", asyn
   assert.equal((workflow.match(/x-acquisition-owner-token: \$OWNER_TOKEN/g) || []).length, 2);
 });
 
-test("today task queue and full task drawer expose WhatsApp for associated contacts", async () => {
-  const workspace = await read("src/components/MaritaWorkspace.tsx");
+test("worklist and full task drawer expose WhatsApp for reachable contacts", async () => {
+  const workspace = await read("src/app/worklist/Outreach.tsx");
   const drawer = await read("src/components/DashboardRecordColumns.tsx");
 
-  assert.match(workspace, /function TaskQueueItem/);
-  assert.match(workspace, /row\.relatedContactId && row\.relatedContactHasPhone && <WhatsAppQuickAction contactId=\{row\.relatedContactId\}/);
+  assert.match(workspace, /WhatsApp: 'whatsapp'/);
+  assert.match(workspace, /channel === 'whatsapp'/);
+  assert.match(workspace, /maqsamPhone\(task\.phone, task\.country\)/);
   assert.match(drawer, /row\.type === "Task" && row\.relatedContactId && row\.relatedContactHasPhone && <WhatsAppQuickAction contactId=\{row\.relatedContactId\}/);
 });
 

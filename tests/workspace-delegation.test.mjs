@@ -17,6 +17,7 @@ const fake={
     'contactId:"3",companyId:"8",type:id==="9"?"EMAIL":"CALL",trials:id==="10"?{replied:true}:undefined,status:"NOT_STARTED",phone:"+12025550125",email:"",doNotContact:false});',
   "hubspot":"export const activityIds=async()=>[];",
   "worklist-status":"export const readWorklistStatus=async(owner,taskId)=>({owner,taskId}),updateWorklistStatus=async(owner,taskId)=>({owner,taskId});",
+  "worklist-note":"export const saveWorklistNote=async(owner,input)=>({owner,taskId:input.taskId});",
   "maqsam-calls":"export const listMaqsamCalls=async()=>[];",
   "workspace-copy-ai":"export const draftTask=async task=>({owner:task.owner});",
   "workspace-hooks":"export const trackTouch=async()=>{},trackOutcome=async()=>false; export const records=[]; export const rememberDraft=async(task,lang,result)=>records.push([task.id,task.owner,lang,result]);",
@@ -47,6 +48,7 @@ const online=await import("../src/app/api/workspace/online-leads/route.ts");
 const phones=await import("../src/app/api/workspace/phones/route.ts");
 const handoff=await import("../src/app/api/workspace/handoff/route.ts");
 const statusApi=await import("../src/app/api/workspace/worklist/status/route.ts");
+const noteApi=await import("../src/app/api/workspace/worklist/note/route.ts");
 aliases.deregister();
 
 async function setup(t){
@@ -81,6 +83,22 @@ function request(cookie,headers={},body,query=""){
   });
 }
 const post=(name,cookie,headers,body=bodies[name])=>routes[name].POST(request(cookie,headers,body));
+
+test("contact notes require explicit confirmation and an authenticated live rep scope",async t=>{
+  const {manager,rep,logs}=await setup(t);
+  const note={taskId:"1",contactId:"3",companyId:"8",body:"Call after the meeting",confirm:true};
+  const save=(cookie,headers,input={})=>noteApi.POST(request(cookie,headers,{...note,...input}));
+  assert.equal((await save(null,live)).status,401);
+  assert.equal((await save(rep,live)).status,403);
+  assert.equal((await save(manager,sim)).status,403);
+  assert.equal((await save(manager,{})).status,403);
+  for (const bad of [{owner:"marita"},{confirm:false},{body:" "},{body:"a".repeat(4001)},{companyId:""},{contactId:"01"}])
+    assert.equal((await save(rep,{},bad)).status,400);
+  assert.deepEqual(await (await save(rep,{})).json(),{owner:"daniel",taskId:"1"});
+  assert.deepEqual(await (await save(manager,scope("live","marita"))).json(),{owner:"marita",taskId:"1"});
+  assert.ok(logs.some(([,entry])=>entry.owner==="marita"&&entry.mode==="live"&&entry.action==="note"));
+  assert.ok(!JSON.stringify(logs).includes(note.body));
+});
 
 test("contact status needs a signed rep or explicit live delegation, with read-only simulation",async t=>{
   const {manager,rep,logs}=await setup(t);

@@ -1,5 +1,13 @@
 # Daily SDR workspace
 
+Open **[/worklist](https://sdr.dashboardtalentera.tech/worklist)** to sign in. Saved daily links resolve to this same screen. A manager chooses a rep and either preview or live access. A performance-only account opens reporting directly. The guest simulation uses sample data.
+
+- **Call coverage** shows distinct numbers in the loaded daily queue. Choose **Distinct calls** or **Replies** to narrow the list. Wait for a full sync before starting the call list.
+- **Contact tools** opens preferences, reply review, research, phone lookup, calendar and scheduling for the selected person. **Reschedule** offers an eligible caller the option to finish today and schedule another call.
+- **Notes → Save to HubSpot** verifies the selected task and both CRM associations. Practice notes stay local. **Check sends** is available for unresolved handoffs and eligible Gmail log repairs. A handoff or a skipped task does not count as a send.
+- **Team View** and **Assign** are manager tools. Delegated calls, email and bookings remain tied to the selected rep, mode and sender permissions.
+
+
 ## Review the inventory
 
 Abdullah can open **Assign → Inventory review → Review open tasks and net-new companies**. Keep the section open during a scan. Reopening it resumes from the last completed batch. **Run again** starts a fresh scan. The report reads both open portfolios and keeps the last complete snapshot on the dashboard server. It does not edit, reassign or reschedule records.
@@ -30,7 +38,7 @@ Workspace requests have their own counter. Set `OPENAI_WORKSPACE_DAILY_LIMIT` to
 
 ### Team View
 
-Abdullah can open Team View from the Worklist sidebar or the Team tab. The activity panel uses signed identities. It records first and last use, latest area and approximate active foreground time, with a 90-second idle cutoff. Guests use a separate 20-minute session with synthetic data. Daily aggregates are encrypted in workspace storage. The rolling view covers 14 Riyadh dates and removes older entries at the next update. The manager can check both open queues on demand. Ownership flags and potential contact issues require review. Neither the check nor the balance suggestion modifies CRM data.
+Abdullah can open Team View from the Worklist sidebar or the manager menu. The activity panel uses signed identities. It records first and last use, latest area and approximate active foreground time, with a 90-second idle cutoff. Guests use a separate 20-minute session with synthetic data. Daily aggregates are encrypted in workspace storage. The rolling view covers 14 Riyadh dates and removes older entries at the next update. The manager can check both open queues on demand. Ownership flags and potential contact issues require review. Neither the check nor the balance suggestion modifies CRM data.
 
 The AI panel counts draft attempts, reuse, failures and reported tokens. Its Luna estimate applies standard text rates before discounts. It excludes search, other tools and unreported tokens. Check the provider account for actual spend and remaining credit.
 

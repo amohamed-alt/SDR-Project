@@ -4,7 +4,7 @@ const profile="https://www.linkedin.com/in/sample-sam";
 const task={owner:"daniel",id:"72",companyId:"81",contactId:"51",company:"North Demo",firstName:"Saud",
   title:"Talent manager",country:"Saudi Arabia",phone:"+966500000000",email:"example@example.invalid",
   linkedin:"https://www.linkedin.com/in/sample-saud",doNotContact:false,emailOptOut:false,type:"CALL",kind:"new",
-  status:"NOT_STARTED",subject:"Check contact details",ats:{linked:true},due:new Date().toISOString()};
+  status:"NOT_STARTED",subject:"Check contact details",insights:true,ats:{linked:true},due:new Date().toISOString()};
 const usage={enabled:true,limit:100,used:0,reserved:0,remaining:100};
 const button=(p:Page,name:string)=>p.getByRole("button",{name,exact:true});
 async function prepare(page:Page,manager=false){
@@ -48,12 +48,14 @@ async function prepare(page:Page,manager=false){
     }
     return send({items:[],results:[],dailyActivities:[]});
   });
-  await page.goto(manager?"/?signin=manager&rep=daniel&screen=outreach&review=contact":"/?rep=daniel&screen=outreach&review=contact");
+  await page.goto(manager?"/worklist?signin=manager&rep=daniel":"/worklist?rep=daniel");
+  if(!manager)await button(page,"View Saud").click();
   return actions;
 }
 for(const width of [1440,390])test("free preview, single phone request and contact review at "+width,async({page})=>{
   await page.setViewportSize({width,height:860});
   const actions=await prepare(page);
+  await button(page,"Contact tools").click();
   await button(page,"Find phone from LinkedIn").click();
   const popup=page.getByRole("dialog",{name:"Find phone from LinkedIn"});
   const find=button(page,"Find phone · 20 credits");
@@ -74,7 +76,7 @@ for(const width of [1440,390])test("free preview, single phone request and conta
   await expect(popup).toContainText("Contact created in HubSpot");
   expect(actions).toEqual(["check","check","find","poll","create"]);
   await button(page,"Back to task").click();
-  await expect(page.getByRole("heading",{name:"Saud"})).toBeVisible();
+  await expect(page.getByRole("dialog",{name:"Contact tools"})).toContainText("Saud");
 });
 test("administrator connects by checking credits only, with a masked field",async({page})=>{
   const actions=await prepare(page,true);
@@ -93,7 +95,8 @@ test("administrator connects by checking credits only, with a masked field",asyn
 test("a blocked LinkedIn window never offers confirmation, then a real handoff needs an explicit report",async({page})=>{
   const actions=await prepare(page);
   await page.context().route(/^https:\/\/www\.linkedin\.com\//,r=>r.fulfill({body:"Mock network"}));
-  await page.getByRole("list",{name:"Outreach sequence"}).getByRole("button",{name:"LinkedIn",exact:true}).click();
+  await button(page,"Choose LinkedIn").click();
+  await button(page,"Draft LinkedIn").click();
   const send=button(page,"Log LinkedIn in HubSpot"),link=button(page,"Copy & open LinkedIn");
   await expect(send).toHaveCount(0);
   await page.evaluate(()=>{

@@ -18,7 +18,7 @@ A move changes the SDR owner of the company and linked contacts and the assignee
 
 ## As a rep
 
-* Open **Outreach** to work through today's tasks. **Next task** skips locally. **Return to skipped** brings them back. Confirm **Mark done in HubSpot** to close and advance. Scheduled commitments enter the ready queue when due. The visible queue covers up to 500 tasks. Refresh to check new assignments. Overdue work remains accessible from **Worklist**.
+* Open **Worklist** for the daily queue. Select **Contact tools** for follow-ups and **Mark complete** to review completion. Starting a session or skipping a task leaves it open. The list loads all pages progressively.
 * **Request tasks** specifies a market and count. No request changes the calendar by itself.
 * Use **Industry hook** for a local example with its published source where available. A careers-site reference does not imply an endorsement. Use **Personalize** to incorporate a verified detail. Review the recipient, facts, permissions and wording before sending.
 * WhatsApp and LinkedIn open their own apps. After sending, match the draft to the final text and choose **I sent it · Log in HubSpot**. Select an actual outcome and choose **Log call in HubSpot** after a call. One confirmed activity per task and channel is recorded. Recent conflicting events or an unconfirmed write require a timeline check. Logging does not close the task.

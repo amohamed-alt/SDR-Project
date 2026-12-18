@@ -6,7 +6,7 @@ import {isNumberOwner} from "@/lib/workspace-numbers";
 import {SDR_OWNERS} from "@/lib/sdr-owners";
 import {personProfile,phonePrice,type PhoneAnswer,type ProfileDetails} from "@/lib/phone-lookup";
 import type {WorkspaceTask} from "@/lib/workspace-task-types";
-import ui from "./OutreachHome.module.css";
+import ui from "./WorkspaceTools.module.css";
 import s from "./PhoneCredits.module.css";
 
 type Props={task:WorkspaceTask;mode?:ManagerMode;disabled:boolean;lock:(busy:boolean)=>void};

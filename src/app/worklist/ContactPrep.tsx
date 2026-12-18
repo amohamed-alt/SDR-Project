@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ArrowUpRight, LoaderCircle, Pause, Play, Sparkles } from 'lucide-react'
 import { replyDraft, type ReplyQuestions } from '@/lib/draft-asks'
 import type { Channel, DraftSet, OutreachLanguage } from '@/lib/outreach-copy'
@@ -43,6 +43,8 @@ export function useContactPrep(session: WorkSession, task: WorkspaceTask | undef
   const [lang, setLang] = useState<OutreachLanguage>('en')
   const [meeting, setMeeting] = useState(true)
   const [paused, setPaused] = useState(false)
+  const [deferred, defer] = useState('')
+  const inFlight = useRef('')
   const [entries, save] = useState<Entry[]>([])
   const id = task?.id
   const key = task ? JSON.stringify([
@@ -51,7 +53,7 @@ export function useContactPrep(session: WorkSession, task: WorkspaceTask | undef
     task.lastContacted, task.trials, task.hiring, task.ats, task.recruiting, task.form, lang,
   ]) : ''
   const entry = entries.find((e) => e.key === key)
-  const pending = !!key && selected && !paused && !entry
+  const pending = !!key && selected && !paused && !entry && deferred !== key
   const headers = session.headers
   useEffect(() => {
     if (!pending || !id) return
@@ -64,6 +66,7 @@ export function useContactPrep(session: WorkSession, task: WorkspaceTask | undef
     async function prepare() {
       if (document.hidden || request.signal.aborted || started) return
       started = true
+      inFlight.current = key
       try {
         const res = await fetch('/api/workspace/draft', {
           method: 'POST',
@@ -87,6 +90,7 @@ export function useContactPrep(session: WorkSession, task: WorkspaceTask | undef
     schedule()
     document.addEventListener('visibilitychange', schedule)
     return () => {
+      inFlight.current = ''
       document.removeEventListener('visibilitychange', schedule)
       window.clearTimeout(timer)
       request.abort()
@@ -99,7 +103,13 @@ export function useContactPrep(session: WorkSession, task: WorkspaceTask | undef
   return {
     id, lang, setLang, paused, setPaused, pending, result, meeting, setMeeting, reply, error: entry?.error,
     draft: result && { source: result, text: meeting || !reply ? result.draft : reply },
-    retry: () => save((prev) => prev.filter((e) => e.key !== key)),
+    // Don't launch a delayed paid request mid-call. A pack that has
+    // already started can still supply the other channels.
+    dialing: () => { if (pending && inFlight.current !== key) defer(key) },
+    retry: () => {
+      defer('')
+      save((prev) => prev.filter((e) => e.key !== key))
+    },
   }
 }
 

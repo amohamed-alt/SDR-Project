@@ -6,7 +6,7 @@ import type {Channel} from "@/lib/outreach-copy";
 import type {WorkspaceTask} from "@/lib/workspace-task-types";
 import {repHeaders,type ManagerMode} from "@/lib/rep-view";
 import {ContactStopNotice} from "./ContactStopNotice";
-import ui from "./OutreachHome.module.css";
+import ui from "./WorkspaceTools.module.css";
 import s from "./ConversationGuide.module.css";
 
 type Props={

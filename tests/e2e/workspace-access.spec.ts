@@ -7,7 +7,7 @@ async function mockWorkspace(page:Page) {
   const writes:unknown[]=[];
   let signedIn=false;
   const session=()=>signedIn
-    ? {actor:"manager",demo:false,ai:true,access}
+    ? {actor:"manager",managerName:"Abdullah",demo:false,ai:true,access}
     : {actor:null,demo:false,ai:true};
 
   await page.route("**/api/**",route=>{
@@ -46,13 +46,12 @@ for(const actor of ["manager","marita","daniel"]){
   test(`the ${actor} link selects the account and waits for a private code`,async({page})=>{
     const {writes}=await mockWorkspace(page);
     await page.goto("/?signin="+actor);
-    const dialog=page.getByRole("dialog",{name:"Sign in"});
-    await expect(dialog.getByRole("combobox",{name:"Account"})).toHaveValue(actor);
+    const dialog=page.getByRole("main");
+    await expect(dialog.getByRole("button",{name:actor})).toHaveAttribute("aria-pressed","true");
     const input=dialog.getByLabel(actor==="manager"?"Manager code":"Personal code");
     await expect(input).toHaveAttribute("type","password");
     await expect(input).toHaveValue("");
-    await dialog.getByRole("button",{name:"Close"}).click();
-    await expect(dialog).toBeHidden();
+    await expect(page.getByRole("button",{name:"Assign",exact:true})).toHaveCount(0);
     expect(writes).toEqual([]);
   });
 }
@@ -60,10 +59,10 @@ for(const actor of ["manager","marita","daniel"]){
 test("Abdullah can cancel or confirm a single replacement and hide the new code",async({page})=>{
   const {loginCode,issuedCode,writes}=await mockWorkspace(page);
   await page.goto("/?signin=manager");
-  const dialog=page.getByRole("dialog",{name:"Sign in"});
+  const dialog=page.getByRole("main");
   await dialog.getByLabel("Manager code").fill(loginCode);
   await dialog.getByRole("button",{name:"Sign in",exact:true}).click();
-  await expect(dialog).toBeHidden();
+  await expect(dialog.getByLabel("Manager code")).toHaveCount(0);
   await page.getByRole("button",{name:"Assign",exact:true}).click();
   const panel=page.getByRole("region",{name:"Team sign-in codes"});
   const button=(name:string)=>panel.getByRole("button",{name,exact:true});

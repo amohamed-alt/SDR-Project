@@ -7,7 +7,7 @@ import type {EmailCheck} from "@/lib/workspace-email-log";
 import type {QualityReport,QualityRow} from "@/lib/quality-monitor";
 import {CallReview,reviewBadge} from "./CallReview";
 import {reviewSummary,type ReviewEntry} from "@/lib/quality-rubric";
-import ui from "./OutreachHome.module.css";
+import ui from "./WorkspaceTools.module.css";
 import s from "./QualityMonitor.module.css";
 
 const stamp=(at:number)=>new Date(at).toLocaleString("en-GB",{timeZone:"Asia/Riyadh",day:"numeric",month:"short",hour:"2-digit",minute:"2-digit"});

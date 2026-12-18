@@ -25,14 +25,14 @@ test("performance questions show remaining allowance without calling on each edi
 for(const wrong of [false,true]){
  test("recovery needs real confirmation and is never auto-created "+wrong,async({page})=>{
  const actions:string[]=[];
- const task={id:"10",owner:"marita",company:"Example",firstName:"Ali",subject:"Call",type:"CALL",companyId:"20",contactId:"30",
+ const task={id:"10",owner:"marita",company:"Example",firstName:"Ali",subject:"Call",type:"CALL",status:"NOT_STARTED",insights:true,companyId:"20",contactId:"30",
   phone:"+966500000000",country:"Saudi Arabia",doNotContact:false,kind:"new",due:new Date().toISOString(),
   trials:{attempts:wrong?0:3,exhausted:!wrong,wrong}};
  await page.route("**/api/**",route=>{
    const req=route.request(),path=new URL(req.url()).pathname;
    const reply=(json:unknown)=>route.fulfill({json});
    if(path.endsWith("/session"))return reply({actor:"marita",ai:false});
-   if(path.endsWith("/tasks"))return reply({tasks:[task],owner:"marita",total:1});
+   if(path.endsWith("/tasks"))return reply({tasks:[task],owner:"marita",total:1,after:null});
    if(path.endsWith("/trials")){
     const p=req.postDataJSON();
     actions.push(p.action);
@@ -42,11 +42,11 @@ for(const wrong of [false,true]){
    }
    return reply({items:[],dailyActivities:[],status:"unavailable"});
  });
- await page.goto("/?rep=marita&screen=outreach&review=contact");
- await expect(page.getByRole("button",{name:"Sign out"})).toBeVisible();
+ await page.goto("/worklist?rep=marita");
+ await page.getByRole("button",{name:"Start call",exact:true}).first().click();
  await expect(page.getByRole("region",{name:"Contact recovery"})).toBeVisible();
  await expect(page.getByRole("button",{name:/Call via/})).toHaveCount(0);
- if(!wrong){expect(actions).toEqual([]);await page.getByRole("button",{name:"Get another contact"}).click()}
+ if(!wrong){expect(actions).toEqual([]);await page.getByRole("region",{name:"Contact recovery"}).getByRole("button",{name:"Get another contact"}).click()}
  await page.getByRole("button",{name:/Find contact ·/}).click();
  expect(actions).toEqual(["find"]);
  await page.getByRole("button",{name:"Confirm new HubSpot task"}).click();

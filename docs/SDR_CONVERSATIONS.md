@@ -2,7 +2,7 @@
 
 ## Work one contact
 
-Use **Worklist** for the loaded list or **Outreach** for one task at a time. The view never merges sibling tasks or changes due dates. A future follow-up does not become a ready task because another task for the same person is ready. A rep-set hold on managed stock is tied to the HubSpot owner, task and exact due time. When that time arrives it returns to its original lane with its priority preserved. The optional weekly load comparison counts open tasks. The morning target counts distinct dialable numbers.
+Use **Worklist** for the queue and open a channel on a person for outreach. The view never merges sibling tasks or changes due dates. A future follow-up does not become a ready task because another task for the same person is ready. A rep-set hold on managed stock is tied to the HubSpot owner, task and exact due time. When that time arrives it returns to its original lane with its priority preserved. The optional weekly load comparison counts open tasks. The morning target counts distinct dialable numbers.
 
 The side panel shows market time for supported countries from IANA time zones. Confirm a buyer's actual location. The summary above a task covers only loaded tasks with identical rep, contact and company IDs. Check All open if the list is incomplete. A later callback or recorded email on a sibling suppresses automatic drafting once known. It never marks the current task sent or called. The dial journal uses a per-rep keyed contact fingerprint to catch rapid attempts on different numbers as well as the existing same-number hold. The original task and number keep their own receipts.
 
@@ -133,7 +133,7 @@ Use one exercise that fits what the buyer actually does. Explicit role wording m
 
 ## Finding an unconfirmed draft
 
-In Worklist or Outreach use **Check sends** when a reminder is present. It covers loaded open tasks in this tab for the selected rep and mode. Search and country filters do not hide a reminder. Review may clear filters to bring the selected task into view. Check the conversation and recipient before logging. Closing, skipping, opening a profile or clearing a reminder never confirms a send.
+In Worklist use **Check sends** when a reminder is present. It covers loaded open tasks in this tab for the selected rep and mode. Search and country filters do not hide a reminder. Review may clear filters to bring the selected task into view. Check the conversation and recipient before logging. Closing, skipping, opening a profile or clearing a reminder never confirms a send.
 
 A countdown is time left to restore a draft, independent of delivery. Once expired, check both the channel and HubSpot before proceeding. The list exposes no draft text or recovery token. No count is a team-wide delivery total. Other tabs, unloaded pages, finished or reassigned tasks and stopped channels can be absent. Scheduled tasks stay in their original lane. Unconfirmed messages do not become new follow-ups.
 

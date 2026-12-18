@@ -5,7 +5,7 @@ import type {OutreachLanguage} from "@/lib/outreach-copy";
 import type {WorkspaceTask} from "@/lib/workspace-task-types";
 import {jobOpening,jobSources} from "@/lib/job-opening";
 import local from "./ContactOpening.module.css";
-import styles from "./OutreachHome.module.css";
+import styles from "./WorkspaceTools.module.css";
 
 export function JobExcerpt({task,language,disabled,current,apply}:{
  task:WorkspaceTask;language:OutreachLanguage;disabled:boolean;current:string;apply:(opening:string)=>void;

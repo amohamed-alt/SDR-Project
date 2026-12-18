@@ -4,7 +4,7 @@ import {channelName} from "@/lib/channel-preferences";
 import type {Channel} from "@/lib/outreach-copy";
 import type {WorkspaceTask} from "@/lib/workspace-task-types";
 import {repHeaders,type ManagerMode} from "@/lib/rep-view";
-import styles from "./OutreachHome.module.css";
+import styles from "./WorkspaceTools.module.css";
 import local from "./ContactOpening.module.css";
 
 export function ContactStopNotice({task,mode,disabled,lock,channel}:{

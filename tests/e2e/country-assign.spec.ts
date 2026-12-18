@@ -15,7 +15,7 @@ async function manager(page:Page,candidates:(route:Route,params:URLSearchParams)
   await page.route("**/api/**",route=>{
     const request=route.request();
     const {pathname,searchParams}=new URL(request.url());
-    if(pathname==="/api/workspace/session")return route.fulfill({json:{actor:"manager",demo:false,ai:false}});
+    if(pathname==="/api/workspace/session")return route.fulfill({json:{actor:"manager",managerName:"Abdullah",demo:false,ai:false}});
     if(pathname==="/api/workspace/requests")return route.fulfill({json:{items:options.request?[{owner:"marita",...options.request}]:[]}});
     if(pathname==="/api/workspace/candidates")return candidates(route,searchParams);
     if(pathname==="/api/workspace/assign"){

@@ -7,7 +7,7 @@ import type {WorkspaceTask} from "@/lib/workspace-task-types";
 import {hiringBrief} from "@/lib/recruiting-brief";
 import {isTrigger,triggerLabels} from "@/lib/trigger-snapshot";
 import {repHeaders,type ManagerMode} from "@/lib/rep-view";
-import ui from "./OutreachHome.module.css";
+import ui from "./WorkspaceTools.module.css";
 import s from "./WorkspaceLog.module.css";
 import {CommentField,type CommentState} from "./CallComment";
 
@@ -94,7 +94,7 @@ export function WorkspaceLog({task,channel,body,consent,disabled,lock,logged,mar
       const r=await fetch("/api/workspace/activity",{method:"POST",headers:{"Content-Type":"application/json",...repHeaders(task.owner,managerMode),
         ...(callOpening?{"x-workspace-call-trigger":callOpening}:{})},body:JSON.stringify(payload)});
       const data=await r.json();
-      if(r.ok&&data.logged){
+      if(r.ok&&data.logged===true){
         if(call)comment?.finish();
         mark(outcome,data.reused);
       }

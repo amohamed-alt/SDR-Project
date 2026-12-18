@@ -7,8 +7,19 @@ const task = {
   id: "101", contactId: "202", companyId: "303", status: "NOT_STARTED", type: "EMAIL",
   firstName: "Saud", company: "Practice", email: "mock@example.invalid", phone: "", linkedin: "",
   subject: "Outreach", country: "Saudi Arabia", kind: "new", due: "2026-12-14T08:00:00Z",
-  doNotContact: false, emailOptOut: false,
+  doNotContact: false, emailOptOut: false, insights: true,
 };
+
+async function openEmail(page: Page) {
+  await button(page, "View Saud").click();
+  await button(page, "Write email").click();
+  await expect(page.getByRole("dialog", { name: "Outreach for Saud" })).toBeVisible();
+}
+
+async function backToQueue(page: Page) {
+  await button(page, "Back to queue").click();
+  if ((page.viewportSize()?.width ?? 1440) < 1120) await button(page, "Close details").click();
+}
 
 async function workspace(page: Page, options: {
   receipt?: "review"|"uncertain"|"retry"|"logged";
@@ -27,6 +38,7 @@ async function workspace(page: Page, options: {
   const actor = options.actor ?? "manager";
   let connected = options.connected ?? true;
   let own = options.own;
+  let receipt = options.receipt;
   const delegated = options.delegated ?? true;
   const sends: unknown[] = [];
   const checks: unknown[] = [], repairs:unknown[]=[];
@@ -40,7 +52,7 @@ async function workspace(page: Page, options: {
     if (path.endsWith("/session")) return send({ actor, managerName: actor === "manager" ? "Abdullah" : undefined, demo: false, ai: false });
     if (path.endsWith("/tasks")) {
       const owner = url.searchParams.get("owner") || "daniel";
-      return send({ tasks: [{ ...task, owner, mailReceipt:options.receipt }], owner, total: 1, after: null });
+      return send({ tasks: [{ ...task, owner, mailReceipt:receipt }], owner, total: 1, after: null });
     }
     if (path === "/api/google/status") {
       const id = url.searchParams.get("organizer")!;
@@ -77,16 +89,20 @@ async function workspace(page: Page, options: {
           expect(request.postDataJSON()).toEqual({action:"retryLog",taskId:task.id,contactId:task.contactId,companyId:task.companyId});
           repairs.push(request.postDataJSON());
           if(options.retryFailure&&repairs.length===1)return route.fulfill({status:409,json:{}});
+          receipt = "logged";
           return send({sent:true,logged:true,reused:true});
         }
         sends.push(request.postDataJSON());
         if (options.fail) return route.abort();
+        receipt = options.logged === false ? "retry" : "logged";
         return send({ sent: true, logged: options.logged ?? true, reused: options.duplicate ?? false });
       }
     }
     return send({ items: [] });
   });
-  await page.goto("/?signin=" + actor + "&rep=daniel&screen=outreach&review=contact");
+  await page.goto("/worklist?signin=" + actor + "&rep=daniel");
+  if (actor === "manager") await button(page, "Open live worklist").click();
+  if (!options.receipt) await openEmail(page);
   return { sends, reads, deletes, checks, repairs, connectedNow:()=>{connected=true;},ownConnected:()=>{own=true;} };
 }
 
@@ -169,6 +185,7 @@ test("a manager can check both sender grants without connecting, checking an ema
   const {reads,sends,checks}=await workspace(page,{connected:false});
   await expect(page.getByText(/Daniel must connect Gmail/)).toBeVisible();
   await expect(button(page,"Set up Gmail")).toHaveCount(0);
+  await backToQueue(page);
   await button(page,"Assign").click();
   await button(page,"Check CRM fields").click();
   const readiness=page.getByRole("region",{name:"Gmail connections"});
@@ -214,18 +231,24 @@ test("a live manager reviews the rep sender and final draft before one Gmail sen
 test("switching reps in contact review never reuses another sender or sends without delegation", async ({ page }) => {
   const { reads, sends } = await workspace(page, { delegated: false });
   await expect(page.getByText(/Daniel must allow manager sending/)).toBeVisible();
-  await page.getByRole("combobox", { name: "SDR", exact: true }).selectOption("marita");
+  await backToQueue(page);
+  await button(page, "Daniel Beaini").click();
+  await page.getByRole("button", { name: /Marita/ }).click();
+  await button(page, "Open live worklist").click();
+  await openEmail(page);
   await expect(page.getByText(/Marita must allow manager sending/)).toBeVisible();
   await expect(page.locator(mailLinks)).toHaveCount(0);
   await expect(button(page, "Review email")).toHaveCount(0);
+  await backToQueue(page);
   await button(page, "Scheduler").click();
-  await expect(page.getByRole("dialog")).toContainText(/Managing Marita/);
+  await expect(page.getByRole("dialog", {name:"Scheduler settings"})).toContainText(/Managing Marita/);
   await expect(page.getByRole("region", { name: "Gmail sending" })).toHaveCount(0);
   await button(page, "Close scheduler").click();
   const before = reads.length;
-  await button(page, "Start simulation").click();
-  await button(page, "Preview Email").click();
-  await expect(page.getByRole("dialog", { name: "Email preview" })).toContainText("Nothing was sent");
+  await button(page, "Marita Chedid").click();
+  await button(page, "Preview without writes").click();
+  await openEmail(page);
+  await expect(page.getByRole("dialog", { name: "Outreach for Saud" })).toContainText("Calls, messages and HubSpot updates are disabled");
   expect(reads).toHaveLength(before);
   expect(sends).toEqual([]);
 });
@@ -235,9 +258,15 @@ test("the rep can send privately and must explicitly opt in to manager access", 
   await button(page, "Review email").click();
   await button(page, "Send email").click();
   await expect(page.getByText(/Already sent.*HubSpot logging unconfirmed. Do not resend/)).toBeVisible();
+  // Switching channels must not offer another send, even if the mailbox
+  // status request does not contain the newly issued delivery receipt yet.
+  await button(page, "Call").click();
+  await button(page, "Email").click();
+  await expect(button(page, "Review email")).toHaveCount(0);
   await button(page,"Retry HubSpot log only").click();
   await expect(page.getByText("Email sent · Logged in HubSpot.")).toBeVisible();
   expect(sends).toHaveLength(1);
+  await backToQueue(page);
   await button(page, "Scheduler").click();
   const settings = page.getByRole("region", { name: "Gmail sending" });
   const consent = settings.getByRole("checkbox", { name: /Allow Abdullah to send/ });
@@ -262,9 +291,25 @@ test("unknown email delivery requires verification and is never retried automati
   await button(page, "Send email").click();
   await expect(page.getByText(/Delivery unconfirmed/)).toBeVisible();
   await expect(page.locator(mailLinks)).toHaveCount(0);
-  await expect(button(page,"Check sends · 1")).toBeVisible();
+  await button(page, "Call").click();
+  await button(page, "Email").click();
+  await expect(page.getByText(/Delivery unconfirmed/)).toBeVisible();
   await expect(button(page,"Review email")).toHaveCount(0);
   await expect(button(page,"Retry HubSpot log only")).toHaveCount(0);
+  await backToQueue(page);
+  await expect(button(page,"Check sends · 1")).toBeVisible();
+  expect(sends).toHaveLength(1);
+});
+
+test("restoring an existing Gmail log never counts a second activity in this session", async ({ page }) => {
+  const { sends } = await workspace(page, { actor: "daniel", duplicate: true });
+  await button(page, "Review email").click();
+  await button(page, "Send email").click();
+  await expect(page.getByText(/Already sent from .*Logged in HubSpot/)).toBeVisible();
+  await backToQueue(page);
+  await page.getByRole("navigation", { name: "Workspace" }).getByRole("button", { name: "Activity" }).click();
+  await expect(page.getByRole("heading", { name: "Activity", exact: true }).first()).toBeVisible();
+  await expect(page.getByText("Email · Logged in HubSpot")).toHaveCount(0);
   expect(sends).toHaveLength(1);
 });
 
@@ -286,6 +331,7 @@ test("Daniel can switch to his own Evalufy mailbox without sharing it or opening
   await button(page,"Verify email").click();
   await expect(page.getByText(/MillionVerifier · Invalid/)).toBeVisible();
   await expect(page.locator(mailLinks)).toHaveCount(0);
+  await backToQueue(page);
   await button(page,"Scheduler").click();
   const settings=page.getByRole("region",{name:"Gmail sending"});
   await expect(settings.getByRole("link",{name:"Connect Evalufy Gmail"})).toHaveAttribute("href","/api/google/gmail/connect?organizer=daniel&account=evalufy&delegate=0");
@@ -310,6 +356,7 @@ test("a confirmed Gmail receipt can repair the log directly from Check sends wit
  await expect(repair).toHaveCount(0);
  await dialog.getByRole("button",{name:"Close"}).click();
  await expect(check).toHaveCount(0);
+ await openEmail(page);
  await expect(button(page,"Review email")).toHaveCount(0);
  await expect(page.getByText(/Already sent · Logged in HubSpot/)).toBeVisible();
  expect(sends.length+checks.length).toBe(0);
@@ -324,12 +371,15 @@ for(const receipt of ["uncertain","review","retry"] as const)test("live manager 
  await expect(dialog.getByRole("button",{name:"Retry HubSpot log only"})).toHaveCount(receipt==="retry"?1:0);
  await expect(dialog).not.toContainText(/mock@|mock-daniel|Send email/);
  await dialog.getByRole("button",{name:"Close"}).click();
+ await openEmail(page);
+ await expect(page.getByRole("dialog",{name:/Outreach for/})).toContainText(receipt==="uncertain"?"Delivery unconfirmed":"Already sent");
  await expect(button(page,"Review email")).toHaveCount(0);
  await expect(button(page,"Send email")).toHaveCount(0);
  await expect(page.locator(mailLinks)).toHaveCount(0);
- await button(page,"Mark done in HubSpot").click();
- await expect(page.getByText(/Completing removes this task/)).toBeVisible();
- await button(page,"Back").click();
+ await backToQueue(page);
+ await button(page,"Mark complete").click();
+ await expect(page.getByText(/This closes only this task/)).toBeVisible();
+ await button(page,"Cancel").click();
  expect(checks.length+sends.length+repairs.length).toBe(0);
 });
 
@@ -337,9 +387,14 @@ test("sending updates the open check list immediately and log repair clears both
  const {sends,checks,repairs}=await workspace(page,{actor:"daniel",logged:false});
  await button(page,"Review email").click();
  await button(page,"Send email").click();
+ await expect(button(page,"Retry HubSpot log only")).toBeVisible();
+ await backToQueue(page);
  const badge=button(page,"Check sends · 1");
  await expect(badge).toBeVisible();
+ await openEmail(page);
  await button(page,"Retry HubSpot log only").click();
+ await expect(page.getByText("Email sent · Logged in HubSpot.")).toBeVisible();
+ await backToQueue(page);
  await expect(badge).toHaveCount(0);
  expect(sends).toHaveLength(1);
  expect(checks).toHaveLength(1);

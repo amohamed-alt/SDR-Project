@@ -53,7 +53,7 @@ export function Face({ id, size = 36, picture }: { id: string; size?: number; pi
 export function Logo({inert=false}:{inert?:boolean}) {
   if (inert) return <span className="tlogo"><Image unoptimized src="/talentera-logo-light.svg" width={144} height={40} alt="Talentera" /></span>
   return (
-    <Link href="/" title="Open SDR Command Center" className="tlogo">
+    <Link href="/worklist" title="Open worklist" className="tlogo">
       <Image unoptimized src="/talentera-logo-light.svg" width={144} height={40} alt="Talentera" />
     </Link>
   )
@@ -204,7 +204,7 @@ export function Modal({
     const content = ref.current!
     ;(content.querySelector<HTMLElement>('[data-focus]') || content).focus()
     const keys = (e: KeyboardEvent) => {
-      if (e.key !== 'Tab' || document.querySelector('.pop')) return
+      if (e.key !== 'Tab' || document.querySelector('.pop,dialog[open]')) return
       const items = [
         ...content.querySelectorAll<HTMLElement>('button:not(:disabled),input,textarea,[tabindex="0"]'),
       ].filter((e) => e.offsetWidth)

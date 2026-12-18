@@ -22,25 +22,26 @@ async function session(page:Page,options:{ai?:boolean,unknown?:boolean}={}){
      if(path.endsWith("/call"))return json({code:"accepted",retryAfterSeconds:90});
      return route.fulfill({status:409});
    }
-   if(path.endsWith("/session"))return json({actor:"daniel",ai:!!options.ai,demo:false});
+   if(path.endsWith("/session"))return json({actor:"daniel",ai:!!options.ai,autoPrep:!!options.ai,demo:false});
    if(path.endsWith("/tasks"))return json({owner:"daniel",tasks:[task],total:1,after:null});
    if(path.endsWith("/context"))return json({contact:"none",company:"none",count:0,notesChecked:true});
    return json({items:[],results:[],status:"unavailable",dailyActivities:[]});
  });
- await page.goto("/?signin=daniel&rep=daniel&screen=outreach&review=contact");
- await expect(page.getByRole("heading",{name:"Noura",exact:true})).toBeVisible();
+ await page.emulateMedia({reducedMotion:"reduce"});
+ await page.goto("/worklist?rep=daniel");
+ await page.getByRole("button",{name:"View Noura",exact:true}).click();
+ await page.getByRole("button",{name:"Start call",exact:true}).click();
+ await expect(page.getByRole("dialog",{name:"Outreach for Noura"})).toBeVisible();
  const draft=page.getByLabel("Draft",{exact:true});
  return {release,posts,draft};
 }
 test("a recognized first-touch industry opens on the role example before any AI request",async({page})=>{
  const {posts,draft}=await session(page);
- await expect(draft).toHaveValue(/مقابلة مشرف فرع/);
- await expect(page.getByText(/Suggested example · Store supervisor/)).toBeVisible();
- await page.getByLabel("Outreach sequence").getByRole("button",{name:"Email",exact:true}).click();
- await expect(draft).toHaveValue(/أمسك الصندوق بنفسي[\s\S]*زميلي المدرّب يمسك الصندوق[\s\S]*تدريب الموظف الجديد/);
+ await page.getByRole("button",{name:"العربية"}).click();
+ await expect(draft).toHaveValue(/نورة، معك دانيال من إيفاليوفاي.*عميل يطلب منتج خلص من الفرع/);
+ await page.getByLabel("Outreach channel").getByRole("button",{name:"Email",exact:true}).click();
+ await expect(draft).toHaveValue(/عميل يطلب منتج خلص من الفرع[\s\S]*اختيار بديل مناسب للعميل/);
  await expect(draft).not.toHaveValue(/PRIVATE DETAIL|عشر دقايق/);
- await page.getByRole("button",{name:"Meet · 10 min"}).click();
- await expect(draft).toHaveValue(/عشر دقايق/);
  expect(posts).toEqual([]);
 });
 test("a live dial fixes the visible opener while the same in-flight pack still supplies the next email",async({page})=>{
@@ -50,10 +51,10 @@ test("a live dial fixes the visible opener while the same in-flight pack still s
  await page.getByRole("button",{name:/Call via Maqsam/}).click();
  await expect.poll(()=>posts.includes("/api/workspace/call")).toBeTruthy();
  release();
- await expect(page.getByText(/Preparing opener/)).toHaveCount(0);
- await expect(draft).toHaveValue(before);
- await page.getByLabel("Outreach sequence").getByRole("button",{name:"Email",exact:true}).click();
+ await page.getByLabel("Outreach channel").getByRole("button",{name:"Email",exact:true}).click();
  await expect(draft).toHaveValue("المسودة الجديدة");
+ await page.getByLabel("Outreach channel").getByRole("button",{name:"Call",exact:true}).click();
+ await expect(draft).toHaveValue(before);
  expect(posts.filter(path=>path.endsWith("/draft"))).toHaveLength(1);
  expect(posts.filter(path=>path.endsWith("/call"))).toHaveLength(1);
 });
@@ -66,7 +67,7 @@ test("a call started before automatic generation does not start a surprise looku
  await page.getByRole("button",{name:/Call via Maqsam/}).click();
  await expect(page.getByText(/Call requested on/)).toBeVisible();
  await page.clock.fastForward(3000);
- await expect(page.getByText(/Preparing opener/)).toHaveCount(0);
+ await expect(page.getByText(/Checking company & drafts/)).toHaveCount(0);
  await expect(draft).toHaveValue(before);
  expect(posts.filter(path=>path.endsWith("/draft"))).toHaveLength(0);
 });

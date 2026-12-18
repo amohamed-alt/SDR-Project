@@ -6,7 +6,7 @@ import {canPropose,timeProposal,salesBrief,salesChecks,type BuyerTopic,type Wind
 import {invitationHeld} from "@/lib/reply-options";
 import {marketZone} from "@/lib/market-time";
 import type {OutreachLanguage} from "@/lib/outreach-copy";
-import ui from "./OutreachHome.module.css";
+import ui from "./WorkspaceTools.module.css";
 import styles from "./MeetingPreparation.module.css";
 
 function CopyText({value,label,allowed}:{

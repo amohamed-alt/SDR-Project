@@ -6,11 +6,11 @@ import type { WorkspaceTask } from "@/lib/workspace-task-types";
 import type { WorkspaceAtsResponse } from "@/lib/workspace-ats";
 import { publicAtsLink } from "@/lib/workspace-ats-fields";
 import { repHeaders, type ManagerMode } from "@/lib/rep-view";
-import styles from "./OutreachHome.module.css";
+import styles from "./WorkspaceTools.module.css";
 import panel from "./WorkspaceAts.module.css";
 
 const messages = {
-  preview: "HubSpot is unchanged. Select Enable live actions, then Search ATS & save.",
+  preview: "HubSpot is unchanged. Choose Open live worklist, then Search ATS & save.",
   saved: "Saved and verified in HubSpot.",
   unchanged: "Already in HubSpot.",
   protected: "Existing HubSpot evidence differs. No changes made.",
@@ -88,7 +88,7 @@ export function WorkspaceAts({ task, canWork, ai, onPending, disabled, managerMo
       </button>}
     </div>
     {search && !response && !error && <small>{ai ? "OpenAI helps compare pages. " : ""}
-      {simulate ? "Real search. To save findings to HubSpot, select Enable live actions first." : "Verified findings auto-save to empty HubSpot fields."}
+      {simulate ? "Real search. To save findings to HubSpot, choose Open live worklist first." : "Verified findings auto-save to empty HubSpot fields."}
     </small>}
     {canWork && (!info?.linked || !task.domain) && <small>Check the company link and domain in HubSpot to enable search.</small>}
     <div role="status" aria-live="polite">

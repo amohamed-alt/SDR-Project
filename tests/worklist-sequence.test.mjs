@@ -36,6 +36,15 @@ test('contact activity never asserts that an opened or received message was sent
   assert.equal(channelStatus({ ...task, trials: {whatsapp:true} }, history, 'whatsapp'), 'Logged here')
 })
 
+test('a Gmail delivery trial does not override an unconfirmed HubSpot receipt', () => {
+  const sent = { ...row, trials: { ...row.trials, email: true } }
+  assert.equal(channelStatus(sent, history, 'email'), 'Sent')
+  for (const mailReceipt of ['retry', 'review', 'uncertain']) {
+    assert.equal(channelStatus({ ...sent, mailReceipt }, history, 'email'), 'Check receipt')
+  }
+  assert.equal(channelStatus({ ...sent, mailReceipt: 'logged' }, history, 'email'), 'Logged here')
+})
+
 test('a missing log is a review suggestion only after checking consent, timing, replies and completeness', () => {
   const next = (t = {}, h = {}, related = []) => recommendTouch({ ...row, ...t }, { ...history, ...h }, related, false, now).step
   assert.equal(next(), 'email')

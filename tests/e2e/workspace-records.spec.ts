@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-test("workspace totals and full task drawer use complete records while country filter discloses preview", async ({ page }) => {
+test("analytics totals and full task drawer use complete records alongside the worklist link", async ({ page }) => {
   await page.addInitScript(() => {
     localStorage.setItem("sdr_v2_visitor_id", "visitor_workspace_records_ci");
     localStorage.setItem("sdr_v2_visitor_name", "Workspace records QA");
@@ -12,14 +12,8 @@ test("workspace totals and full task drawer use complete records while country f
     data.kpis.openTasks = 3004;
     data.kpis.dueToday = 42;
     data.kpis.highPriorityOpenTasks = 2168;
-    data.recentActivities = ["KSA", "ksa", "Saudi Arabia"].map((country, i) => ({
-      id: String(100 + i), type: "Task", subject: country, status: "Not started", detail: "QA task", assignedTo: "Marita",
-      occurredAt: data.meta.generatedAt, metricAt: data.meta.generatedAt, dueAt: data.meta.generatedAt, dueBucket: "Due today",
-      isOpen: true, isHighPriority: true, opened: false, clicked: false, replied: false, url: "https://app.hubspot.com/contacts/123",
-    }));
     await route.fulfill({ json: data });
   });
-  await page.route("**/api/hubspot/task-countries", route => route.fulfill({ json: { tasks: ["KSA", "ksa", "Saudi Arabia"].map((country, i) => ({ taskId: String(100 + i), country, source: "contact" })) } }));
   await page.route("**/api/dashboard/records?**", route => {
     const params = new URL(route.request().url()).searchParams;
     const offset = Number(params.get("offset") || 0);
@@ -33,20 +27,16 @@ test("workspace totals and full task drawer use complete records while country f
     }));
     return route.fulfill({ json: { rows, total: 3004, offset, limit, version: params.get("version") } });
   });
-  await page.goto("/?workspace=1&acq=marita");
-  await expect(page.getByText("Loaded 3 of 3004 open tasks. Country counts are preview counts.")).toBeVisible();
-  await expect(page.getByRole("button", { name: /Tasks due today.*42/ })).toBeVisible();
-  await expect(page.getByRole("button", { name: /High-priority tasks.*2168/ })).toBeVisible();
-  const country = page.getByRole("combobox", { name: "Task country", exact: true });
-  await expect(country).toBeVisible();
-  await expect(country).toBeEnabled();
-  await expect(country.locator("option")).toHaveText(["Preview · all countries (3)", "Saudi Arabia (3)"]);
+  await page.goto("/?acq=marita&from=2026-07-01&to=2026-07-19");
+  await expect(page.getByRole("link", { name: "Marita Worklist", exact: true })).toHaveAttribute("href", "/worklist?rep=marita");
+  await expect(page.getByRole("button", { name: /^Tasks due today.*42/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^High-priority tasks.*2,?168/ })).toBeVisible();
   const recordsRequest = page.waitForRequest(request => request.url().includes("/api/dashboard/records?"));
-  await page.getByRole("button", { name: "Open all 3004 tasks", exact: true }).click();
+  await page.getByRole("button", { name: /^Open tasks.*3,?004/ }).click();
   const request = await recordsRequest;
   const selection = JSON.parse(new URL(request.url()).searchParams.get("selection") || "{}");
   expect(selection).toEqual({ kind: "activities", where: [{ field: "type", value: "Task" }, { field: "isOpen", value: true }] });
-  const drawer = page.getByRole("dialog", { name: "All open tasks", exact: true });
+  const drawer = page.getByRole("dialog", { name: "Open tasks", exact: true });
   await expect(drawer).toBeVisible();
   const launcher = page.getByRole("button", { name: "Open GTM command palette", exact: true });
   await expect(launcher).toBeHidden();
@@ -66,4 +56,11 @@ test("workspace totals and full task drawer use complete records while country f
   await drawer.getByRole("button", { name: "Close", exact: true }).click();
   await expect(drawer).toBeHidden();
   await expect(launcher).toBeVisible();
+});
+
+test("bookmarked daily reports open the same worklist with the rep selected and no forced live access", async ({ page }) => {
+  for (const owner of ["daniel", "marita"]) {
+    await page.goto("/?workspace=1&acq=" + owner + "&mode=live");
+    await expect(page).toHaveURL(new RegExp("/worklist[?]rep=" + owner + "$"));
+  }
 });

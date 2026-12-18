@@ -41,19 +41,17 @@ test("My day and Worklist open one desk and return to the same rep", async ({ pa
   await page.setViewportSize({width: 1440, height: 900});
   await page.goto("/?rep=daniel");
   await expect(page.getByRole("main").getByText("Abdullah · Manager", { exact: true })).toBeVisible();
+  await page.getByRole("button",{name:"My day",exact:true}).click();
   await page.getByRole("button", { name: /Due today/ }).click();
-  await expect(page).toHaveURL(/\/worklist\?rep=daniel&scope=today&signin=manager$/);
   await page.getByRole("button", { name: "Preview without writes" }).click();
   await expect(page.getByRole("heading", {name: "My worklist"})).toBeVisible();
   await expect(page.getByRole("button", {name: "Clear filters"})).toBeVisible();
-  await page.getByRole("link", {name: "Command Center"}).click();
+  await expect(page.getByRole("link",{name:"Command Center"})).toHaveCount(0);
+  await page.getByRole("button",{name:"Team View",exact:true}).click();
   await expect(page.getByLabel("SDR", {exact:true})).toHaveValue("daniel");
-  await expect(page.getByRole("main").getByText("Abdullah · Manager", { exact: true })).toBeVisible();
   await page.getByRole("button", {name: "Worklist", exact:true}).click();
-  await expect(page).toHaveURL(/\/worklist\?rep=daniel&signin=manager$/);
-  await page.getByRole("button", { name: "Preview without writes" }).click();
-  await expect(page.getByRole("heading", {name: "My worklist"})).toBeVisible();
-  await expect(page.getByRole("button", {name: "Clear filters"})).toHaveCount(0);
+  await expect(page.getByRole("button",{name:/Daniel/})).toHaveAttribute("aria-pressed","true");
+  await expect(page).toHaveURL(/\/worklist\?rep=daniel$/);
   expect(writes).toEqual([]);
 });
 
@@ -61,9 +59,9 @@ test("the mobile Overdue shortcut opens the new desk with the signed-in rep", as
   const { reads, writes } = await workspace(page, { actor: "marita" });
   await page.setViewportSize({width: 390, height: 844});
   await page.goto("/");
-  await expect(page.getByRole("button", {name:"Sign out"})).toBeVisible();
-  await page.getByLabel("Open tasks").getByRole("button", {name: /Overdue/}).click();
-  await expect(page).toHaveURL(/\/worklist\?rep=marita&scope=overdue&signin=marita$/);
+  await expect(page).toHaveURL(/\/worklist$/);
+  await page.getByRole("button",{name:"Toggle menu"}).click();
+  await page.getByRole("navigation",{name:"Smart views"}).getByRole("button",{name:"Overdue",exact:true}).click();
   await expect(page.getByRole("heading", {name: "Overdue"})).toBeVisible();
   await expect.poll(() => reads.some(r => r.owner === "marita")).toBe(true);
   expect(writes).toEqual([]);
@@ -125,9 +123,20 @@ test("invalid rep links cannot preselect an owner and Gmail denial is visible", 
 
 test("performance viewers go back to reports without reading the queue", async ({ page }) => {
   const { reads } = await workspace(page, { actor: "manager", managerName: "Bassam", performanceOnly: true });
-  await page.route(url => url.pathname === "/" && url.search === "?signin=manager",
-    route => route.fulfill({ contentType: "text/html", body: "<h1>Reports</h1>" }));
   await page.goto("/worklist?signin=manager&rep=marita&mode=live");
-  await expect(page).toHaveURL(/\/\?signin=manager$/);
+  await expect(page.getByRole("heading",{name:"Call performance"})).toBeVisible();
+  await expect(page.getByRole("button",{name:"Open live worklist"})).toHaveCount(0);
   expect(reads).toEqual([]);
 });
+
+for(const path of ["/?screen=worklist", "/?screen=outreach&review=contact", "/?workspace=1"]) {
+  test("A saved link selects only the rep and scope on the same desk "+path,async({page})=>{
+    const {reads,writes}=await workspace(page,manager);
+    await page.goto(path+"&rep=daniel&scope=all&mode=live&managerName=Abdullah&code=reject");
+    await expect(page).toHaveURL(/\/worklist\?rep=daniel&scope=all$/);
+    await expect(page.getByRole("button",{name:/Daniel/})).toHaveAttribute("aria-pressed","true");
+    await expect(page.getByRole("button",{name:"Open live worklist"})).toBeEnabled();
+    expect(reads).toEqual([]);
+    expect(writes).toEqual([]);
+  });
+}

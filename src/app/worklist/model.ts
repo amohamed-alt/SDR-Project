@@ -26,6 +26,8 @@ export type Dialog =
   | { kind: 'editor'; task?: Task; source?: Task }
   | { kind: 'complete'; task: Task }
   | { kind: 'profile'; task: Task }
+  | { kind: 'tools'; task: Task; review?: import('@/lib/demo-reply').DemoReview }
+  | { kind: 'report'; name: 'My day' | 'Goals' | 'Performance' | 'Ask Talentera' }
 export function inView(v: Page, t: Task, stars: string[]) {
   switch (v) {
     case 'Worklist':

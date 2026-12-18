@@ -2,7 +2,12 @@
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import Image from 'next/image'
-import Link from 'next/link'
+import dynamic from 'next/dynamic'
+import type { Area } from './Panels'
+const Management = dynamic(() => import('./Panels').then((m) => m.Management), {
+  ssr: false,
+  loading: () => <p role="status">Opening workspace…</p>,
+})
 import { ArrowRight, Check, LoaderCircle, LogOut, ShieldCheck } from 'lucide-react'
 import { SDR_OWNERS, type SdrKey } from '@/lib/sdr-owners'
 import { repHeaders, type ManagerMode } from '@/lib/rep-view'
@@ -14,7 +19,9 @@ import styles from './Gate.module.css'
 
 type Actor = SdrKey | 'manager'
 type Destination = { rep?: SdrKey; scope?: WorkspaceScope }
-type Login = {
+export type Login = {
+  access?: Record<Actor, boolean>
+  googleReady?: boolean
   actor: Actor | null
   guestDomains?: ('bayt' | 'talentera')[]
   guestExpiresAt?: number
@@ -44,6 +51,7 @@ export type WorkSession = {
   headers: Record<string, string>
   logout: () => void
   chooseOwner?: () => void
+  manage?: (area: Area) => void
 }
 
 const url = '/api/workspace/session'
@@ -121,6 +129,7 @@ export default function Gate({ children }: { children: (session: WorkSession) =>
   const [target, setTarget] = useState<Destination>({})
   const [gmail, setGmail] = useState('')
   const [owner, setOwner] = useState<SdrKey>()
+  const [area, setArea] = useState<Area>()
   const [mode, setMode] = useState<ManagerMode>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -133,10 +142,10 @@ export default function Gate({ children }: { children: (session: WorkSession) =>
     const reportsOnly = state.performanceOnly || state.managerName === 'Bassam'
     if (lastActor.current !== state.actor || reportsOnly) {
       setMode(undefined)
+      setArea(undefined)
       const manager = state.actor === 'manager' && state.managerName === 'Abdullah' && !reportsOnly
       setOwner(manager ? requested : undefined)
     }
-    if (reportsOnly && state.actor === 'manager') window.location.replace('/?signin=manager')
     lastActor.current = state.actor
     setLogin((prev) => (prev && JSON.stringify(prev) === JSON.stringify(state) ? prev : state))
   }, [])
@@ -259,7 +268,11 @@ export default function Gate({ children }: { children: (session: WorkSession) =>
       setError('Could not sign out. Check your connection and try again.')
     }
   }, [local, login])
-  const chooseOwner = useCallback(() => setMode(undefined), [])
+  const manage = useCallback((area: Area) => {
+    setArea(area)
+    setMode(undefined)
+  }, [])
+  const chooseOwner = useCallback(() => manage('Worklist'), [manage])
   const restricted = login?.performanceOnly || login?.managerName === 'Bassam'
   const session = useMemo<WorkSession | undefined>(() => {
     if (login?.guestExpiresAt)
@@ -300,6 +313,7 @@ export default function Gate({ children }: { children: (session: WorkSession) =>
         headers: repHeaders(owner, mode),
         logout,
         chooseOwner,
+        manage,
       }
     }
     if (!isRep(actor)) return
@@ -316,17 +330,12 @@ export default function Gate({ children }: { children: (session: WorkSession) =>
       headers: repHeaders(actor),
       logout,
     }
-  }, [entered, local, login, mode, owner, restricted, logout, chooseOwner, target])
+  }, [entered, local, login, mode, owner, restricted, logout, chooseOwner, manage, target])
 
   const feedback = (error || gmail) && (
-    <div
-      className={`${styles.banner} ${error ? '' : styles.success}`}
-      role={error ? 'alert' : 'status'}
-    >
+    <div className={`${styles.banner} ${error ? '' : styles.success}`} role={error ? 'alert' : 'status'}>
       {error || gmail}
-      {login && (
-        <button onClick={() => (error ? setError('') : setGmail(''))}>Dismiss</button>
-      )}
+      {login && <button onClick={() => (error ? setError('') : setGmail(''))}>Dismiss</button>}
     </div>
   )
 
@@ -357,18 +366,13 @@ export default function Gate({ children }: { children: (session: WorkSession) =>
         : manager
           ? 'Choose a worklist'
           : 'Sign in to your worklist'
-  return (
-    <main className={styles.frame}>
-      {login?.teamPulse && <TeamPulse area="Command Center" />}
+  const screen = (
+    <div
+      className={styles.frame}
+      style={manager ? { minHeight: 0, padding: '8px 0', background: 'transparent' } : undefined}
+    >
       <section className={styles.card}>
-        <Image
-          src="/talentera-logo-light.svg"
-          width={146}
-          height={40}
-          alt="Talentera"
-          priority
-          unoptimized
-        />
+        <Image src="/talentera-logo-light.svg" width={146} height={40} alt="Talentera" priority unoptimized />
         <h1>{heading}</h1>
         {feedback}
         {!login ? (
@@ -395,13 +399,6 @@ export default function Gate({ children }: { children: (session: WorkSession) =>
               Open preview <ArrowRight size={16} />
             </button>
           </>
-        ) : restricted ? (
-          <>
-            <p>This account can view performance reports only.</p>
-            <Link className={styles.primary} href="/?signin=manager">
-              Open reporting <ArrowRight size={16} />
-            </Link>
-          </>
         ) : login.demo ? (
           <p>Worklist sign-in is unavailable on this demo server.</p>
         ) : manager ? (
@@ -419,11 +416,7 @@ export default function Gate({ children }: { children: (session: WorkSession) =>
                 </button>
               ))}
             </div>
-            <button
-              className={styles.light}
-              disabled={!owner || busy}
-              onClick={() => setMode('simulate')}
-            >
+            <button className={styles.light} disabled={!owner || busy} onClick={() => setMode('simulate')}>
               Preview without writes
             </button>
             <button className={styles.primary} disabled={!owner || busy} onClick={() => setMode('live')}>
@@ -466,7 +459,14 @@ export default function Gate({ children }: { children: (session: WorkSession) =>
                   </a>
                 )}
                 <p className={styles.hint}>
-                  Use the linked Google account. Your profile photo appears when available.
+                  Use your primary Google email. Your profile photo appears when available.
+                  {as === 'daniel' && !login.googleEvalufy && (
+                    <span>
+                      {login.googleTalentera
+                        ? 'Evalufy sign-in is unavailable. Use your Bayt or Talentera account.'
+                        : 'Evalufy sign-in is unavailable. Use your Bayt account.'}
+                    </span>
+                  )}
                 </p>
               </>
             )}
@@ -499,7 +499,11 @@ export default function Gate({ children }: { children: (session: WorkSession) =>
                 <p>Practice with sample contacts. No calls, messages or CRM changes.</p>
                 <div className={styles.guestLinks}>
                   {login.guestDomains.map((domain) => (
-                    <a key={domain} className={styles.light} href={'/api/workspace/guest/google?domain=' + domain}>
+                    <a
+                      key={domain}
+                      className={styles.light}
+                      href={'/api/workspace/guest/google?domain=' + domain}
+                    >
                       <GoogleIcon />
                       {domain === 'bayt' ? 'Bayt' : 'Talentera'}
                     </a>
@@ -514,7 +518,7 @@ export default function Gate({ children }: { children: (session: WorkSession) =>
         ) : (
           <p>Unable to open this worklist. Sign out to use a different account.</p>
         )}
-        {login?.actor && (
+        {login?.actor && !manager && (
           <button className={styles.text} onClick={logout} disabled={busy}>
             <LogOut size={15} />
             Sign out
@@ -522,10 +526,31 @@ export default function Gate({ children }: { children: (session: WorkSession) =>
         )}
         <footer>
           <ShieldCheck size={16} />
-          Talentera SDR <span>·</span>
-          <Link href="/">Command Center</Link>
+          Talentera SDR
         </footer>
       </section>
+    </div>
+  )
+  if (login?.actor === 'manager' && (restricted || manager) && !login.demo) {
+    return (
+      <Management
+        login={login}
+        logout={logout}
+        initialArea={area}
+        initialOwner={owner}
+        open={(rep, scope) => {
+          setOwner(rep)
+          setTarget({ rep, scope })
+        }}
+      >
+        {screen}
+      </Management>
+    )
+  }
+  return (
+    <main>
+      {login?.teamPulse && <TeamPulse area="Worklist" />}
+      {screen}
     </main>
   )
 }
@@ -548,7 +573,9 @@ function GuestStrip({ expiresAt, exit }: { expiresAt: number; exit: () => void }
   return (
     <div className={styles.guestStrip}>
       <span>Simulation · Sample data · {minutes} min left</span>
-      <button type="button" onClick={exit} aria-label="Exit simulation">Exit</button>
+      <button type="button" onClick={exit} aria-label="Exit simulation">
+        Exit
+      </button>
     </div>
   )
 }

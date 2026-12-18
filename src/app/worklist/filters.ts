@@ -1,8 +1,9 @@
 import type { WorkspaceTask } from '../../lib/workspace-task-types'
+import { normalizeCountry } from '../../lib/country-normalization.ts'
 import { employeeBand } from '../../lib/saudi-coverage-learning.ts'
 import type { Task } from './queue'
 
-const facets = ['industry', 'company', 'size', 'status', 'reason'] as const
+const facets = ['country', 'industry', 'company', 'size', 'status', 'reason'] as const
 export type FilterOptions = Record<(typeof facets)[number], string[]>
 export type Filters = FilterOptions & {
   companySearch: string
@@ -13,7 +14,7 @@ export type Filters = FilterOptions & {
   max: string
 }
 export const blankFilters: Filters = {
-  industry: [], company: [], companySearch: '', from: '', to: '', undated: false,
+  country: [], industry: [], company: [], companySearch: '', from: '', to: '', undated: false,
   min: '', max: '', size: [], status: [], reason: [],
 }
 export const unknown = 'Unknown'
@@ -25,6 +26,7 @@ export function sizeLabel(raw: WorkspaceTask): string {
 }
 
 const values = {
+  country: (t: Task) => label(normalizeCountry(t.raw.country || '')),
   industry: (t: Task) => label(t.raw.industry),
   company: (t: Task) => label(t.raw.company),
   size: (t: Task) => sizeLabel(t.raw),
@@ -40,7 +42,7 @@ function sortSizes(a: string, b: string) {
 }
 
 export function filterOptions(tasks: readonly Task[]): FilterOptions {
-  const options: FilterOptions = { industry: [], company: [], size: [], status: [], reason: [] }
+  const options: FilterOptions = { country: [], industry: [], company: [], size: [], status: [], reason: [] }
   for (const field of facets) {
     options[field] = [...new Set(tasks.map(values[field]))].sort(field === 'size' ? sortSizes : sortLabels)
   }

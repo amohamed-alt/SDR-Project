@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { ExternalLink } from "lucide-react";
-import ui from "./OutreachHome.module.css";
+import ui from "./WorkspaceTools.module.css";
 import styles from "./CalendarReaders.module.css";
 
 const domains = ["bayt", "talentera"] as const;

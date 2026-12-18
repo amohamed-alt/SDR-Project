@@ -5,7 +5,7 @@ import type {PendingMessage} from "./ExternalOutreach";
 import {keepReview,type ReturnTicket} from "@/lib/channel-review";
 import {repHeaders,type ManagerMode} from "@/lib/rep-view";
 import {WorkspaceLog} from "./WorkspaceLog";
-import ui from "./OutreachHome.module.css";
+import ui from "./WorkspaceTools.module.css";
 import s from "./WorkspaceLog.module.css";
 
 type ReadBack={body:string;consent:boolean;handoff:string;expiresAt:number};

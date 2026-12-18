@@ -37,6 +37,7 @@ for (const channel of ['WhatsApp', 'LinkedIn'] as const) {
       }
       if (path.endsWith('/activity')) {
         posts.push(req.postDataJSON())
+        if (!whatsapp && posts.length === 1) return send({ logged: 'false' })
         return send({ logged: true })
       }
       expect(req.method()).toBe('GET')
@@ -73,8 +74,15 @@ for (const channel of ['WhatsApp', 'LinkedIn'] as const) {
     await tab.close()
     expect(posts).toHaveLength(0)
     await btn('Log ' + channel + ' in HubSpot').click()
+    if (!whatsapp) {
+      await expect(dialog).toContainText('Logging was not confirmed.')
+      await expect(dialog).not.toContainText(channel + ' logged in HubSpot')
+      expect(posts).toHaveLength(1)
+      await btn('Log ' + channel + ' in HubSpot').click()
+    }
     await expect(dialog).toContainText(channel + ' logged in HubSpot')
-    expect(posts).toHaveLength(1)
+    expect(posts).toHaveLength(whatsapp ? 1 : 2)
+    if (!whatsapp) expect(posts[1]).toEqual(posts[0])
     expect(posts[0]).toMatchObject({ channel: slug, body: text, confirm: true, handoff: 'mock-confirm' })
     await btn('Back to queue').click()
     await page.getByRole('navigation', { name: 'Workspace' }).getByRole('button', { name: 'Activity' }).click()
