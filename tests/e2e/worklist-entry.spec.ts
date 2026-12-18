@@ -83,6 +83,50 @@ test("Google restores the selected queue once, without granting a manager live m
   await expect(page.getByRole("button", { name: "Open live worklist" })).toBeDisabled();
 });
 
+test("Google restores the manager's flagged task only for the chosen rep", async ({ page }) => {
+  const { reads, writes } = await workspace(page, { actor: null, pinsPaused: true });
+  await page.goto("/worklist?signin=manager&rep=daniel&scope=today&task=12345&mode=live");
+  await page.getByRole("link", { name: "Continue with Google" }).click();
+  await expect(page.getByRole("button", { name: /Daniel/ })).toHaveAttribute("aria-pressed", "true");
+  await expect(page).toHaveURL(/\/worklist\?rep=daniel&scope=today&task=12345$/);
+  expect(reads).toEqual([]);
+  await page.getByRole("button", { name: "Preview without writes" }).click();
+  await expect(page.getByRole("button", { name: "Show full worklist" })).toBeVisible();
+  await expect.poll(() => reads.length).toBeGreaterThan(0);
+  expect(reads).toEqual([{ owner: "daniel", delegated: "daniel", mode: "simulate" }]);
+  await page.getByRole("button", { name: "Show full worklist" }).click();
+  await expect(page).toHaveURL(/\/worklist\?rep=daniel&scope=today$/);
+  expect(writes).toEqual([]);
+});
+
+test("Google restores Team View once, without entering a rep queue", async ({ page }) => {
+  const { reads, writes } = await workspace(page, { actor: null, pinsPaused: true });
+  await page.goto("/?team=usage&signin=manager");
+  await page.getByRole("link", { name: "Continue with Google" }).click();
+  await expect(page.getByRole("heading", { name: "Team View", exact: true })).toBeVisible();
+  await expect(page).toHaveURL(/\/worklist\?team=usage$/);
+  await page.goto("/worklist?signin=manager&login=success");
+  await expect(page.getByRole("button", { name: "Open live worklist" })).toBeDisabled();
+  await expect(page).toHaveURL(/\/worklist$/);
+  expect(reads).toEqual([]);
+  expect(writes).toEqual([]);
+});
+
+test("Google rejects duplicate management hints and expired return data", async ({ page }) => {
+  const { reads, writes } = await workspace(page, { actor: null, pinsPaused: true });
+  await page.goto("/worklist?signin=manager&rep=daniel&task=12&task=13&team=usage&team=usage");
+  await page.getByRole("link", { name: "Continue with Google" }).click();
+  await expect(page.getByRole("button", { name: /Daniel/ })).toHaveAttribute("aria-pressed", "true");
+  await expect(page).toHaveURL(/\/worklist\?rep=daniel$/);
+  await page.evaluate(() => sessionStorage.setItem("talentera/worklist/google-return",
+    "signin=manager&rep=marita&task=123&team=usage&expires=" + (Date.now() - 1000)));
+  await page.goto("/worklist?signin=manager&login=success");
+  await expect(page.getByRole("button", { name: "Open live worklist" })).toBeDisabled();
+  await expect(page).toHaveURL(/\/worklist$/);
+  expect(reads).toEqual([]);
+  expect(writes).toEqual([]);
+});
+
 test("code login preserves a rep hint but a different worklist starts with its own scope", async ({ page }) => {
   const { reads, writes } = await workspace(page, { actor: null });
   await page.goto("/worklist?signin=manager&rep=daniel&scope=overdue&mode=live");
@@ -123,8 +167,9 @@ test("invalid rep links cannot preselect an owner and Gmail denial is visible", 
 
 test("performance viewers go back to reports without reading the queue", async ({ page }) => {
   const { reads } = await workspace(page, { actor: "manager", managerName: "Bassam", performanceOnly: true });
-  await page.goto("/worklist?signin=manager&rep=marita&mode=live");
+  await page.goto("/worklist?signin=manager&rep=marita&mode=live&login=success&team=usage&task=123");
   await expect(page.getByRole("heading",{name:"Call performance"})).toBeVisible();
+  await expect(page).toHaveURL(/\/worklist\?rep=marita$/);
   await expect(page.getByRole("button",{name:"Open live worklist"})).toHaveCount(0);
   expect(reads).toEqual([]);
 });

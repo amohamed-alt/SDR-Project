@@ -44,7 +44,7 @@ import { CareerJourney } from './CareerIntel'
 import { RepTools } from './RepTools'
 import { CallWindow } from './InsightPlan'
 import { sizeLabel } from './filters'
-import { SaveNote } from './SaveNote'
+import { SaveNote, type createNoteDrafts } from './SaveNote'
 import { hubLink } from './model'
 
 type Props = {
@@ -67,6 +67,7 @@ type Props = {
   complete: () => void
   create: () => void
   notes: string[]
+  drafts: ReturnType<typeof createNoteDrafts>
   save: (v: string) => void
   notify: (msg: string) => void
 }
@@ -87,6 +88,7 @@ export default function Profile({
   complete,
   create,
   notes,
+  drafts,
   save,
   session,
   prep,
@@ -480,7 +482,7 @@ export default function Profile({
             {tab === 'Notes' && (
               <div className="notes">
                 <SaveNote
-                  key={t.id}
+                  drafts={drafts}
                   task={t.raw}
                   session={session}
                   saved={(value) => {

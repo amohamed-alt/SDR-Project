@@ -83,6 +83,7 @@ import Report from './Report'
 import { hiringBrief } from '@/lib/recruiting-brief'
 import { dailyOrder, matchesSignal, triggers, type Trigger } from './daily-order'
 import Profile from './Profile'
+import { createNoteDrafts } from './SaveNote'
 import { Insights } from './Insights'
 import { subscribeHiringReview } from '@/lib/rep-coach'
 import { mapQueue, type SessionActivity } from './queue'
@@ -199,6 +200,7 @@ export default function Desk({ session }: { session: WorkSession }) {
     [compact, dense] = useState(false)
   const [toast, msg] = useState(''),
     [notes, record] = useState<Record<string, string[]>>({})
+  const [noteDrafts] = useState(createNoteDrafts)
   const [logged, log] = useState<SessionActivity[]>([]),
     mutex = useRef(false)
   const { people, tasks: all, partial } = data
@@ -684,9 +686,10 @@ export default function Desk({ session }: { session: WorkSession }) {
   function profile(t: Task, expanded = false) {
     const p = byId.get(t.pid)
     if (!p) return null
+    const contact = JSON.stringify([p.id, t.raw.companyId])
     return (
       <Profile
-        key={t.id}
+        key={t.id + ':' + contact}
         session={session}
         prep={prep?.id === t.id ? prep : undefined}
         selectForPrep={() => choose(t)}
@@ -714,8 +717,9 @@ export default function Desk({ session }: { session: WorkSession }) {
         start={(k) => start(t, k)}
         complete={() => mark(t)}
         create={() => editor(undefined, t)}
-        notes={notes[p.id] || []}
-        save={(v) => record((o) => ({ ...o, [p.id]: [v, ...(o[p.id] || []).filter((note) => note !== v)] }))}
+        drafts={noteDrafts}
+        notes={notes[contact] || []}
+        save={(v) => record((o) => ({ ...o, [contact]: [v, ...(o[contact] || []).filter((note) => note !== v)] }))}
         notify={msg}
       />
     )
@@ -1935,7 +1939,10 @@ export default function Desk({ session }: { session: WorkSession }) {
                 <p className="explain">
                   Worklist includes today’s open tasks and past deadlines. Smart views cover the full loaded
                   queue. Use the contact panel to review a message, open its channel and record the actual
-                  outcome. Stars stay on this browser and private notes stay in this tab.
+                  outcome. Stars stay on this browser.{' '}
+                  {demo || readOnly
+                    ? 'Practice notes stay in this session only.'
+                    : 'Saved notes are shared with your team on the HubSpot contact and company. Unsaved drafts stay in this session only.'}
                 </p>
                 {[
                   ['Search', 'Ctrl K'],

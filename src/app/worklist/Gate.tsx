@@ -18,7 +18,7 @@ import { TeamPulse } from '@/components/TeamPulse'
 import styles from './Gate.module.css'
 
 type Actor = SdrKey | 'manager'
-type Destination = { rep?: SdrKey; scope?: WorkspaceScope }
+type Destination = { rep?: SdrKey; scope?: WorkspaceScope; task?: string; team?: 'usage' }
 export type Login = {
   access?: Record<Actor, boolean>
   googleReady?: boolean
@@ -76,15 +76,25 @@ function destination(params: URLSearchParams): Destination {
   const rep = single(params, 'rep')
   if (params.has('rep') && !isRep(rep)) return {}
   const scope = single(params, 'scope')
+  const task = single(params, 'task')
   return {
     rep: isRep(rep) ? rep : undefined,
     scope: scope === 'today' || scope === 'overdue' || scope === 'all' ? scope : undefined,
+    task: isRep(rep) && task && /^[1-9]\d{0,19}$/.test(task) ? task : undefined,
+    team: single(params, 'team') === 'usage' ? 'usage' : undefined,
   }
+}
+
+function destinationUrl(target: Destination, manager: boolean, signin?: Actor) {
+  const url = new URL(worklistHref({ rep: target.rep, scope: target.scope, signin }), window.location.origin)
+  if (manager && target.team) url.searchParams.set('team', target.team)
+  if (manager && target.rep && target.task) url.searchParams.set('task', target.task)
+  return url
 }
 
 function rememberDestination(actor: Actor, target: Destination) {
   try {
-    const params = new URL(worklistHref({ ...target, signin: actor }), window.location.origin).searchParams
+    const params = destinationUrl(target, actor === 'manager', actor).searchParams
     params.set('expires', String(Date.now() + returnLifetime))
     window.sessionStorage.setItem(returnKey, params.toString())
   } catch {
@@ -101,8 +111,7 @@ function readDestination(params: URLSearchParams, actor: Login['actor']): Destin
       window.sessionStorage.removeItem(returnKey)
       const remaining = Number(single(saved, 'expires')) - Date.now()
       if (
-        !params.has('rep') &&
-        !params.has('scope') &&
+        !['rep', 'scope', 'task', 'team'].some((key) => params.has(key)) &&
         signin &&
         signin === single(saved, 'signin') &&
         (login === 'success' ? actor === signin : !actor) &&
@@ -190,7 +199,10 @@ export default function Gate({ children }: { children: (session: WorkSession) =>
               setError('Gmail was not connected. Choose the displayed account and allow sending.')
           }
           if (params.has('login') || params.has('gmail') || params.has('guest')) {
-            const clean = worklistHref({ ...requested, signin: state.actor ? undefined : signin })
+            const manager = state.actor
+              ? state.actor === 'manager' && state.managerName === 'Abdullah' && !state.performanceOnly
+              : signin === 'manager' && single(params, 'login') === 'error'
+            const clean = destinationUrl(requested, manager, state.actor ? undefined : signin)
             window.history.replaceState(window.history.state, '', clean)
           }
           first = false

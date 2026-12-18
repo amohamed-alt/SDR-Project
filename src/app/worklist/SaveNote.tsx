@@ -1,18 +1,42 @@
-import { useRef, useState } from 'react'
+import { useSyncExternalStore } from 'react'
 import { LoaderCircle, Plus } from 'lucide-react'
 import type { WorkspaceTask } from '@/lib/workspace-task-types'
 import type { WorkSession } from './Gate'
 
-type Props = { task: WorkspaceTask; session: WorkSession; saved: (text: string) => void }
+const empty = { text: '', saving: false, error: '', receipt: '' }
 
-export function SaveNote({ task, session, saved }: Props) {
-  const [text, setText] = useState('')
-  const [saving, setSaving] = useState(false)
-  const [error, setError] = useState('')
-  const [receipt, setReceipt] = useState('')
-  const pending = useRef(false)
+// One per signed-in Desk. Keep edits and pending saves across profile unmounts
+// without rerendering the whole queue on each keystroke.
+export function createNoteDrafts() {
+  const drafts = new Map<string, typeof empty>()
+  const listeners = new Set<() => void>()
+  return {
+    read: (key: string) => drafts.get(key) ?? empty,
+    write(key: string, draft: typeof empty) {
+      drafts.set(key, draft)
+      listeners.forEach((notify) => notify())
+    },
+    subscribe(notify: () => void) {
+      listeners.add(notify)
+      return () => { listeners.delete(notify) }
+    },
+  }
+}
+
+type Props = {
+  task: WorkspaceTask
+  session: WorkSession
+  drafts: ReturnType<typeof createNoteDrafts>
+  saved: (text: string) => void
+}
+
+export function SaveNote({ task, session, drafts, saved }: Props) {
   const practice = session.preview || session.guest || session.actor === 'demo'
   const { contactId, companyId, id: taskId } = task
+  const key = JSON.stringify([taskId, contactId, companyId])
+  const { text, saving, error, receipt } = useSyncExternalStore(
+    drafts.subscribe, () => drafts.read(key), () => empty,
+  )
   if (
     !practice &&
     (!contactId || !companyId || !task.insights || task.ownershipConflict || task.owner !== session.owner)
@@ -21,17 +45,17 @@ export function SaveNote({ task, session, saved }: Props) {
   }
 
   async function submit() {
-    const body = text.trim()
-    if (!body || pending.current) return
+    const draft = drafts.read(key)
+    const body = draft.text.trim()
+    if (!body || draft.saving) return
     if (practice) {
       saved(body)
-      setText('')
+      drafts.write(key, empty)
       return
     }
-    pending.current = true
-    setSaving(true)
-    setError('')
-    setReceipt('')
+    drafts.write(key, { ...empty, text: draft.text, saving: true })
+    const failed = (message = 'Note not confirmed. Check HubSpot before retrying.') =>
+      drafts.write(key, { ...empty, text: draft.text, error: message })
     try {
       const res = await fetch('/api/workspace/worklist/note', {
         method: 'POST',
@@ -41,19 +65,13 @@ export function SaveNote({ task, session, saved }: Props) {
       })
       const data = await res.json()
       if (!res.ok || data?.verified !== true || !/^[1-9]\d{0,19}$/.test(String(data.noteId ?? ''))) {
-        setError(
-          typeof data?.error === 'string' ? data.error : 'Note not confirmed. Check HubSpot before retrying.',
-        )
+        failed(typeof data?.error === 'string' && data.error ? data.error : undefined)
         return
       }
-      setReceipt(data.reused ? 'Already saved in HubSpot.' : 'Saved in HubSpot.')
+      drafts.write(key, { ...empty, receipt: data.reused ? 'Already saved in HubSpot.' : 'Saved in HubSpot.' })
       saved(body)
-      setText('')
     } catch {
-      setError('Note not confirmed. Check HubSpot before retrying.')
-    } finally {
-      pending.current = false
-      setSaving(false)
+      failed()
     }
   }
 
@@ -68,9 +86,7 @@ export function SaveNote({ task, session, saved }: Props) {
         value={text}
         disabled={saving}
         onChange={(e) => {
-          setText(e.target.value)
-          setReceipt('')
-          setError('')
+          if (!drafts.read(key).saving) drafts.write(key, { ...empty, text: e.target.value })
         }}
       />
       <button className="btn" type="button" disabled={saving || !text.trim()} onClick={submit}>

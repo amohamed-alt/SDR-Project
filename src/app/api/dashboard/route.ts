@@ -8,7 +8,7 @@ import { DEFAULT_SDR_OWNER_ID } from "@/lib/config";
 import { getDashboardSnapshot } from "@/lib/dashboard-snapshot";
 import { createMockDashboard } from "@/lib/mock-data";
 import { compressedJsonResponse } from "@/lib/compressed-json";
-import { projectDashboardPayload, projectDashboardSummary, projectDashboardWorkspace } from "@/lib/dashboard-payload";
+import { projectDashboardPayload, projectDashboardSummary } from "@/lib/dashboard-payload";
 import type { DashboardFilters } from "@/lib/types";
 
 export const runtime = "nodejs";
@@ -17,12 +17,15 @@ export const maxDuration = 60;
 const profiles = {
   instant: { version: "instant-v2.2", project: projectDashboardPayload },
   summary: { version: "summary-v1", project: projectDashboardSummary },
-  workspace: { version: "workspace-v1", project: projectDashboardWorkspace },
 };
 
 export async function GET(request: NextRequest) {
   const started = performance.now();
   const params = request.nextUrl.searchParams;
+  const requestedProfile = params.get("profile");
+  if (requestedProfile && !["instant", "summary", "motion"].includes(requestedProfile)) {
+    return NextResponse.json({error:"Unsupported dashboard profile."},{status:400});
+  }
   const parsed = parseDashboardFilters(params, DEFAULT_SDR_OWNER_ID);
   if (!parsed.success) return NextResponse.json({ error: "Invalid dashboard filters", details: parsed.error.flatten() }, { status: 400 });
   if (parsed.data.from > parsed.data.to) return NextResponse.json({ error: "The start date must be before the end date" }, { status: 400 });
@@ -54,7 +57,6 @@ export async function GET(request: NextRequest) {
         meetingPerformance:meetingPerformance?{booked,held,inbound,outbound,missingOutcomes,upcoming,elapsed}:undefined,
       },{headers:{"Cache-Control":"private, no-store",Vary:"Cookie","X-Dashboard-Refreshing":snapshot.refreshing?"1":"0"}});
     }
-    const requestedProfile = params.get("profile");
     if (requestedProfile === "motion") {
       return compressedJsonResponse(request, { meta: snapshot.data.meta, motion: buildDashboardMotion(snapshot.data) }, {
         "Cache-Control": "private, no-store",
@@ -63,7 +65,7 @@ export async function GET(request: NextRequest) {
       });
     }
     const snapshotMs = performance.now() - started;
-    const { version: profile, project } = requestedProfile === "summary" || requestedProfile === "workspace"
+    const { version: profile, project } = requestedProfile === "summary"
       ? profiles[requestedProfile]
       : profiles.instant;
     const payload = project(snapshot.data);

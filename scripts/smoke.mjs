@@ -41,6 +41,7 @@ try {
     emptyCountryBatchResponse,
     usageResponse,
     acquisitionOwnerGateResponse,
+    dailyResponse,
     pageResponse,
     maritaCallsPageResponse,
   ] = await Promise.all([
@@ -82,6 +83,7 @@ try {
       body: JSON.stringify({ action: "discover", pages: 1, confirmCredits: true }),
     }),
     fetch(`http://127.0.0.1:${port}/`),
+    fetch(`http://127.0.0.1:${port}/?acq=marita`, authenticated),
     fetch(`http://127.0.0.1:${port}/marita-calls`, authenticated),
   ]);
   if (!healthResponse.ok || !dashboardResponse.ok || !cacheHealthResponse.ok || !maqsamCallsResponse.ok || !calendarStatusResponse.ok || !abdullahCalendarStatusResponse.ok || !emptyCountryBatchResponse.ok || !usageResponse.ok || !pageResponse.ok || !maritaCallsPageResponse.ok) throw new Error("One or more smoke-test routes returned an error");
@@ -95,6 +97,8 @@ try {
   if (invalidRange.status !== 400) throw new Error("Team range validation failed");
   if (!dashboardResponse.headers.get("etag")) throw new Error("Dashboard conditional response tag is missing");
   const summaryResponse = await fetch(`http://127.0.0.1:${port}/api/dashboard?from=2026-10-01&to=2026-10-04&profile=summary`);
+  const unsupported = await fetch(`http://127.0.0.1:${port}/api/dashboard?profile=retired`);
+  if (unsupported.status !== 400) throw new Error("Unknown dashboard profile must not fall back to detailed records");
   const summary = await summaryResponse.json();
   if (!summaryResponse.ok || summaryResponse.headers.get("x-dashboard-payload") !== "summary-v1" || summary.priorityContacts.length || summary.recentActivities.length || summary.intelligence.accountEngagement.length) throw new Error("Summary response includes detail payloads");
   if (!summaryResponse.headers.get("server-timing")?.includes("snapshot;dur=")) throw new Error("Dashboard timing is missing");
@@ -113,6 +117,8 @@ try {
   const emptyCountryBatch = await emptyCountryBatchResponse.json();
   const usage = await usageResponse.json();
   const acquisitionOwnerGate = await acquisitionOwnerGateResponse.json();
+  if (!dailyResponse.ok || !dailyResponse.redirected || new URL(dailyResponse.url).pathname !== "/worklist" ||
+      !(await dailyResponse.text()).includes('data-sdr-workspace="daily"')) throw new Error("Daily entry must open the unified worklist");
   const page = await pageResponse.text();
   const maritaCallsPage = await maritaCallsPageResponse.text();
   if (health.status !== "ok") throw new Error("Health response is invalid");
@@ -134,7 +140,7 @@ try {
   if (acquisitionOwnerGateResponse.status !== 401 || acquisitionOwnerGate.code !== "TOOLS_LOCKED") throw new Error("Net-new acquisition admin password gate is not fail-closed when admin access is missing");
   if (!page.includes("SDR Command Center") || !page.includes("Inbound vs Outbound") || !page.includes("SDR Tools")) throw new Error("Dashboard analytics entries or compact tools launcher are missing");
   if (!maritaCallsPage.includes("Maqsam Calls") || !maritaCallsPage.includes('aria-label="SDR agent"')) throw new Error("Marita calls page is missing");
-  console.log("Smoke tests passed: dashboard snapshots/cache health, Dashboard V2 usage endpoint, acquisition admin password gate, compact SDR tools launcher, Marita calls route, Maqsam API, separate organizer status, inbound/outbound entry, task-country caching, WhatsApp data, and protected routes are operational.");
+  console.log("Smoke tests passed: unified daily entry, dashboard snapshots/cache health, Dashboard V2 usage endpoint, acquisition admin password gate, compact SDR tools launcher, Marita calls route, Maqsam API, separate organizer status, inbound/outbound entry, task-country caching, WhatsApp data, and protected routes are operational.");
 } finally {
   server.kill("SIGTERM");
 }

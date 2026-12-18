@@ -11,7 +11,7 @@ import * as meetingPerformance from "../src/lib/meeting-performance.ts";
 import { applyMeetingSheet } from "../src/lib/meeting-sheet-data.ts";
 import * as ownerAttribution from "../src/lib/owner-attribution.ts";
 import * as ownerScope from "../src/lib/reporting-owner-scope.ts";
-import { projectDashboardPayload, projectDashboardSummary, projectDashboardWorkspace } from "../src/lib/dashboard-payload.ts";
+import { projectDashboardPayload, projectDashboardSummary } from "../src/lib/dashboard-payload.ts";
 import { dashboardRecordsCsv, selectDashboardRecords } from "../src/lib/dashboard-records.ts";
 import { dashboardSnapshotIsTrustworthy } from "../src/lib/dashboard-source-health.ts";
 
@@ -149,7 +149,7 @@ test("meetings created uses raw HubSpot identities and creation time, even when 
   const stored = JSON.parse(JSON.stringify(applyMeetingSheet(data, {
     status: "ready", syncedAt: "2026-10-02T00:00:00Z", rows: [], url: "https://example.test", warnings: [],
   }, filters, filters.to)));
-  for (const project of [projectDashboardSummary, projectDashboardWorkspace, projectDashboardPayload]) {
+  for (const project of [projectDashboardSummary, projectDashboardPayload]) {
     const projected = project(stored);
     assert.deepEqual(projected.dailyActivities.map(day => day.meetingsCreated), [2, 1]);
     assert.equal(projected.hubspotMeetingCreatedEvidence, undefined);

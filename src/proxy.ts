@@ -35,10 +35,10 @@ export function proxy(request: NextRequest) {
       if (!read && !presence && pathname !== "/api/workspace/session") {
         return NextResponse.json({error:"Performance access only."},{status:403,headers:{"Cache-Control":"no-store"}});
       }
-    } else if (pathname === "/" ? [...searchParams.keys()].some(key => !["signin","login","rep","screen","from","to","_rsc"].includes(key))
+    } else if (pathname === "/" || pathname === "/worklist" ? [...searchParams.keys()].some(key => !["signin","login","rep","screen","from","to","_rsc"].includes(key))
       : !pathname.startsWith("/_next/") && !/\.(?:svg|woff2|png|ico|webp|jpg)$/.test(pathname)) {
       const target=request.nextUrl.clone();
-      target.pathname="/"; target.search="?signin=manager";
+      target.pathname="/worklist"; target.search="?signin=manager";
       return NextResponse.redirect(target);
     }
   }
