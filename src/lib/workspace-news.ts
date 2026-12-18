@@ -34,7 +34,7 @@ function trigger(title: string): News["kind"] | null {
   if (/\b(?:appoints?|names|welcomes)\b|تعيين|تعيّن|تعين/i.test(title) && /chief|director|head of|CEO|CHRO|مدير|رئيس/i.test(title)) return "leadership";
   if (/\b(?:hiring|hires|recruits?|recruitment|recruiting|jobs|vacancies|career opportunities|career fair|job fair|talent acquisition|open positions|walk.in interviews?|talent programme)\b|توظيف|وظائف|استقطاب المواهب|شواغر|فرص عمل|ملتقى المهنة/i.test(title)) return "hiring";
   if (/expands?|expansion|open(?:s|ing|ed)?|launches|inaugurates?|افتتاح|توسع|توسّع|تفتتح|يفتتح|تدشين/i.test(title)
-      && /branch|plant|offices?|hub|facilit|distribution cent|factory|store|operations|campus|warehouse|hotel|hospital|مقر|مكتب|فرع|فروع|مصنع|مركز|فندق|مستشفى/i.test(title)) return "expansion";
+      && /branch|plant|offices?|hub|facilit|distribution cent|factory|store|operations|campus|warehouse|hotel|hospital|\b(?:ports?|terminals?|rail|freight|routes?|logistics cent(?:er|re)s?)\b|ميناء|محطة|مقر|مكتب|فرع|فروع|مصنع|مركز|فندق|مستشفى/i.test(title)) return "expansion";
   return null;
 }
 
@@ -124,6 +124,17 @@ function publisherOf(link:URL,title:string,domain:string,company:string):News["p
   // Also reject a short name that is only a prefix of a different company.
   return /^(?:s )?(?:opens?|launches|hires|to (?:hire|open|launch|recruit)|expands?|expansion|announces|appoints|recruits?|unveils|welcomes|inaugurates|starts|plans|invites|hiring|graduate|recruitment|تفتتح|تعلن|تطلق|تستقطب|تعين|توظف|تدشن|يعلن|يطلق|يفتتح)(?: |$)/u.test(headline.slice(name.length+1))?"press":null;
 }
+// A search engine may date a refreshed vacancy list. Only a specific
+// announcement belongs in News. The careers scanner handles the listings.
+function isListing(link: URL, title: string) {
+  let path:string;
+  try { path=decodeURIComponent(link.pathname).toLowerCase().replace(/\/+$/, ""); } catch { return true; }
+  if (/\/(?:careers?|jobs?|vacancies|openings|search-jobs|job-search|available-jobs|open-positions|career-opportunities|وظائف|الوظائف|التوظيف)(?:\.html?)?$/u.test(path) ||
+      /\/(?:jobs?|vacancies|job-details?|positions?|requisitions?)\//.test(path) ||
+      /^(?:jobs|careers)\./.test(link.hostname) && !/\/(?:news|blog|events|press)\//.test(path)) return true;
+  if (/\/(?:news|newsroom|press-releases|media|press)$/.test(path)) return true;
+  return /(?:^|[|–—:-]\s*)(?:(?:search|browse|find|explore|view|all|latest|current|open|available)(?: (?:our|all|open|current|available|for))? )?(?:jobs?(?: and vacancies)?|vacancies|careers?|career opportunities|open positions|الوظائف المتاحة|الوظائف|البحث عن وظائف)(?=\s*(?:[|–—:-]|$)| (?:at|with|in) )/iu.test(title);
+}
 export function validateNews(items: unknown, rawDomain: string,company=""): News | null {
   const domain = newsDomain(rawDomain);
   if (!domain || !Array.isArray(items)) return null;
@@ -137,7 +148,7 @@ export function validateNews(items: unknown, rawDomain: string,company=""): News
     const title = item.title.trim();
     if (title.length < 8 || title.length > 185 || /[<>@{}\[\]\r\n\u202a-\u202e\u2066-\u2069]|\d(?:[ .()-]*\d){5}|https?:|ignore (?:previous|all)|instructions|تجاهل التعليمات/i.test(title)) continue;
     const kind = trigger(title),publisher=publisherOf(link,title,domain,company);
-    if (!kind||!publisher) continue;
+    if (!kind||!publisher||isListing(link,title)) continue;
     const lead = dateline(item.content);
     const date = publicationDate(item.published_date,lead);
     const now = Date.now();
@@ -152,7 +163,7 @@ export function validateNews(items: unknown, rawDomain: string,company=""): News
   return matches.sort((a,b)=>score[b.kind]-score[a.kind]||ranks[b.publisher]-ranks[a.publisher]||b.date.localeCompare(a.date))[0] ?? null;
 }
 
-const newsKey=(domain:string,company:string)=>["company-topics-v4",domain,entity(company)];
+const newsKey=(domain:string,company:string)=>["company-events-v5",domain,entity(company)];
 
 function revalidate(value:unknown,domain:string,company:string):News|null {
   if(!value||typeof value!=="object")return null;
@@ -201,7 +212,7 @@ export async function research(rawDomain: string,company=""): Promise<NewsResult
       const res = await fetch("https://api.tavily.com/search", {
         method:"POST", headers:{"Content-Type":"application/json", Authorization:"Bearer "+token},
         body:JSON.stringify({
-          query:terms+" hiring recruitment graduate programme new branch expansion توظيف خريجين افتتاح",
+          query:terms+" company news press releases expansion new facilities launches recruitment programme",
           include_domains:broad?[domain,"linkedin.com",...press]:[domain],topic:"general",start_date:iso(now-90*day),end_date:iso(now),
           include_published_date:true,max_results:10,search_depth:"basic",include_raw_content:false,include_answer:false
         }), cache:"no-store",redirect:"error",signal:AbortSignal.timeout(15000)

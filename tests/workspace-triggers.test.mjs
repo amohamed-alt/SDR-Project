@@ -33,6 +33,21 @@ test("only dated company announcements and first-party press subdomains qualify"
   assert.equal(select({content:"Dubai, UAE, "+stamp+": An inconsistent date."}),null);
 });
 
+test("a board refresh is never company news, even when the search provider dates it",()=>{
+  const results = [
+    ["www.acme.org/en/careers/vacancies","Search Jobs and Vacancies | Acme"],
+    ["www.acme.org/en/work-with-us","Search Jobs and Vacancies | Acme"],
+    ["www.acme.org/ar/الوظائف","وظائف جديدة متاحة"],
+    ["careers.acme.org/en/openings","Hiring in 3 cities"],
+    ["www.acme.org/jobs/123","Hiring for operations manager"],
+    ["www.acme.org/news","Acme opens a new warehouse"],
+  ].map(([path,title])=>({...graduate,url:"https://"+path,title}));
+  for(const row of results)assert.equal(select(row),null,row.url);
+  const article={...graduate,url:"https://acme.org/news/rail",title:"Acme launches dedicated export rail service"};
+  assert.equal(validateNews([...results,article],domain)?.url,article.url);
+  assert.equal(select({url:"https://acme.org/careers/graduate-programme"})?.kind,"graduates");
+});
+
 test("recruiting signals outrank expansion and unrelated or negative headlines are excluded",()=>{
   const branch = {...graduate,url:"https://acme.org/news/branch",title:"New branch opens in Riyadh",published_date:ago(1).toISOString()};
   assert.equal(validateNews([branch],domain)?.kind,"expansion");
