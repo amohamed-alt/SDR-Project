@@ -1176,7 +1176,7 @@ export default function Desk({ session }: { session: WorkSession }) {
                 <div className={common.app + ' ' + panels.tools + ' desk-utilities'}>
                   {page === 'Worklist' && !allOpen && !attention && (
                     <section className="call-coverage" aria-label="Call coverage">
-                      <span>{partial ? 'Checking numbers…' : coverage.numbers + ' distinct numbers'}</span>
+                      <span>{partial ? 'Checking numbers…' : coverage.numbers === 1 ? '1 distinct number' : coverage.numbers + ' distinct numbers'}</span>
                       {(['calls', 'replies'] as const).map((k) => (
                         <button
                           key={k}

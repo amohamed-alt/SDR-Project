@@ -42,7 +42,8 @@ test('a worklist note stays editable until HubSpot verifies the contact and comp
   await button('Save to HubSpot').click()
   await expect(page.getByText('Saved in HubSpot.', { exact: true })).toBeVisible()
   await expect(input).toHaveValue('')
-  await expect(page.getByRole('heading', { name: 'Latest HubSpot note' })).toBeVisible()
+  await expect(page.getByRole('article').filter({ hasText: text })).toHaveCount(1)
+  await expect(button('Notes 1')).toBeVisible()
   const entry = { taskId: task.id, contactId: task.contactId, companyId: task.companyId, body: text, confirm: true }
   expect(notes).toEqual([entry, entry])
 })

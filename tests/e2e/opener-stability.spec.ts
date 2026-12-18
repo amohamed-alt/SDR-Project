@@ -2,10 +2,10 @@ import {test,expect,type Page} from "@playwright/test";
 
 // Keep the response in flight until the rep has started speaking. No real
 // provider, dialer, calendar or CRM endpoint may receive a request.
-async function session(page:Page,options:{ai?:boolean,unknown?:boolean}={}){
+async function session(page:Page,options:{ai?:boolean,quickDial?:boolean}={}){
  let release!:()=>void;
  const gate=new Promise<void>(done=>{release=done});
- const task={id:"71",owner:"daniel",company:options.unknown?"Nile Desk":"Oasis Retail",companyId:"31",contactId:"42",
+ const task={id:"71",owner:"daniel",company:options.quickDial?"Nile Desk":"Oasis Retail",companyId:"31",contactId:"42",
    country:"Saudi Arabia",firstName:"Noura",phone:"+966500000001",email:"noura@example.invalid",type:"CALL",
    doNotContact:false,kind:"new",subject:"Call Noura",insights:true,due:"2026-12-14T09:00:00Z",context:"PRIVATE DETAIL",status:"NOT_STARTED"};
  const posts:string[]=[];
@@ -29,8 +29,13 @@ async function session(page:Page,options:{ai?:boolean,unknown?:boolean}={}){
  });
  await page.emulateMedia({reducedMotion:"reduce"});
  await page.goto("/worklist?rep=daniel");
- await page.getByRole("button",{name:"View Noura",exact:true}).click();
+ const view = page.getByRole("button",{name:"View Noura",exact:true});
+ await expect(view).toBeVisible();
+ // Allow the lazy desk to mount before pausing the preparation debounce.
+ if (options.quickDial) await page.clock.pauseAt(new Date("2026-12-15T10:01:00Z"));
+ await view.click();
  await page.getByRole("button",{name:"Start call",exact:true}).click();
+ if (options.quickDial) await page.clock.runFor(150);
  await expect(page.getByRole("dialog",{name:"Outreach for Noura"})).toBeVisible();
  const draft=page.getByLabel("Draft",{exact:true});
  return {release,posts,draft};
@@ -60,8 +65,7 @@ test("a live dial fixes the visible opener while the same in-flight pack still s
 });
 test("a call started before automatic generation does not start a surprise lookup mid-conversation",async({page})=>{
  await page.clock.install({time:new Date("2026-12-15T10:00:00Z")});
- await page.clock.pauseAt(new Date("2026-12-15T10:05:00Z"));
- const {draft,posts,release}=await session(page,{ai:true,unknown:true});
+ const {draft,posts,release}=await session(page,{ai:true,quickDial:true});
  const before=await draft.inputValue();
  release();
  await page.getByRole("button",{name:/Call via Maqsam/}).click();

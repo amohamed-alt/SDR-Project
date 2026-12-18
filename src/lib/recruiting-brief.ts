@@ -85,7 +85,7 @@ export function hiringBrief(t: WorkspaceTask, now = Date.now()) {
     via === 'direct_cv_form' || (methods.includes('direct_cv_form') && documented('direct_cv_form'))
   const linkedInApply =
     via === 'linkedin_apply' || (methods.includes('linkedin_apply') && documented('linkedin_apply'))
-  const vendor = ats?.vendor.trim() || ''
+  const vendor = typeof ats?.vendor === 'string' ? ats.vendor.trim() : ''
   const noPublic =
     ats?.status === 'not_detected' ||
     e?.category === 'no_visible_ats' ||

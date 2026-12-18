@@ -122,7 +122,7 @@ test('system claims require a named vendor with dated, high-confidence CRM evide
     recruiting: evidence({ gtm_research_updated_at: '2026-12-02', ats_confidence: 'high' }),
   }
   assert(hiringBrief(record, now).trusted)
-  for (const vendor of ['Custom', 'LinkedIn', 'No Visible ATS', 'unknown', ''])
+  for (const vendor of ['Custom', 'LinkedIn', 'No Visible ATS', 'unknown', '', undefined, null, 42])
     assert(!hiringBrief({ ...record, ats: { ...record.ats, vendor } }, now).trusted)
   assert(!hiringBrief({ ...record, ats: { ...record.ats, status: 'unclear' } }, now).trusted)
   assert(!hiringBrief({ ...record, recruiting: evidence({ ats_confidence: 'low' }) }, now).trusted)

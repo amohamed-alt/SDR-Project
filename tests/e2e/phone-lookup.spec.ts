@@ -4,7 +4,8 @@ const profile="https://www.linkedin.com/in/sample-sam";
 const task={owner:"daniel",id:"72",companyId:"81",contactId:"51",company:"North Demo",firstName:"Saud",
   title:"Talent manager",country:"Saudi Arabia",phone:"+966500000000",email:"example@example.invalid",
   linkedin:"https://www.linkedin.com/in/sample-saud",doNotContact:false,emailOptOut:false,type:"CALL",kind:"new",
-  status:"NOT_STARTED",subject:"Check contact details",insights:true,ats:{linked:true},due:new Date().toISOString()};
+  status:"NOT_STARTED",subject:"Check contact details",insights:true,
+  ats:{linked:true,vendor:"",status:"",careerUrl:"",careerNotFound:false,evidenceUrl:""},due:new Date().toISOString()};
 const usage={enabled:true,limit:100,used:0,reserved:0,remaining:100};
 const button=(p:Page,name:string)=>p.getByRole("button",{name,exact:true});
 async function prepare(page:Page,manager=false){
