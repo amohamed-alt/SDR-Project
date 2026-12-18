@@ -262,7 +262,40 @@ function preparePack(task:DraftContext,lang:OutreachLanguage,source:News|null,ra
  return {value:raw,invalid:skipped,checks:structured?checks:reasons};
 }
 
-export function applyCopy(task: DraftContext,lang:OutreachLanguage,raw:unknown,source:News|null,invalid:readonly (keyof DraftSet)[]=[]){
+// Only a checked, dated vacancy may anchor the explicit research pack. Keep
+// examples hypothetical and leave the validated model fragments untouched.
+function vacancyLines(task:DraftContext,lang:OutreachLanguage,source:News|null){
+ if(!source?.posting||!source.date||source.publisher!=="company"||!publicAtsLink(source.url))return;
+ const ar=lang==="ar",assess=task.owner==="daniel",eg=marketCode(task.country)==="EG";
+ const company=employerDisplay(task,lang);
+ const title=source.title.trim().replace(/\s+/g," ")
+   .replace(/^(Manager|Director) - ([A-Za-z ]{3,26}) - ([A-Z]{2,5})$/, "$2 $1 ($3)");
+ const role=!badField(title,ar)&&title.length<=46&&title.split(" ").length<=6&&
+   !/[?!؟:]/u.test(title)?title:"";
+ if(ar){
+   const job=role?"وظيفة «"+role+"»":"الوظيفة المنشورة على موقعكم";
+   const sample=assess?(eg?"ده مثال لردّين ممكن تسمعهم من مرشّحين:":"هذا مثال لردّين ممكن تسمعهم من مرشّحين:"):
+     (eg?"دي ملاحظة ممكن تفيد في المقابلة الجاية:":"هذي ملاحظة ممكن تفيد في المقابلة الجاية:");
+   return {
+     subject:role?(assess?"تقييم مرشحي ":"ترشيحات لوظيفة ")+role:"",
+     call:(eg?"سؤالي عن ":"حبيت أسألك عن ")+job+".",
+     email:"شفت إعلان "+job+(company?" في "+company:"")+". "+sample,
+     whatsapp:"بخصوص "+job+"، "+(eg?"تخيّل الموقف ده:":"تخيّل هالموقف:"),
+     linkedin:"لفتني إعلان "+job+". "+(eg?"خلّيني أديك مثال:":"خلّني أعطيك مثال:"),
+   };
+ }
+ const job=role?"the "+role+" role":"the role on your careers page";
+ return {
+   subject:role?(assess?"Screening for ":"Shortlisting for ")+role:"",
+   call:"A quick question about "+job+".",
+   email:"I saw "+job+(company?" at "+company:"")+". "+(assess?
+     "Here’s a work sample I’d use to compare two candidates:":"Here’s the kind of note I’d want before the next interview:"),
+   whatsapp:"For "+job+", imagine this:",
+   linkedin:"I was reading your "+(role||"job")+" posting. Suppose this came up:",
+ };
+}
+
+export function applyCopy(task: DraftContext,lang:OutreachLanguage,raw:unknown,source:News|null,invalid:readonly (keyof DraftSet)[]=[],personalize=false){
  const base=safeBase(task,lang,source),sender=repLabel(task.owner,lang),brand=repBrand(task.owner,lang);
  const ar=lang==="ar",hi=greeting(task,lang,"email");
  const who=ar?(marketCode(task.country)==="EG"?"أنا ":"معك ")+sender+" من "+brand+". ":sender+" from "+brand+" here. ";
@@ -271,6 +304,7 @@ export function applyCopy(task: DraftContext,lang:OutreachLanguage,raw:unknown,s
  const company=employerDisplay(task,lang);
  const alternative=ar&&!analyticsCase(task.owner,source)?graduateAlternative(task,source,greeting(task,lang,"whatsapp"),who):null;
  const proof=task.caseId||source?.kind==="graduates"?undefined:industryExample(task)?.proof?.[lang];
+ const vacancy=personalize&&task.prepare?vacancyLines(task,lang,source):undefined;
  let replaceSubject=false;
  if(!raw||typeof raw!=="object")throw Error("format");
  for(const k of Object.keys(base) as Array<keyof DraftSet>){
@@ -288,24 +322,25 @@ export function applyCopy(task: DraftContext,lang:OutreachLanguage,raw:unknown,s
   const line=localCompany(opening.replace(/[؛;]\s*/g,". ").replace(/\. ([a-z])/g,(_,letter:string)=>". "+letter.toUpperCase()),company,ar);
   if(k==="subject"){ result.subject=line.replace(/\s+/g," "); continue; }
   const lead=greeting(task,lang,k);
-  const attribution=task.prepare&&source?sourceIntro(source,lang).trim():"";
+  const attribution=vacancy?.[k]??(task.prepare&&source?sourceIntro(source,lang).trim():"");
   if(k==="call"){result.call=lead+" "+who+(attribution&&attribution.length<100?attribution+" ":"")+(ar?localQuestion(line,marketCode(task.country)):line); continue;}
   // One decision and one ask. The model writes the lead-in and sector
   // example. Local code supplies the CTA, signature and vetted reference.
   const question=/[؟?]$/u.test(line);
   let ask=question?standaloneQuestion(line,task,lang):invitation(task,lang,k);
-  if(company&&!line.toLowerCase().includes(company.toLowerCase())&&!question){
+  if(!vacancy&&company&&!line.toLowerCase().includes(company.toLowerCase())&&!question){
     ask=companyInvitation(task,lang);
   }
   const example=/[.?!؟…»”]$/u.test(line)?line:line+".";
   const reference=k==="email"?(proof||(!question?productLine(task,lang,source):"")):"";
   const context=attribution&&attribution.length<100?attribution:k==="whatsapp"?officialDetail(source,lang,true):"";
-  const news=k==="email"?sourceIntro(source,lang).trim():"";
-  const exercise=news?practiceAfterNews(example,lang,marketCode(task.country)):example;
+  const news=k==="email"?vacancy?.email??sourceIntro(source,lang).trim():"";
+  const exercise=news&&!vacancy?practiceAfterNews(example,lang,marketCode(task.country)):example;
   result[k]=k==="email"?[hi,news,exercise,reference,ask,sender+"\n"+brand].filter(Boolean).join("\n\n"):
     [lead,who.trim(),context.trim(),example,ask].filter(Boolean).join(" ");
  }
  if(replaceSubject)result.subject=alternative?.subject??base.subject;
+ else if(vacancy?.subject)result.subject=vacancy.subject;
  return result;
 }
 
@@ -542,7 +577,7 @@ export async function draftTask(task:DraftContext,lang:OutreachLanguage,withNews
    }:undefined));
  const checked=!prefetched&&prepare&&withNews&&evidence&&!evidence.source&&workspaceCanResearch()
    ?await employerAnnouncement(task.domain,evidence):evidence;
- const result=await compose(task,lang,checked,onFailure,angle);
+ const result=await compose(task,lang,checked,onFailure,angle,!!prefetched);
  if(result.local)return result;
  return {...result,draft:retryOpener(task,lang,result.draft)};
 }
@@ -552,7 +587,7 @@ function canDraft() {
  return !!cfg.apiKey && !!cfg.model && cfg.dailyLimit>0 && process.env.DEMO_MODE!=="true";
 }
 
-async function compose(task:DraftContext,lang:OutreachLanguage,evidence?:NewsResult,onFailure?:(category:string)=>void,selection?:number) {
+async function compose(task:DraftContext,lang:OutreachLanguage,evidence?:NewsResult,onFailure?:(category:string)=>void,selection?:number,personalize=false) {
  const source=evidence?.source??null;
  const suggestedExample=source?suggestedCase(task.owner,source):task.caseId?undefined:firstWorkExample(task);
  const credited=new Set<string>();
@@ -620,7 +655,7 @@ async function compose(task:DraftContext,lang:OutreachLanguage,evidence?:NewsRes
        if(issue){invalid.push(k);checks[k]=issue}
      }
    }
-   const draft=applyCopy(task,lang,value,source,invalid);
+   const draft=applyCopy(task,lang,value,source,invalid,personalize);
    const reviewed=(["email","whatsapp","linkedin","call"] as const).filter(k=>invalid.includes(k)||needsReview(k,value[k],source,task.owner,task.caseId));
    for(const k of reviewed)checks[k]??="quality";
    const questions=questionsFor(task,lang,source,value,reviewed);
