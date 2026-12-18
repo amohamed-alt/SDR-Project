@@ -6,12 +6,14 @@ import { replyDraft, type ReplyQuestions } from '@/lib/draft-asks'
 import type { Channel, DraftSet, OutreachLanguage } from '@/lib/outreach-copy'
 import { privateBriefText } from '@/lib/private-brief'
 import { publicAtsLink } from '@/lib/workspace-ats-fields'
+import type { PersonalizeEvidence } from '@/lib/personalize-evidence'
 import type { NewsResult } from '@/lib/workspace-news'
 import type { WorkspaceTask } from '@/lib/workspace-task-types'
 import type { WorkSession } from './Gate'
 import s from './ContactPrep.module.css'
 
 export type Generation = Partial<NewsResult> & {
+  intelligence?: PersonalizeEvidence & { news: NewsResult }
   draft: DraftSet
   questions?: ReplyQuestions
   local?: boolean
@@ -34,12 +36,12 @@ export async function readGeneration(res: Response) {
   return result
 }
 
-type Entry = { key: string; result?: Generation; error?: string }
+type Entry = { key: string; result?: Generation; error?: string; researchError?: boolean }
 export type Prep = NonNullable<ReturnType<typeof useContactPrep>>
 
 // Shared by the inspector and the outreach dialog. An implicit first row, a
 // hidden tab and a quick pass through the list never trigger a paid request.
-export function useContactPrep(session: WorkSession, task: WorkspaceTask | undefined, selected: boolean) {
+export function useContactPrep(session: WorkSession, task: WorkspaceTask | undefined, selected: boolean, automatic: boolean) {
   const [lang, setLang] = useState<OutreachLanguage>('en')
   const [meeting, setMeeting] = useState(true)
   const [paused, setPaused] = useState(false)
@@ -47,19 +49,29 @@ export function useContactPrep(session: WorkSession, task: WorkspaceTask | undef
   const inFlight = useRef('')
   const [entries, save] = useState<Entry[]>([])
   const id = task?.id
-  const key = task ? JSON.stringify([
+  const [requestKey, requestResearch] = useState('')
+  const keyFor = (language: OutreachLanguage) => task ? JSON.stringify([
     session.actor, session.owner, task.id, task.contactId, task.companyId, task.subject, task.context,
     task.firstName, task.lastName, task.title, task.company, task.domain, task.country, task.industry,
-    task.lastContacted, task.trials, task.hiring, task.ats, task.recruiting, task.form, lang,
+    task.lastContacted, task.trials, task.hiring, task.ats, task.recruiting, task.form, language,
   ]) : ''
+  const key = keyFor(lang)
   const entry = entries.find((e) => e.key === key)
-  const pending = !!key && selected && !paused && !entry && deferred !== key
+  const requested = !!key && requestKey === key
+  const manual = requested && !entry?.result?.intelligence && !entry?.researchError
+  const auto = automatic && !!key && selected && !paused && !entry && deferred !== key
+  const pending = manual || auto
+  const contactId = task?.contactId
+  const companyId = task?.companyId
   const headers = session.headers
   useEffect(() => {
     if (!pending || !id) return
+    const prior = entry?.result
     const request = new AbortController()
     const retain = (v: Entry) => {
-      if (!request.signal.aborted) save((prev) => [v, ...prev.filter((e) => e.key !== key)].slice(0, 4))
+      if (request.signal.aborted) return
+      if (manual) requestResearch('')
+      save((prev) => [v, ...prev.filter((e) => e.key !== key)].slice(0, 4))
     }
     let started = false
     let timer: number | undefined
@@ -73,19 +85,24 @@ export function useContactPrep(session: WorkSession, task: WorkspaceTask | undef
           cache: 'no-store',
           redirect: 'error',
           headers: { 'Content-Type': 'application/json', ...headers },
-          signal: AbortSignal.any([request.signal, AbortSignal.timeout(45000)]),
-          body: JSON.stringify({ taskId: id, lang, research: true, angle: 0, prepare: true }),
+          signal: AbortSignal.any([request.signal, AbortSignal.timeout(manual ? 58000 : 45000)]),
+          body: JSON.stringify({
+            taskId: id, lang, research: true, angle: 0,
+            ...(manual ? { personalize: true, contactId, companyId } : { prepare: true }),
+          }),
         })
-        retain({ key, result: await readGeneration(res) })
+        const result = await readGeneration(res)
+        if (manual && !result.intelligence) throw Error('incomplete')
+        retain({ key, result })
       } catch (err) {
-        retain({ key, error: err instanceof Error && err.message === 'limit'
+        retain({ key, researchError: manual, result: prior, error: err instanceof Error && err.message === 'limit'
           ? 'AI allowance reached. Templates are available.'
           : 'Preparation unavailable. Review the task or use a template.' })
       }
     }
     const schedule = () => {
       window.clearTimeout(timer)
-      if (!document.hidden && !started) timer = window.setTimeout(prepare, 650)
+      if (!document.hidden && !started) timer = window.setTimeout(prepare, manual ? 0 : 650)
     }
     schedule()
     document.addEventListener('visibilitychange', schedule)
@@ -95,13 +112,27 @@ export function useContactPrep(session: WorkSession, task: WorkspaceTask | undef
       window.clearTimeout(timer)
       request.abort()
     }
-  }, [headers, id, key, lang, pending])
+  }, [headers, id, key, lang, pending, manual, contactId, companyId, entry?.result])
 
   if (!id || !task) return
   const result = entry?.result
   const reply = result && replyDraft(task, lang, result.draft, result.questions)
   return {
     id, lang, setLang, paused, setPaused, pending, result, meeting, setMeeting, reply, error: entry?.error,
+    active: automatic || !!result || pending || !!entry?.error,
+    research: (language: OutreachLanguage = lang, refresh = false) => {
+      const target = keyFor(language)
+      setLang(language)
+      setMeeting(true)
+      if (!refresh && entries.some(e => e.key === target && e.result?.intelligence)) {
+        requestResearch('')
+        return
+      }
+      requestResearch(target)
+      save(prev => prev.map(e => e.key === target && (e.researchError || refresh)
+        ? { key: e.key, result: e.result && { ...e.result, intelligence: undefined } }
+        : e))
+    },
     draft: result && { source: result, text: meeting || !reply ? result.draft : reply },
     // Don't launch a delayed paid request mid-call. A pack that has
     // already started can still supply the other channels.
