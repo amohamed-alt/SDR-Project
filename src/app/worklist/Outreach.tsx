@@ -132,11 +132,16 @@ export function readyForFocus(task: WorkspaceTask, session: WorkSession, kind: k
   )
 }
 
-export function canPrepare(task: WorkspaceTask, session: WorkSession) {
-  if (!session.autoPrep || !session.ai || session.preview || session.guest || session.actor === 'demo' ||
+export function canResearch(task: WorkspaceTask, session: WorkSession) {
+  if (!session.ai || session.guest || session.actor === 'demo' ||
       !eligibleForPrep(task) || !task.insights || restricted(task, session) ||
       task.mailReceipt && task.mailReceipt !== 'logged' ||
       tabReviews(task, session.actor === 'manager' ? 'live' : undefined).length) return false
+  return true
+}
+
+export function canPrepare(task: WorkspaceTask, session: WorkSession) {
+  if (!session.autoPrep || session.preview || !canResearch(task,session)) return false
   return (Object.keys(channels) as (keyof typeof channels)[]).some((kind) => {
     const c = channels[kind]
     return readyForFocus(task, session, kind) && (c === 'call' || !task.trials?.[c])

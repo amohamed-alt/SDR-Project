@@ -37,6 +37,7 @@ import {
   type SessionActivity,
 } from './queue'
 import LastTouch from './LastTouch'
+import { ResearchButton } from './ResearchButton'
 import { ContactBrief, type Prep } from './ContactPrep'
 import { readyForFocus } from './Outreach'
 import { TaskHiringBrief } from '@/components/HiringBrief'
@@ -262,6 +263,7 @@ export default function Profile({
           </div>
         </>
       )}
+      {prep && t.raw.ats?.linked && <ResearchButton prep={prep} company={t.raw.company} name={p.name} />}
       <div className="prof-actions">
         <button className="btn primary" disabled={disabled} onClick={() => start(channel)}>
           <I size={16} />
@@ -321,7 +323,7 @@ export default function Profile({
                 <p dir="auto">{t.raw.context}</p>
               </div>
             )}
-            {prep && (
+            {prep?.active && (
               <ContactBrief
                 task={t.raw}
                 prep={prep}
@@ -354,7 +356,7 @@ export default function Profile({
                 {t.type} · {niceDate(t.day)}
                 {t.time ? ' · ' + niceTime(t.time) + ' KSA' : ''}
               </p>
-              {t.raw.context && !prep && (
+              {t.raw.context && !prep?.active && (
                 <p className="follow-note" dir="auto">
                   {t.raw.context}
                 </p>

@@ -65,6 +65,7 @@ export function createTaskHiring(options: {
   const running = new Set<string>();
   let currentDay = "", ready: Promise<void> | undefined, writing = Promise.resolve();
   const listeners = new Set<() => void>();
+  const selectedListeners = new Map<string, Set<() => void>>();
   function refreshDay() {
     const today = dayAt(now());
     if (currentDay === today) return;
@@ -146,10 +147,11 @@ export function createTaskHiring(options: {
       persist();
     }
     running.delete(item.key);
+    for (const notify of selectedListeners.get(item.key) ?? []) notify();
     pump();
   }
 
-  async function lookup(tasks: readonly Task[],retry=false) {
+  async function lookup(tasks: readonly Task[],retry=false,selectedKey?:string) {
     await (ready ??= restore());
     refreshDay();
     const byCompany = new Map<string,TaskHiring>();
@@ -162,7 +164,7 @@ export function createTaskHiring(options: {
       const saved = cache.get(item.key);
       if (saved) { byCompany.set(item.id,saved); continue; }
       // Reserve the budget for work due today or earlier, including follow-ups.
-      if (item.due > todayEnd) continue;
+      if (item.due > todayEnd && item.key !== selectedKey) continue;
       if (!waiting.has(item.key) && !running.has(item.key)) {
         if (cache.size + waiting.size + running.size >= limit) {
           byCompany.set(item.id,{...hiringState("unavailable"),issue:"quota"});
@@ -180,11 +182,37 @@ export function createTaskHiring(options: {
     if (running.size || waiting.size) await new Promise<void>(resolve => listeners.add(resolve));
     await writing;
   }
-  return {lookup, idle};
+  // A rep may explicitly open a future task. Keep the same company key,
+  // daily quota and worker, but don't wait for the rest of the team's queue.
+  async function selected(task: Task, waitMs: number) {
+    const item = companyItem(task);
+    if (!item) return;
+    const initial = (await lookup([task], false, item.key)).get(item.id);
+    if (initial?.status !== "pending" || waitMs <= 0) return initial;
+    if (cache.has(item.key)) return cache.get(item.key);
+    const waiters = selectedListeners.get(item.key) ?? new Set<() => void>();
+    selectedListeners.set(item.key, waiters);
+    await new Promise<void>(resolve => {
+      const done = () => {
+        clearTimeout(timer);
+        waiters.delete(done);
+        if (!waiters.size) selectedListeners.delete(item.key);
+        resolve();
+      };
+      const timer = setTimeout(done, waitMs);
+      waiters.add(done);
+    });
+    return cache.get(item.key) ?? initial;
+  }
+  return {lookup, idle, selected};
 }
 
 const scope=globalThis as typeof globalThis & {__sdrTeamHiringWorker?:ReturnType<typeof createTaskHiring>}
 const shared=()=>scope.__sdrTeamHiringWorker??=createTaskHiring()
+export async function selectedTaskHiring(task: Task, waitMs: number) {
+  if (process.env.DEMO_MODE === "true" || process.env.SDR_DAILY_CAREERS === "false") return;
+  return shared().selected(task, waitMs);
+}
 export async function taskHiring(tasks: readonly Task[]) {
   if (!tasks.length || process.env.DEMO_MODE === "true" || process.env.NODE_TEST_CONTEXT ||
       process.env.SDR_DAILY_CAREERS === "false") return new Map<string,TaskHiring>();

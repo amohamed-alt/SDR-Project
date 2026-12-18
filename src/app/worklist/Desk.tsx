@@ -77,7 +77,7 @@ import { kinds, dateFrom, due, niceDate, niceTime, order, type Task, type Kind }
 import { segments, inView, useWorkspace, write, hubLink, type Dialog, type Page } from './model'
 import { SDR_OWNERS, type SdrKey } from '@/lib/sdr-owners'
 import { TaskEditor, type Plan } from './TaskEditor'
-import Outreach, { readyForFocus, canPrepare } from './Outreach'
+import Outreach, { readyForFocus, canPrepare, canResearch } from './Outreach'
 import { useContactPrep } from './ContactPrep'
 import Report from './Report'
 import { hiringBrief } from '@/lib/recruiting-brief'
@@ -370,8 +370,9 @@ export default function Desk({ session }: { session: WorkSession }) {
   const current = run?.t ?? expanded ?? (visible ? task : undefined)
   const prep = useContactPrep(
     session,
-    current && !error && canPrepare(current.raw, session) ? current.raw : undefined,
+    current && !error && canResearch(current.raw, session) ? current.raw : undefined,
     !!run || !!expanded || (!!current && (current.id === selected || current.id === attention)),
+    !!current && canPrepare(current.raw, session),
   )
   const bucketsFor = (t: Task) => groupOf(t)
   function choose(t: Task) {
@@ -1984,7 +1985,7 @@ export default function Desk({ session }: { session: WorkSession }) {
             seed={run.seed}
             onReceipt={recordMail}
             session={session}
-            prep={prep}
+            prep={prep?.active ? prep : undefined}
             channel={run.k}
             close={() => engage(null)}
             followUp={

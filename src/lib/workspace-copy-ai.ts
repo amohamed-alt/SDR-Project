@@ -511,7 +511,22 @@ function personalInstruction(task:DraftContext,lang:OutreachLanguage,source:News
  ].join(" ");
 }
 
-export async function draftTask(task:DraftContext,lang:OutreachLanguage,withNews:boolean,onFailure?:(category:string)=>void,selected:number|boolean=false,prepare=false) {
+// An explicit research request checks news independently of the hiring feed.
+// Only the server can supply this result to draftTask. Keep one claim per hook.
+export async function personalizeNews(task: Pick<WorkspaceTask,"domain"|"company">): Promise<NewsResult> {
+ const domain=task.domain||"";
+ const unavailable:NewsResult={source:null,newsStatus:"unavailable",newsReason:"News could not be checked. No announcement is assumed."};
+ try {
+   const saved=cachedNews(domain,task.company);
+   if(saved)return saved;
+   if(!workspaceCanResearch())return {...unavailable,newsStatus:"disabled",newsReason:"News research is paused or at its limit."};
+   const found=await research(domain,task.company);
+   if(found.source||found.newsStatus==="missing_domain")return found;
+   return await employerAnnouncement(domain,found).catch(()=>found);
+ } catch {return unavailable}
+}
+
+export async function draftTask(task:DraftContext,lang:OutreachLanguage,withNews:boolean,onFailure?:(category:string)=>void,selected:number|boolean=false,prepare=false,prefetched?:NewsResult) {
  if(task.doNotContact || task.status==="COMPLETED")throw Error("unavailable");
  if(task.caseId&&withNews)throw Error("Choose either a work example or news");
  const {angle}=copyAngle(task.owner,selected);
@@ -520,12 +535,12 @@ export async function draftTask(task:DraftContext,lang:OutreachLanguage,withNews
    ...(withNews?{newsStatus:"disabled",newsReason:"AI drafting is disabled. Check the API key and workspace limit. No search credit was used."}:{})};
  if(prepare)task={...task,prepare:true};
  const posting=prepare&&withNews?hiringEvent(task):undefined;
- const evidence:NewsResult|undefined=task.caseId?undefined:posting??(
+ const evidence:NewsResult|undefined=task.caseId?undefined:posting??prefetched??(
    withNews&&workspaceCanResearch()?await research(task.domain,task.company):
    cachedNews(task.domain,task.company)??(withNews?{
      source:null,newsStatus:"disabled",newsReason:"AI drafting is paused or at its limit. No search credit was used."
    }:undefined));
- const checked=prepare&&withNews&&evidence&&!evidence.source&&workspaceCanResearch()
+ const checked=!prefetched&&prepare&&withNews&&evidence&&!evidence.source&&workspaceCanResearch()
    ?await employerAnnouncement(task.domain,evidence):evidence;
  const result=await compose(task,lang,checked,onFailure,angle);
  if(result.local)return result;
