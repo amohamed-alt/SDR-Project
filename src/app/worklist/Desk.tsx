@@ -293,8 +293,19 @@ export default function Desk({ session }: { session: WorkSession }) {
     const handled = logged.filter((a) => a.channel === 'Call').map((a) => a.t.raw)
     const cap = queueCapacity(ready, [...later, ...reservations], new Set(), now, handled)
     const daily = reservations.length ? queueCapacity(ready, later, new Set(), now, handled) : cap
-    return { ...daily, queue: cap.queue, now: cap.now, held: daily.held + daily.now - cap.now }
-  }, [clock, all, today, logged])
+    // Focus follows the suggested action even for a to-do. Apply the same
+    // number de-duplication and callback reservations, without changing quotas.
+    const extraCalls = new Set(all.filter(t => t.type === 'Call' && t.raw.type !== 'CALL' &&
+      readyForFocus(t.raw, session, 'Call')).map(t => t.id))
+    const focusQueue = extraCalls.size
+      ? queueCapacity(
+          ready.map(t => extraCalls.has(t.id) ? { ...t, type: 'CALL' } : t),
+          [...later, ...reservations], new Set(), now, handled,
+        ).queue
+      : cap.queue
+    return { ...daily, queue: cap.queue, focusQueue, now: cap.now, held: daily.held + daily.now - cap.now }
+  }, [clock, all, today, logged, session])
+  const focusCalls = lane === 'calls' ? coverage.queue : coverage.focusQueue
   const visibleLane = lane === 'calls' ? coverage.queue : lane === 'replies' ? coverage.replies : null
   const basePage = all.filter(
     (t) =>
@@ -450,7 +461,7 @@ export default function Desk({ session }: { session: WorkSession }) {
     const list = (isList ? tasks : page === 'Contacts' ? showing : queue)
       .filter(
         (t) =>
-          (demo || t.type !== 'Call' ? !t.day || due(t) : !partial && coverage.queue.has(t.id)) &&
+          (demo || t.type !== 'Call' ? !t.day || due(t) : !partial && focusCalls.has(t.id)) &&
           readyForFocus(t.raw, session, t.type),
       )
       .sort(
@@ -473,7 +484,7 @@ export default function Desk({ session }: { session: WorkSession }) {
       if (!t || t.pid !== item.pid || t.raw.companyId !== item.raw.companyId) continue
       if (
         !readyForFocus(t.raw, session, t.type) ||
-        (!demo && t.type === 'Call' && (partial || !coverage.queue.has(t.id)))
+        (!demo && t.type === 'Call' && (partial || !focusCalls.has(t.id)))
       )
         continue
       start(t, t.type, run.rest.slice(index + 1))
@@ -728,7 +739,7 @@ export default function Desk({ session }: { session: WorkSession }) {
   }
   function row(t: Task) {
     const brief = briefs.get(t.id)
-    const attempt = t.raw.type === 'CALL' ? callAttemptLabel(t.raw) : ''
+    const attempt = t.raw.type === 'CALL' || t.raw.trials?.attempts ? callAttemptLabel(t.raw) : ''
     const reason = attempt ? attempt + ' · ' + t.reason : t.reason
     const p = byId.get(t.pid)!
     const link = hubLink(t.raw.contactUrl || t.raw.taskUrl)
@@ -1989,6 +2000,7 @@ export default function Desk({ session }: { session: WorkSession }) {
             task={run.t.raw}
             seed={run.seed}
             onReceipt={recordMail}
+            onPhoneChange={refresh}
             session={session}
             prep={prep?.active ? prep : undefined}
             channel={run.k}

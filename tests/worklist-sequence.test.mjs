@@ -67,9 +67,11 @@ test('recovery requires confirmed exhaustion or wrong number and respects stops,
   const exhausted = { ...task, trials: trials(3) }
   assert.equal(canRecoverContact(row), false)
   assert.equal(canRecoverContact(exhausted), true)
+  assert.equal(canRecoverContact({ ...exhausted, type:'TODO' }), true)
+  assert.equal(canRecoverContact({ ...exhausted, type:'EMAIL', insights:false }), false)
   assert.equal(canRecoverContact({ ...task, trials: { wrong:true } }), true)
   for (const change of [{ ownershipConflict:true }, { doNotContact:true }, { workspaceChannels:{ call:{} } },
-    { type:'TODO' }, { status:'COMPLETED' }, { trials:{ ...trials(3), replied:true } }]) {
+    { type:'TODO', subject:'Follow-up · Wrong number · Check number' }, { status:'COMPLETED' }, { trials:{ ...trials(3), replied:true } }]) {
     assert.equal(canRecoverContact({ ...exhausted, ...change }), false)
   }
 })

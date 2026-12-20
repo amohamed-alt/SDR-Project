@@ -1,3 +1,5 @@
+import { reviewTaskNote } from "./prep-eligibility.ts";
+import { supportsTaskCall } from "./workspace-call-source.ts";
 import { createCipheriv, createDecipheriv, createHmac, randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -7,7 +9,7 @@ import { MAQSAM_AGENT_DEFAULTS, MAQSAM_CALLS_API, maqsamAuthorization } from "./
 import { maqsamPhone } from "./maqsam-phone.ts";
 
 type Environment = Record<string, string | undefined>;
-type CallTask = Pick<WorkspaceTask, "id" | "owner" | "type" | "status" | "contactId" | "phone" | "country" | "doNotContact" | "workspaceChannels" | "trials" | "ownershipConflict">;
+type CallTask = Pick<WorkspaceTask, "id" | "owner" | "type" | "subject" | "context" | "companyId" | "insights" | "workspaceStop" | "status" | "contactId" | "phone" | "country" | "doNotContact" | "workspaceChannels" | "trials" | "ownershipConflict">;
 type Dependencies = {
   actor: () => SdrKey | "manager" | null;
   lookup: (owner: SdrKey, taskId: string) => Promise<CallTask | null>;
@@ -217,10 +219,10 @@ export async function dialWorkspaceTaskDetailed(
 
   const task = await lookup(owner, input.taskId);
   if (actor() !== owner) return {code:"forbidden"};
-  if (!task || task.id !== input.taskId || task.owner !== owner || task.type !== "CALL" ||
+  if (!task || task.id !== input.taskId || task.owner !== owner || !supportsTaskCall(task) || reviewTaskNote(task) || task.workspaceStop ||
       !["NOT_STARTED", "IN_PROGRESS", "WAITING", "DEFERRED"].includes(task.status) ||
       !task.contactId || task.ownershipConflict || task.doNotContact !== false || task.workspaceChannels?.call ||
-      task.trials?.wrong || task.trials?.replied || task.trials?.exhausted) return {code:"task"};
+      task.trials?.wrong || task.trials?.replied || task.trials?.exhausted || task.trials?.connected || task.trials?.evidenceUnavailable) return {code:"task"};
   const phone = maqsamPhone(task.phone, task.country);
   if (!phone || phone !== input.phone) return {code:"phone"};
 

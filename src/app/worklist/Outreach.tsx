@@ -24,6 +24,7 @@ import { canPrepare as eligibleForPrep, reviewTaskNote } from '@/lib/prep-eligib
 import { safeLinkedInProfileUrl } from '@/lib/linkedin-profile'
 import { publicAtsLink } from '@/lib/workspace-ats-fields'
 import { maqsamPhone } from '@/lib/maqsam-phone'
+import { isNumberOwner } from '@/lib/workspace-numbers'
 import {
   channelUrl,
   repLabel,
@@ -42,10 +43,12 @@ import { ReturnedMessage } from '@/components/ReturnedMessage'
 import { WorkspaceGmail } from '@/components/WorkspaceGmail'
 import { WorkspaceLog } from '@/components/WorkspaceLog'
 import { TrialRecovery } from '@/components/TrialRecovery'
+import { isRecoveryReminder, supportsTaskCall } from '@/lib/workspace-call-source'
 import { callAttemptLabel, canRecoverContact } from '@/lib/worklist-sequence'
 import { summarizeTrials } from '@/lib/trial-sequence'
 import type { ReceiptUpdate } from '@/lib/mail-repair'
 import { CommentField, SyncedComment, useCallComment } from '@/components/CallComment'
+import { FindPhone } from '@/components/FindPhone'
 import { HiringEditor } from '@/components/HiringBrief'
 import { hiringBrief, firstTouch, hiringDraft } from '@/lib/recruiting-brief'
 import { MessageCoach } from '@/components/MessageCoach'
@@ -68,6 +71,7 @@ type Props = {
   close: () => void
   onLogged: (complete: boolean, channel: keyof typeof channels, reused?: boolean) => void
   onReceipt?: ReceiptUpdate
+  onPhoneChange?: () => void
   next?: () => void
   followUp?: () => void
 }
@@ -94,7 +98,7 @@ function restricted(task: WorkspaceTask, session: WorkSession) {
   if (
     task.trials?.wrong ||
     task.trials?.exhausted ||
-    (task.type === 'TODO' && /^Follow-up · (Wrong number|All trials) ·/i.test(task.subject))
+    isRecoveryReminder(task)
   )
     return 'This sequence has stopped. Check the number and attempts before continuing.'
   if (productReview(task.form, task.owner))
@@ -106,8 +110,8 @@ function restricted(task: WorkspaceTask, session: WorkSession) {
 
 function unavailable(task: WorkspaceTask, channel: Channel) {
   if (channelBlocked(task, channel)) return 'This channel is restricted by the contact’s preferences.'
-  if (channel === 'call' && task.type !== 'CALL')
-    return 'Maqsam requires a call task. Select a call from the queue.'
+  if (channel === 'call' && !supportsTaskCall(task))
+    return 'Verify the contact and company for this task in HubSpot before calling.'
   if (channel === 'call' && task.trials?.connected)
     return 'A connected call has already been recorded for this task.'
   if ((channel === 'whatsapp' || channel === 'call') && !maqsamPhone(task.phone, task.country))
@@ -275,7 +279,9 @@ function PracticeCall({ complete }: { complete: () => void }) {
   )
 }
 
-function OutreachDialog({ session, task: opened, channel, close, onLogged, onReceipt, next, followUp, prep, seed }: Props) {
+function OutreachDialog({ session, task: original, channel, close, onLogged, onReceipt, onPhoneChange, next, followUp, prep, seed }: Props) {
+  const [verifiedPhone, setVerifiedPhone] = useState('')
+  const opened = verifiedPhone ? { ...original, phone: verifiedPhone } : original
   // The queue refresh is asynchronous. Stop on this contact immediately when
   // the confirmed outcome closes the sequence, even if another channel is open.
   const [callStop, setCallStop] = useState<'wrong' | 'exhausted' | 'review'>()
@@ -357,6 +363,8 @@ function OutreachDialog({ session, task: opened, channel, close, onLogged, onRec
   const email = step === 'email'
   const call = step === 'call'
   const phone = maqsamPhone(task.phone, task.country)
+  const lookupPhone = call && !phone && !session.preview && !demo && task.insights && task.ats?.linked &&
+    isNumberOwner(task.owner) && !task.trials?.connected && !channelBlocked(task, 'call')
   const details = {
     ...task,
     phone,
@@ -395,13 +403,16 @@ function OutreachDialog({ session, task: opened, channel, close, onLogged, onRec
     const old = document.body.style.overflow
     document.body.style.overflow = 'hidden'
     node.showModal()
-    editor.current?.querySelector('textarea')?.focus({ preventScroll: true })
     return () => {
       controller.current?.abort()
       node.close()
       document.body.style.overflow = old
     }
   }, [])
+
+  useEffect(() => {
+    if (call) editor.current?.querySelector('textarea')?.focus({ preventScroll: true })
+  }, [call, phone])
 
   function record(c: Channel, reused?: boolean) {
     setLogged((items) => (items.includes(c) ? items : [...items, c]))
@@ -545,6 +556,7 @@ function OutreachDialog({ session, task: opened, channel, close, onLogged, onRec
       aria-label={'Outreach for ' + fullName}
       className={s.dialog}
       onCancel={(e) => {
+        if (e.target !== e.currentTarget) return
         e.preventDefault()
         closeDialog()
       }}
@@ -581,7 +593,7 @@ function OutreachDialog({ session, task: opened, channel, close, onLogged, onRec
             <span>
               {session.preview ? 'Preview only' : 'Live'} · {repLabel(task.owner, 'en')}
             </span>
-            <span>{task.type === 'CALL' && callAttemptLabel(task) + ' · '}{task.subject}</span>
+            <span>{(call || task.type === 'CALL' || !!task.trials?.attempts) && callAttemptLabel(task) + ' · '}{task.subject}</span>
           </div>
           <div className={s.channels} role="group" aria-label="Outreach channel">
             {(Object.keys(channels) as (keyof typeof channels)[]).map((label) => {
@@ -705,9 +717,21 @@ function OutreachDialog({ session, task: opened, channel, close, onLogged, onRec
                 : channelNames[step] + ' already recorded. Check the timeline before contacting again.'}
             </p>
           ) : blocked ? (
-            <p className={s.warning} role="alert">
-              {blocked}
-            </p>
+            lookupPhone ? (
+              <div className={sharedTools.app + ' ' + s.operations}>
+                <p className={s.note} role="status">No verified number yet. Look it up here or choose another channel.</p>
+                <FindPhone task={task} mode={mode} disabled={locked} lock={lock}
+                  onVerifiedPhone={raw => {
+                    const number = maqsamPhone(raw, original.country)
+                    if (!number) return
+                    setVerifiedPhone(number)
+                    onPhoneChange?.()
+                  }}
+                />
+              </div>
+            ) : (
+              <p className={s.warning} role="alert">{blocked}</p>
+            )
           ) : (
             <>
               {call && (task.trials?.attempts === 1 || task.trials?.attempts === 2) && (

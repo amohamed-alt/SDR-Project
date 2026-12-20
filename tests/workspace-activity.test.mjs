@@ -116,6 +116,28 @@ test("a rep can attach a plain text comment to the same verified call without le
  assert.throws(()=>logInput.parse({...message,comment:"not a call"}));
  for(const comment of ["   ","a".repeat(2001),"hello\0world",32])assert.throws(()=>logInput.parse({...call,comment}));
 });
+test("manual call on an email task preserves its type, comment and one confirmed trial across retries",async t=>{
+ const x=await setup(t);
+ Object.assign(x.t1,{type:"EMAIL",insights:true,subject:"Reply to the hiring team"});
+ const input={...call,comment:"No answer on the direct line"};
+ assert.equal((await x.post(input,accepted)).reused,false);
+ assert.equal((await x.post(input,accepted)).reused,true);
+ await assert.rejects(x.reconcile({...final,outcome:"no_answer",durationSeconds:0}));
+ assert.equal(x.count(),1);
+ assert.equal(x.record().type,"calls");
+ assert.equal(x.record().properties.hs_call_body,input.comment);
+ assert.equal((await getTrials(x.t1,x.directory)).attempts,1);
+ assert.equal(x.t1.type,"EMAIL");
+});
+test("a non-call task cannot authorize a manual call after a restriction or reassignment",async t=>{
+ const x=await setup(t);
+ const source={...x.t1,type:"TODO",insights:true};
+ for(const patch of [{insights:false},{owner:"daniel"},{doNotContact:true},{workspaceChannels:{call:{key:"paused"}}},
+   {subject:"Follow-up · Wrong number · Verify alternate before calling"}]){
+   await assert.rejects(logActivity("marita",call,{crm:x.crm,directory:x.directory,lookup:async()=>({...source,...patch})}),/Refresh the queue/);
+ }
+ assert.equal(x.count(),0);
+});
 test("a missing or unreadable call comment field never causes silent loss",async t=>{
  const x=await setup(t);
  x.crm.getPropertyDefinitions=async(_,fields)=>fields.filter(f=>f!=="hs_call_body").map(name=>({name,type:"string"}));

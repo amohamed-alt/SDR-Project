@@ -1,3 +1,4 @@
+import { supportsTaskCall } from "./workspace-call-source.ts";
 import { mkdir, rmdir } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
@@ -31,7 +32,7 @@ export async function saveCallComment(owner:SdrKey, raw:unknown, {
     const task=await lookup(owner,taskId);
     if(!task?.insights || task.ownershipConflict || task.workspaceStop || task.workspaceChannels?.call ||
        task.contactId!==contactId || task.companyId!==companyId || task.owner!==owner || task.id!==taskId ||
-       task.type!=="CALL" || task.doNotContact!==false ||
+       !supportsTaskCall(task) || task.doNotContact!==false ||
        !["NOT_STARTED","IN_PROGRESS","WAITING","DEFERRED"].includes(task.status))throw changed();
     const start=receipt(task);
     if(!start || start>Date.now() || Date.now()-start>30*60_000)throw changed();

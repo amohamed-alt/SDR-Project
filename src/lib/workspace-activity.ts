@@ -1,3 +1,4 @@
+import { supportsTaskCall } from "./workspace-call-source.ts";
 import {privateBriefText} from "./private-brief.ts";
 import {recordTrial} from "./workspace-trials.ts";
 import {z} from "zod";
@@ -36,7 +37,7 @@ function assertTask(owner:SdrKey,input:Input,t:WorkspaceTask|null): asserts t is
       !["NOT_STARTED","IN_PROGRESS","WAITING","DEFERRED"].includes(t.status) || t.doNotContact || t.ownershipConflict ||
       (input.channel!=="call"&&t.workspaceChannels?.[input.channel]) ||
       (input.channel==="linkedin"&&!t.linkedin) ||
-      (input.channel==="call"&&(t.type!=="CALL"||!t.phone)) ||
+      (input.channel==="call"&&(!supportsTaskCall(t)||!t.phone||t.workspaceChannels?.call||t.workspaceStop)) ||
       (input.channel==="whatsapp"&&(!t.phone||t.whatsappDeclined||(!t.whatsappOptIn&&!input.consent)))) {
     throw new FollowupTaskError("Refresh the queue. Verify contact, company and permissions in HubSpot.",403);
   }
@@ -225,7 +226,7 @@ async function writeActivity(owner:SdrKey,input:Input,{crm,lookup,directory,now=
       throw new FollowupTaskError("This activity was already attempted. Check the HubSpot timeline before continuing.");
     throw error;
   });
-  if(task.type==="CALL"){
+  if(task.type==="CALL" || input.channel==="call"){
     await recordTrial(task,{id:journal.task.id,kind:input.channel==="call"?input.outcome:input.channel,
       at:timestamp(journal.task.properties.hs_timestamp)},directory).catch(()=>{
         throw new FollowupTaskError("Logged in HubSpot. Refresh and verify progress before continuing.",502);

@@ -7,6 +7,7 @@ import { dialWorkspaceTask } from "../src/lib/maqsam-dial.ts";
 import { reconcileProviderCall } from "../src/lib/workspace-provider-call.ts";
 import { logVerifiedCall } from "../src/lib/workspace-activity.ts";
 import { callStatus } from "../src/lib/workspace-call-status.ts";
+import { getTrials } from "../src/lib/workspace-trials.ts";
 import { SDR_OWNERS } from "../src/lib/sdr-owners.ts";
 
 const task={owner:"daniel",id:"42",contactId:"23",companyId:"34",type:"CALL",status:"NOT_STARTED",
@@ -16,7 +17,7 @@ const row={callKey:"123",referenceId:"test-ref",agentEmail:"rep@example.test",ph
   direction:"outbound",state:"completed",timestamp:started/1000+1,durationSeconds:12,
   matchStatus:"matched",hubspotContactId:task.contactId};
 
-async function setup(t){
+async function setup(t,source=task){
   const directory=await mkdtemp(join(tmpdir(),"mock-call-events-"));
   const previous=process.env;
   process.env={...previous,SDR_WORKSPACE_DIR:directory,DEMO_MODE:"false",MAQSAM_BASIC_AUTH:"synthetic",
@@ -43,7 +44,7 @@ async function setup(t){
   const lookup=async(owner,id)=>{
     assert.equal(owner,task.owner);
     assert.equal(id,task.id);
-    return task;
+    return source;
   };
   const dispatched=[];
   const log=async(owner,current,final)=>{
@@ -58,7 +59,7 @@ async function setup(t){
   }
   return {writes,dispatched,dial,file:join(directory,"daniel.dial"),setTime:value=>{now=value;},
     status:events=>callStatus(task.owner,task.id,{crm,lookup,providerCalls:async()=>events}),
-    reconcile:(changes={},current=task)=>reconcileProviderCall({...row,...changes},{lookup:async()=>current,log})};
+    reconcile:(changes={},current=source)=>reconcileProviderCall({...row,...changes},{lookup:async()=>current,log})};
 }
 
 for(const [state,durationSeconds,outcome,crmStatus] of [
@@ -86,6 +87,19 @@ for(const [state,durationSeconds,outcome,crmStatus] of [
     assert.deepEqual(links,[{id:task.contactId,typeId:7},{id:task.companyId,typeId:8}]);
   });
 }
+
+test("Maqsam reconciliation on a linked to-do records one verified call and trial",async t=>{
+  const source=Object.freeze({...task,type:"TODO",insights:true,subject:"Find current decision maker"});
+  const x=await setup(t,source);
+  assert.equal(await x.dial(),"accepted");
+  assert.deepEqual(await x.status([row]),{status:"pending",outcome:"connected"});
+  assert.equal(x.writes.length,0);
+  assert.equal(await x.reconcile(),true);
+  assert.equal(await x.reconcile(),true);
+  assert.equal(x.writes.length,1);
+  assert.equal(x.writes[0].type,"calls");
+  assert.equal((await getTrials(source)).connected,true);
+});
 
 test("Reject ambiguous outcomes, inconsistent duration, stale task associations and mismatched IDs",async t=>{
   const x=await setup(t);
