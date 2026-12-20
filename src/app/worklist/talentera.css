@@ -1,8 +1,9 @@
 .twApp {
   --green: #087a50;
   --pine: #07744f;
-  --ink: #102e25;
-  --paper: #f5f9f7;
+  --ink: #17332d;
+  --muted: #526b62;
+  --paper: #f4f7f6;
   color: var(--ink);
   overflow-wrap: break-word;
 }
@@ -58,6 +59,9 @@
   height: clamp(31px, 4.45vh, 41px);
   gap: 11px;
 }
+.twApp .rail .nav:not(.active) small {
+  color: #597168;
+}
 .twApp .nav.active,
 .twApp .nav.active svg {
   color: #086e4e;
@@ -70,7 +74,7 @@
   color: #066e4a;
 }
 .twApp .rail-title {
-  color: #7d9189;
+  color: #566e65;
 }
 .twApp .rail-base {
   margin-top: auto;
@@ -108,7 +112,8 @@
 }
 .twApp .panel {
   padding: 0;
-  border-color: #dfe9e4;
+  border-color: #dce6e1;
+  box-shadow: 0 2px 5px #163e2c05;
 }
 .twApp .sequences .panel {
   padding: 22px;
@@ -160,14 +165,13 @@
 }
 .twApp .hero {
   --brand-ink: #24333b;
-  --mark-size: clamp(86px, 7.5vw, 114px);
+  --mark-size: clamp(70px, 5.7vw, 94px);
   display: grid;
   grid-template-columns: minmax(0, 1.25fr) auto minmax(max-content, 1fr);
-  background:
-    radial-gradient(ellipse at 48% 120%, #dfefe370, transparent 58%),
-    linear-gradient(110deg, #f9fcfa 5%, #fff9e8 54%, #eff8f2 84%);
+  background: linear-gradient(105deg, #fcfefd, #fcfbf2 53%, #edf8f2);
   border-color: #dce8df;
-  min-height: 159px;
+  min-height: 128px;
+  padding-block: 13px;
 }
 .twApp .heroMark {
   position: relative;
@@ -194,16 +198,13 @@
   pointer-events: none;
 }
 .twApp .heroMark::before {
-  inset: -150%;
-  background:
-    radial-gradient(circle, #02a54d14 0 22%, transparent 22.2% 32%, #00884b1c 32.1% 32.3%, transparent 32.5% 48%, #f8a51b2b 48.1% 48.3%, transparent 48.6%),
-    conic-gradient(from 218deg, transparent 0 9%, #ffc01529 9% 23%, transparent 23% 42%, #c9da2c24 42% 55%, transparent 55% 68%, #02a54d14 68% 84%, transparent 84%);
-  mask-image: radial-gradient(circle, black 0 38%, transparent 70%);
+  inset: -125%;
+  background: radial-gradient(ellipse, #f7df9338, transparent 66%);
 }
 .twApp .heroMark::after {
-  inset: -23%;
-  border: 1px solid #fff;
-  box-shadow: 0 0 0 1px #00884b13, 0 0 0 16px #ffffff4d;
+  inset: -16%;
+  border: 1px solid #98b59f40;
+  box-shadow: 0 0 0 13px #ffffff60, 0 0 0 14px #b1c3a935, 0 0 0 32px #ffffff4a;
 }
 .twApp .greeting {
   min-width: 0;
@@ -223,28 +224,27 @@
   justify-self: end;
 }
 .twApp .daily {
-  padding-block: 14px;
+  padding-block: 10px;
 }
 .twApp .greeting h1 {
-  font-size: clamp(22px, 2.1vw, 35px);
+  font-size: clamp(22px, 1.85vw, 30px);
+  letter-spacing: -0.035em;
+  margin: 6px 0;
 }
 .twApp .date svg {
   color: var(--green);
 }
 .twApp .btn.primary {
-  background: linear-gradient(169deg, #13a66b, #058655 58%, #00734c);
-  box-shadow:
-    0 3px 6px #005b3921,
-    inset 0 1px #fff5,
-    inset 0 -1px #06412c29;
-  border-color: #04794e;
+  background: var(--green);
+  box-shadow: 0 2px 4px #005b3912;
+  border-color: #06734b;
   color: white;
 }
 .twApp .btn.primary:hover:not(:disabled) {
   color: white;
-  background: linear-gradient(175deg, #19b574, #067149);
+  background: #066543;
   border-color: #086d47;
-  box-shadow: 0 5px 13px #096b4230;
+  box-shadow: 0 2px 5px #096b421a;
 }
 .twApp .btn.ink {
   background: linear-gradient(165deg, #1a513f, #0b392d);
@@ -254,7 +254,18 @@
   color: white;
   background: #103f31;
 }
+.twApp .list-panel .panelhead {
+  padding-top: 14px;
+}
+.twApp .tasktabs button:not(.here, :hover) {
+  color: #516960;
+}
+.twApp .tasktabs button:not(.here) small {
+  color: #4b635b;
+  background: #f0f4f2;
+}
 .twApp .tasktabs {
+  height: 46px;
   gap: clamp(16px, 3cqw, 30px);
 }
 .twApp .tasktabs button {
@@ -271,10 +282,10 @@
   color: var(--pine);
 }
 .twApp .row.active {
-  background: #effbf4;
+  background: #eaf8f1;
   box-shadow: inset 3px 0 #0e9b60;
 }
-.twApp .row:hover {
+.twApp .row:not(.active):hover {
   background: #f2faf5;
 }
 .twApp .badge.Email {
@@ -283,7 +294,7 @@
 }
 .twApp .badge.Call {
   background: #e3f6ed;
-  color: #0a835e;
+  color: #006849;
 }
 .twApp .badge.WhatsApp {
   background: #e5f9de;
@@ -350,7 +361,7 @@
   padding: 6px 0;
   font-size: 12px;
   line-height: 1.25;
-  color: #61766c;
+  color: #4b655b;
   border-radius: 7px;
 }
 .twApp .channels button[aria-pressed='true'] {
@@ -370,7 +381,7 @@
   z-index: -1;
 }
 .twApp .channels small {
-  font-size: 10.5px;
+  font-size: 11px;
 }
 .twApp .profmain {
   margin: 12px 0 15px;
@@ -478,7 +489,7 @@
   margin-top: 7px;
 }
 .twApp .content {
-  padding-top: 21px;
+  padding-top: 15px;
 }
 @container (max-width:730px) {
   .twApp .tasktabs {
@@ -537,7 +548,7 @@
     width: 165px;
   }
   .twApp .hero {
-    min-height: 151px;
+    min-height: 122px;
   }
   .twApp .rail .nav {
     font-size: 13px;
@@ -639,11 +650,14 @@
     padding-top: 16px;
   }
   .twApp .hero {
-    padding-block: 12px;
-    min-height: 136px;
+    padding-block: 10px;
+    min-height: 112px;
+  }
+  .twApp .hero .meter {
+    width: 60px;
   }
   .twApp .daily {
-    padding-block: 10px;
+    padding-block: 7px;
   }
   .twApp .tableview .row {
     height: 62px;
