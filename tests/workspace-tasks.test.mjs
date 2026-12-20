@@ -1069,3 +1069,24 @@ test("a new form on an older person has a date, the raw form stays private and f
  assert.equal((await store().get("marita","30")).form,undefined);
  assert.deepEqual(updates,[]);
 });
+
+test("worklist shows distinct, normalized contact numbers without changing the dial target",async t=>{
+  const {store,records,crm}=await fixture(t);
+  const original=crm.availablePropertyNames;
+  crm.availablePropertyNames=async()=>new Set([...(await original()),"gtm_additional_phone_numbers"]);
+  const person=records.contacts["10"].properties;
+  person.gtm_additional_phone_numbers="+201010101010\n+201033333333;invalid | private note 0123456";
+  const find=async()=> (await store().list("marita","today",undefined,now)).tasks[0];
+  const task=await find();
+  assert.equal(task.phone,"+201000000000");
+  assert.deepEqual(task.phoneDetails,[
+    {label:"Mobile",number:"+201000000000"},
+    {label:"Phone",number:"+201010101010"},
+    {label:"Additional",number:"+201033333333"},
+  ]);
+  person.sdr_owner=other;
+  assert.equal((await find()).phoneDetails,undefined);
+  person.sdr_owner=owner;
+  person.do_not_call="true";
+  assert.equal((await find()).phoneDetails,undefined);
+});

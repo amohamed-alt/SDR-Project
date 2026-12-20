@@ -310,6 +310,12 @@ function OutreachDialog({ session, task: opened, channel, close, onLogged, onRec
   const [replayed, setReplayed] = useState<Channel[]>([])
   const [dialedAt, setDialed] = useState(0)
   const comment = useCallComment()
+  const editor = useRef<HTMLDivElement>(null)
+  const [savingCall, setSavingCall] = useState(false)
+  function lockCall(value: boolean) {
+    setSavingCall(value)
+    lock(value)
+  }
   const [receipt, setReceipt] = useState(task.mailReceipt)
   const notifiedEmail = useRef(task.mailReceipt === 'logged')
   const sentHere = useRef(false)
@@ -365,6 +371,9 @@ function OutreachDialog({ session, task: opened, channel, close, onLogged, onRec
   const loggedHere = logged.includes(step)
   const alreadyTouched = loggedHere || (step !== 'call' && task.trials?.[step] && !hasReceipt)
   const waiting = Boolean(dialedAt && !logged.includes('call'))
+  const editableCall = call && !session.preview && !demo && !pending && (
+    loggedHere ? !comment.saved && (Boolean(comment.activityId) || comment.dirty) : !paused && !blocked && !recovery
+  )
   const canGenerate = session.ai && !!task.company && !waiting && !hasReceipt
   const canLeave = () => {
     if (busy) return false
@@ -386,6 +395,7 @@ function OutreachDialog({ session, task: opened, channel, close, onLogged, onRec
     const old = document.body.style.overflow
     document.body.style.overflow = 'hidden'
     node.showModal()
+    editor.current?.querySelector('textarea')?.focus({ preventScroll: true })
     return () => {
       controller.current?.abort()
       node.close()
@@ -501,6 +511,34 @@ function OutreachDialog({ session, task: opened, channel, close, onLogged, onRec
     inform('')
     setReplace(false)
   }
+  const activeCall = editableCall && !loggedHere
+  const contextPanel = (
+    <>
+      <OutreachContext task={task} />
+      {prep && !pending && !paused && !waiting && (
+        <ContactBrief task={task} prep={prep} source={evidence} compact />
+      )}
+    </>
+  )
+  const draftTools = !hasReceipt && !internal && (
+    <>
+      <DraftExtras task={task} lang={lang} step={step} extras={extras} disabled={locked} edit={edit} />
+      <HiringEditor
+        key={'hiring-' + lang + step}
+        task={task}
+        lang={lang}
+        channel={step}
+        body={draft[step]}
+        subject={draft.subject}
+        disabled={locked}
+        change={({ body, subject }) => {
+          if (locked || hasReceipt) return
+          edit(step, body)
+          if (email && subject !== draft.subject) edit('subject', subject)
+        }}
+      />
+    </>
+  )
   return (
     <dialog
       ref={dialog}
@@ -545,10 +583,6 @@ function OutreachDialog({ session, task: opened, channel, close, onLogged, onRec
             </span>
             <span>{task.type === 'CALL' && callAttemptLabel(task) + ' · '}{task.subject}</span>
           </div>
-          <OutreachContext task={task} />
-          {prep && !pending && !paused && !waiting && (
-            <ContactBrief task={task} prep={prep} source={evidence} compact />
-          )}
           <div className={s.channels} role="group" aria-label="Outreach channel">
             {(Object.keys(channels) as (keyof typeof channels)[]).map((label) => {
               const c = channels[label],
@@ -573,6 +607,73 @@ function OutreachDialog({ session, task: opened, channel, close, onLogged, onRec
               )
             })}
           </div>
+          {/* Keep the same field mounted while the dial receipt and HubSpot status change. */}
+          {editableCall && (
+            <div className={s.callEditor} ref={editor}>
+              <CommentField
+                value={comment.text}
+                onChange={comment.edit}
+                disabled={savingCall}
+                synced={loggedHere}
+              />
+            </div>
+          )}
+          {activeCall && (
+            <div className={sharedTools.app + ' ' + s.operations} onClickCapture={holdDraft}>
+              <MaqsamCallButton
+                taskId={task.id}
+                owner={task.owner}
+                phone={task.phone}
+                country={task.country}
+                managerMode={mode}
+                className={sharedTools.primary + ' ' + s.dial}
+                disabled={locked || waiting || internal}
+                onPending={(pending) => { if (pending) prep?.dialing(); lock(pending) }}
+                onAccepted={() => setDialed(Date.now())}
+              />
+              <small>
+                One click starts a live call on {repLabel(task.owner, 'en')}’s open Maqsam dialer.
+                Confirm the outcome after the call.
+              </small>
+            </div>
+          )}
+          {!session.preview &&
+            !paused &&
+            !pending &&
+            !logged.includes('call') &&
+            (call || waiting) &&
+            !unavailable(task, 'call') && (
+              <div hidden={!call} className={sharedTools.app + ' ' + s.operations + ' ' + s.callLog} onClickCapture={holdDraft} onChangeCapture={holdDraft}>
+                <WorkspaceLog
+                  key={dialedAt}
+                  comment={comment}
+                  task={task}
+                  channel="call"
+                  body={draft.call}
+                  consent={false}
+                  managerMode={mode}
+                  disabled={locked}
+                  lock={lockCall}
+                  logged={false}
+                  dialedAt={dialedAt}
+                  mark={recordCall}
+                />
+              </div>
+            )}
+          {call && !session.preview && loggedHere && (
+            <div className={sharedTools.app + ' ' + s.operations}>
+              <SyncedComment task={task} comment={comment} mode={mode} disabled={locked} lock={lockCall} />
+              {followUp && !paused && (
+                <>
+                  <button type="button" className={sharedTools.secondary} disabled={locked || comment.dirty} onClick={followUp}>
+                    Schedule follow-up
+                  </button>
+                  <small>Creates a separate task. The current task stays open until you complete it.</small>
+                </>
+              )}
+            </div>
+          )}
+          {!activeCall && contextPanel}
           {external && !pending && (paused || blocked || alreadyTouched) && <ExternalAction channel={step} />}
           {recovery ? (
             <div className={sharedTools.app + ' ' + s.operations}>
@@ -650,29 +751,13 @@ function OutreachDialog({ session, task: opened, channel, close, onLogged, onRec
                   </div>
                 </div>
               )}
-              {!hasReceipt && !internal && (
-                <DraftExtras task={task} lang={lang} step={step} extras={extras} disabled={locked} edit={edit} />
-              )}
-              {!hasReceipt && !internal && (
-                <HiringEditor
-                  key={'hiring-' + lang + step}
-                  task={task}
-                  lang={lang}
-                  channel={step}
-                  body={draft[step]}
-                  subject={draft.subject}
-                  disabled={locked}
-                  change={({ body, subject }) => {
-                    if (locked || hasReceipt) return
-                    edit(step, body)
-                    if (email && subject !== draft.subject) edit('subject', subject)
-                  }}
-                />
-              )}
+              {!activeCall && draftTools}
               <div className={s.draft}>
-                <div className={s.to}>
-                  <span>To</span> <bdi dir="ltr">{destination}</bdi>
-                </div>
+                {!activeCall && (
+                  <div className={s.to}>
+                    <span>To</span> <bdi dir="ltr">{destination}</bdi>
+                  </div>
+                )}
                 {email && (
                   <label className={s.to}>
                     <span>Subject</span>
@@ -692,7 +777,7 @@ function OutreachDialog({ session, task: opened, channel, close, onLogged, onRec
                   aria-label="Draft"
                   lang={lang}
                   dir={lang === 'ar' ? 'rtl' : 'ltr'}
-                  rows={email ? 7 : 5}
+                  rows={email ? 7 : activeCall ? 4 : 5}
                   maxLength={5000}
                 />
                 <div className={s.draftActions}>
@@ -729,6 +814,8 @@ function OutreachDialog({ session, task: opened, channel, close, onLogged, onRec
                   )}
                 </div>
               </div>
+              {activeCall && contextPanel}
+              {activeCall && draftTools}
               {!prep && evidence?.newsStatus && <p className={s.note} role="status">
                 {evidence.source && publicAtsLink(evidence.source.url) && (
                   <><a target="_blank" rel="noreferrer" href={publicAtsLink(evidence.source.url)}>{evidence.source.title}</a>
@@ -866,27 +953,9 @@ function OutreachDialog({ session, task: opened, channel, close, onLogged, onRec
                   {call && <CommentField value="" onChange={() => {}} disabled practice />}
                 </>
               ) : (
-                !external && (
+                email && (
                   <div className={sharedTools.app + ' ' + s.operations} onClickCapture={holdDraft}>
-                    {call ? (
-                      <>
-                        <MaqsamCallButton
-                          taskId={task.id}
-                          owner={task.owner}
-                          phone={task.phone}
-                          country={task.country}
-                          managerMode={mode}
-                          className={sharedTools.primary + ' ' + s.dial}
-                          disabled={locked || waiting || internal}
-                          onPending={(pending) => { if (pending) prep?.dialing(); lock(pending) }}
-                          onAccepted={() => setDialed(Date.now())}
-                        />
-                        <small>
-                          One click starts a live call on {repLabel(task.owner, 'en')}’s open Maqsam dialer.
-                          Confirm the outcome after the call.
-                        </small>
-                      </>
-                    ) : email && (href || hasReceipt) ? (
+                    {(href || hasReceipt) ? (
                       <WorkspaceGmail
                         ctaTest={ctaTest}
                         task={receipt ? { ...task, mailReceipt: receipt } : task}
@@ -914,42 +983,6 @@ function OutreachDialog({ session, task: opened, channel, close, onLogged, onRec
                 )
               )}
             </>
-          )}
-          {!session.preview &&
-            !paused &&
-            !pending &&
-            !logged.includes('call') &&
-            (call || waiting) &&
-            !unavailable(task, 'call') && (
-              <div hidden={!call} className={sharedTools.app + ' ' + s.operations + ' ' + s.callLog} onClickCapture={holdDraft} onChangeCapture={holdDraft}>
-                <WorkspaceLog
-                  key={dialedAt}
-                  comment={comment}
-                  task={task}
-                  channel="call"
-                  body={draft.call}
-                  consent={false}
-                  managerMode={mode}
-                  disabled={locked}
-                  lock={lock}
-                  logged={false}
-                  dialedAt={dialedAt}
-                  mark={recordCall}
-                />
-              </div>
-            )}
-          {call && !session.preview && loggedHere && (
-            <div className={sharedTools.app + ' ' + s.operations}>
-              <SyncedComment task={task} comment={comment} mode={mode} disabled={locked} lock={lock} />
-              {followUp && !paused && (
-                <>
-                  <button type="button" className={sharedTools.secondary} disabled={locked || comment.dirty} onClick={followUp}>
-                    Schedule follow-up
-                  </button>
-                  <small>Creates a separate task. The current task stays open until you complete it.</small>
-                </>
-              )}
-            </div>
           )}
           {!call && comment.dirty && <p className={s.note} role="status">Unsaved comment. Return to Call to finish logging.</p>}
           <footer className={s.footer}>

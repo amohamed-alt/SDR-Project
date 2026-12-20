@@ -53,3 +53,70 @@ test('a callback comment is saved on the call and a new follow-up requires its o
   await expect(page.getByText('Follow-up saved in HubSpot')).toBeVisible()
   expect(posts[1]).not.toHaveProperty('action', 'complete')
 })
+
+test('start call accepts typing immediately and retains it across a pending dial and automatic match', async ({ page }) => {
+  const task = {
+    id: '654', companyId: '234', contactId: '345', insights: true, owner: 'marita',
+    firstName: 'Alex', lastName: 'Sample', title: 'Recruiter', company: 'Example Co',
+    country: 'Egypt', type: 'CALL', subject: 'Review contact', status: 'NOT_STARTED', kind: 'new',
+    due: new Date(Date.now() - 60000).toISOString(), lastContacted: '', priority: 'MEDIUM',
+    doNotContact: false, whatsappOptIn: false, emailOptOut: false, phone: '+12025550101',
+    phoneDetails: [{label:'Mobile', number:'+12025550101'}, {label:'Additional',number:'+12025550102'}],
+    context: 'Ask about the second office.',
+  }
+  const posts: string[] = []
+  let release!: () => void
+  const wait = new Promise<void>(resolve => { release = resolve })
+  let commentBody: unknown
+  await page.clock.install()
+  await page.route('**/api/**', async route => {
+    const req = route.request()
+    const path = new URL(req.url()).pathname
+    const send = (json: object) => route.fulfill({ json })
+    if (req.method() === 'POST') {
+      posts.push(path)
+      if (path.endsWith('/call')) {
+        await wait
+        return send({code:'accepted', retryAfterSeconds:90})
+      }
+      if (path.endsWith('/call/comment')) {
+        commentBody = req.postDataJSON()
+        return send({saved:true})
+      }
+    }
+    if (path.endsWith('/session')) return send({actor:task.owner, demo:false, ai:false})
+    if (path.endsWith('/tasks')) return send({tasks:[task], after:null, owner:task.owner, total:1})
+    if (path.endsWith('/call')) return send({status:'logged', outcome:'connected', activityId:'876'})
+    return route.fulfill({status:503,json:{}})
+  })
+  await page.setViewportSize({width:1366,height:768})
+  await page.goto('/worklist')
+  const btn = (name: string) => page.getByRole('button', { name, exact: true })
+  await btn('View Alex Sample').click()
+  await expect(btn('Copy +12025550102')).toBeVisible()
+  await expect(page.getByText('More details & tools')).toBeVisible()
+  await expect(page.getByText(task.context,{exact:true})).toBeHidden()
+  await btn('Start call').click()
+  const field = page.getByLabel('Call comment', {exact:true})
+  await expect(field).toBeFocused()
+  await expect(field).toBeInViewport()
+  await page.keyboard.type('Asked for ')
+  await expect(field).toHaveValue('Asked for ')
+  expect(posts).toEqual([])
+  await page.getByRole('button',{name:/Call via Maqsam/}).click()
+  await expect.poll(()=>posts.length).toBe(1)
+  await expect(field).toBeEditable()
+  await field.fill('Asked for a callback')
+  release()
+  await expect(page.getByText(/Call requested on/)).toBeVisible()
+  await expect(field).toBeFocused()
+  await page.clock.fastForward(13000)
+  await expect(btn('Save call comment')).toBeVisible()
+  await expect(field).toBeFocused()
+  await expect(field).toHaveValue('Asked for a callback')
+  await page.keyboard.type(' tomorrow')
+  await btn('Save call comment').click()
+  await expect(page.getByText('Call comment saved in HubSpot.')).toBeVisible()
+  expect(posts).toEqual(['/api/workspace/call','/api/workspace/call/comment'])
+  expect(commentBody).toMatchObject({activityId:'876',taskId:task.id,comment:'Asked for a callback tomorrow'})
+})

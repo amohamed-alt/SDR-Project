@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { LayoutGroup, motion } from 'motion/react'
 import {
   CalendarPlus,
@@ -97,6 +97,13 @@ export default function Profile({
   notify,
 }: Props) {
   const [tab, select] = useState('Overview')
+  const notesArea = useRef<HTMLDivElement>(null)
+  function focusNote() {
+    notesArea.current?.querySelector('textarea')?.focus()
+  }
+  useEffect(() => {
+    if (tab === 'Notes') focusNote()
+  }, [tab])
   const [history, setHistory] = useState<ContactHistory | null>(null),
     [error, setError] = useState(false),
     [retry, request] = useState(0)
@@ -118,6 +125,11 @@ export default function Profile({
   const count = t.raw.employeeCount
   const size = sizeLabel(t.raw)
   const linked = !!(contactId && companyId && t.raw.insights && !ownershipConflict)
+  const reviewNote = !demo && reviewTaskNote(t.raw)
+  const noteOnly = reviewNote && linked && !readOnly && t.raw.owner === session.owner
+  const held = t.raw.hiringReview && t.raw.hiringReview.status !== 'released'
+  const numbers = linked && !disabled && !t.raw.workspaceChannels?.call && t.raw.phoneDetails?.[0]?.number === p.phone
+    ? t.raw.phoneDetails : undefined
   const timeline = (
     <LastTouch
       task={t.raw}
@@ -225,6 +237,15 @@ export default function Profile({
           {t.raw.inProgressReason}
         </p>
       )}
+      {reviewNote && (
+        <div role="status" className="problem review-note">
+          <strong>Review the contact restriction or wrong number before continuing.</strong>
+          <details>
+            <summary>Review task note</summary>
+            <p dir="auto">{t.raw.context}</p>
+          </details>
+        </div>
+      )}
       {disabled ? (
         <p role="status" className="problem">
           {ownershipConflict
@@ -233,7 +254,7 @@ export default function Profile({
               ? 'Contact restricted. Outreach is paused.'
               : 'Verify the contact and company in HubSpot.'}
         </p>
-      ) : (
+      ) : noteOnly ? null : (
         <>
           <div className="channels">
             {kinds.map((k) => {
@@ -265,10 +286,17 @@ export default function Profile({
       )}
       {prep && t.raw.ats?.linked && <ResearchButton prep={prep} company={t.raw.company} name={p.name} />}
       <div className="prof-actions">
-        <button className="btn primary" disabled={disabled} onClick={() => start(channel)}>
-          <I size={16} />
-          {actionLabel(channel)}
-        </button>
+        {noteOnly ? (
+          <button className="btn primary" onClick={() => tab === 'Notes' ? focusNote() : select('Notes')}>
+            <PencilLine size={16} />
+            Write a note
+          </button>
+        ) : (
+          <button className="btn primary" disabled={disabled} onClick={() => start(channel)}>
+            <I size={16} />
+            {actionLabel(channel)}
+          </button>
+        )}
         <button
           className="btn"
           title="Mark complete"
@@ -317,12 +345,30 @@ export default function Profile({
           )
         ) : tab === 'Overview' ? (
           <>
-            {!demo && reviewTaskNote(t.raw) && (
-              <div role="status" className="problem">
-                <strong>Review the contact restriction or wrong number before continuing.</strong>
-                <p dir="auto">{t.raw.context}</p>
+            <div className="direct-contact">
+              {(numbers?.length ? numbers : [{label: 'Phone', number: p.phone}]).map(({label, number}) => (
+                <div className="fact" key={number || 'missing'}>
+                  <Phone size={14} />
+                  <span dir="ltr">{number || 'Phone unavailable'}</span>
+                  {number && <>
+                    <small>{label}</small>
+                    <button className="icon" onClick={() => copy(number)} aria-label={'Copy ' + number}>
+                      <Copy size={14} />
+                    </button>
+                  </>}
+                </div>
+              ))}
+              <div className="fact">
+                <Mail size={14} />
+                <span dir="ltr">{p.email || 'Email unavailable'}</span>
+                {p.email && (
+                  <button className="icon" onClick={() => copy(p.email)} aria-label={'Copy ' + p.email}>
+                    <Copy size={14} />
+                  </button>
+                )}
               </div>
-            )}
+            </div>
+            {timeline}
             {prep?.active && (
               <ContactBrief
                 task={t.raw}
@@ -336,11 +382,7 @@ export default function Profile({
                 }
               />
             )}
-            {timeline}
-            <TaskHiringBrief task={t.raw} />
-            {(linked || demo) && <CareerJourney task={t.raw} />}
-            {(linked || demo) && <CallWindow task={t.raw} session={session} />}
-            {(linked || demo) && <RepTools key={t.id} task={t.raw} session={session} />}
+            {held && linked && <RepTools key={t.id} task={t.raw} session={session} />}
             <div className="follow-slot">
               <div className="follow-top">
                 <CalendarClock size={15} />
@@ -356,10 +398,11 @@ export default function Profile({
                 {t.type} · {niceDate(t.day)}
                 {t.time ? ' · ' + niceTime(t.time) + ' KSA' : ''}
               </p>
-              {t.raw.context && !prep?.active && (
-                <p className="follow-note" dir="auto">
-                  {t.raw.context}
-                </p>
+              {t.raw.context && !reviewNote && !prep?.active && (
+                <details className="task-note">
+                  <summary>Task note</summary>
+                  <p className="follow-note" dir="auto">{t.raw.context}</p>
+                </details>
               )}
               {!demo && t.raw.taskUrl && hubLink(t.raw.taskUrl) && (
                 <a href={hubLink(t.raw.taskUrl)} rel="noreferrer" target="_blank">
@@ -387,48 +430,42 @@ export default function Profile({
                 </button>
               )}
             </div>
-            {(
-              [
-                [Mail, p.email || 'Email unavailable'],
-                [Phone, p.phone || 'Phone unavailable'],
-                [MapPin, p.loc || 'Location unavailable'],
-                [Factory, t.raw.industry || 'Industry unavailable'],
-                [
-                  Users,
-                  (count !== undefined
-                    ? count.toLocaleString('en') + ' employees'
-                    : 'Headcount unavailable') + (size && size !== 'Unknown' ? ' · ' + size : ''),
-                ],
-              ] as const
-            ).map(([Icon, v], i) => (
-              <div className="fact" key={i}>
-                <Icon size={16} />
-                <span dir="auto">{v}</span>
-                {((!i && p.email) || (i === 1 && p.phone)) && (
-                  <button className="icon" onClick={() => copy(v)} aria-label={'Copy ' + v}>
-                    <Copy size={14} />
-                  </button>
-                )}
+            <details className="profile-more">
+              <summary>More details &amp; tools</summary>
+              <div className="profile-extra">
+                <TaskHiringBrief task={t.raw} />
+                {(linked || demo) && <CareerJourney task={t.raw} />}
+                {(linked || demo) && <CallWindow task={t.raw} session={session} />}
+                {!held && (linked || demo) && <RepTools key={t.id} task={t.raw} session={session} />}
+                <div className="fact"><MapPin size={16} /><span dir="auto">{p.loc || 'Location unavailable'}</span></div>
+                <div className="fact"><Factory size={16} /><span dir="auto">{t.raw.industry || 'Industry unavailable'}</span></div>
+                <div className="fact">
+                  <Users size={16} />
+                  <span dir="auto">
+                    {count !== undefined ? count.toLocaleString('en') + ' employees' : 'Headcount unavailable'}
+                    {size && size !== 'Unknown' ? ' · ' + size : ''}
+                  </span>
+                </div>
+                <div className="insight">
+                  <h4>
+                    <Shine />
+                    Task brief
+                  </h4>
+                  <p dir="auto">{t.raw.subject || 'Review the contact record before reaching out.'}</p>
+                  {t.raw.lastContacted && Number.isFinite(Date.parse(t.raw.lastContacted)) && (
+                    <p>
+                      Last contacted ·{' '}
+                      {new Date(t.raw.lastContacted).toLocaleDateString('en-GB', {
+                        timeZone: 'Asia/Riyadh',
+                        day: 'numeric',
+                        month: 'short',
+                        year: 'numeric',
+                      })}
+                    </p>
+                  )}
+                </div>
               </div>
-            ))}
-            <div className="insight">
-              <h4>
-                <Shine />
-                Task brief
-              </h4>
-              <p dir="auto">{t.raw.subject || 'Review the contact record before reaching out.'}</p>
-              {t.raw.lastContacted && Number.isFinite(Date.parse(t.raw.lastContacted)) && (
-                <p>
-                  Last contacted ·{' '}
-                  {new Date(t.raw.lastContacted).toLocaleDateString('en-GB', {
-                    timeZone: 'Asia/Riyadh',
-                    day: 'numeric',
-                    month: 'short',
-                    year: 'numeric',
-                  })}
-                </p>
-              )}
-            </div>
+            </details>
             {record && (
               <a href={record} target="_blank" rel="noreferrer" className="linkOut">
                 Open in HubSpot <ExternalLink size={13} />
@@ -482,7 +519,7 @@ export default function Profile({
               </div>
             )}
             {tab === 'Notes' && (
-              <div className="notes">
+              <div className="notes" ref={notesArea}>
                 <SaveNote
                   drafts={drafts}
                   task={t.raw}
