@@ -86,6 +86,7 @@ import Profile from './Profile'
 import { createNoteDrafts } from './SaveNote'
 import { Insights } from './Insights'
 import { subscribeHiringReview } from '@/lib/rep-coach'
+import { CorrectionForm } from './RepTools'
 import { mapQueue, type SessionActivity } from './queue'
 import { ActiveFilters, QueueFilters, type Facet } from './QueueFilters'
 import { blankFilters, matchesFilters, filterCount, type Filters } from './filters'
@@ -1821,6 +1822,10 @@ export default function Desk({ session }: { session: WorkSession }) {
                       }
                     />
                   )}
+                  {toolsTask && toolsTask.raw.owner === session.owner && toolsTask.raw.insights &&
+                    toolsTask.raw.contactId && toolsTask.raw.companyId && !toolsTask.raw.ownershipConflict && (
+                      <CorrectionForm key={toolsTask.id} task={toolsTask.raw} session={session} />
+                    )}
                 </div>
               </Modal>
             )}

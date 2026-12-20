@@ -134,14 +134,12 @@ function History({ task, session, reload, overview, onReview, ...steps }: Props 
   const history = result && typeof result === 'object' ? result : null
   const first = history?.messages[0]
   const extras = history
-    ? [...history.messages.slice(1), history.lastCall, history.lastNote]
+    ? [...history.messages.slice(1), ...(overview ? [] : [history.lastCall, history.lastNote])]
         .filter((item): item is HistoryEntry => !!item)
         .sort((a, b) => b.at - a.at)
     : []
   const entries = first || extras.length > 0
   const calls = history?.coverage?.outboundCalls
-  const note = [history?.lastCall, history?.lastNote].filter((e): e is HistoryEntry => !!e?.text)
-    .sort((a, b) => b.at - a.at)[0]
   const next = history && recommendTouch(task, history, steps.related ?? [], !!steps.incomplete, now)
   const recovery = active && canRecoverContact(task)
   const label = callAttemptLabel(task)
@@ -213,12 +211,6 @@ function History({ task, session, reload, overview, onReview, ...steps }: Props 
               </div>
             ))}
           </div>
-          {overview && note && (
-            <div className={styles.clamp} dir="auto">
-              <strong>{note.channel === 'Call' ? 'Call comment' : 'Last note'} · {clock.format(note.at)} KSA</strong>
-              {note.text}
-            </div>
-          )}
           {!recovery && !pending && next && <div className={styles.hint}>{next.hint}</div>}
           {active && !pending && next?.step && (
             <button className={styles.review} type="button" onClick={() => onReview(stepLabels[next.step!])}>

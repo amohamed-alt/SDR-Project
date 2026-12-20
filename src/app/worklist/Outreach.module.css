@@ -419,20 +419,28 @@
   padding: 8px 10px;
   border-radius: 9px;
 }
-.content .callLog label textarea {
+.content .callEditor {
+  padding: 12px 14px;
+  border-radius: 13px;
+  border: 1px solid var(--line);
+  background: #f6faf8;
+}
+.content .callEditor label {
+  color: #204b3d;
+  font-weight: 650;
+  gap: 6px;
+}
+.content .callEditor label textarea {
   color: #143529;
   font-size: 14px;
-  font-weight: 400;
-  line-height: 1.55;
+  font-weight: 450;
+  line-height: 1.5;
+  min-height: 94px;
   padding: 10px 12px;
   border-radius: 10px;
 }
-.content .callLog label textarea::placeholder {
-  color: #647b71;
-}
-.content .callLog label:has(textarea) {
-  gap: 5px;
-  margin-block: 2px;
+.content .callEditor textarea::placeholder {
+  color: #597066;
 }
 .content .callLog div:has(> label) > button {
   margin-left: auto;

@@ -164,7 +164,7 @@ export function ContactBrief({ task, prep, choose, compact, source, channel }: {
   const brief = result?.brief
   const news = result?.source
   const url = news && publicAtsLink(news.url)
-  const note = task.context?.trim()
+  const note = compact ? task.context?.trim() : undefined
   const status = prep.pending ? 'Checking company & drafts…' : result ? draftStatus(result)
     : prep.error ? 'Check preparation' : prep.paused ? 'Auto prep paused' : 'Contact brief'
   const retry = !!prep.error || (result?.local && result.fallbackReason === 'unavailable')

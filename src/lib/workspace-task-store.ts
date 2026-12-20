@@ -40,7 +40,7 @@ const TASK_FIELDS = ["hs_task_subject", "hs_task_status", "hs_task_type", "hs_ti
 const COMPANY_FIELDS = ["name", "domain", "country", "gtm_country", "notes_next_activity_date"];
 const INDUSTRY_FIELDS = ["gtm_industry", "industry"];
 const ACCOUNT_DETAILS = [...INDUSTRY_FIELDS, "industry__tl_", "hs_employee_range", "numberofemployees", "gtm_employee_count"];
-const PERSON_DETAILS = ["hs_time_to_first_engagement", "in_progress_sub_status", "numemployees", "notes_last_contacted"];
+const PERSON_DETAILS = ["gtm_additional_phone_numbers", "hs_time_to_first_engagement", "in_progress_sub_status", "numemployees", "notes_last_contacted"];
 const BASE_CONTACT = ["firstname", "lastname", "country", "jobtitle", "mobilephone", "phone", "email", "company",
   "company_id", "notes_next_activity_date", "hs_email_optout", "hs_lead_status"];
 const OPTIONAL_CONTACT = [...CONTACT_LINKEDIN_PROPERTIES, ...CONTACT_REVIEW_FIELDS, "hs_email_bounce", "hs_analytics_source","createdate","recent_conversion_date","recent_conversion_event_name",
@@ -119,6 +119,22 @@ function worklistDetails(contact: HubSpotRecord | undefined, company: HubSpotRec
 
 export function riyadhDay(date = new Date()) {
   return new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Riyadh" }).format(date);
+}
+
+// Display-only. Never change the verified number used by dial, WhatsApp or call receipts.
+function profilePhones(contact: HubSpotRecord, country: string) {
+  const results: NonNullable<WorkspaceTask["phoneDetails"]> = [];
+  const seen = new Set<string>();
+  const add = (label: typeof results[number]["label"], raw: string) => {
+    const number = maqsamPhone(raw, country);
+    if (!number || seen.has(number)) return;
+    seen.add(number);
+    results.push({ label, number });
+  };
+  add("Mobile", value(contact,"mobilephone"));
+  add("Phone", value(contact,"phone"));
+  for (const raw of value(contact,"gtm_additional_phone_numbers").split(/[\r\n,;|،؛]+/)) add("Additional", raw);
+  return results;
 }
 
 export function workspaceContactFlags(country:string,contact?: HubSpotRecord) {
@@ -242,6 +258,8 @@ export function createWorkspaceTaskStore(crm: Crm, directory = "/app/data/worksp
         ? await getTrials({...details,id:task.id,owner}) : undefined;
       return {
         ...worklist, countrySource,
+        ...(linked && contact && !ownershipConflict && !details.doNotContact && !stops.call && details.phone
+          ? {phoneDetails:profilePhones(contact,country)} : {}),
         ...(linked&&!ownershipConflict&&company?{recruiting:recruitingEvidence(company.properties)}:{}),
         ...(Number.isFinite(created)&&created>0&&created<=now?{inboundCreatedAt:new Date(created).toISOString()}:{}),
         ...(/^\d+$/.test(engagement)&&Number.isSafeInteger(Number(engagement))?{firstEngagementMs:Number(engagement)}:{}),

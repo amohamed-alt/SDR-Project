@@ -61,10 +61,10 @@ export function CommentField({ value, onChange, disabled, synced = false, practi
         onChange={(e) => onChange(e.target.value)}
         disabled={disabled}
       />
-      <small>
-        {practice ? 'Practice only. No comment will be saved.' : synced
+      <small role="status">
+        {practice ? 'Practice only. No comment will be saved.' : disabled ? 'Saving to HubSpot…' : synced
           ? 'Adds to this call in HubSpot. Schedule any follow-up separately.'
-          : 'Log the call to save this comment in HubSpot. Schedule any follow-up separately.'}
+          : 'Draft only until you log the call in HubSpot.'}
         {value.length >= 1800 && ' · ' + value.length + '/2000'}
       </small>
     </label>
@@ -114,7 +114,6 @@ export function SyncedComment({ task, comment, mode, disabled, lock, onSaved }: 
   }
   return (
     <div className={s.box}>
-      <CommentField value={comment.text} onChange={comment.edit} disabled={disabled} synced />
       {comment.activityId ? (
         <button type="button" className={ui.primary} disabled={disabled || !comment.dirty} onClick={save}>
           Save call comment

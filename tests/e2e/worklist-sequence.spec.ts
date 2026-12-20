@@ -24,6 +24,9 @@ async function open(page: Page, attempts: number, partial = false, ai = false) {
     })
     if (path.endsWith('/tasks')) return reply({tasks:[task], after:null, owner:'daniel', total:1})
     if (path.endsWith('/activity')) return reply({logged:true, activityId:'121'})
+    if (path.endsWith('/context')) return reply({
+      count:attempts, lastCall:{at:Date.now()-10000,outcome:'Unanswered',note:'No answer on direct line'},notesChecked:true,
+    })
     if (path.endsWith('/worklist/history')) return reply({
       partial, messages:[],
       lastCall:{channel:'Call', direction:'Outgoing', title:'Unanswered', at:Date.now()-10000, text:'No answer on direct line'},
@@ -38,7 +41,8 @@ async function open(page: Page, attempts: number, partial = false, ai = false) {
   await page.goto('/worklist')
   await page.getByRole('button',{name:'View Alex Sample',exact:true}).click()
   const card = page.getByRole('region',{name:'Contact timeline'})
-  await expect(card).toContainText('No answer on direct line')
+  await expect(card).toContainText('Last call · Unanswered')
+  await expect(card).not.toContainText('No answer on direct line')
   return {card,posts}
 }
 
@@ -61,6 +65,13 @@ test('research is optional, preserves edits on cancellation and shares a pack ac
   await expect(draft).toHaveValue('Which roles are first?')
   expect(posts).toHaveLength(1)
   expect(posts[0]).toMatchObject({research:true,taskId:'764'})
+})
+
+test('call notes stay accessible in Activity while Overview shows only the outcome', async({page})=>{
+  const {posts}=await open(page,1)
+  await page.locator('.profile').getByRole('button',{name:'Activity',exact:true}).click()
+  await expect(page.locator('.profile').getByText('No answer on direct line',{exact:true})).toBeVisible()
+  expect(posts).toEqual([])
 })
 
 test('second call exposes a missing WhatsApp log and opens review without an external action',async({page})=>{

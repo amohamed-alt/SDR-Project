@@ -744,3 +744,54 @@
 .twApp .call-coverage>button{color:#0b5943;border:1px solid #d4e7df;background:white;padding:6px 10px}
 .twApp .call-coverage>button[aria-pressed="true"]{background:#09583b;color:white}
 @media(max-width:620px){.twApp .call-coverage{width:100%;justify-content:flex-start;gap:6px}.twApp .call-coverage>button{font-size:12px}.twApp .call-coverage>span{flex-basis:100%}}
+
+/* Keep immediate contact options separate from the expandable company context. */
+.twApp .direct-contact {
+  margin: 0 0 11px;
+  padding-inline: 2px;
+}
+.twApp .direct-contact .fact {
+  min-height: 31px;
+  gap: 8px;
+  color: #27473d;
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+}
+.twApp .direct-contact .fact small {
+  color: #557266;
+  font-size: 11px;
+}
+.twApp .direct-contact .fact .icon {
+  color: #447365;
+  flex-shrink: 0;
+}
+.twApp .direct-contact .fact > svg {
+  color: var(--pine);
+  flex-shrink: 0;
+}
+.twApp .review-note {
+  margin-bottom: 10px;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.twApp .profile-more > summary,
+.twApp .review-note summary,
+.twApp .task-note summary {
+  padding-block: 7px;
+  font-size: 12px;
+  font-weight: 640;
+  cursor: pointer;
+}
+.twApp .profile-more > summary {
+  color: var(--pine);
+  background: #f5faf7;
+  border: 1px solid var(--line);
+  padding: 10px 12px;
+  border-radius: 10px;
+}
+.twApp .profile-extra {
+  padding-top: 10px;
+}
+.twApp .profile-more {
+  margin-bottom: 12px;
+}

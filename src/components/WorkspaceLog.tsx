@@ -9,7 +9,7 @@ import {isTrigger,triggerLabels} from "@/lib/trigger-snapshot";
 import {repHeaders,type ManagerMode} from "@/lib/rep-view";
 import ui from "./WorkspaceTools.module.css";
 import s from "./WorkspaceLog.module.css";
-import {CommentField,type CommentState} from "./CallComment";
+import type {CommentState} from "./CallComment";
 
 const names={whatsapp:"WhatsApp",linkedin:"LinkedIn",call:"call"};
 export function WorkspaceLog({task,channel,body,consent,disabled,lock,logged,mark,managerMode,dialedAt=0,handoff,expiresAt,cancel,reviewing=false,copyFailed,comment}:{
@@ -123,7 +123,6 @@ export function WorkspaceLog({task,channel,body,consent,disabled,lock,logged,mar
           <option value="no_answer">No answer</option><option value="busy">Busy</option>
           <option value="voicemail">Left voicemail</option><option value="wrong_number">Wrong number</option>
         </select></label>:<strong>{simulate?names[channel]+" activity":"Did you send this to "+(task.firstName||task.company)+" on "+names[channel]+"?"}</strong>}
-      {call&&comment&&<CommentField value={comment.text} onChange={comment.edit} disabled={disabled} practice={simulate}/>}
       {call&&outcome==="connected"&&!!hooks?.length&&<label>Opening used
         <select aria-label="Call opening used" value={used} disabled={disabled} onChange={e=>selectHook(e.target.value)}>
           <option value="">Other or unknown</option>
