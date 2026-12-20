@@ -27,7 +27,11 @@ test("second attempt shows prior touches, private notes and new AI angles withou
  await page.getByRole("button",{name:"View Lina",exact:true}).click();
  const timeline=page.getByRole("region",{name:"Contact timeline"});
  await expect(timeline).toContainText("2nd call");
- await expect(timeline).toContainText("Call after meeting");
+ await expect(timeline).toContainText("Last call · Unanswered");
+ await expect(timeline).not.toContainText("Call after meeting");
+ await page.locator(".profile").getByRole("button",{name:"Messages",exact:true}).click();
+ await timeline.getByRole("button",{name:"Recent activity (1)",exact:true}).click();
+ await expect(timeline.getByText("Call after meeting")).toBeVisible();
  await expect(timeline.getByRole("group",{name:"HubSpot contact logs"})).toContainText("Sent");
  await page.getByRole("button",{name:"Start call",exact:true}).click();
  const dialog=page.getByRole("dialog",{name:"Outreach for Lina"});

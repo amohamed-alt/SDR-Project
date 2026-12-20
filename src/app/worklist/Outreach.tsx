@@ -751,7 +751,6 @@ function OutreachDialog({ session, task: opened, channel, close, onLogged, onRec
                   </div>
                 </div>
               )}
-              {!activeCall && draftTools}
               <div className={s.draft}>
                 {!activeCall && (
                   <div className={s.to}>
@@ -815,7 +814,7 @@ function OutreachDialog({ session, task: opened, channel, close, onLogged, onRec
                 </div>
               </div>
               {activeCall && contextPanel}
-              {activeCall && draftTools}
+              {draftTools}
               {!prep && evidence?.newsStatus && <p className={s.note} role="status">
                 {evidence.source && publicAtsLink(evidence.source.url) && (
                   <><a target="_blank" rel="noreferrer" href={publicAtsLink(evidence.source.url)}>{evidence.source.title}</a>
