@@ -161,7 +161,7 @@ function History({ task, session, reload, overview, onReview, ...steps }: Props 
     <section className={styles.card} aria-label="Contact timeline" aria-busy={!result}>
       <div className={styles.head}>
         <strong title="Attempt in this task’s confirmed call sequence">
-          {task.type === 'CALL' ? label : 'Contact history'}
+          {task.type === 'CALL' || task.trials?.attempts ? label : 'Contact history'}
         </strong>
         {demo ? (
           <span className={styles.practice}>Practice example</span>

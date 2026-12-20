@@ -43,6 +43,16 @@ test("append an escaped Arabic comment to the matched call and reconcile a timed
   assert.deepEqual(writes,[{id:"99",body:"<b>Existing note</b><br><br>SDR · كلّمني بعد الميتينج<br>&lt;test&gt; &amp; reply"}]);
 });
 
+test("a call started from a linked to-do appends once to the matched activity, never a different one",async t=>{
+  const {task,status,save,writes}=await fixture(t);
+  task.type="TODO";
+  assert.deepEqual(await status(),{status:"logged",activityId:"99"});
+  await assert.rejects(save({activityId:"98"}));
+  await save({comment:"Call on Tuesday"});
+  await save({comment:"Call on Tuesday"});
+  assert.deepEqual(writes,[{id:"99",body:"<b>Existing note</b><br><br>SDR · Call on Tuesday"}]);
+});
+
 test("accept a person-only native call when the company is unique, and preserve later appends",async t=>{
   const {save,call,writes}=await fixture(t);
   delete call.associations.companies;

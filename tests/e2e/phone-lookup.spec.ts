@@ -112,3 +112,39 @@ test("a blocked LinkedIn window never offers confirmation, then a real handoff n
   await send.click();await expect(page.getByText("LinkedIn logged in HubSpot")).toBeVisible();
   expect(actions).toEqual(["open","confirm"]);
 });
+
+for (const same of [true, false]) test('a missing phone lookup only enables calling the same verified person · ' + same, async ({page}) => {
+  const current = {...task, type:'TODO', phone:'', subject:'Find current decision maker | North Demo'}
+  const posts: string[] = []
+  await page.route('**/api/**', route => {
+    const req = route.request()
+    const path = new URL(req.url()).pathname
+    const send = (json: object) => route.fulfill({json})
+    if (req.method() === 'POST') posts.push(path + '/' + req.postDataJSON().action)
+    if (path.endsWith('/session')) return send({actor:current.owner, demo:false, ai:false})
+    if (path.endsWith('/tasks')) return send({owner:current.owner,tasks:[current],total:1,after:null})
+    if (path.endsWith('/phones')) return send({
+      status:'existing', profile:req.postDataJSON().profile, budget:usage,
+      phone:'+966500000002', contactId:same ? current.contactId : '999',
+    })
+    return route.fulfill({status:503,json:{}})
+  })
+  await page.goto('/worklist')
+  await button(page,'View Saud').click()
+  await button(page,'Choose Call').click()
+  await button(page,'Start call').click()
+  const dial = page.getByRole('button', {name:/Call via Maqsam/})
+  await expect(dial).toHaveCount(0)
+  await button(page,'Find phone from LinkedIn').click()
+  await expect(page.getByText('Already in HubSpot · Free')).toBeVisible()
+  await button(page,'Back to task').click()
+  await expect(page.getByRole('dialog',{name:'Find phone from LinkedIn'})).toBeHidden()
+  if (same) {
+    await expect(dial).toContainText('+966500000002')
+    await expect(page.getByLabel('Call comment',{exact:true})).toBeFocused()
+  } else {
+    await expect(page.getByText('No verified number yet. Look it up here or choose another channel.')).toBeVisible()
+    await expect(dial).toHaveCount(0)
+  }
+  expect(posts).toEqual(['/api/workspace/phones/check'])
+})

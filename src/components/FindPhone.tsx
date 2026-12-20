@@ -9,7 +9,7 @@ import type {WorkspaceTask} from "@/lib/workspace-task-types";
 import ui from "./WorkspaceTools.module.css";
 import s from "./PhoneCredits.module.css";
 
-type Props={task:WorkspaceTask;mode?:ManagerMode;disabled:boolean;lock:(busy:boolean)=>void};
+type Props={task:WorkspaceTask;mode?:ManagerMode;disabled:boolean;lock:(busy:boolean)=>void;onVerifiedPhone?:(number:string)=>void};
 type Action="check"|"find"|"poll"|"create"|"fill";
 const blank={firstName:"",lastName:"",title:""};
 const busyText={check:"Checking HubSpot and saved results…",find:"Starting one phone lookup…",
@@ -22,7 +22,7 @@ export function FindPhone(props:Props){
   return <ProfileLookup key={[task.owner,task.id,task.contactId,task.companyId,task.linkedin,mode].join("/")} {...props}/>;
 }
 
-function ProfileLookup({task,mode,disabled,lock}:Props){
+function ProfileLookup({task,mode,disabled,lock,onVerifiedPhone}:Props){
   const dialog=useRef<HTMLDialogElement>(null),posting=useRef(false);
   const rep=SDR_OWNERS[task.owner].shortName;
   const [open,display]=useState(false);
@@ -76,7 +76,13 @@ function ProfileLookup({task,mode,disabled,lock}:Props){
     </button>
     {budget&&<small>{budget.remaining} / {budget.limit} credits left today</small>}
     <dialog className={ui.dialog+" "+s.modal} aria-label="Find phone from LinkedIn" ref={dialog}
-      onCancel={event=>{if(posting.current)event.preventDefault();}} onClose={()=>display(false)}>
+      onCancel={event=>{if(posting.current)event.preventDefault();}} onClose={()=>{
+        display(false);
+        // A lookup may return a colleague. Only a confirmed phone for this
+        // exact CRM contact can return to the open call, never a raw result.
+        if(answer?.phone && answer.contactId===task.contactId &&
+          (answer.status==="existing" || answer.status==="updated"))onVerifiedPhone?.(answer.phone);
+      }}>
       <div className={ui.card+" "+s.panel}>
         <div className={ui.row}><h2>Find phone from LinkedIn</h2>
           <button type="button" aria-label="Close phone lookup" disabled={!!busy} onClick={()=>dialog.current?.close()}><X size={18} aria-hidden/></button>

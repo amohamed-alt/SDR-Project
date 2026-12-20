@@ -24,6 +24,12 @@ test("A completed contact call for this rep, destination and start time is confi
     assert.deepEqual(await check([{...record,properties:{...properties,...patch}}]),{status:"logged"});
   }
 });
+test("A linked email task can match a native call only with an accepted receipt",async()=>{
+  const lookup=async()=>({...task,type:"EMAIL",insights:true,companyId:"29"});
+  const options={lookup,includeActivityId:true};
+  assert.deepEqual(await check([record],options),{status:"logged",activityId:record.id});
+  assert.deepEqual(await check([record],{...options,receipt:()=>null,crm:{}}),{status:"unknown"});
+});
 test("Wrong number, time, owner, direction or incomplete call cannot count",async()=>{
   for(const patch of [{hs_call_to_number:"+12025550124"},{hs_call_status:"IN_PROGRESS"},
     {hs_call_direction:"INBOUND"},{hubspot_owner_id:SDR_OWNERS.daniel.ownerId},

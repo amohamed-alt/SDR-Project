@@ -1,3 +1,4 @@
+import { supportsTaskCall } from "@/lib/workspace-call-source";
 import type { NextRequest } from "next/server";
 import { z } from "zod";
 import { repApi, hasRepHeaders } from "@/lib/workspace-delegation";
@@ -40,7 +41,7 @@ export function POST(req:NextRequest){
      const linked=!input.pauseOnly?await trackOutcome(owner,task.contactId,input.outcome||"reply",input.channel,undefined,undefined,{at,companyId:task.companyId}).catch(()=>false):false;
      return taskJson({trials:await getTrials(task),linked});
    }
-   if(task.type!=="CALL")return taskJson({error:"Contact recovery requires a call task."},403);
+   if(!supportsTaskCall(task))return taskJson({error:"Verify the original contact and company before recovery."},403);
    const state=await getTrials(task);
    if(state.connected||state.replied||(!state.wrong&&!state.exhausted))
      return taskJson({error:"A confirmed wrong number or three unsuccessful calls are required."},409);

@@ -185,10 +185,32 @@ test("Refuse impersonation, expired sessions, demo and missing or duplicate acco
   assert.equal(requests.length, 0);
 });
 
-test("Refuse closed, reassigned, missing, restricted, non-call tasks or a changed CRM number", async t => {
+test("Linked open worklist tasks use the same Maqsam receipt and cooldown as call tasks", async t => {
+  for (const type of ["TODO", "EMAIL", "LINKED_IN"]) {
+    const { deps, env, requests } = mock(t);
+    const source = Object.freeze({ ...task, type, companyId: "29", insights: true, subject: "Find current decision maker" });
+    const options = { ...deps, lookup: async () => source };
+    assert.equal(await dialWorkspaceTask(input, options), "accepted");
+    assert.equal(acceptedDialReceipt(source, env)?.referenceId, "synthetic-reference");
+    assert.equal(await dialWorkspaceTask(input, options), "recent");
+    assert.equal(requests.length, 1);
+  }
+});
+
+test("A verification reminder must never redial the failed number", async t => {
+  const { deps, requests } = mock(t);
+  for (const reason of ["Wrong number", "All trials"]) {
+    const source = { ...task, type: "TODO", companyId: "29", insights: true, subject: "Follow-up · " + reason + " · Check contact" };
+    assert.equal(await dialWorkspaceTask(input, { ...deps, lookup: async () => source }), "task");
+  }
+  assert.equal(requests.length, 0);
+});
+
+test("Refuse closed, reassigned, missing, restricted or unverified tasks and changed CRM numbers", async t => {
   const { deps, requests } = mock(t);
   for (const change of [null, { id: "43" }, { owner: "daniel" }, { status: "COMPLETED" }, { status: "UNKNOWN" },
-    { type: "EMAIL" }, { contactId: "" }, { doNotContact: true }, { doNotContact: undefined }]) {
+    { type: "EMAIL" }, { type: "EMAIL", companyId: "29" }, { type: "TODO", insights: true, companyId: "" },
+    { contactId: "" }, { doNotContact: true }, { doNotContact: undefined }]) {
     assert.equal(await dialWorkspaceTask(input, { ...deps, lookup: async () => change && { ...task, ...change } }), "task");
   }
   assert.equal(await dialWorkspaceTask({ ...input, taskId: "abc" }, deps), "task");

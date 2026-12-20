@@ -323,7 +323,7 @@ test("Bassam's reporting session cannot initiate a dial or act as a rep",async t
   assert.equal(logs.length,0);
 });
 
-test("reply pause works for email, recovery stays call-only and stale reviews cannot resume over another reply",async t=>{
+test("reply pause works for email, recovery needs a verified source and stale reviews cannot resume over another reply",async t=>{
  const {manager,rep}=await setup(t);
  const ids={companyId:"8",contactId:"3",taskId:"9"};
  assert.equal((await post("trials",manager,sim,{action:"reply",...ids})).status,403);

@@ -1,3 +1,4 @@
+import { supportsTaskCall } from "./workspace-call-source.ts";
 import { createHash } from "node:crypto";
 import type * as hubspot from "./hubspot.ts";
 import { SDR_OWNERS } from "./sdr-owners.ts";
@@ -43,7 +44,7 @@ export function createTrialRecovery(crm:Crm,directory="/app/data/workspace-tasks
   }
   return async function recoverTrial(task:WorkspaceTask,wrong:boolean,choice?:string):Promise<Result>{
     if(!Object.hasOwn(SDR_OWNERS,task.owner)||!task.companyId||!task.contactId||!task.id||!task.phone||
-      task.doNotContact!==false||task.workspaceChannels?.call||task.ownershipConflict||task.type!=="CALL"||!OPEN.includes(task.status))fail();
+      task.doNotContact!==false||task.workspaceChannels?.call||task.ownershipConflict||!supportsTaskCall(task)||!OPEN.includes(task.status))fail();
     const {companyId,contactId}=task;
     const ownerId=SDR_OWNERS[task.owner].ownerId;
     const conflict=(row:HubSpotRecord)=>!!get(row,"sdr_owner")&&get(row,"sdr_owner")!==ownerId;
@@ -77,7 +78,7 @@ export function createTrialRecovery(crm:Crm,directory="/app/data/workspace-tasks
       if(allIds.length>1000)fail("Review the account history in HubSpot.");
       const tasks=await read("tasks",allIds,fields);
       const source=tasks.find(r=>r.id===task.id)??fail();
-      if(get(source,"hubspot_owner_id")!==ownerId||get(source,"hs_task_type")!=="CALL"||!OPEN.includes(get(source,"hs_task_status")))fail();
+      if(get(source,"hubspot_owner_id")!==ownerId||get(source,"hs_task_type")!==task.type||!OPEN.includes(get(source,"hs_task_status")))fail();
       const busy=new Set<string>();
       for(const row of tasks){
         if(row.id===task.id||row.id===skipId||get(row,"hs_task_status")==="COMPLETED")continue;

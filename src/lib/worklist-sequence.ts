@@ -1,3 +1,4 @@
+import { supportsTaskCall } from "./workspace-call-source.ts";
 import { channelBlocked } from './channel-preferences.ts'
 import { maqsamPhone } from './maqsam-phone.ts'
 import { safeLinkedInProfileUrl } from './linkedin-profile.ts'
@@ -28,7 +29,7 @@ export function callAttemptLabel(task: WorkspaceTask) {
 export function canRecoverContact(task: WorkspaceTask) {
   const t = task.trials
   return !!(
-    task.type === 'CALL' && task.insights && task.contactId && task.companyId && task.phone &&
+    supportsTaskCall(task) && task.insights && task.contactId && task.companyId && task.phone &&
     task.doNotContact === false && !task.workspaceStop && !channelBlocked(task, 'call') &&
     ['NOT_STARTED', 'IN_PROGRESS', 'WAITING', 'DEFERRED'].includes(task.status) &&
     (t?.wrong || t?.exhausted) && !t.connected && !t.replied && !t.evidenceUnavailable

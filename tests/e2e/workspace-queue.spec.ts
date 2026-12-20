@@ -148,3 +148,25 @@ for(const confirm of [true,false])test("a reschedule keeps the expected due time
   }
   expect(writes).toEqual([{action:"reschedule",taskId:"101",expectedDue:task.due,due:"2026-12-16T08:30:00.000Z",confirm:true}]);
 });
+
+test("focus includes a due decision-maker to-do once without counting it as call stock", async ({page}) => {
+  await page.clock.setFixedTime(new Date(at))
+  const todo = {...task, type:"TODO", kind:"unknown", managedNew:false, subject:"Find current decision maker"}
+  const records = [todo, {...todo,id:"102"}, {...todo,id:"103",contactId:"303",phone:"+966500000001",
+    subject:"Follow-up · Wrong number · Check alternate number"}]
+  const writes: string[] = []
+  await page.route("**/api/**",route=>{
+    const req=route.request(),path=new URL(req.url()).pathname
+    if(req.method()==="POST") writes.push(path)
+    if(path.endsWith("/session"))return route.fulfill({json:{actor:"marita",demo:false,ai:false}})
+    if(path.endsWith("/tasks"))return route.fulfill({json:{owner:"marita",tasks:records,total:records.length,after:null}})
+    return route.fulfill({status:503,json:{}})
+  })
+  await page.goto("/worklist")
+  await expect(button(page,"Distinct calls · 0")).toBeVisible()
+  await button(page,"Start focus").click()
+  const dialog=page.getByRole("dialog",{name:"Outreach for Saud"})
+  await expect(dialog.getByRole("button",{name:/Call via Maqsam/})).toBeVisible()
+  await expect(dialog.getByRole("button",{name:"Next task"})).toHaveCount(0)
+  expect(writes).toEqual([])
+})

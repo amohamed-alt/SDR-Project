@@ -1,3 +1,4 @@
+import { supportsTaskCall } from "./workspace-call-source.ts";
 import { recordTrial } from "./workspace-trials.ts";
 import type { SdrKey } from "./sdr-owners.ts";
 import { SDR_OWNERS } from "./sdr-owners.ts";
@@ -34,7 +35,7 @@ export function matchesRecordedCall(row:HubSpotRecord, task:WorkspaceTask, start
 // an outcome or write a second activity from the dial request.
 export async function callStatus(owner:SdrKey,taskId:string,{crm,lookup,receipt=acceptedDialTime,providerCalls,includeActivityId,confirmedConnection}:Dependencies) {
   const task=await lookup(owner,taskId);
-  if(!task || task.id!==taskId || task.owner!==owner || task.type!=="CALL" ||
+  if(!task || task.id!==taskId || task.owner!==owner || !supportsTaskCall(task) || task.ownershipConflict || task.workspaceStop || task.workspaceChannels?.call ||
       !task.contactId || task.doNotContact!==false || !["NOT_STARTED","IN_PROGRESS","WAITING","DEFERRED"].includes(task.status)) {
     throw new FollowupTaskError("Refresh the queue and check this task.",403);
   }

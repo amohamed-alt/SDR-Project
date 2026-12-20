@@ -181,3 +181,15 @@ test("wrong post-write association is not success",async t=>{
   await assert.rejects(f.create(id),{status:502});
   assert.equal(f.writes.length,1);
 });
+
+test("verified to-do attempts can recover another person without changing the source task", async t => {
+  const f = await fixture(t);
+  Object.assign(f.task, {type:"TODO", subject:"Find current decision maker", insights:true});
+  f.db.tasks[4].hs_task_type = "TODO";
+  const [{id}] = (await f.find()).options;
+  assert.ok(id);
+  assert.equal(f.writes.length, 0);
+  f.db.tasks[4].hs_task_type = "EMAIL";
+  await assert.rejects(f.create(id), {status:409});
+  assert.equal(f.writes.length, 0);
+});

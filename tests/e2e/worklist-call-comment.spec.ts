@@ -1,10 +1,10 @@
 import { test, expect } from '@playwright/test'
 
-test('a callback comment is saved on the call and a new follow-up requires its own confirmation', async ({ page }) => {
+for (const type of ['CALL', 'TODO']) test(type + ' saves a call comment and a new follow-up requires its own confirmation', async ({ page }) => {
   const task = {
     id: '123', companyId: '234', contactId: '345', insights: true, owner: 'daniel',
     firstName: 'Alex', lastName: 'Sample', title: 'Recruiter', company: 'Example Co',
-    country: 'Egypt', type: 'CALL', subject: 'Review contact', status: 'NOT_STARTED', kind: 'new',
+    country: 'Egypt', type, subject: 'Find current decision maker | Example Co', status: 'NOT_STARTED', kind: 'new',
     due: new Date(Date.now() - 60000).toISOString(), lastContacted: '', priority: 'MEDIUM',
     doNotContact: false, whatsappOptIn: false, emailOptOut: false, phone: '+12025550101',
   }
@@ -54,11 +54,11 @@ test('a callback comment is saved on the call and a new follow-up requires its o
   expect(posts[1]).not.toHaveProperty('action', 'complete')
 })
 
-test('start call accepts typing immediately and retains it across a pending dial and automatic match', async ({ page }) => {
+for (const type of ['CALL', 'TODO', 'EMAIL']) test(type + ' accepts typing immediately and retains it across a pending dial and automatic match', async ({ page }) => {
   const task = {
     id: '654', companyId: '234', contactId: '345', insights: true, owner: 'marita',
     firstName: 'Alex', lastName: 'Sample', title: 'Recruiter', company: 'Example Co',
-    country: 'Egypt', type: 'CALL', subject: 'Review contact', status: 'NOT_STARTED', kind: 'new',
+    country: 'Egypt', type, subject: 'Find current decision maker | Example Co', status: 'NOT_STARTED', kind: 'new',
     due: new Date(Date.now() - 60000).toISOString(), lastContacted: '', priority: 'MEDIUM',
     doNotContact: false, whatsappOptIn: false, emailOptOut: false, phone: '+12025550101',
     phoneDetails: [{label:'Mobile', number:'+12025550101'}, {label:'Additional',number:'+12025550102'}],
@@ -67,6 +67,7 @@ test('start call accepts typing immediately and retains it across a pending dial
   const posts: string[] = []
   let release!: () => void
   const wait = new Promise<void>(resolve => { release = resolve })
+  let dialBody: unknown
   let commentBody: unknown
   let failSave!: () => void
   const holdSave = new Promise<void>(resolve => { failSave = resolve })
@@ -79,6 +80,7 @@ test('start call accepts typing immediately and retains it across a pending dial
     if (req.method() === 'POST') {
       posts.push(path)
       if (path.endsWith('/call')) {
+        dialBody = req.postDataJSON()
         await wait
         return send({code:'accepted', retryAfterSeconds:90})
       }
@@ -107,7 +109,12 @@ test('start call accepts typing immediately and retains it across a pending dial
   await expect(page.getByText('1 outbound call on this contact', {exact:true})).toBeVisible()
   await expect(page.locator('.profile')).not.toContainText(/Rep tools|Candidate journey|Task brief|Previous call text/)
   await expect(page.getByText(task.context,{exact:true})).toBeHidden()
-  await btn('Start call').click()
+  if (type === 'EMAIL') {
+    await btn('Write email').click()
+    await page.getByRole('dialog', {name:/Outreach for/}).getByRole('button', {name:'Call', exact:true}).click()
+  } else {
+    await btn('Start call').click()
+  }
   const field = page.getByLabel('Call comment', {exact:true})
   await expect(field).toBeFocused()
   await expect(field).toBeInViewport()
@@ -116,6 +123,7 @@ test('start call accepts typing immediately and retains it across a pending dial
   expect(posts).toEqual([])
   await page.getByRole('button',{name:/Call via Maqsam/}).click()
   await expect.poll(()=>posts.length).toBe(1)
+  expect(dialBody).toMatchObject({taskId:task.id, owner:task.owner, phone:task.phone})
   await expect(field).toBeEditable()
   await field.fill('Asked for a callback')
   release()
