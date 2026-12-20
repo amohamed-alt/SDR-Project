@@ -8,6 +8,7 @@ import {SDR_OWNERS} from "@/lib/sdr-owners";
 import {worklistHref} from "@/lib/worklist-entry";
 import {LeadInventory} from "./LeadInventory";
 import {ManagerDailyBrief} from "./ManagerDailyBrief";
+import {TeamOwnership} from "./TeamOwnership";
 import s from "./TeamView.module.css";
 
 type Usage={day:string;model:string;configured:boolean;workspace:number;workspaceDailyLimit:number|null;
@@ -118,6 +119,7 @@ export function TeamView({quality,changed}:{quality:()=>void;changed:()=>void}){
         {!rows.length&&<p>No verified visits recorded for this day.</p>}
       </div>
       <small>Estimated foreground time only. Counting pauses after 90 seconds of inactivity. Recent means seen within a minute. Visits restart after 30 minutes away. Last {snapshot.daysKept} days available.</small>
+      <TeamOwnership/>
       <section className={s.attention}>
         <div className={s.heading}>
           <h3><Clock3 size={17}/>Needs attention</h3>

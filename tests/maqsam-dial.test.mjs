@@ -6,8 +6,9 @@ import { acceptedDialTime, acceptedDialReceipt, recentDialTask, dialWorkspaceTas
 import { maqsamPhone } from "../src/lib/maqsam-phone.ts";
 import { maqsamAuthorization } from "../src/lib/maqsam-agent.mjs";
 
-const input = { owner: "marita", taskId: "42", phone: "+12025550123" };
-const task = { owner: input.owner, id: input.taskId, type: "CALL", status: "NOT_STARTED", contactId: "678",
+const input = { owner: "marita", taskId: "42", phone: "+12025550123", contactId: "678", companyId: "29" };
+const task = { owner: input.owner, id: input.taskId, type: "CALL", status: "NOT_STARTED",
+  contactId: input.contactId, companyId: input.companyId, insights: true,
   country: "US", phone: "+1 (202) 555-0123", doNotContact: false };
 const ok = () => Response.json({ message: "success", call: { referenceId: "synthetic-reference" } });
 
@@ -90,7 +91,7 @@ test("Cooldown reports the real remaining seconds and survives A → B → A wit
     now+=2100;
     return Response.json({message:"success",call:{referenceId:100+requests.length}});
   });
-  const dial=(id,phone)=>dialWorkspaceTaskDetailed({...input,taskId:id,phone},
+  const dial=(id,phone)=>dialWorkspaceTaskDetailed({...input,taskId:id,phone,contactId:id==="43"?"888":task.contactId},
     {...deps,lookup:async()=>({...task,id,phone,contactId:id==="43"?"888":task.contactId})});
   const alt="+12025550124";
   assert.deepEqual(await dial(task.id,input.phone),{code:"accepted",retryAfterSeconds:88});
@@ -206,13 +207,28 @@ test("A verification reminder must never redial the failed number", async t => {
   assert.equal(requests.length, 0);
 });
 
-test("Refuse closed, reassigned, missing, restricted or unverified tasks and changed CRM numbers", async t => {
+test("Recheck ownership and displayed links even on CALL tasks whose number has not changed", async t => {
   const { deps, requests } = mock(t);
-  for (const change of [null, { id: "43" }, { owner: "daniel" }, { status: "COMPLETED" }, { status: "UNKNOWN" },
-    { type: "EMAIL" }, { type: "EMAIL", companyId: "29" }, { type: "TODO", insights: true, companyId: "" },
-    { contactId: "" }, { doNotContact: true }, { doNotContact: undefined }]) {
-    assert.equal(await dialWorkspaceTask(input, { ...deps, lookup: async () => change && { ...task, ...change } }), "task");
+  for (const change of [null, { id: "43" }, { owner: "daniel" }, { contactId: "" }, { companyId: "" },
+    { contactId: "777" }, { companyId: "999" }, { ownershipConflict: true },
+    { ownershipConflict: false, ownershipReason: "Company assignment under review." },
+    { insights: false }, { insights: undefined }, { type: "EMAIL", insights: false },
+    { type: "EMAIL", insights: undefined }, { type: "TODO", companyId: "" }]) {
+    const response = await dialWorkspaceTaskDetailed(input, { ...deps, lookup: async () => change && { ...task, ...change } });
+    assert.deepEqual(response, { code: "ownership" });
   }
+  for (const change of [{ contactId: undefined }, { companyId: undefined }, { contactId: "777", companyId: "999" }])
+    assert.equal(await dialWorkspaceTask({ ...input, ...change }, deps), "ownership");
+  assert.equal(requests.length, 0);
+  // A stale row must not start the cooldown for a valid fresh selection.
+  assert.equal(await dialWorkspaceTask(input, deps), "accepted");
+  assert.equal(requests.length, 1);
+});
+
+test("Refuse closed or restricted tasks and changed CRM numbers", async t => {
+  const { deps, requests } = mock(t);
+  for (const change of [{ status: "COMPLETED" }, { status: "UNKNOWN" }, { doNotContact: true }, { doNotContact: undefined }])
+    assert.equal(await dialWorkspaceTask(input, { ...deps, lookup: async () => ({ ...task, ...change }) }), "task");
   assert.equal(await dialWorkspaceTask({ ...input, taskId: "abc" }, deps), "task");
   assert.equal(await dialWorkspaceTask({ ...input, phone: "+12025550125" }, deps), "phone");
   assert.equal(await dialWorkspaceTask(input, { ...deps, lookup: async () => ({ ...task, phone: "" }) }), "phone");
@@ -248,7 +264,8 @@ test("a second queue or a delegated manager cannot dial a second number for the 
  const {deps,env,requests}=mock(t);
  const first={...task,companyId:"901",contactId:"5443344112233"};
  const second={...first,id:"67",phone:"+12025550124"};
- const dial=row=>dialWorkspaceTaskDetailed({owner:row.owner,taskId:row.id,phone:maqsamPhone(row.phone,row.country)},{...deps,lookup:async()=>row});
+ const dial=row=>dialWorkspaceTaskDetailed({owner:row.owner,taskId:row.id,contactId:row.contactId,companyId:row.companyId,
+   phone:maqsamPhone(row.phone,row.country)},{...deps,lookup:async()=>row});
  assert.equal((await dial(first)).code,"accepted");
  now+=45_000;
  assert.deepEqual(await dial(second),{code:"recent",prior:"same-contact",retryAfterSeconds:45});

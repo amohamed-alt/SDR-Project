@@ -9,11 +9,14 @@ import { listMaqsamCalls } from "@/lib/maqsam-calls";
 import * as crm from "@/lib/hubspot";
 import { getWorkspaceTask } from "@/lib/workspace-tasks";
 import { dialWorkspaceTaskDetailed } from "@/lib/maqsam-dial";
+import { OwnershipBusy, withOwnershipLock } from "@/lib/ownership-lock";
 
 export const runtime = "nodejs";
 const input = z.strictObject({
   owner: z.string().max(24),
   taskId: z.string().regex(/^\d{1,32}$/),
+  contactId: crmId,
+  companyId: crmId,
   phone: z.string().regex(/^\+[1-9]\d{7,14}$/),
 });
 
@@ -39,17 +42,24 @@ export async function POST(request: NextRequest) {
   const scope = repScope(request, initiator, "dial");
   if (!scope) return reply("forbidden", 403);
   const parsed = input.safeParse(await request.json().catch(() => null));
-  if (!parsed.success) return reply("invalid", 400);
+  if (!parsed.success) {
+    // Pre-deployment tabs only understand "task" as a refresh instruction.
+    const missingLinks = parsed.error.issues.every(issue => issue.path[0] === "contactId" || issue.path[0] === "companyId");
+    return missingLinks ? reply("task", 409) : reply("invalid", 400);
+  }
   if (scope.owner !== parsed.data.owner) return reply("forbidden", 403);
   auditDelegation(initiator, scope, "dial", request);
   const actor = () => outreachActor(request) === initiator ? scope.owner : null;
   try {
-    const result = await dialWorkspaceTaskDetailed(parsed.data, { actor, lookup: getWorkspaceTask });
+    // Keep the company stable from the full ownership check through dispatch.
+    const result = await withOwnershipLock(parsed.data.companyId, () =>
+      dialWorkspaceTaskDetailed(parsed.data, { actor, lookup: (owner, id) => getWorkspaceTask(owner, id, true) }));
     const {code}=result;
     const status=code==="accepted"?200:code==="forbidden"?403:
       code==="configuration"||code==="uncertain"?503:code==="throttled"||code==="recent"?429:409;
     return reply(code,status,result);
-  } catch {
+  } catch (error) {
+    if (error instanceof OwnershipBusy) return reply("task", 409);
     return reply("unavailable", 503);
   }
 }

@@ -111,7 +111,8 @@ export default function Profile({
   const demo = session.actor === 'demo',
     readOnly = session.preview && !demo
   const [channel, setChannel] = useState(t.type)
-  const { contactId, companyId, taskUrl, contactUrl, ownershipConflict, doNotContact } = t.raw
+  const { contactId, companyId, taskUrl, contactUrl, doNotContact } = t.raw
+  const ownershipConflict = !!(t.raw.ownershipConflict || t.raw.ownershipReason)
   const record = demo ? '' : hubLink(contactUrl || taskUrl)
   const disabled = !!(doNotContact || ownershipConflict || !contactId || !companyId)
   const I = typeIcon[channel]
@@ -251,7 +252,7 @@ export default function Profile({
       {disabled ? (
         <p role="status" className="problem">
           {ownershipConflict
-            ? 'Ownership changed. Check HubSpot.'
+            ? t.raw.ownershipReason || 'Ownership changed. Continue with another task.'
             : doNotContact
               ? 'Contact restricted. Outreach is paused.'
               : 'Verify the contact and company in HubSpot.'}
