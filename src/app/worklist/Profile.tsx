@@ -10,6 +10,7 @@ import {
   Maximize2,
   Phone,
   SlidersHorizontal,
+  ChevronRight,
   Star,
   Users,
   Factory,
@@ -55,6 +56,7 @@ type Props = {
   openTask: (task: Task) => void
   editStatus: () => void
   tools: () => void
+  nextTask?: () => void
   p: Person
   t: Task
   receipts: SessionActivity[]
@@ -79,6 +81,7 @@ export default function Profile({
   openTask,
   editStatus,
   tools,
+  nextTask,
   starred,
   star,
   expand,
@@ -317,10 +320,15 @@ export default function Profile({
         </button>
       </div>
       {!demo && (
-        <button className="btn contact-tools" onClick={tools}>
-          <SlidersHorizontal size={14} />
-          Contact tools
-        </button>
+        <div className="profile-steps">
+          <button className="btn contact-tools" onClick={tools}>
+            <SlidersHorizontal size={14} />
+            Contact tools
+          </button>
+          {nextTask && <button className="btn contact-tools" aria-label="Next contact task" onClick={nextTask}>
+            Next task <ChevronRight size={15} />
+          </button>}
+        </div>
       )}
       <LayoutGroup id={expand ? 'inspector' : 'expanded'}>
         <div className="tabs subtabs">

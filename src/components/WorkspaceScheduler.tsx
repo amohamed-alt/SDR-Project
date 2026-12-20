@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { CalendarDays, ExternalLink, Pin, Plus, Settings2, X } from "lucide-react";
 import {TimeProposal,PrivateBrief} from "./MeetingPreparation";
 import type {BuyerTopic} from "@/lib/meeting-prep";
@@ -9,12 +10,15 @@ import { meetingDurations } from "@/lib/meeting-time";
 import { regexes } from "zod/v4/core";
 import { actorOrganizer, calendarOrganizer, type CalendarOrganizerId } from "@/lib/calendar-organizers";
 import { BASSAM_OWNER_ID } from "@/lib/sales-reps";
-import { canInvite, organizerSalesIds, privateBriefText, validCalendarPair, type SchedulerStatus } from "@/lib/workspace-scheduler";
+import { canInvite, organizerSalesIds, privateBriefText, schedulerDomains, validCalendarPair, type SchedulerStatus } from "@/lib/workspace-scheduler";
 import { repHeaders, type ManagerMode } from "@/lib/rep-view";
 import type { CalendarAvailabilityStatus } from "@/lib/calendar-availability";
 import type { WorkspaceActor } from "@/lib/workspace-auth";
 import type { Ref } from "react";
 import type { WorkspaceTask } from "@/lib/workspace-task-types";
+import { productReview } from "@/lib/inbound-evidence";
+import { reviewTaskNote } from "@/lib/prep-eligibility";
+import { isRecoveryReminder } from "@/lib/workspace-call-source";
 import { GmailSettings } from "./WorkspaceGmail";
 import { CalendarReaders } from "./CalendarReaders";
 import ui from "./WorkspaceTools.module.css";
@@ -50,6 +54,7 @@ async function read<T>(url: string, init?: RequestInit): Promise<T> {
 
 function post<T>(url: string, body: { organizerId: CalendarOrganizerId } & Record<string, unknown>, mode?: ManagerMode) {
   return read<T>(url, { method: "POST",
+    ...(url === "/api/google/meetings" && {signal: AbortSignal.timeout(90000)}),
     headers: { "Content-Type": "application/json", ...repHeaders(body.organizerId, mode) }, body: JSON.stringify(body) });
 }
 
@@ -91,12 +96,29 @@ function useConnection(organizerId: CalendarOrganizerId, managerMode?: ManagerMo
   return { status: status?.organizerId === organizerId ? status : undefined, error };
 }
 
-export function WorkspaceScheduler({ actor, task, managerMode, managerName, triggerRef, suggestedAgenda, topic }: {
+export function invitationRestriction(task: WorkspaceTask | undefined, organizerId: CalendarOrganizerId) {
+  if (!task?.id || !task.insights || !task.companyId || !task.contactId || task.ownershipConflict)
+    return "Check the task owner, contact and company before scheduling.";
+  if (task.doNotContact !== false || task.workspaceStop || task.emailOptOut || task.workspaceChannels?.email)
+    return "This contact’s preferences prevent email invitations.";
+  if (task.trials?.wrong || task.trials?.exhausted || task.trials?.evidenceUnavailable ||
+    productReview(task.form, task.owner) || reviewTaskNote(task) || isRecoveryReminder(task))
+    return "Review the contact’s history before scheduling.";
+  const domain = task.email?.split("@")[1]?.toLowerCase();
+  if (!domain || schedulerDomains.some(d => domain === d || domain.endsWith("." + d)))
+    return "A customer email address is required for this invitation.";
+  if (!canInvite(task, organizerId, task.contactId, task.email))
+    return "Check the task, email address and last reply before scheduling.";
+}
+
+export function WorkspaceScheduler({ actor, task, managerMode, managerName, triggerRef, suggestedAgenda, topic, compact, disabled }: {
+  compact?: boolean; disabled?: boolean;
   triggerRef?: Ref<HTMLButtonElement>; suggestedAgenda?: string; topic?:BuyerTopic;
   actor: WorkspaceActor; task?: WorkspaceTask; managerMode?: ManagerMode; managerName?: "Abdullah" | "Bassam";
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [open, setOpen] = useState(false);
+  const [booking, setBooking] = useState(false);
   const id = useId();
   const organizerId = actorOrganizer(actor, managerName);
   const [callback, setCallback] = useState("");
@@ -118,30 +140,52 @@ export function WorkspaceScheduler({ actor, task, managerMode, managerName, trig
     }, 0);
     return () => window.clearTimeout(timer);
   }, [actor, organizerId, task, managerMode]);
+  // The outreach toolbar has its own modal and styles. Mount only an open
+  // scheduler outside it, so the browser traps focus in the active dialog.
+  useEffect(() => {
+    if (compact && open) dialog.current?.showModal();
+  }, [compact, open]);
   if (!organizerId) return null;
-  return <>
-    <button ref={triggerRef} type="button" className={task ? ui.secondary : ui.light} onClick={() => {
-      setOpen(true);
-      dialog.current?.showModal();
-    }}>
-      {task ? <CalendarDays size={16}/> : <Settings2 size={16}/>}
-      {task ? "Schedule meeting" : "Scheduler"}
-    </button>
-    <dialog aria-labelledby={id} ref={dialog} className={styles.dialog} onClose={() => {
+  const restricted = compact ? invitationRestriction(task, organizerId) : undefined;
+  const panel = <dialog aria-labelledby={id} ref={dialog} className={compact ? styles.dialog + " " + ui.app : styles.dialog}
+    onCancel={event => {
+      event.stopPropagation();
+      if (booking) event.preventDefault();
+    }}
+    onClose={event => {
+      event.stopPropagation();
       setOpen(false);
       setCallback("");
     }}>
       <div className={styles.head}>
-        <h2 id={id}>{task ? "Schedule meeting" : "Scheduler settings"}</h2>
-        <button type="button" aria-label="Close scheduler" onClick={() => dialog.current?.close()}><X size={18}/></button>
+        <div>
+          <h2 id={id}>{task ? "Schedule meeting" : "Scheduler settings"}</h2>
+          {compact && task && <p className={styles.recipient} dir="auto">
+            {[[task.firstName, task.lastName].filter(Boolean).join(" "), task.company].filter(Boolean).join(" · ")}
+          </p>}
+        </div>
+        <button type="button" aria-label="Close scheduler" disabled={booking} onClick={() => dialog.current?.close()}><X size={18}/></button>
       </div>
-      {open && <SchedulerPanel key={[organizerId, task?.id, task?.contactId, task?.companyId, task?.email, managerMode].join("/")} organizerId={organizerId}
-        task={task} callback={callback} managerMode={managerMode} suggestedAgenda={suggestedAgenda} topic={topic}/>}
-    </dialog>
+      {restricted ? <p className={styles.body} role="alert">{restricted}</p> :
+        open && <SchedulerPanel key={[organizerId, task?.id, task?.contactId, task?.companyId, task?.email, managerMode].join("/")} organizerId={organizerId}
+          task={task} callback={callback} managerMode={managerMode} suggestedAgenda={suggestedAgenda} topic={topic} onBooking={setBooking}/>}
+    </dialog>;
+  return <>
+    <button ref={triggerRef} type="button" aria-haspopup="dialog" disabled={disabled || !!restricted}
+      title={restricted}
+      className={compact ? styles.compactTrigger : task ? ui.secondary : ui.light} onClick={() => {
+        setOpen(true);
+        if (!compact) dialog.current?.showModal();
+      }}>
+      {task ? <CalendarDays size={16}/> : <Settings2 size={16}/>}
+      {task ? "Schedule meeting" : "Scheduler"}
+    </button>
+    {compact ? open && createPortal(panel, document.body) : panel}
   </>;
 }
 
-function SchedulerPanel({ organizerId, task, callback, managerMode, suggestedAgenda, topic }: {
+function SchedulerPanel({ organizerId, task, callback, managerMode, suggestedAgenda, topic, onBooking }: {
+  onBooking: (sending: boolean) => void;
   suggestedAgenda?:string; topic?:BuyerTopic;
   organizerId: CalendarOrganizerId; task?: WorkspaceTask; callback: string; managerMode?: ManagerMode;
 }) {
@@ -196,7 +240,7 @@ function SchedulerPanel({ organizerId, task, callback, managerMode, suggestedAge
     {!status.configured && <p role="alert">Google OAuth is unavailable. Ask your administrator to check the server configuration.</p>}
     {!managerMode && status.configured && !status.connected && <a className={ui.primary} href={"/api/google/connect?organizer=" + organizerId}>Connect Google account <ExternalLink size={15}/></a>}
     {!managerMode && status.configured && !status.connected && <p>You can check sales availability now. Connect your calendar to book.</p>}
-    <ScheduleForm connection={status} task={task} managerMode={managerMode} refresh={refresh} suggestedAgenda={suggestedAgenda} topic={topic}>
+    <ScheduleForm connection={status} task={task} managerMode={managerMode} refresh={refresh} suggestedAgenda={suggestedAgenda} topic={topic} onBooking={onBooking}>
     {!managerMode && !task && status.connected && Object.hasOwn(organizerSalesIds, organizerId) &&
       <div className={styles.identity}>
         <div><strong>Share my free/busy status with the team</strong>
@@ -216,7 +260,8 @@ function localDay(zone: string) {
   return new Intl.DateTimeFormat("sv-SE", { timeZone: zone }).format(new Date());
 }
 
-function ScheduleForm({ connection, task, managerMode, refresh, children, suggestedAgenda, topic }: {
+function ScheduleForm({ connection, task, managerMode, refresh, children, suggestedAgenda, topic, onBooking }: {
+  onBooking: (sending: boolean) => void;
   suggestedAgenda?:string; topic?:BuyerTopic;
   connection: SchedulerStatus; task?: WorkspaceTask; managerMode?: ManagerMode; refresh: () => void; children: ReactNode;
 }) {
@@ -258,6 +303,7 @@ function ScheduleForm({ connection, task, managerMode, refresh, children, sugges
   const [saved, setSaved] = useState(false);
   const [booking, setBooking] = useState<Booking>();
   const bookingId = useRef("");
+  const sending = useRef(false);
   const previewPanel = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (check) previewPanel.current?.scrollIntoView({ block: "nearest" });
@@ -345,8 +391,10 @@ function ScheduleForm({ connection, task, managerMode, refresh, children, sugges
     finally { setBusy(false); }
   }
   async function send() {
-    if (simulate || check?.hostOnly || busy || !bookingId.current || !invitation || !owner || !allowed || incomplete
+    if (simulate || check?.hostOnly || busy || sending.current || !bookingId.current || !invitation || !owner || !allowed || incomplete
       || !connection.connected || !connection.email || check?.status !== "available" || check.canHost !== true) return;
+    sending.current = true;
+    onBooking(true);
     setBusy(true);
     setIssue("");
     try {
@@ -363,7 +411,11 @@ function ScheduleForm({ connection, task, managerMode, refresh, children, sugges
     } catch (e) {
       setCheck(undefined);
       setIssue((e instanceof Error ? e.message : "Confirmation unavailable.") + " Check Calendar and HubSpot before retrying.");
-    } finally { setBusy(false); }
+    } finally {
+      sending.current = false;
+      onBooking(false);
+      setBusy(false);
+    }
   }
   const prep=topic&&task&&owner&&topic.owner===task.owner&&allowed?
     <PrivateBrief key={[owner.name,topic.example,topic.evidence?.revision,topic.evidence?.value].join("/")} host={owner.name} topic={topic}/>:null;

@@ -1,5 +1,5 @@
-import { useState, useEffect } from 'react'
-import { ArrowRight, Check, LoaderCircle, ShieldCheck, TriangleAlert } from 'lucide-react'
+import { useState, useEffect, useRef, type ReactNode } from 'react'
+import { X, ArrowRight, Check, LoaderCircle, ShieldCheck, TriangleAlert } from 'lucide-react'
 import type { WorkSession } from './Gate'
 import { Modal, Face } from './ui'
 import type { Task, Person } from './queue'
@@ -14,7 +14,31 @@ const sampleOptions: Option[] = [
   { value: 'UNQUALIFIED', label: 'Unqualified' },
 ]
 const endpoint = '/api/workspace/worklist/status'
+// The worklist overlay is inert behind a native outreach dialog. Keep the
+// same status form and give it its own native focus scope when opened there.
+function StatusFrame({ nested, close, children }: {
+  nested: boolean; close: () => void; children: ReactNode
+}) {
+  const ref = useRef<HTMLDialogElement>(null)
+  useEffect(() => {
+    const node = ref.current
+    if (!node) return
+    node.showModal()
+    return () => node.close()
+  }, [])
+  const title = 'Contact lead status'
+  if (!nested) return <Modal title={title} close={close} cls="status-modal">{children}</Modal>
+  return (
+    <dialog ref={ref} aria-label={title} className="modal status-modal"
+      onCancel={(event) => { event.preventDefault(); event.stopPropagation(); close() }}>
+      <header><h2>{title}</h2><button type="button" className="icon" aria-label="Close lead status" onClick={close}><X size={18} /></button></header>
+      {children}
+    </dialog>
+  )
+}
+
 export default function LeadStatus({
+  nested = false,
   task,
   person,
   session,
@@ -23,6 +47,7 @@ export default function LeadStatus({
   busy,
   error,
 }: {
+  nested?: boolean
   task: Task
   person?: Person
   session: WorkSession
@@ -71,7 +96,7 @@ export default function LeadStatus({
   }, [task.id, current, session, demo])
   const old = choices?.find((x) => x.value === current)?.label || task.leadLabel || 'Not set'
   return (
-    <Modal title="Contact lead status" close={close} cls="status-modal">
+    <StatusFrame nested={nested} close={close}>
       <div className="hperson">
         <Face id={person?.name || 'Contact'} size={42} />
         <div>
@@ -143,7 +168,7 @@ export default function LeadStatus({
           </button>
         )}
       </div>
-    </Modal>
+    </StatusFrame>
   )
 }
 export async function saveLeadStatus(session: WorkSession, t: Task, status: string) {

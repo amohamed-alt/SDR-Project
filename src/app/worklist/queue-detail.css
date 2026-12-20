@@ -583,6 +583,8 @@
   color: #8e4615;
   font-size: 13px;
 }
+.twApp dialog.status-modal {margin:auto;border:none;color:inherit;font:inherit}
+.twApp dialog.status-modal::backdrop {background:#0c271f66;backdrop-filter:blur(3px)}
 .twApp .status-modal .actions {
   justify-content: flex-end;
   margin-top: 14px;
@@ -734,6 +736,7 @@
 .twApp .modal.desk-contact{width:min(760px,calc(100vw - 20px))}
 .twApp .modal.desk-report{width:min(1390px,calc(100vw - 20px))}
 .twApp .desk-utilities{margin:0 0 12px;gap:8px}
+.twApp .profile-steps{display:flex;gap:8px}
 .twApp .contact-tools{width:100%;margin:8px 0 0;min-height:34px;font-size:12.5px}
 .twApp .scheduler-button>button{color:inherit}
 @media(min-width:901px){.twApp .collapsed .scheduler-button{display:none}}

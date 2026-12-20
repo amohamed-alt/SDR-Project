@@ -598,7 +598,9 @@ test("channel suppression overrides consent, including conflicting opt-in and op
 test("complete updates only owned open tasks once, verifies result and handles reassignment",async t=>{
   const {store,crm,updates}=await fixture(t);
   await assert.rejects(store().complete("marita","33"),{status:404});
-  assert.equal((await store().complete("marita","30")).reused,false);
+  await assert.rejects(store().complete("marita","30","2099-01-01T00:00:00.000Z"), /due date changed/);
+  assert.deepEqual(updates,[]);
+  assert.equal((await store().complete("marita","30","2026-11-13T21:00:00.000Z")).reused,false);
   assert.equal((await store().complete("marita","30")).reused,true);
   assert.deepEqual(updates,["30"]);
   crm.completeTaskOnce=async()=>{};
