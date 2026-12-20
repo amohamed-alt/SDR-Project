@@ -876,7 +876,7 @@ function OutreachDialog({ session, task: opened, channel, close, onLogged, onRec
                           phone={task.phone}
                           country={task.country}
                           managerMode={mode}
-                          className={sharedTools.primary}
+                          className={sharedTools.primary + ' ' + s.dial}
                           disabled={locked || waiting || internal}
                           onPending={(pending) => { if (pending) prep?.dialing(); lock(pending) }}
                           onAccepted={() => setDialed(Date.now())}
@@ -921,7 +921,7 @@ function OutreachDialog({ session, task: opened, channel, close, onLogged, onRec
             !logged.includes('call') &&
             (call || waiting) &&
             !unavailable(task, 'call') && (
-              <div hidden={!call} className={sharedTools.app + ' ' + s.operations} onClickCapture={holdDraft} onChangeCapture={holdDraft}>
+              <div hidden={!call} className={sharedTools.app + ' ' + s.operations + ' ' + s.callLog} onClickCapture={holdDraft} onChangeCapture={holdDraft}>
                 <WorkspaceLog
                   key={dialedAt}
                   comment={comment}

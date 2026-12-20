@@ -12,7 +12,7 @@
   scrollbar-color: #c6dad2 transparent;
 }
 .twApp .facet-strip {
-  gap: 5px;
+  gap: 6px;
   flex-wrap: wrap;
   padding-block: 9px;
 }
@@ -133,16 +133,16 @@
 .twApp .row .task-kind small,
 .twApp .row-account small,
 .twApp .row .when small {
-  font-size: 11.4px;
+  font-size: 11.8px;
   font-weight: 490;
-  color: #60786e;
+  color: #526b62;
   line-height: 1.4;
   letter-spacing: -0.01em;
 }
 .twApp .row .company.row-account {
   display: grid;
   align-content: center;
-  gap: 3px;
+  gap: 2px;
   grid-template-columns: minmax(0, 1fr);
 }
 .twApp .row .row-account > span {
@@ -156,7 +156,7 @@
 }
 .twApp .row .task-kind small {
   max-width: 100%;
-  font-size: 11.4px;
+  font-size: 11.8px;
   font-weight: 550;
 }
 .twApp .row .task-kind small.revisit {
@@ -219,6 +219,25 @@
 }
 .twApp .cardview .row .when {
   justify-items: end;
+}
+.twApp .tableview .labels {
+  height: 35px;
+  background: #f5f8f7;
+  color: #486258;
+  font-weight: 620;
+  font-size: 12px;
+  border-bottom: 1px solid var(--line);
+}
+.twApp .tableview .row + .row {
+  border-top-color: #e7eeea;
+}
+.twApp .row .when.past > span {
+  color: #b5343e;
+  font-weight: 600;
+}
+.twApp .row .row-account .ats-signal {
+  color: #087151;
+  font-weight: 580;
 }
 .twApp .prof-actions {
   gap: 6px;
@@ -572,7 +591,7 @@
   .twApp .tableview .row,
   .twApp .tableview .labels {
     grid-template-columns:
-      19px minmax(0, 1.35fr) minmax(0, 1fr) minmax(107px, 0.82fr) minmax(80px, 0.54fr)
+      19px minmax(0, 1.18fr) minmax(0, 1.08fr) minmax(107px, 0.82fr) minmax(80px, 0.54fr)
       21px;
     column-gap: 9px;
   }
@@ -581,7 +600,7 @@
     line-height: 1.15;
   }
   .twApp .tableview .row {
-    height: 72px;
+    height: 69px;
   }
   .twApp .compact .tableview .row {
     height: 61px;
@@ -603,6 +622,19 @@
     font-size: 11.5px;
   }
 }
+/* Keep all labels visible in the narrower queue beside the contact panel. */
+@container (min-width: 560px) and (max-width: 875px) {
+  .twApp .facet-strip button:not(.facet-quick) svg {
+    display: none;
+  }
+  .twApp .facet-strip button {
+    padding-inline: 7px;
+    font-size: 11.6px;
+  }
+  .twApp .facet-strip {
+    gap: 5px;
+  }
+}
 @media (max-width: 750px) {
   .twApp .tableview .row .company.row-account {
     display: none;
@@ -619,6 +651,8 @@
     display: none;
   }
   .twApp .facet-strip {
+    padding-right: 24px;
+    mask-image: linear-gradient(to right, black calc(100% - 20px), transparent);
     flex-wrap: nowrap;
     scrollbar-width: none;
     overflow: auto;
@@ -700,7 +734,7 @@
 .twApp .modal.desk-contact{width:min(760px,calc(100vw - 20px))}
 .twApp .modal.desk-report{width:min(1390px,calc(100vw - 20px))}
 .twApp .desk-utilities{margin:0 0 12px;gap:8px}
-.twApp .contact-tools{width:100%;margin:6px 0 0;min-height:32px;font-size:13px}
+.twApp .contact-tools{width:100%;margin:8px 0 0;min-height:34px;font-size:12.5px}
 .twApp .scheduler-button>button{color:inherit}
 @media(min-width:901px){.twApp .collapsed .scheduler-button{display:none}}
 @media(max-width:650px){.twApp .modal:is(.desk-contact,.desk-report){padding:14px}}

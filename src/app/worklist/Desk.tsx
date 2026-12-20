@@ -784,7 +784,7 @@ export default function Desk({ session }: { session: WorkSession }) {
           <span>{p.company || 'No linked account'}</span>
           {brief?.badge && (
             <small
-              style={{ color: '#067152', fontWeight: 650 }}
+              className="ats-signal"
               title={brief.reason + ' · Current ATS · ' + brief.atsLabel}
             >
               {brief.badge}
