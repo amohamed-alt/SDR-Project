@@ -96,7 +96,7 @@ function useConnection(organizerId: CalendarOrganizerId, managerMode?: ManagerMo
   return { status: status?.organizerId === organizerId ? status : undefined, error };
 }
 
-function invitationRestriction(task: WorkspaceTask | undefined, organizerId: CalendarOrganizerId) {
+export function invitationRestriction(task: WorkspaceTask | undefined, organizerId: CalendarOrganizerId) {
   if (!task?.id || !task.insights || !task.companyId || !task.contactId || task.ownershipConflict)
     return "Check the task owner, contact and company before scheduling.";
   if (task.doNotContact !== false || task.workspaceStop || task.emailOptOut || task.workspaceChannels?.email)

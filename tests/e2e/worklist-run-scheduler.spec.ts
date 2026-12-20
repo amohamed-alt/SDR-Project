@@ -10,6 +10,7 @@ test("the outreach scheduler previews both calendars, waits for confirmation and
     email: "amal@example.org", phone: "+966500000000", doNotContact: false, emailOptOut: false, managedNew: true,
   };
   const second = { ...first, id: "102", contactId: "202", companyId: "302", company: "Valley Medical", firstName: "Salma",
+    trials: { replied: true, attempts: 1, evidence: { value: "meeting", channel: "email", revision: 1 } },
     email: "salma@example.org", phone: "+966500000001", due: "2026-12-15T09:30:00Z" };
   const third = { ...first, id: "103", contactId: "203", companyId: "303", company: "Zenith", firstName: "Zaid",
     email: "zaid@example.org", phone: "+966500000002", due: "2026-12-15T09:45:00Z", emailOptOut: true };
@@ -80,7 +81,11 @@ test("the outreach scheduler previews both calendars, waits for confirmation and
       salesEmail: sales.email, secondaryEmail: sales.secondaryEmail, organizerEmail: email, bassamEmail } });
   await close.click();
   await outreach.getByRole("button", { name: "Next task", exact: true }).click();
+  const optedOut = page.getByRole("dialog", { name: "Outreach for Zaid" });
+  await expect(optedOut.getByRole("button", { name: "Schedule meeting" })).toBeDisabled();
+  await optedOut.getByRole("button", { name: "Next task", exact: true }).click();
   const next = page.getByRole("dialog", { name: "Outreach for Salma" });
+  await expect(next.getByText(/Meeting requested/)).toBeVisible();
   await next.getByRole("button", { name: "Schedule meeting" }).click();
   await expect(guests).toContainText(second.email);
   await expect(guests).not.toContainText(first.email);
@@ -88,8 +93,5 @@ test("the outreach scheduler previews both calendars, waits for confirmation and
   await expect(meeting.getByLabel("Start time")).toHaveValue("");
   await expect(meeting.getByRole("button", { name: "Send invitations & log in HubSpot" })).toHaveCount(0);
   await close.click();
-  await next.getByRole("button", { name: "Next task", exact: true }).click();
-  const optedOut = page.getByRole("dialog", { name: "Outreach for Zaid" });
-  await expect(optedOut.getByRole("button", { name: "Schedule meeting" })).toBeDisabled();
   expect(bookings).toHaveLength(1);
 });

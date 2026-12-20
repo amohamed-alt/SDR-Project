@@ -40,7 +40,7 @@ import { ExternalAction, ExternalOutreach, type PendingMessage } from '@/compone
 import { OutreachContext } from '@/components/OutreachContext'
 import { MaqsamCallButton } from '@/components/MaqsamCallButton'
 import { ReturnedMessage } from '@/components/ReturnedMessage'
-import { WorkspaceScheduler } from '@/components/WorkspaceScheduler'
+import { invitationRestriction, WorkspaceScheduler } from '@/components/WorkspaceScheduler'
 import type { Task, Person } from './queue'
 import LeadStatus from './LeadStatus'
 import { WorkspaceGmail } from '@/components/WorkspaceGmail'
@@ -370,6 +370,10 @@ function OutreachDialog({ session, task: original, channel, close, onLogged, onR
   const paused = demo ? '' : callStop === 'review'
     ? 'Call already logged. Reopen this task from the refreshed queue to check the outcome.'
     : restricted(task, session)
+  // A meeting request stops prospecting, but it is exactly when the rep
+  // needs the scheduler. The scheduler still verifies invitation eligibility.
+  const requestedMeeting = task.trials?.replied && task.trials.evidence?.value === 'meeting' &&
+    !callStop && !pending && !invitationRestriction(task, task.owner)
   const recovery = !demo && !session.preview && session.owner === task.owner && canRecoverContact(task)
   const blocked = demo ? '' : unavailable(task, step)
   const email = step === 'email'
@@ -652,7 +656,7 @@ function OutreachDialog({ session, task: original, channel, close, onLogged, onR
             </button>
             <div className={sharedTools.app + ' ' + s.schedule}>
               <WorkspaceScheduler actor={task.owner} managerMode={mode} task={task} compact
-                disabled={locked || !!pending || !!paused || recovery} />
+                disabled={locked || !!pending || (!!paused && !requestedMeeting) || recovery} />
             </div>
           </div>
         )}
@@ -762,7 +766,9 @@ function OutreachDialog({ session, task: original, channel, close, onLogged, onR
             </div>
           ) : paused ? (
             <p className={s.warning} role="alert">
-              {paused}
+              {requestedMeeting && !session.preview
+                ? 'Meeting requested. Use Schedule meeting to check availability and review guests.'
+                : paused}
             </p>
           ) : pending ? (
             <div className={sharedTools.app + ' ' + s.operations}>
