@@ -11,10 +11,13 @@ import {SESSION,issueSession,issueVerifiedSession,rotateCode,setPinsPaused,works
 // Run the real route authorization, signed session, request store and dial
 // guards. No CRM, model, Google or telephony connection is used here.
 const fake={
+  "ownership-lock": 'import { OwnershipBusy, withOwnershipLock as lock } from "' +
+    new URL("../src/lib/ownership-lock.ts",import.meta.url).href +
+    '"; export { OwnershipBusy }; export const withOwnershipLock=(id,run)=>lock(id,run,process.env.SDR_WORKSPACE_DIR);',
   "workspace-tasks": 'export const workspaceTasks={list:async owner=>({owner,tasks:[],total:0,after:null}),complete:async(owner,id)=>({owner,id}),'+
     'reschedule:async(owner,taskId,expectedDue,due)=>({owner,taskId,expectedDue,due}),online:async(owner,after)=>({owner,after})};'+
-    'export const getWorkspaceTask=async(owner,id)=>({owner:id==="2"?"marita":owner,id,company:"Example",'+
-    'contactId:"3",companyId:"8",type:id==="9"?"EMAIL":"CALL",trials:id==="10"?{replied:true}:undefined,status:"NOT_STARTED",phone:"+12025550125",email:"",doNotContact:false});',
+    'export const getWorkspaceTask=async(owner,id,beforeDial)=>({owner:id==="2"?"marita":owner,id,company:"Example",'+
+    'contactId:"3",companyId:"8",insights:beforeDial===true,type:id==="9"?"EMAIL":"CALL",trials:id==="10"?{replied:true}:undefined,status:"NOT_STARTED",phone:"+12025550125",email:"",doNotContact:false});',
   "hubspot":"export const activityIds=async()=>[];",
   "worklist-status":"export const readWorklistStatus=async(owner,taskId)=>({owner,taskId}),updateWorklistStatus=async(owner,taskId)=>({owner,taskId});",
   "worklist-note":"export const saveWorklistNote=async(owner,input)=>({owner,taskId:input.taskId});",
@@ -75,7 +78,7 @@ const bodies={
   activity:{taskId:"1",companyId:"8",contactId:"3",channel:"call",confirm:true,outcome:"busy"},
   requests:{count:5}, ats:{taskId:"1",companyId:"8",action:"search"},
   draft:{taskId:"1",lang:"en",research:false},
-  call:{owner:"daniel",taskId:"1",phone:"+12025550125"},
+  call:{owner:"daniel",taskId:"1",contactId:"3",companyId:"8",phone:"+12025550125"},
 };
 function request(cookie,headers={},body,query=""){
   return new NextRequest("https://example.invalid/api/workspace/test"+query,{
@@ -248,6 +251,12 @@ test("a live manager call needs the explicit dial confirmation and an exact curr
   assert.equal((await post("call",manager,dial,{...bodies.call,owner:"marita"})).status,403);
   assert.equal((await post("call",manager,dial,{...bodies.call,taskId:"2"})).status,409);
   assert.equal((await post("call",manager,dial,{...bodies.call,phone:"+12025550126"})).status,409);
+  assert.equal(calls.length,0);
+  for(const patch of [{contactId:"4"},{companyId:"7"},{contactId:undefined,companyId:undefined}]){
+    const refusal=await post("call",manager,dial,{...bodies.call,...patch});
+    assert.equal(refusal.status,409);
+    assert.equal((await refusal.json()).code,patch.contactId || patch.companyId?"ownership":"task");
+  }
   assert.equal(calls.length,0);
   const accepted=await post("call",manager,dial);
   assert.equal(accepted.status,200);
