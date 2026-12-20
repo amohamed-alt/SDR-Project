@@ -11,7 +11,7 @@ import { getTrials } from "../src/lib/workspace-trials.ts";
 import { SDR_OWNERS } from "../src/lib/sdr-owners.ts";
 
 const task={owner:"daniel",id:"42",contactId:"23",companyId:"34",type:"CALL",status:"NOT_STARTED",
-  phone:"+1 (202) 555-0123",country:"US",doNotContact:false};
+  phone:"+1 (202) 555-0123",country:"US",doNotContact:false,insights:true};
 const started=1_800_000_000_000;
 const row={callKey:"123",referenceId:"test-ref",agentEmail:"rep@example.test",phone:"12025550123",
   direction:"outbound",state:"completed",timestamp:started/1000+1,durationSeconds:12,
@@ -52,7 +52,7 @@ async function setup(t,source=task){
     return logVerifiedCall(owner,current,final,{crm,lookup,directory});
   };
   async function dial(response={message:"success",call:{referenceId:row.referenceId}}){
-    const result=await dialWorkspaceTask({owner:task.owner,taskId:task.id,phone:"+"+row.phone},
+    const result=await dialWorkspaceTask({owner:task.owner,taskId:task.id,contactId:task.contactId,companyId:task.companyId,phone:"+"+row.phone},
       {actor:()=>task.owner,lookup,fetchImpl:async()=>Response.json(response)});
     now=started+60_000;
     return result;
@@ -113,7 +113,7 @@ test("Reject ambiguous outcomes, inconsistent duration, stale task associations 
     {phone:"+12025550124"},{phone:""},
   ]) assert.equal(await x.reconcile(patch),false);
   for(const patch of [{id:"99"},{contactId:"99"},{owner:"marita"},{phone:"+12025550124"},{companyId:""},
-    {ownershipConflict:true},{doNotContact:true},{type:"EMAIL"}]){
+    {ownershipConflict:true},{doNotContact:true},{type:"EMAIL",insights:undefined}]){
     assert.equal(await x.reconcile({}, {...task,...patch}),false);
   }
   assert.equal(await x.reconcile({},null),false);

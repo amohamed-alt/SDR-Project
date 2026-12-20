@@ -9,14 +9,14 @@ import { MAQSAM_AGENT_DEFAULTS, MAQSAM_CALLS_API, maqsamAuthorization } from "./
 import { maqsamPhone } from "./maqsam-phone.ts";
 
 type Environment = Record<string, string | undefined>;
-type CallTask = Pick<WorkspaceTask, "id" | "owner" | "type" | "subject" | "context" | "companyId" | "insights" | "workspaceStop" | "status" | "contactId" | "phone" | "country" | "doNotContact" | "workspaceChannels" | "trials" | "ownershipConflict">;
+type CallTask = Pick<WorkspaceTask, "id" | "owner" | "type" | "subject" | "context" | "companyId" | "insights" | "workspaceStop" | "status" | "contactId" | "phone" | "country" | "doNotContact" | "workspaceChannels" | "trials" | "ownershipConflict" | "ownershipReason">;
 type Dependencies = {
   actor: () => SdrKey | "manager" | null;
   lookup: (owner: SdrKey, taskId: string) => Promise<CallTask | null>;
   env?: Environment;
   fetchImpl?: typeof fetch;
 };
-type DialRequest = { owner: string; taskId: string; phone: string };
+type DialRequest = { owner: string; taskId: string; contactId: string; companyId: string; phone: string };
 
 function agentEmail(owner: SdrKey, env: Environment) {
   const emails: Record<SdrKey, string> = {
@@ -198,7 +198,7 @@ function rejection(status: number, message: unknown) {
   return "rejected";
 }
 
-export type MaqsamDialResult = "forbidden" | "demo" | "task" | "phone" | "recent" | "uncertain" | "accepted" | ReturnType<typeof rejection>;
+export type MaqsamDialResult = "forbidden" | "demo" | "task" | "ownership" | "phone" | "recent" | "uncertain" | "accepted" | ReturnType<typeof rejection>;
 type DialResponse = {code:MaqsamDialResult;retryAfterSeconds?:number;prior?:Prior};
 
 export async function dialWorkspaceTask(input:DialRequest,deps:Dependencies) {
@@ -219,9 +219,14 @@ export async function dialWorkspaceTaskDetailed(
 
   const task = await lookup(owner, input.taskId);
   if (actor() !== owner) return {code:"forbidden"};
-  if (!task || task.id !== input.taskId || task.owner !== owner || !supportsTaskCall(task) || reviewTaskNote(task) || task.workspaceStop ||
+  // A shared switchboard can keep the same number after a relink. Match the
+  // displayed identities to the fresh CRM read before reserving any dial.
+  if (!task || task.id !== input.taskId || task.owner !== owner || task.ownershipConflict || task.ownershipReason ||
+      task.insights !== true || !task.contactId || task.contactId !== input.contactId ||
+      !task.companyId || task.companyId !== input.companyId) return {code:"ownership"};
+  if (!supportsTaskCall(task) || reviewTaskNote(task) || task.workspaceStop ||
       !["NOT_STARTED", "IN_PROGRESS", "WAITING", "DEFERRED"].includes(task.status) ||
-      !task.contactId || task.ownershipConflict || task.doNotContact !== false || task.workspaceChannels?.call ||
+      task.doNotContact !== false || task.workspaceChannels?.call ||
       task.trials?.wrong || task.trials?.replied || task.trials?.exhausted || task.trials?.connected || task.trials?.evidenceUnavailable) return {code:"task"};
   const phone = maqsamPhone(task.phone, task.country);
   if (!phone || phone !== input.phone) return {code:"phone"};

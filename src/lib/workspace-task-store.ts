@@ -1,3 +1,4 @@
+import { activeStates, concurrentQueue, ownershipProblem, primaryLinks } from "./ownership-rules.ts";
 import { RECRUITING_FIELDS, recruitingEvidence } from "./recruiting-evidence.ts";
 import {formEvidence} from "./inbound-evidence.ts";
 import { createHash } from "node:crypto";
@@ -33,7 +34,7 @@ import type {
 type Crm = Pick<typeof import("./hubspot.ts"),
   "readAssociations" | "confirmEmptyHistory" | "batchRead" | "searchWorkspacePage" | "getPropertyDefinitions" |
   "listOwners" | "availablePropertyNames" | "completeTaskOnce" | "updateTaskDueDatesOnce" | "createFollowupTaskOnce">;
-export const OPEN = ["NOT_STARTED", "IN_PROGRESS", "WAITING", "DEFERRED"];
+export const OPEN = activeStates;
 const MARKER = "[SDR · Abdullah]";
 const TASK_FIELDS = ["hs_task_subject", "hs_task_status", "hs_task_type", "hs_timestamp", "hubspot_owner_id",
   "hs_task_priority", "hs_task_body", ...SOURCE_FIELDS];
@@ -189,7 +190,7 @@ function eligibilityMessage(candidate: WorkspaceCandidate) {
   return "";
 }
 
-export function createWorkspaceTaskStore(crm: Crm, directory = "/app/data/workspace-tasks") {
+export function createWorkspaceTaskStore(crm: Crm, directory = "/app/data/workspace-tasks", checkPrimary = false) {
   // Keep a fixed time for a manually rescheduled stock task across reloads.
   // Write intent before the CRM call so a timeout cannot lose the hold. It
   // only applies if the fresh owner, task ID and exact HubSpot due time match.
@@ -211,7 +212,7 @@ export function createWorkspaceTaskStore(crm: Crm, directory = "/app/data/worksp
     return unique([...BASE_CONTACT, ...optional.filter(k => available.has(k))]);
   }
 
-  async function rows(owner: SdrKey, records: HubSpotRecord[]): Promise<WorkspaceTask[]> {
+  async function rows(owner: SdrKey, records: HubSpotRecord[], beforeDial = false): Promise<WorkspaceTask[]> {
     // Rejected owners must be removed before any associated personal data is fetched.
     const tasks = records.filter(r => owns(r, owner) && isOpen(r) && !r.archived);
     if (!tasks.length) return [];
@@ -224,22 +225,29 @@ export function createWorkspaceTaskStore(crm: Crm, directory = "/app/data/worksp
     ]);
     // Never choose an arbitrary person when a task is associated with multiple contacts.
     const people = byId(await crm.batchRead("contacts", unique(ids.map(id => single(links.get(id)))), unique([...fields,"sdr_owner"])));
-    const companyIds = unique([...ids.map(id => single(companies.get(id))), ...[...people.values()].map(companyOf)]);
+    const primary = checkPrimary && (owner==="marita" || owner==="daniel")
+      ? await crm.readAssociations("contacts","companies",[...people.keys()],primaryLinks) : undefined;
+    const accountFor=(person?:HubSpotRecord) => (person && single(primary?.get(person.id))) || companyOf(person);
+    const companyIds = unique([...ids.map(id => single(companies.get(id))), ...[...people.values()].map(accountFor)]);
     const industryFields = INDUSTRY_FIELDS.filter(key => companyFields.includes(key));
     const accounts = byId(await crm.batchRead("companies", companyIds, [...COMPANY_FIELDS,...companyFields,"sdr_owner","hs_lead_status"]));
     return Promise.all(tasks.map(async (task): Promise<WorkspaceTask> => {
       const contact = people.get(single(links.get(task.id)));
-      const company = accounts.get(companyOf(contact) || single(companies.get(task.id)));
+      const company = accounts.get(accountFor(contact) || single(companies.get(task.id)));
       // A task with competing account links cannot authorize an account update.
       const linkedCompanies = companies.get(task.id) ?? [];
+      const actual = contact && primary?.get(contact.id);
       const linked = !!company && !!contact && linkedCompanies.length <= 1 &&
-        (linkedCompanies[0] || value(contact, "associatedcompanyid")) === company.id &&
-        (!companyOf(contact) || companyOf(contact) === company.id);
+        (linkedCompanies[0] || single(actual) || value(contact, "associatedcompanyid")) === company.id &&
+        (!accountFor(contact) || accountFor(contact) === company.id);
+      let ownershipReason = ownershipProblem(owner,links.get(task.id)??[],linkedCompanies,contact,company,actual);
+      if (beforeDial && !ownershipReason && linked && contact && company)
+        ownershipReason = await concurrentQueue(crm,owner,contact,company,task.id);
       const { country, countrySource } = countryDetails(contact, company);
       const details = describe(contact, company, country);
       const worklist = worklistDetails(contact, company, personLabels, companyLabels);
       const subject = value(task, "hs_task_subject");
-      const ownershipConflict=[contact,company].some(row=>value(row,"sdr_owner")&&value(row,"sdr_owner")!==SDR_OWNERS[owner].ownerId);
+      const ownershipConflict=!!(ownershipReason && linked) || [contact,company].some(row=>value(row,"sdr_owner")&&value(row,"sdr_owner")!==SDR_OWNERS[owner].ownerId);
       const stock = managedNew(task)&&!ownershipConflict;
       if(ownershipConflict)details.doNotContact=true;
       const body = value(task, "hs_task_body");
@@ -265,7 +273,7 @@ export function createWorkspaceTaskStore(crm: Crm, directory = "/app/data/worksp
         ...(/^\d+$/.test(engagement)&&Number.isSafeInteger(Number(engagement))?{firstEngagementMs:Number(engagement)}:{}),
         ...(form&&!stop?{form}:{}),
         ...(trials && (trials.attempts||trials.wrong||trials.connected||trials.replied||trials.email||trials.linkedin||trials.whatsapp) ? {trials}:{}),
-        ...withChannelStops(details,stops),...(workspaceStop?{workspaceStop}:{}),...(linked&&!ownershipConflict?{insights:true}:{}),...(recentInbound?{recentInbound:true}:{}), ownershipConflict, owner, id: task.id, subject, due: Number.isFinite(due) ? new Date(due).toISOString() : "",
+        ...withChannelStops(details,stops),...(workspaceStop?{workspaceStop}:{}),...(linked&&!ownershipConflict?{insights:true}:{}),...(recentInbound?{recentInbound:true}:{}), ownershipConflict, ...(ownershipReason?{ownershipReason}:{}), owner, id: task.id, subject, due: Number.isFinite(due) ? new Date(due).toISOString() : "",
         ats: company ? workspaceAtsInfo(company.properties, linked) : undefined,
         type: value(task, "hs_task_type"), priority: value(task, "hs_task_priority"), status: value(task, "hs_task_status"),
         assignedByAbdullah: subject.startsWith(MARKER + " "),
@@ -334,9 +342,9 @@ export function createWorkspaceTaskStore(crm: Crm, directory = "/app/data/worksp
     return task && task.id === taskId && owns(task, owner) && !task.archived ? task : null;
   }
 
-  async function get(owner: SdrKey, taskId: string) {
+  async function get(owner: SdrKey, taskId: string, beforeDial = false) {
     const task = await owned(owner, taskId);
-    return task && isOpen(task) ? (await rows(owner, [task]))[0] || null : null;
+    return task && isOpen(task) ? (await rows(owner, [task], beforeDial))[0] || null : null;
   }
 
   async function verifyOptions(options: Record<string, string>) {

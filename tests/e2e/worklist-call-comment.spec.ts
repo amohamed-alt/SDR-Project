@@ -123,7 +123,9 @@ for (const type of ['CALL', 'TODO', 'EMAIL']) test(type + ' accepts typing immed
   expect(posts).toEqual([])
   await page.getByRole('button',{name:/Call via Maqsam/}).click()
   await expect.poll(()=>posts.length).toBe(1)
-  expect(dialBody).toMatchObject({taskId:task.id, owner:task.owner, phone:task.phone})
+  expect(dialBody).toMatchObject({
+    taskId: task.id, owner: task.owner, phone: task.phone, contactId: task.contactId, companyId: task.companyId,
+  })
   await expect(field).toBeEditable()
   await field.fill('Asked for a callback')
   release()
@@ -146,4 +148,60 @@ for (const type of ['CALL', 'TODO', 'EMAIL']) test(type + ' accepts typing immed
   await expect(page.getByText('Call comment saved in HubSpot.')).toBeVisible()
   expect(posts).toEqual(['/api/workspace/call','/api/workspace/call/comment','/api/workspace/call/comment'])
   expect(commentBody).toMatchObject({activityId:'876',taskId:task.id,comment:'Asked for a callback tomorrow'})
+})
+
+test('a reassigned task refreshes without dialing again, discarding notes or closing either task', async ({ page }) => {
+  const now = Date.parse('2026-12-20T10:00:00Z')
+  await page.clock.setFixedTime(new Date(now))
+  const first = {
+    id: '111', companyId: '211', contactId: '311', insights: true, owner: 'marita',
+    firstName: 'Alex', lastName: 'Sample', company: 'Example One', country: 'Egypt',
+    type: 'CALL', subject: 'Call Alex', status: 'NOT_STARTED', kind: 'new', priority: 'MEDIUM',
+    due: new Date(now - 120000).toISOString(), phone: '+12025550101', doNotContact: false,
+  }
+  const second = {
+    ...first, id: '112', companyId: '212', contactId: '312', firstName: 'Bea', company: 'Example Two',
+    subject: 'Call Bea', due: new Date(now - 60000).toISOString(), phone: '+12025550102',
+  }
+  const posts: string[] = []
+  let reassigned = false
+  let refreshed = false
+  await page.route('**/api/**', route => {
+    const request = route.request()
+    const path = new URL(request.url()).pathname
+    if (request.method() === 'POST') {
+      posts.push(path)
+      if (path.endsWith('/call')) {
+        reassigned = true
+        return route.fulfill({ status: 409, json: { code: 'ownership' } })
+      }
+    }
+    if (path.endsWith('/session')) return route.fulfill({ json: { actor: first.owner, ai: false, demo: false } })
+    if (path.endsWith('/tasks') && request.method() === 'GET') {
+      const tasks = reassigned ? [second] : [first, second]
+      refreshed = reassigned
+      return route.fulfill({ json: { owner: first.owner, tasks, after: null, total: tasks.length } })
+    }
+    return route.fulfill({ status: 503, json: {} })
+  })
+  await page.goto('/worklist')
+  const button = (name: string) => page.getByRole('button', { name, exact: true })
+  await button('View Alex Sample').first().click()
+  await button('Start call').click()
+  const dialog = page.getByRole('dialog', { name: 'Outreach for Alex Sample' })
+  const comment = dialog.getByLabel('Call comment', { exact: true })
+  await comment.fill('Draft before ownership changed')
+  await dialog.getByRole('button', { name: /Call via Maqsam/ }).click()
+  await expect(dialog.getByText(/No call was placed/)).toBeVisible()
+  await expect.poll(() => refreshed).toBe(true)
+  await expect(comment).toHaveValue('Draft before ownership changed')
+  await expect(dialog.getByRole('button', { name: /Call via Maqsam|Log call in HubSpot/ })).toHaveCount(0)
+  await expect(dialog.getByRole('button', { name: /Complete & next/ })).toBeDisabled()
+  await expect(dialog.getByRole('button', { name: /Lead status/ })).toBeDisabled()
+  page.once('dialog', prompt => prompt.accept())
+  await dialog.getByRole('button', { name: 'Next task' }).click()
+  const next = page.getByRole('dialog', { name: 'Outreach for Bea Sample' })
+  await expect(next.getByLabel('Call comment', { exact: true })).toHaveValue('')
+  await expect(next.getByRole('button', { name: /Call via Maqsam/ })).toBeEnabled()
+  expect(posts).toEqual(['/api/workspace/call'])
 })

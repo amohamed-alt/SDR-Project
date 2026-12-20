@@ -67,6 +67,7 @@ export interface WorkspaceTask extends WorkspaceCandidate {
   repScheduled?: boolean;
   trials?: import("./trial-sequence").Trials;
   ownershipConflict?: boolean;
+  ownershipReason?: string;
   mailReceipt?:"uncertain"|"retry"|"review"|"logged";
 }
 

@@ -2078,7 +2078,7 @@ export default function Desk({ session }: { session: WorkSession }) {
             task={run.t.raw}
             seed={run.seed}
             onReceipt={recordMail}
-            onPhoneChange={refresh}
+            onQueueChange={refresh}
             session={session}
             prep={prep?.active ? prep : undefined}
             channel={run.k}

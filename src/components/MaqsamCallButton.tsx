@@ -10,6 +10,8 @@ import styles from "./MaqsamCallButton.module.css";
 type Props = {
   owner: string;
   taskId: string;
+  contactId: string;
+  companyId: string;
   phone: string;
   country?: string;
   className?: string;
@@ -17,6 +19,7 @@ type Props = {
   managerMode?: ManagerMode;
   onPending?: (value:boolean)=>void;
   onAccepted?: ()=>void;
+  onOwnershipChange?: ()=>void;
 };
 
 const messages = {
@@ -31,6 +34,7 @@ const messages = {
   throttled: "Maqsam has paused new calls. Try later.",
   rejected: "Maqsam declined the request. Check your dialer.",
   task: "Refresh the queue and check task eligibility.",
+  ownership: "Assignment could not be verified. No call was placed.",
   phone: "Check the international phone number in HubSpot and refresh.",
   demo: "Calls are disabled in demo mode.",
   unavailable: "Could not verify this task. Refresh your queue first.",
@@ -94,10 +98,10 @@ function describe(result: Receipt, rep: string, manager: boolean) {
 
 export function MaqsamCallButton(props: Props) {
   const phone = maqsamPhone(props.phone, props.country);
-  return <CallAction key={[props.owner, props.taskId, phone, props.managerMode].join("/")} {...props} phone={phone} />;
+  return <CallAction key={[props.owner, props.taskId, props.contactId, props.companyId, phone, props.managerMode].join("/")} {...props} phone={phone} />;
 }
 
-function CallAction({ owner, taskId, phone, disabled, className, managerMode, onPending, onAccepted }: Props) {
+function CallAction({ owner, taskId, contactId, companyId, phone, disabled, className, managerMode, onPending, onAccepted, onOwnershipChange }: Props) {
   const simulate = managerMode === "simulate";
   const rep = repLabel(owner,"en");
   const [simulated, setSimulated] = useState(false);
@@ -152,7 +156,7 @@ function CallAction({ owner, taskId, phone, disabled, className, managerMode, on
         method: "POST", credentials: "same-origin", cache: "no-store", redirect: "error",
         headers: { "Content-Type": "application/json", ...repHeaders(owner,managerMode),
           ...(managerMode==="live" ? {"x-workspace-confirm":"dial"} : {}) },
-        body: JSON.stringify({ owner, taskId, phone }),
+        body: JSON.stringify({ owner, taskId, contactId, companyId, phone }),
       });
       const data = await response.json();
       const code = typeof data.code === "string" && Object.hasOwn(messages, data.code) && response.ok === (data.code === "accepted")
@@ -165,6 +169,7 @@ function CallAction({ owner, taskId, phone, disabled, className, managerMode, on
       setState(receipt);
       setSeconds(remaining(receipt.until));
       if (accepted(receipt)) onAccepted?.();
+      if (code === "ownership") onOwnershipChange?.();
     } catch {
       // A lost response may still have initiated the call. Never auto-retry or fall back to tel:.
       setState({ code: "uncertain", until: 0 });

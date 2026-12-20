@@ -212,8 +212,9 @@ test("production reconciliation requires the original sealed provider receipt th
    MAQSAM_ACCESS_SECRET:"mock",MAQSAM_BASIC_AUTH:"",MAQSAM_TARGET_AGENT_EMAIL:"mock@example.invalid"};
  t.mock.method(Date,"now",()=>time);
  const fetchImpl=async()=>Response.json({message:"success",call:{referenceId:"test-call"}});
- const {owner,id:taskId,phone}=x.t1;
- assert.equal(await dialWorkspaceTask({owner,taskId,phone},{lookup:async()=>x.t1,actor:()=>owner,fetchImpl}),"accepted");
+ const {owner,id:taskId,phone,contactId,companyId}=x.t1;
+ assert.equal(await dialWorkspaceTask({owner,taskId,phone,contactId,companyId},
+   {lookup:async()=>({...x.t1,insights:true}),actor:()=>owner,fetchImpl}),"accepted");
  const path=join(x.directory,"marita.dial");
  const original=await readFile(path,"utf8");
  const legacy=JSON.parse(original);
