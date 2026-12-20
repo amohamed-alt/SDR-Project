@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from 'react'
+import { useEffect, useRef, useState, useCallback } from 'react'
 import type { SdrSummary } from '@/lib/sdr-comparison'
 import { fetchQueue, fetchReport, type Queue, type Task, dateFrom, due } from './queue'
 import type { WorkSession } from './Gate'
@@ -66,6 +66,9 @@ export function useWorkspace(session: WorkSession) {
   const [sampleData] = useState(() => (session.actor === 'demo' ? sample() : null))
   const { actor, owner, preview } = session
   const [localDone, setLocalDone] = useState<Task[]>([])
+  // A queue scan that was already in flight when a write succeeded may
+  // still contain the old row. Retire the guard after a fresh full scan.
+  const completed = useRef(new Set<string>())
   const refresh = useCallback(() => change((n) => n + 1), [])
   useEffect(() => {
     const c = new AbortController()
@@ -84,7 +87,18 @@ export function useWorkspace(session: WorkSession) {
         return
       }
       const sync = (info: Queue) => {
-        if (active()) setData((prev) => (info.partial && !prev.partial ? prev : info))
+        if (!active()) return
+        const ids = completed.current
+        if (ids.size) {
+          const tasks = info.tasks.filter(t => !ids.has(t.id))
+          if (!info.partial) {
+            const open = new Set(info.tasks.map(t => t.id))
+            for (const id of ids) if (!open.has(id)) ids.delete(id)
+          }
+          const people = new Set(tasks.map(t => t.pid))
+          info = { ...info, tasks, people: info.people.filter(p => people.has(p.id)) }
+        }
+        setData((prev) => (info.partial && !prev.partial ? prev : info))
       }
       fetchReport(scope, c.signal)
         .then((r) => {
@@ -132,6 +146,7 @@ export function useWorkspace(session: WorkSession) {
     stamp,
     localDone,
     setLocalDone,
+    completed,
   }
 }
 export function hubLink(raw: string) {
@@ -161,7 +176,7 @@ export async function write(
     !(path === 'worklist'
       ? v.created && v.taskId
       : v.taskId === body.taskId &&
-        (body.action === 'complete' ? v.completed : v.rescheduled && v.due === body.due))
+        (body.action === 'complete' ? v.completed === true : v.rescheduled && v.due === body.due))
   )
     throw Error(
       typeof v?.error === 'string'

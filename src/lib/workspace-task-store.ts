@@ -355,13 +355,18 @@ export function createWorkspaceTaskStore(crm: Crm, directory = "/app/data/worksp
     updating.add(id);
     try { return await action(); } finally { updating.delete(id); }
   }
-  function complete(owner:SdrKey, taskId:string) {
+  function complete(owner:SdrKey, taskId:string, expectedDue?:string) {
     return updateOne(taskId, async () => {
       await verifyOptions({ hs_task_status: "COMPLETED" });
       const task = await owned(owner, taskId);
       if (!task) throw new FollowupTaskError("Task not found or reassigned.", 404);
       if (value(task, "hs_task_status") === "COMPLETED") return { completed: true, taskId, reused: true };
       if (!isOpen(task)) throw new FollowupTaskError("Unknown task status. Check HubSpot before updating.");
+      // The task may have been moved while the rep worked through the queue.
+      const due = value(task, "hs_timestamp");
+      if (expectedDue !== undefined && (due ? when(due) !== Date.parse(expectedDue) : expectedDue !== "")) {
+        throw new FollowupTaskError("The due date changed in HubSpot. Refresh the queue before completing this task.");
+      }
       // A timeout can happen after the write succeeds. Verify instead of retrying it.
       try { await crm.completeTaskOnce(taskId); } catch { /* Verify the CRM value below. */ }
       const result = await owned(owner, taskId);

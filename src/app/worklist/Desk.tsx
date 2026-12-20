@@ -20,7 +20,9 @@ const ContactTools = dynamic(() => import('@/components/ContactTools').then((m) 
 const Reports = dynamic(() => import('./Panels').then((m) => m.Reports), {
   loading: () => <p role="status">Opening report…</p>,
 })
-import { useEffect, useRef, useState, useMemo } from 'react'
+import { afterTask, resolveRun, sameTask, type Cursor } from './task-run'
+import { leadLabel } from './queue'
+import { useEffect, useLayoutEffect, useRef, useState, useMemo } from 'react'
 import { motion, AnimatePresence, MotionConfig } from 'motion/react'
 import {
   Activity,
@@ -135,6 +137,13 @@ function loadStars(key: string): string[] {
     return []
   }
 }
+function planSchedule(plan: Plan) {
+  const now = Date.now()
+  const when = new Date(plan.day + 'T' + plan.time + ':00+03:00')
+  if (!(when.getTime() > now)) throw Error('Choose a future time in Riyadh.')
+  return { dueAt: when.toISOString(), sampleId: String(now) }
+}
+
 export default function Desk({ session }: { session: WorkSession }) {
   const {
     data,
@@ -148,6 +157,7 @@ export default function Desk({ session }: { session: WorkSession }) {
     stamp,
     localDone,
     setLocalDone,
+    completed,
   } = useWorkspace(session)
   const today = dateFrom()
   const [clock, tick] = useState(() => Date.now())
@@ -190,10 +200,9 @@ export default function Desk({ session }: { session: WorkSession }) {
   const [modal, dialog] = useState<Dialog | null>(null),
     [busy, saving] = useState(false),
     [failure, problem] = useState('')
-  const [run, engage] = useState<{
+  const [run, engage] = useState<Cursor & {
     t: Task
     k: Kind
-    rest: Task[]
     seed?: ComponentProps<typeof Outreach>['seed']
   } | null>(null)
   const [muted, seen] = useState(''),
@@ -453,9 +462,31 @@ export default function Desk({ session }: { session: WorkSession }) {
     problem('')
     dialog({ kind: 'complete', task: t })
   }
-  function start(t: Task, k: Kind = t.type, rest: Task[] = []) {
+  const runRows = !attention && (isList || page === 'Contacts') ? showing : queue
+  const rowsById = useMemo(() => new Map(all.map(t => [t.id, t])), [all])
+  const remaining = run ? resolveRun(run, rowsById, runRows, t =>
+    readyForFocus(t.raw, session, t.type) &&
+      (demo || t.type !== 'Call' || (!partial && focusCalls.has(t.id))),
+  ) : []
+  // A queue page or an activity refresh can arrive during a CRM write.
+  const latest = useRef({ remaining, runRows })
+  useLayoutEffect(() => { latest.current = { remaining, runRows } })
+  const refreshAfterRun = useRef(false)
+  useEffect(() => {
+    if (!run && refreshAfterRun.current) {
+      refreshAfterRun.current = false
+      refresh()
+    }
+  }, [run, refresh])
+  function start(t: Task, k: Kind = t.type, rest?: Task[], seed?: ComponentProps<typeof Outreach>['seed']) {
     close()
-    engage({ t, k, rest })
+    if (attention) jump(t)
+    setSelected(t.id)
+    engage({
+      t, k, seed, position: 1, focus: rest !== undefined,
+      rest: rest ?? afterTask(runRows, t),
+      known: rest === undefined && partial ? new Set([t.id, ...runRows.map(row => row.id)]) : undefined,
+    })
   }
   function focus() {
     const list = (isList ? tasks : page === 'Contacts' ? showing : queue)
@@ -476,23 +507,55 @@ export default function Desk({ session }: { session: WorkSession }) {
     }
     start(list[0], list[0].type, list.slice(1))
   }
-  function next() {
+  function next(excludeContact?: string) {
     if (!run) return
-    const byTaskId = new Map(all.map((t) => [t.id, t]))
-    for (const [index, item] of run.rest.entries()) {
-      const t = byTaskId.get(item.id)
-      if (!t || t.pid !== item.pid || t.raw.companyId !== item.raw.companyId) continue
-      if (
-        !readyForFocus(t.raw, session, t.type) ||
-        (!demo && t.type === 'Call' && (partial || !focusCalls.has(t.id)))
-      )
-        continue
-      start(t, t.type, run.rest.slice(index + 1))
+    const { remaining, runRows } = latest.current
+    const [t, ...rest] = excludeContact
+      ? remaining.filter(row => row.raw.contactId !== excludeContact)
+      : remaining
+    if (!t) {
+      engage(null)
       return
     }
-    engage(null)
+    setSelected(t.id)
+    engage({
+      t, k: t.type, rest, focus: run.focus, position: run.position + 1,
+      known: run.known && new Set([...run.known, ...runRows.map(row => row.id)]),
+    })
+  }
+  function chooseFollowing(t: Task) {
+    const following = afterTask(latest.current.runRows, t)[0]
+    if (following) {
+      if (attention) jump(following)
+      else choose(following)
+    } else if (attention) go('Worklist')
+  }
+  function hasDraft(t: Task) {
+    const note = noteDrafts.read(JSON.stringify([t.id, t.raw.contactId, t.raw.companyId]))
+    return note.saving || !!note.text.trim()
+  }
+  function checkCompletion(t: Task) {
+    const row = rowsById.get(t.id)
+    if (!sameTask(row, t) || row?.raw.ownershipConflict || row?.raw.due !== t.raw.due)
+      throw Error('Task changed. Return to the queue to check the latest assignment and due date.')
+    if (hasDraft(t)) throw Error('Save your draft in Notes before completing this task.')
+  }
+  async function completeRun(t: Task) {
+    if (mutex.current || demo || readOnly) return
+    checkCompletion(t)
+    mutex.current = true
+    try {
+      await write(session, 'tasks', { action: 'complete', taskId: t.id, expectedDue: t.raw.due })
+      remove(t)
+      refreshAfterRun.current = true
+      next()
+      msg('Completed in HubSpot')
+    } finally {
+      mutex.current = false
+    }
   }
   function remove(t: Task) {
+    completed.current.add(t.id)
     setData((prev) => {
       const keep = prev.tasks.filter((v) => v.id !== t.id)
       const ids = new Set(keep.map((v) => v.pid))
@@ -508,8 +571,10 @@ export default function Desk({ session }: { session: WorkSession }) {
     problem('')
     try {
       if (!plan) {
+        checkCompletion(t)
         if (!demo) await write(session, 'tasks', { action: 'complete', taskId: t.id })
         remove(t)
+        chooseFollowing(t)
         msg(
           demo
             ? 'Sample task completed'
@@ -518,11 +583,9 @@ export default function Desk({ session }: { session: WorkSession }) {
               : 'Completed in HubSpot',
         )
       } else {
-        const when = new Date(plan.day + 'T' + plan.time + ':00+03:00')
-        if (!(when.getTime() > Date.now())) throw Error('Choose a future time in Riyadh.')
-        const dueAt = when.toISOString()
+        const { dueAt, sampleId } = planSchedule(plan)
         const result = demo
-          ? { taskId: create ? String(Date.now()) : t.id }
+          ? { taskId: create ? sampleId : t.id }
           : await write(
               session,
               create ? 'worklist' : 'tasks',
@@ -585,12 +648,19 @@ export default function Desk({ session }: { session: WorkSession }) {
     problem('')
     dialog({ kind: 'status', task: t })
   }
-  async function updateStatus(t: Task, status: string) {
-    if (mutex.current || readOnly) return
+  async function updateStatus(t: Task, status: string, inline = false) {
+    if (mutex.current || readOnly) {
+      if (inline) throw Error('Lead status is unavailable. Please try again.')
+      return
+    }
     mutex.current = true
     saving(true)
     problem('')
     try {
+      if (status === 'UNQUALIFIED') {
+        const draft = all.find(row => row.raw.contactId === t.raw.contactId && hasDraft(row))
+        if (draft) throw Error('Save or clear the draft in Notes before hiding this contact. Task · ' + draft.raw.subject)
+      }
       await saveLeadStatus(session, t, status)
       setData((old) => ({
         ...mapQueue(
@@ -604,6 +674,10 @@ export default function Desk({ session }: { session: WorkSession }) {
       if (status === 'UNQUALIFIED') {
         detail(false)
         setSelected('')
+        if (inline) next(t.raw.contactId)
+      } else if (inline) {
+        const raw = { ...t.raw, leadStatus: status }
+        engage(prev => prev && sameTask(prev.t, t) ? { ...prev, t: { ...t, raw, leadLabel: leadLabel(raw) } } : prev)
       }
       msg(
         status === 'UNQUALIFIED'
@@ -614,6 +688,7 @@ export default function Desk({ session }: { session: WorkSession }) {
       )
       if (!demo) refresh()
     } catch (e) {
+      if (inline) throw e
       problem(
         e instanceof Error && e.name === 'Error'
           ? e.message
@@ -699,6 +774,7 @@ export default function Desk({ session }: { session: WorkSession }) {
   function profile(t: Task, expanded = false) {
     const p = byId.get(t.pid)
     if (!p) return null
+    const following = afterTask(runRows, t)[0]
     const contact = JSON.stringify([p.id, t.raw.companyId])
     return (
       <Profile
@@ -723,6 +799,7 @@ export default function Desk({ session }: { session: WorkSession }) {
         openTask={jump}
         editStatus={() => statusEditor(t)}
         tools={() => dialog({ kind: 'tools', task: t })}
+        nextTask={following ? () => { close(); chooseFollowing(t) } : undefined}
         starred={stars.includes(p.id)}
         star={() => star(p.id)}
         expand={expanded ? undefined : () => dialog({ kind: 'profile', task: t })}
@@ -1785,6 +1862,7 @@ export default function Desk({ session }: { session: WorkSession }) {
                       }}
                       onComplete={() => {
                         remove(modal.task)
+                        chooseFollowing(modal.task)
                         dialog(null)
                         refresh()
                         msg('Completed in HubSpot · Next call scheduled')
@@ -1817,7 +1895,7 @@ export default function Desk({ session }: { session: WorkSession }) {
                           return
                         }
                         dialog(null)
-                        engage({ t: current, k, rest: [], seed })
+                        start(current, k, undefined, seed)
                       }}
                       apply={(progress, stop, keys) =>
                         setData((prev) => {
@@ -2013,7 +2091,15 @@ export default function Desk({ session }: { session: WorkSession }) {
                     editor(undefined, run.t)
                   }
             }
-            next={run.rest.length ? next : undefined}
+            next={remaining.length ? () => next() : undefined}
+            flow={{
+              row: run.t, person: byId.get(run.t.pid), position: run.position,
+              total: run.position + remaining.length,
+              loadingMore: !!run.known && partial && loading && !remaining.length,
+              complete: readOnly || demo || run.t.raw.ownershipConflict ? undefined : () => completeRun(run.t),
+              status: readOnly || demo || run.t.raw.ownershipConflict || !run.t.raw.contactId
+                ? undefined : value => updateStatus(run.t, value, true),
+            }}
             onLogged={(complete, channel, reused) => {
               // A rep can open a call task and switch to a different channel.
               if (!reused) {

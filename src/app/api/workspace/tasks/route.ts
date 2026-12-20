@@ -14,7 +14,10 @@ const list = z.object({
   owner:ownerKey.optional(), scope:z.enum(["today","overdue","all"]).default("today"),
   after:cursor, paging:z.literal("stable").optional(),
 }).strict();
-const complete = z.object({action:z.literal("complete"), taskId:crmId, confirm:z.literal(true)}).strict();
+const complete = z.object({
+  action:z.literal("complete"), taskId:crmId, confirm:z.literal(true),
+  expectedDue:z.union([z.iso.datetime(),z.literal("")]).optional(),
+}).strict();
 const reschedule = z.object({
   action:z.literal("reschedule"), taskId:crmId, confirm:z.literal(true),
   expectedDue:z.union([z.iso.datetime(),z.literal("")]), due:z.iso.datetime({precision:3}),
@@ -51,7 +54,7 @@ export function POST(req:NextRequest) {
     if (!scope || scope.preview) return taskJson({error:"Select a rep and switch to live mode."},403);
     auditDelegation(actor,scope,data.action,req);
     if(data.action==="nextCall")return taskJson(await workspaceTasks.nextCall(scope.owner,data));
-    return taskJson(data.action==="complete" ? await workspaceTasks.complete(scope.owner,data.taskId)
+    return taskJson(data.action==="complete" ? await workspaceTasks.complete(scope.owner,data.taskId,data.expectedDue)
       : await workspaceTasks.reschedule(scope.owner,data.taskId,data.expectedDue,data.due));
   });
 }

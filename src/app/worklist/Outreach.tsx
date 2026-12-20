@@ -40,6 +40,9 @@ import { ExternalAction, ExternalOutreach, type PendingMessage } from '@/compone
 import { OutreachContext } from '@/components/OutreachContext'
 import { MaqsamCallButton } from '@/components/MaqsamCallButton'
 import { ReturnedMessage } from '@/components/ReturnedMessage'
+import { WorkspaceScheduler } from '@/components/WorkspaceScheduler'
+import type { Task, Person } from './queue'
+import LeadStatus from './LeadStatus'
 import { WorkspaceGmail } from '@/components/WorkspaceGmail'
 import { WorkspaceLog } from '@/components/WorkspaceLog'
 import { TrialRecovery } from '@/components/TrialRecovery'
@@ -72,6 +75,15 @@ type Props = {
   onLogged: (complete: boolean, channel: keyof typeof channels, reused?: boolean) => void
   onReceipt?: ReceiptUpdate
   onPhoneChange?: () => void
+  flow?: {
+    row: Task
+    person?: Person
+    position: number
+    total: number
+    loadingMore: boolean
+    complete?: () => Promise<void>
+    status?: (value: string) => Promise<void>
+  }
   next?: () => void
   followUp?: () => void
 }
@@ -279,7 +291,7 @@ function PracticeCall({ complete }: { complete: () => void }) {
   )
 }
 
-function OutreachDialog({ session, task: original, channel, close, onLogged, onReceipt, onPhoneChange, next, followUp, prep, seed }: Props) {
+function OutreachDialog({ session, task: original, channel, close, onLogged, onReceipt, onPhoneChange, flow, next, followUp, prep, seed }: Props) {
   const [verifiedPhone, setVerifiedPhone] = useState('')
   const opened = verifiedPhone ? { ...original, phone: verifiedPhone } : original
   // The queue refresh is asynchronous. Stop on this contact immediately when
@@ -374,7 +386,12 @@ function OutreachDialog({ session, task: original, channel, close, onLogged, onR
     (email ? task.email : step === 'linkedin' ? safeLinkedInProfileUrl(task.linkedin) : phone) || fullName
   const href = paused || blocked ? '' : channelUrl(step, details, draft)
   const internal = privateBriefText(draft[step]) || (email && privateBriefText(draft.subject))
-  const locked = busy || writing
+  const [statusOpen, showStatus] = useState(false)
+  const [statusError, setStatusError] = useState('')
+  const [completionError, setCompletionError] = useState('')
+  const [submitting, setSubmitting] = useState<'status' | 'complete'>()
+  const submittingRef = useRef(false)
+  const locked = busy || writing || !!submitting
   const hasReceipt = email && !!(receipt || task.mailReceipt)
   const loggedHere = logged.includes(step)
   const alreadyTouched = loggedHere || (step !== 'call' && task.trials?.[step] && !hasReceipt)
@@ -384,13 +401,51 @@ function OutreachDialog({ session, task: original, channel, close, onLogged, onR
   )
   const canGenerate = session.ai && !!task.company && !waiting && !hasReceipt
   const canLeave = () => {
-    if (busy) return false
+    if (busy || submittingRef.current) return false
     if (comment.dirty) return window.confirm('Discard your unsaved call comment? Cancel to keep editing.')
     if (waiting) return window.confirm('The call is not confirmed in HubSpot yet. Stop checking and close?')
     const unsaved = (!pending && !logged.length && !receipt && extras.personalized) ||
       Object.values(versions).some(v => v.changes?.some(c =>
       !logged.includes(c) && c !== pending?.channel && !(c === 'email' && receipt)))
     return !unsaved || window.confirm('Discard your unsaved draft edits? Cancel to keep editing.')
+  }
+  const unresolved = pending ? 'Confirm whether the message was sent before completing.'
+    : waiting ? 'Log the call or wait for HubSpot to confirm it.'
+    : comment.dirty ? 'Save the call comment before completing.'
+    : receipt && receipt !== 'logged' ? 'Check the send status in Email before completing.'
+    : flow?.loadingMore ? 'Loading the next tasks…' : ''
+  async function finish() {
+    if (submittingRef.current || !flow?.complete || locked || unresolved || !canLeave()) return
+    submittingRef.current = true
+    setSubmitting('complete')
+    setCompletionError('')
+    try {
+      await flow.complete()
+    } catch (e) {
+      setCompletionError(e instanceof Error && e.name === 'Error' ? e.message : 'Completion unconfirmed. Refresh the queue to verify.')
+    } finally {
+      submittingRef.current = false
+      setSubmitting(undefined)
+    }
+  }
+  async function saveStatus(value: string) {
+    if (submittingRef.current || !flow?.status || locked) return
+    if (value === 'UNQUALIFIED' && (unresolved || !canLeave())) {
+      if (unresolved) setStatusError(unresolved)
+      return
+    }
+    submittingRef.current = true
+    setSubmitting('status')
+    setStatusError('')
+    try {
+      await flow.status(value)
+      showStatus(false)
+    } catch (e) {
+      setStatusError(e instanceof Error ? e.message : 'Could not confirm this status change.')
+    } finally {
+      submittingRef.current = false
+      setSubmitting(undefined)
+    }
   }
   const closeDialog = () => {
     if (canLeave()) close()
@@ -578,16 +633,29 @@ function OutreachDialog({ session, task: original, channel, close, onLogged, onR
             <h2 dir="auto">{fullName}</h2>
             <p dir="auto">{[task.title, task.company].filter(Boolean).join(' · ')}</p>
           </div>
+          {flow && <small className={s.counter} aria-live="polite">Task {flow.position} of {flow.total}</small>}
           <button
             className={s.close}
             type="button"
             onClick={closeDialog}
-            disabled={busy}
+            disabled={busy || !!submitting}
             aria-label="Close outreach"
           >
             <X size={18} />
           </button>
         </header>
+        {flow && !demo && !session.preview && !session.guest && (
+          <div className={s.runTools}>
+            <button className={s.lead} type="button" disabled={!flow.status || locked || !!pending}
+              aria-haspopup="dialog" onClick={() => { setStatusError(''); showStatus(true) }}>
+              Lead status <strong>{flow.row.leadLabel === 'Unknown' ? 'Not set' : flow.row.leadLabel}</strong>
+            </button>
+            <div className={sharedTools.app + ' ' + s.schedule}>
+              <WorkspaceScheduler actor={task.owner} managerMode={mode} task={task} compact
+                disabled={locked || !!pending || !!paused || recovery} />
+            </div>
+          </div>
+        )}
         <div className={s.content}>
           <div className={s.meta}>
             <span>
@@ -625,7 +693,7 @@ function OutreachDialog({ session, task: original, channel, close, onLogged, onR
               <CommentField
                 value={comment.text}
                 onChange={comment.edit}
-                disabled={savingCall}
+                disabled={savingCall || !!submitting}
                 synced={loggedHere}
               />
             </div>
@@ -690,7 +758,7 @@ function OutreachDialog({ session, task: original, channel, close, onLogged, onR
           {recovery ? (
             <div className={sharedTools.app + ' ' + s.operations}>
               {logged.includes('call') && <p role="status" className={s.success}>Call logged in HubSpot. The task stays open.</p>}
-              <TrialRecovery task={task} wrong={!!task.trials?.wrong} disabled={busy} mode={mode} lock={lock} />
+              <TrialRecovery task={task} wrong={!!task.trials?.wrong} disabled={locked} mode={mode} lock={lock} />
             </div>
           ) : paused ? (
             <p className={s.warning} role="alert">
@@ -1008,23 +1076,33 @@ function OutreachDialog({ session, task: original, channel, close, onLogged, onR
             </>
           )}
           {!call && comment.dirty && <p className={s.note} role="status">Unsaved comment. Return to Call to finish logging.</p>}
-          <footer className={s.footer}>
-            <button type="button" disabled={busy} onClick={closeDialog}>
-              Back to queue
-            </button>
-            {next && (
-              <button
-                className={s.next}
-                type="button"
-                disabled={locked || !!pending || waiting}
-                onClick={() => { if (canLeave()) next() }}
-              >
-                Next task <ArrowRight size={15} />
-              </button>
-            )}
-          </footer>
         </div>
+        {flow?.complete && (completionError || unresolved) && (
+          <p className={s.runNotice} role={completionError ? 'alert' : 'status'}>{completionError || unresolved}</p>
+        )}
+        <footer className={s.footer}>
+          <button type="button" aria-label="Back to queue" disabled={busy || !!submitting} onClick={closeDialog}>
+            <span className={s.back}>Back to queue</span><span className={s.short}>Back</span>
+          </button>
+          {next && (
+            <button type="button" disabled={locked || !!pending || waiting}
+              onClick={() => { if (canLeave()) next() }}>
+              Next task <ArrowRight size={15} />
+            </button>
+          )}
+          {flow?.complete && (
+            <button className={s.next} type="button" disabled={locked || !!unresolved} onClick={finish}>
+              {submitting === 'complete' ? <LoaderCircle size={16} /> : <CheckCircle2 size={16} />}
+              {submitting === 'complete' ? 'Saving…' : next ? 'Complete & next' : 'Complete task'}
+            </button>
+          )}
+        </footer>
       </motion.div>
+      {statusOpen && flow?.status && (
+        <LeadStatus nested task={flow.row} person={flow.person} session={session}
+          busy={submitting === 'status'} error={statusError} save={saveStatus}
+          close={() => { if (!submittingRef.current) showStatus(false) }} />
+      )}
     </dialog>
   )
 }
