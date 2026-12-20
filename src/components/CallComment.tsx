@@ -61,8 +61,8 @@ export function CommentField({ value, onChange, disabled, synced = false, practi
         onChange={(e) => onChange(e.target.value)}
         disabled={disabled}
       />
-      <small>
-        {practice ? 'Practice only. No comment will be saved.' : synced
+      <small role="status">
+        {practice ? 'Practice only. No comment will be saved.' : disabled ? 'Saving to HubSpot…' : synced
           ? 'Adds to this call in HubSpot. Schedule any follow-up separately.'
           : 'Draft only until you log the call in HubSpot.'}
         {value.length >= 1800 && ' · ' + value.length + '/2000'}

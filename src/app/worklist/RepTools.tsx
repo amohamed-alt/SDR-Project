@@ -307,7 +307,7 @@ const date = new Intl.DateTimeFormat('en-GB', {
   hour: '2-digit',
   minute: '2-digit',
 })
-function CorrectionForm({ task, session }: Props) {
+export function CorrectionForm({ task, session }: Props) {
   const current = task.hiringReview
   const [correction, choose] = useState<Correction | ''>('')
   const [source, select] = useState<Provenance | ''>('')

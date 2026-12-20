@@ -62,7 +62,7 @@ test('explicit selection prepares one complete pack, with task evidence, a sourc
   await page.waitForTimeout(850)
   expect(posts).toHaveLength(0)
   await view('Lina').click()
-  await expect(brief).toContainText(example.context)
+  await expect(brief).not.toContainText(example.context)
   await expect(brief).toContainText(pack.brief.hook)
   await expect(brief).toContainText(pack.source.date)
   await expect(brief.getByRole('link', {name: /New locations/})).toHaveAttribute('href', pack.source.url)

@@ -68,6 +68,9 @@ test('start call accepts typing immediately and retains it across a pending dial
   let release!: () => void
   const wait = new Promise<void>(resolve => { release = resolve })
   let commentBody: unknown
+  let failSave!: () => void
+  const holdSave = new Promise<void>(resolve => { failSave = resolve })
+  let failed = false
   await page.clock.install()
   await page.route('**/api/**', async route => {
     const req = route.request()
@@ -80,12 +83,18 @@ test('start call accepts typing immediately and retains it across a pending dial
         return send({code:'accepted', retryAfterSeconds:90})
       }
       if (path.endsWith('/call/comment')) {
+        if (!failed) {
+          failed = true
+          await holdSave
+          return route.fulfill({status:503,json:{error:'Comment not confirmed.'}})
+        }
         commentBody = req.postDataJSON()
         return send({saved:true})
       }
     }
     if (path.endsWith('/session')) return send({actor:task.owner, demo:false, ai:false})
     if (path.endsWith('/tasks')) return send({tasks:[task], after:null, owner:task.owner, total:1})
+    if (path.endsWith('/history')) return send({messages:[], partial:false, lastCall:{channel:'Call',text:'Previous call text',at:Date.now()-86400000}, coverage:{outboundCalls:1}})
     if (path.endsWith('/call')) return send({status:'logged', outcome:'connected', activityId:'876'})
     return route.fulfill({status:503,json:{}})
   })
@@ -94,7 +103,9 @@ test('start call accepts typing immediately and retains it across a pending dial
   const btn = (name: string) => page.getByRole('button', { name, exact: true })
   await btn('View Alex Sample').click()
   await expect(btn('Copy +12025550102')).toBeVisible()
-  await expect(page.getByText('More details & tools')).toBeVisible()
+  await expect(page.getByText('Company details', {exact:true})).toBeVisible()
+  await expect(page.getByText('1 outbound call on this contact', {exact:true})).toBeVisible()
+  await expect(page.locator('.profile')).not.toContainText(/Rep tools|Candidate journey|Task brief|Previous call text/)
   await expect(page.getByText(task.context,{exact:true})).toBeHidden()
   await btn('Start call').click()
   const field = page.getByLabel('Call comment', {exact:true})
@@ -116,7 +127,15 @@ test('start call accepts typing immediately and retains it across a pending dial
   await expect(field).toHaveValue('Asked for a callback')
   await page.keyboard.type(' tomorrow')
   await btn('Save call comment').click()
+  await expect(page.getByText('Saving to HubSpot…')).toBeVisible()
+  await expect(field).toBeDisabled()
+  failSave()
+  await expect(page.getByText('Comment not confirmed.')).toBeVisible()
+  await expect(page.getByText('Call comment saved in HubSpot.')).toHaveCount(0)
+  await expect(field).toBeEditable()
+  await expect(field).toHaveValue('Asked for a callback tomorrow')
+  await btn('Save call comment').click()
   await expect(page.getByText('Call comment saved in HubSpot.')).toBeVisible()
-  expect(posts).toEqual(['/api/workspace/call','/api/workspace/call/comment'])
+  expect(posts).toEqual(['/api/workspace/call','/api/workspace/call/comment','/api/workspace/call/comment'])
   expect(commentBody).toMatchObject({activityId:'876',taskId:task.id,comment:'Asked for a callback tomorrow'})
 })

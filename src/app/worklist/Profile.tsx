@@ -24,7 +24,7 @@ import {
 import type { ContactHistory } from '@/lib/workspace-history'
 import { reviewTaskNote } from '@/lib/prep-eligibility'
 import type { WorkSession } from './Gate'
-import { Face, Shine, spring, typeIcon } from './ui'
+import { Face, spring, typeIcon } from './ui'
 import {
   due,
   actionLabel,
@@ -41,8 +41,6 @@ import { ResearchButton } from './ResearchButton'
 import { ContactBrief, type Prep } from './ContactPrep'
 import { readyForFocus } from './Outreach'
 import { TaskHiringBrief } from '@/components/HiringBrief'
-import { CareerJourney } from './CareerIntel'
-import { RepTools } from './RepTools'
 import { CallWindow } from './InsightPlan'
 import { sizeLabel } from './filters'
 import { SaveNote, type createNoteDrafts } from './SaveNote'
@@ -132,6 +130,7 @@ export default function Profile({
     ? t.raw.phoneDetails : undefined
   const timeline = (
     <LastTouch
+      key={receipts.length + ':' + notes.length}
       task={t.raw}
       session={session}
       related={next.map((o) => o.raw)}
@@ -164,7 +163,7 @@ export default function Profile({
         if (!ctl.signal.aborted) setError(true)
       })
     return () => ctl.abort()
-  }, [tab, t.id, contactId, companyId, ownershipConflict, demo, session, retry])
+  }, [tab, t.id, contactId, companyId, ownershipConflict, demo, session, retry, receipts.length])
   async function copy(v: string) {
     try {
       await navigator.clipboard.writeText(v)
@@ -382,7 +381,9 @@ export default function Profile({
                 }
               />
             )}
-            {held && linked && <RepTools key={t.id} task={t.raw} session={session} />}
+            {held && linked && (
+              <p className="problem" role="status">Hiring hooks paused. Review the signal in Contact tools.</p>
+            )}
             <div className="follow-slot">
               <div className="follow-top">
                 <CalendarClock size={15} />
@@ -398,12 +399,6 @@ export default function Profile({
                 {t.type} · {niceDate(t.day)}
                 {t.time ? ' · ' + niceTime(t.time) + ' KSA' : ''}
               </p>
-              {t.raw.context && !reviewNote && !prep?.active && (
-                <details className="task-note">
-                  <summary>Task note</summary>
-                  <p className="follow-note" dir="auto">{t.raw.context}</p>
-                </details>
-              )}
               {!demo && t.raw.taskUrl && hubLink(t.raw.taskUrl) && (
                 <a href={hubLink(t.raw.taskUrl)} rel="noreferrer" target="_blank">
                   View task <ArrowUpRight size={12} />
@@ -431,12 +426,10 @@ export default function Profile({
               )}
             </div>
             <details className="profile-more">
-              <summary>More details &amp; tools</summary>
+              <summary>Company details</summary>
               <div className="profile-extra">
                 <TaskHiringBrief task={t.raw} />
-                {(linked || demo) && <CareerJourney task={t.raw} />}
                 {(linked || demo) && <CallWindow task={t.raw} session={session} />}
-                {!held && (linked || demo) && <RepTools key={t.id} task={t.raw} session={session} />}
                 <div className="fact"><MapPin size={16} /><span dir="auto">{p.loc || 'Location unavailable'}</span></div>
                 <div className="fact"><Factory size={16} /><span dir="auto">{t.raw.industry || 'Industry unavailable'}</span></div>
                 <div className="fact">
@@ -445,24 +438,6 @@ export default function Profile({
                     {count !== undefined ? count.toLocaleString('en') + ' employees' : 'Headcount unavailable'}
                     {size && size !== 'Unknown' ? ' · ' + size : ''}
                   </span>
-                </div>
-                <div className="insight">
-                  <h4>
-                    <Shine />
-                    Task brief
-                  </h4>
-                  <p dir="auto">{t.raw.subject || 'Review the contact record before reaching out.'}</p>
-                  {t.raw.lastContacted && Number.isFinite(Date.parse(t.raw.lastContacted)) && (
-                    <p>
-                      Last contacted ·{' '}
-                      {new Date(t.raw.lastContacted).toLocaleDateString('en-GB', {
-                        timeZone: 'Asia/Riyadh',
-                        day: 'numeric',
-                        month: 'short',
-                        year: 'numeric',
-                      })}
-                    </p>
-                  )}
                 </div>
               </div>
             </details>
@@ -529,6 +504,12 @@ export default function Profile({
                     request((n) => n + 1)
                   }}
                 />
+                {t.raw.context && !reviewNote && (
+                  <details className="task-note">
+                    <summary>Task note</summary>
+                    <p className="follow-note" dir="auto">{t.raw.context}</p>
+                  </details>
+                )}
                 {notes.map((n, i) => (
                   <article dir="auto" key={i}>
                     {n}
