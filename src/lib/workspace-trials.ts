@@ -8,7 +8,8 @@ import { evidenceFor, appendLabel, reserveResume } from "./reply-evidence.ts";
 import type { ReplyKind } from "./reply-options.ts";
 import { summarizeTrials, type Trials } from "./trial-sequence.ts";
 
-type Task = Pick<WorkspaceTask,"owner"|"id"|"contactId"|"companyId"|"phone">;
+type Task = Pick<WorkspaceTask,"owner"|"id"|"contactId"|"companyId"|"phone"|"contactOnly">;
+const hasScope = (t:Task) => !!t.contactId && (!!t.companyId || (t.companyId==="" && t.contactOnly===true));
 const eventSchema=z.strictObject({at:z.number().int().positive(),
   kind:z.enum(["no_answer","busy","voicemail","connected","wrong_number","email","whatsapp","linkedin","reply","resume"])});
 export type TrialEvent=z.infer<typeof eventSchema>;
@@ -22,7 +23,7 @@ const pauses=(t:Task,root?:string)=>path.join(root??process.env.SDR_WORKSPACE_DI
 // Keep receipts scoped to a task and number. Only explicit reply reviews
 // cross tasks, and never cross a rep, company or contact boundary.
 export async function recordTrial(task:Task,event:TrialEvent & {id:string},directory?:string) {
- if(!task.companyId||!task.contactId||!event.id)return;
+ if(!hasScope(task)||!event.id)return;
  const dir=event.kind==="reply"||event.kind==="resume"?pauses(task,directory):folder(task,directory);
  const {kind,at}=eventSchema.parse({kind:event.kind,at:event.at});
  const channel=["whatsapp","linkedin","email","reply","resume"].includes(kind)?kind:"call";
@@ -49,7 +50,7 @@ async function eventsIn(dir:string) {
 // All tasks for a person and company compete for one pause per review.
 // A duplicate tab cannot eclipse an existing stop or claim a different send.
 export async function openReply(task:Task,directory?:string) {
- if(!task.contactId||!task.companyId)return;
+ if(!hasScope(task))return;
  const dir=pauses(task,directory);
  const [prior,local]=await Promise.all([eventsIn(dir),eventsIn(folder(task,directory))]);
  if(summarizeTrials(prior).replied||summarizeTrials([...local,...prior]).replied)return;
@@ -62,7 +63,7 @@ export async function openReply(task:Task,directory?:string) {
 
 async function currentTrials(task:Task,directory?:string) {
  const [local,shared]=await Promise.all([eventsIn(folder(task,directory)),
-  task.companyId&&task.contactId?eventsIn(pauses(task,directory)):[]]);
+  hasScope(task)?eventsIn(pauses(task,directory)):[]]);
  // Existing task-scoped pauses are still honored on their original tasks.
  return summarizeTrials([...local,...shared.filter(e=>e.kind==="reply"||e.kind==="resume")]);
 }
@@ -78,7 +79,7 @@ export async function getTrials(task:Task,directory?:string):Promise<Trials> {
 }
 
 export async function updateReplyEvidence(task:Task,input:{value:ReplyKind;revision:number;reviewedAt:number},actor:"rep"|"manager",directory?:string){
- if(!task.companyId||!task.contactId||!input.reviewedAt)return false;
+ if(!hasScope(task)||!input.reviewedAt)return false;
  const current=await currentTrials(task,directory);
  if(current.replyAt!==input.reviewedAt)return false;
  return appendLabel(task,input.reviewedAt,input.value,input.revision,actor,directory);
@@ -86,7 +87,7 @@ export async function updateReplyEvidence(task:Task,input:{value:ReplyKind;revis
 
 
 export async function reviewedResume(task:Task,input:{reviewedAt:number;revision?:number},actor:"rep"|"manager",directory?:string){
- if(!task.companyId||!task.contactId||!input.reviewedAt)return false;
+ if(!hasScope(task)||!input.reviewedAt)return false;
  const current=await getTrials(task,directory);
  if(current.replyAt!==input.reviewedAt||current.evidenceUnavailable)return false;
  if(!await reserveResume(task,input.reviewedAt,input.revision,actor,directory))return false;

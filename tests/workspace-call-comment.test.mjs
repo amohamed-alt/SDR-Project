@@ -53,6 +53,23 @@ test("a call started from a linked to-do appends once to the matched activity, n
   assert.deepEqual(writes,[{id:"99",body:"<b>Existing note</b><br><br>SDR · Call on Tuesday"}]);
 });
 
+test("a verified companyless contact can append once to its own native call and never a company call",async t=>{
+  const {task,status,save,call,crm,writes}=await fixture(t);
+  Object.assign(task,{type:"EMAIL",insights:undefined,companyId:"",contactOnly:true});
+  const report=()=>save({companyId:"",comment:"Try next Tuesday"});
+  crm.activityIds=async(_,id,kind)=>kind==="companies"?[]:["99"];
+  assert.deepEqual(await status(),{status:"logged",activityId:"99"});
+  await assert.rejects(report(),/match/);
+  delete call.associations.companies;
+  await assert.rejects(save(),/match/);
+  assert.deepEqual(await report(),{saved:true});
+  assert.deepEqual(await report(),{saved:true});
+  assert.equal(writes.length,1);
+  assert.match(writes[0].body,/Try next Tuesday$/);
+  task.contactOnly=undefined;
+  await assert.rejects(report(),/match/);
+});
+
 test("accept a person-only native call when the company is unique, and preserve later appends",async t=>{
   const {save,call,writes}=await fixture(t);
   delete call.associations.companies;

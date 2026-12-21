@@ -15,6 +15,14 @@ test("an external message needs an unexpired, actor, channel, task and recipient
   const verify=(record=task,report=input,token=issued.handoff,actor=false,at=epoch+1)=>
     checkHandoff("marita",actor,record,report,token,at);
   verify();
+  const solo={...task,companyId:"",contactOnly:true};
+  const unlinked=handoffInput.parse({...input,companyId:""});
+  const token=beginHandoff("marita",false,solo,unlinked,epoch).handoff;
+  verify(solo,unlinked,token);
+  assert.throws(()=>verify(task,unlinked,token));
+  assert.throws(()=>verify({...solo,contactOnly:undefined},unlinked,token));
+  assert.throws(()=>verify({...solo,whatsappDeclined:true},unlinked,token));
+  assert.throws(()=>verify({...solo,ownershipReason:"Owner changed"},unlinked,token));
   for(const record of [{phone:"+966500000001"},{status:"COMPLETED"},{doNotContact:true},{owner:"daniel"},
     {ownershipConflict:true},{whatsappDeclined:true},{trials:{replied:true}},{trials:{whatsapp:true}}]){
     assert.throws(()=>verify({...task,...record}));

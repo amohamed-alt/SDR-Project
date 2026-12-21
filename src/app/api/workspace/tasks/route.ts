@@ -1,6 +1,6 @@
 import type { NextRequest } from "next/server";
 import { z } from "zod";
-import { crmId, cursor, ownerKey, taskApi, taskJson } from "@/lib/workspace-task-api";
+import { contactCompanyId, crmId, cursor, ownerKey, taskApi, taskJson } from "@/lib/workspace-task-api";
 import { workspaceTasks } from "@/lib/workspace-tasks";
 import { auditDelegation, repScope } from "@/lib/workspace-delegation";
 import { taskReadOwner } from "@/lib/workspace-task-scope";
@@ -22,7 +22,7 @@ const reschedule = z.object({
   action:z.literal("reschedule"), taskId:crmId, confirm:z.literal(true),
   expectedDue:z.union([z.iso.datetime(),z.literal("")]), due:z.iso.datetime({precision:3}),
 }).strict();
-const nextCall=reschedule.extend({action:z.literal("nextCall"),contactId:crmId,companyId:crmId});
+const nextCall=reschedule.extend({action:z.literal("nextCall"),contactId:crmId,companyId:contactCompanyId});
 const change = z.discriminatedUnion("action",[complete,reschedule,nextCall]);
 
 export function GET(req:NextRequest) {

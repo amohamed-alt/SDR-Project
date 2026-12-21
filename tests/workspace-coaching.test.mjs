@@ -72,6 +72,34 @@ test("smart queue prioritizes promises, recent inbound and replies without start
  const {ready,later}=orderQueue(list,Date.now(),true);
  assert.deepEqual(ready.map(t=>t.id),["2","3","4","1"]);assert.deepEqual(later.map(t=>t.id),["5"]);
 });
+test("contact-only next call verifies both records before completing the source and reuses a verified creation",async t=>{
+ const {deps,calls,rows}=await mock(t);
+ const noCompany={contactOnly:true,companyId:""};
+ const request={...input,companyId:""};
+ const source=rows.get("21");
+ source.companyId="";
+ await assert.rejects(planCall(deps,"marita",request));
+ Object.assign(source,noCompany);
+ let empty=false;
+ deps.crm.confirmEmptyHistory=async(kind,target,id)=>{
+   assert.deepEqual([kind,target],["tasks","companies"]);
+   return id==="21"||empty;
+ };
+ const create=deps.crm.createFollowupTaskOnce;
+ deps.crm.createFollowupTaskOnce=async payload=>{
+   assert.equal(payload.contactId,task.contactId);
+   assert.ok(!payload.companyId);
+   const created=await create(payload);
+   Object.assign(rows.get(created.id),noCompany);
+   return created;
+ };
+ await assert.rejects(planCall(deps,"marita",request),{status:502});
+ assert.deepEqual(calls,["create"]);
+ assert.equal(rows.get("21").status,"NOT_STARTED");
+ empty=true;
+ assert.equal((await planCall(deps,"marita",request)).reused,true);
+ assert.deepEqual(calls,["create","complete"]);
+});
 test("verify direct successor links, original phone and every related task before completing a source",async t=>{
  for(const scenario of ["successor","source","phone","unrelated"]){
   const {deps,calls,rows}=await mock(t);
@@ -92,6 +120,19 @@ test("verify direct successor links, original phone and every related task befor
   await assert.rejects(planCall(deps,"marita",input));
   assert.deepEqual(calls,scenario==="unrelated"?[]:["create"]);
  }
+});
+test("contact-only context leaves company history unknown and never requests an empty ID",async()=>{
+ const reads=[];
+ const crm={
+  readAssociations:async(from,to,ids)=>{
+   reads.push([from,to,ids]);
+   return new Map([[task.contactId,[]]]);
+  }
+ };
+ const result=await contactHistory(crm,{...task,companyId:""});
+ assert.deepEqual(reads,[["contacts","calls",[task.contactId]],["contacts","notes",[task.contactId]]]);
+ assert.equal(result.contact,"none");
+ assert.equal(result.company,"unknown");
 });
 test("only verified empty associations count as empty, distinct note IDs and epoch times are checked",async()=>{
  const crm={readAssociations:async()=>new Map(),confirmEmptyHistory:async(type)=>type==="contacts",batchRead:async()=>[]};

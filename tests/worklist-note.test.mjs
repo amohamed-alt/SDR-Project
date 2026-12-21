@@ -95,3 +95,46 @@ test("timed-out creates and concurrent clicks cannot POST twice",async t=>{
   await assert.rejects(save(),{status:502});
   assert.deepEqual(writes,["timeout"]);
 });
+
+async function contactOnly(t) {
+  const f = await fixture(t);
+  Object.assign(f.task,{contactOnly:true,companyId:"",insights:undefined});
+  f.note.companyId="";
+  f.person.properties.associatedcompanyid=null;
+  f.person.properties.sdr_owner=null;
+  f.crm.batchRead=async kind=>{assert.equal(kind,"contacts");return [f.person]};
+  f.crm.activityIds=async()=>[];
+  f.crm.activityLink=async(_,target)=>{assert.equal(target,"contacts");return 202};
+  const read=f.crm.readActivity;
+  f.crm.readActivity=async(...args)=>{
+    const result=await read(...args);
+    delete result.associations.companies;
+    return result;
+  };
+  return f;
+}
+
+test("contact-only notes require the verified contact association, never a placeholder company",async t=>{
+  const {save,writes,crm}=await contactOnly(t);
+  const read=crm.readActivity;
+  crm.readActivity=async(...args)=>({...await read(...args),associations:{}});
+  await assert.rejects(save(),{status:502});
+  crm.readActivity=read;
+  assert.equal((await save()).reused,true);
+  assert.equal(writes.length,1);
+  assert.deepEqual(writes[0].links,[{id:"20",typeId:202}]);
+});
+
+test("contact-only notes never accept an unverified, reassigned or newly linked contact",async t=>{
+  for (const change of [
+    f=>delete f.task.contactOnly, f=>f.task.ownershipReason="Conflict",
+    f=>f.person.properties.hubspot_owner_id=SDR_OWNERS.marita.ownerId,
+    f=>f.person.properties.associatedcompanyid="30",
+    f=>f.person.properties.sdr_owner=SDR_OWNERS.marita.ownerId,
+  ]) {
+    const f=await contactOnly(t);
+    change(f);
+    await assert.rejects(f.save(),{status:409});
+    assert.deepEqual(f.writes,[]);
+  }
+});

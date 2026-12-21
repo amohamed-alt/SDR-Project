@@ -23,6 +23,7 @@ import {
   RefreshCw,
 } from 'lucide-react'
 import type { ContactHistory } from '@/lib/workspace-history'
+import { hasTaskContact, hasWorkContact } from '@/lib/work-contact'
 import { reviewTaskNote } from '@/lib/prep-eligibility'
 import type { WorkSession } from './Gate'
 import { Face, spring, typeIcon } from './ui'
@@ -114,7 +115,8 @@ export default function Profile({
   const { contactId, companyId, taskUrl, contactUrl, doNotContact } = t.raw
   const ownershipConflict = !!(t.raw.ownershipConflict || t.raw.ownershipReason)
   const record = demo ? '' : hubLink(contactUrl || taskUrl)
-  const disabled = !!(doNotContact || ownershipConflict || !contactId || !companyId)
+  const verified = hasTaskContact(t.raw)
+  const disabled = !!doNotContact || !verified
   const I = typeIcon[channel]
   const draftChannel = (
     { Call: 'call', Email: 'email', WhatsApp: 'whatsapp', LinkedIn: 'linkedin' } as const
@@ -126,7 +128,7 @@ export default function Profile({
   ]
   const count = t.raw.employeeCount
   const size = sizeLabel(t.raw)
-  const linked = !!(contactId && companyId && t.raw.insights && !ownershipConflict)
+  const linked = hasWorkContact(t.raw)
   const reviewNote = !demo && reviewTaskNote(t.raw)
   const noteOnly = reviewNote && linked && !readOnly && t.raw.owner === session.owner
   const held = t.raw.hiringReview && t.raw.hiringReview.status !== 'released'
@@ -146,7 +148,7 @@ export default function Profile({
   )
   const [more, showMore] = useState(false)
   useEffect(() => {
-    if (tab === 'Overview' || tab === 'Messages' || demo || !contactId || !companyId || ownershipConflict)
+    if (tab === 'Overview' || tab === 'Messages' || demo || !verified)
       return
     const ctl = new AbortController()
     const params = new URLSearchParams({ contactId, companyId, taskId: t.id })
@@ -167,7 +169,7 @@ export default function Profile({
         if (!ctl.signal.aborted) setError(true)
       })
     return () => ctl.abort()
-  }, [tab, t.id, contactId, companyId, ownershipConflict, demo, session, retry, receipts.length])
+  }, [tab, t.id, contactId, companyId, verified, demo, session, retry, receipts.length])
   async function copy(v: string) {
     try {
       await navigator.clipboard.writeText(v)
@@ -216,8 +218,9 @@ export default function Profile({
           <h2 dir="auto">{p.name}</h2>
           <p dir="auto">
             {p.title}
-            {p.title && p.company ? ' at ' : ''}
-            <b>{p.company}</b>
+            {p.title && t.raw.company ? ' at ' : ''}
+            <b>{t.raw.company}</b>
+            {linked && t.raw.contactOnly && <span>{p.title || t.raw.company ? ' · ' : ''}Contact only</span>}
           </p>
         </div>
       </div>
@@ -438,7 +441,7 @@ export default function Profile({
               <summary>Company details</summary>
               <div className="profile-extra">
                 <TaskHiringBrief task={t.raw} />
-                {(linked || demo) && <CallWindow task={t.raw} session={session} />}
+                {((linked && companyId) || demo) && <CallWindow task={t.raw} session={session} />}
                 <div className="fact"><MapPin size={16} /><span dir="auto">{p.loc || 'Location unavailable'}</span></div>
                 <div className="fact"><Factory size={16} /><span dir="auto">{t.raw.industry || 'Industry unavailable'}</span></div>
                 <div className="fact">
@@ -537,7 +540,7 @@ export default function Profile({
               </p>
             ) : demo ? (
               <p className="noticeText">Sample contact · No live activity.</p>
-            ) : !contactId || !companyId || ownershipConflict ? (
+            ) : !verified ? (
               <p className="noticeText">Cannot verify linked records.</p>
             ) : error ? (
               <button

@@ -1,5 +1,6 @@
 import { reviewTaskNote } from "./prep-eligibility.ts";
 import { supportsTaskCall } from "./workspace-call-source.ts";
+import { hasWorkContact } from "./work-contact.ts";
 import { createCipheriv, createDecipheriv, createHmac, randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -9,7 +10,7 @@ import { MAQSAM_AGENT_DEFAULTS, MAQSAM_CALLS_API, maqsamAuthorization } from "./
 import { maqsamPhone } from "./maqsam-phone.ts";
 
 type Environment = Record<string, string | undefined>;
-type CallTask = Pick<WorkspaceTask, "id" | "owner" | "type" | "subject" | "context" | "companyId" | "insights" | "workspaceStop" | "status" | "contactId" | "phone" | "country" | "doNotContact" | "workspaceChannels" | "trials" | "ownershipConflict" | "ownershipReason">;
+type CallTask = Pick<WorkspaceTask, "id" | "owner" | "type" | "subject" | "context" | "companyId" | "contactOnly" | "insights" | "workspaceStop" | "status" | "contactId" | "phone" | "country" | "doNotContact" | "workspaceChannels" | "trials" | "ownershipConflict" | "ownershipReason">;
 type Dependencies = {
   actor: () => SdrKey | "manager" | null;
   lookup: (owner: SdrKey, taskId: string) => Promise<CallTask | null>;
@@ -34,8 +35,12 @@ function agentEmail(owner: SdrKey, env: Environment) {
   return email;
 }
 
-function attemptKey(task: Pick<CallTask,"owner"|"id"|"contactId">, phone: string, authorization: string) {
-  return createHmac("sha256",authorization).update(JSON.stringify([task.owner,task.id,task.contactId,phone])).digest("hex");
+function attemptKey(task: Pick<CallTask,"owner"|"id"|"contactId"|"contactOnly">, phone: string, authorization: string) {
+  // Keep historical company receipts readable, but never move a contact-only
+  // receipt onto a company that appeared after this dial was dispatched.
+  const scope = [task.owner,task.id,task.contactId,phone];
+  if (task.contactOnly) scope.push("contact-only");
+  return createHmac("sha256",authorization).update(JSON.stringify(scope)).digest("hex");
 }
 
 const cooldown=90_000, lifetime=30*60_000;
@@ -104,7 +109,7 @@ function receiptKey(auth:string, owner:SdrKey, row:Reservation) {
 function seal(auth:string,task:CallTask,row:Reservation,referenceId:string) {
   const nonce=randomBytes(12);
   const cipher=createCipheriv("aes-256-gcm",receiptKey(auth,task.owner,row),nonce);
-  const data=cipher.update(JSON.stringify([task.id,task.contactId,referenceId]),"utf8");
+  const data=cipher.update(JSON.stringify([task.id,task.contactId,referenceId,task.contactOnly]),"utf8");
   return Buffer.concat([nonce,data,cipher.final(),cipher.getAuthTag()]).toString("base64url");
 }
 function unseal(auth:string,owner:SdrKey,row:Reservation,phone:string) {
@@ -112,9 +117,9 @@ function unseal(auth:string,owner:SdrKey,row:Reservation,phone:string) {
   const bytes=Buffer.from(row.sealed,"base64url");
   const decipher=createDecipheriv("aes-256-gcm",receiptKey(auth,owner,row),bytes.subarray(0,12));
   decipher.setAuthTag(bytes.subarray(-16));
-  const [id,contactId,referenceId]=JSON.parse(Buffer.concat([decipher.update(bytes.subarray(12,-16)),decipher.final()]).toString("utf8"));
+  const [id,contactId,referenceId,contactOnly]=JSON.parse(Buffer.concat([decipher.update(bytes.subarray(12,-16)),decipher.final()]).toString("utf8"));
   if(!/^\d{1,32}$/.test(id)||!contactId||typeof referenceId!=="string"||!referenceId||
-     row.attempt!==attemptKey({owner,id,contactId},phone,auth))return null;
+     row.attempt!==attemptKey({owner,id,contactId,contactOnly},phone,auth))return null;
   return {taskId:String(id),referenceId};
 }
 
@@ -221,9 +226,8 @@ export async function dialWorkspaceTaskDetailed(
   if (actor() !== owner) return {code:"forbidden"};
   // A shared switchboard can keep the same number after a relink. Match the
   // displayed identities to the fresh CRM read before reserving any dial.
-  if (!task || task.id !== input.taskId || task.owner !== owner || task.ownershipConflict || task.ownershipReason ||
-      task.insights !== true || !task.contactId || task.contactId !== input.contactId ||
-      !task.companyId || task.companyId !== input.companyId) return {code:"ownership"};
+  if (!task || task.id !== input.taskId || task.owner !== owner || !hasWorkContact(task) ||
+      task.contactId !== input.contactId || task.companyId !== input.companyId) return {code:"ownership"};
   if (!supportsTaskCall(task) || reviewTaskNote(task) || task.workspaceStop ||
       !["NOT_STARTED", "IN_PROGRESS", "WAITING", "DEFERRED"].includes(task.status) ||
       task.doNotContact !== false || task.workspaceChannels?.call ||

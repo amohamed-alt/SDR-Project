@@ -1,4 +1,5 @@
 import { channelBlocked } from './channel-preferences.ts'
+import { hasWorkContact } from './work-contact.ts'
 import { SDR_OWNERS, type SdrKey } from './sdr-owners.ts'
 import type { WorkspaceTask } from './workspace-task-types.ts'
 import { createJournaledTask, FollowupTaskError } from './rm-task-journal.ts'
@@ -16,7 +17,7 @@ type Plan = {
 }
 type Crm = Pick<
   typeof import('./hubspot.ts'),
-  'readAssociations' | 'batchRead' | 'createFollowupTaskOnce' | 'getPropertyDefinitions'
+  'readAssociations' | 'batchRead' | 'createFollowupTaskOnce' | 'getPropertyDefinitions' | 'confirmEmptyHistory'
 >
 const types = { Call: 'CALL', Email: 'EMAIL', WhatsApp: 'TODO', LinkedIn: 'LINKED_IN' } as const
 const channels = { Call: 'call', Email: 'email', WhatsApp: 'whatsapp', LinkedIn: 'linkedin' } as const
@@ -58,7 +59,7 @@ export async function createWorklistFollowup(
     const t = await lookup(owner, taskId)
     if (
       !t ||
-      t.insights !== true ||
+      !hasWorkContact(t) ||
       [t.leadStatus,t.companyLeadStatus].some(value=>value?.trim().toUpperCase()==='UNQUALIFIED') ||
       t.trials?.evidenceUnavailable ||
       t.id !== taskId ||
@@ -95,7 +96,7 @@ export async function createWorklistFollowup(
     .trim()
   const payload: FollowupTaskInput = {
     contactId,
-    companyId,
+    ...(companyId ? { companyId } : {}),
     dealId: '',
     ownerId,
     dueAt: due,
@@ -116,7 +117,7 @@ export async function createWorklistFollowup(
   const result = await createJournaledTask({
     directory,
     key,
-    lockKey: 'company:' + companyId,
+    lockKey: companyId ? 'company:' + companyId : 'contact:' + contactId,
     payload,
     check: async () => {
       await verifyTaskOptions(crm, payload)
@@ -153,7 +154,7 @@ export async function createWorklistFollowup(
     },
     create: () => crm.createFollowupTaskOnce(payload),
     verify: async (id) => {
-      const [rows, people, companies] = await Promise.all([
+      const [rows, people, companyVerified] = await Promise.all([
         crm.batchRead(
           'tasks',
           [id],
@@ -167,7 +168,9 @@ export async function createWorklistFollowup(
           ],
         ),
         crm.readAssociations('tasks', 'contacts', [id], strict),
-        crm.readAssociations('tasks', 'companies', [id], strict),
+        companyId
+          ? crm.readAssociations('tasks', 'companies', [id], strict).then(links => links.get(id)?.includes(companyId))
+          : crm.confirmEmptyHistory('tasks', 'companies', id),
       ])
       const row = rows[0],
         v = row?.properties
@@ -182,7 +185,8 @@ export async function createWorklistFollowup(
         timestamp(v.hs_timestamp) !== target ||
         (input.urgent && v.hs_task_priority !== 'HIGH') ||
         !people.get(id)?.includes(contactId) ||
-        !companies.get(id)?.includes(companyId)
+        (!companyId && people.get(id)?.length !== 1) ||
+        !companyVerified
       )
         throw new FollowupTaskError(
           'Creation could not be verified. Review HubSpot before retrying.',

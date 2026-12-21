@@ -1,4 +1,5 @@
 import { supportsTaskCall } from "./workspace-call-source.ts";
+import { hasWorkContact } from "./work-contact.ts";
 import { MAQSAM_AGENT_DEFAULTS } from "./maqsam-agent.mjs";
 import { acceptedDialReceipt, recentDialTask } from "./maqsam-dial.ts";
 import { maqsamPhone } from "./maqsam-phone.ts";
@@ -41,7 +42,7 @@ function parseFinal(r:MaqsamCallRecord,now:number) {
 export function matchesDial(r:MaqsamCallRecord,task:WorkspaceTask,now=Date.now()){
   const row=parseFinal(r,now);
   if (!row || task.owner!==row.owner || !supportsTaskCall(task) || task.workspaceChannels?.call || task.workspaceStop || task.ownershipConflict || task.doNotContact!==false ||
-      task.contactId!==row.contactId || !task.companyId || maqsamPhone(task.phone,task.country)!==row.phone) return null;
+      task.contactId!==row.contactId || !hasWorkContact(task) || maqsamPhone(task.phone,task.country)!==row.phone) return null;
   const receipt=acceptedDialReceipt(task,process.env,now);
   if (receipt?.referenceId!==row.ref || row.result.time<receipt.time-1000 || row.result.time>receipt.time+15000) return null;
   return row.result;

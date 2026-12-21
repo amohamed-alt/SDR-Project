@@ -58,6 +58,8 @@ export interface WorkspaceTask extends WorkspaceCandidate {
   assignedByAbdullah: boolean;
   managedNew?: boolean;
   insights?:boolean;
+  /** An owned task with one verified contact but no authoritative company link. */
+  contactOnly?: true;
   recentInbound?:boolean;
   form?:import("./inbound-evidence").FormEvidence;
   verifiedSignal?:boolean;

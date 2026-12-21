@@ -10,6 +10,15 @@ export const property = (r:HubSpotRecord|undefined,k:string) => String(r?.proper
 export const uniqueIds = (ids:string[]) => [...new Set(ids.filter(Boolean))];
 export const primaryLinks = {...completeLinks,hubspotDefinedTypeId:1};
 
+// With no company to authorize a rep, respect the contact SDR. Only fall
+// back to the standard owner if this is actually a rep in this workspace.
+export function contactOwnerProblem(rep:SdrKey, person:HubSpotRecord) {
+  const sdr = property(person,"sdr_owner");
+  const standard = property(person,"hubspot_owner_id");
+  const owner = sdr || (Object.values(SDR_OWNERS).some(r => r.ownerId === standard) ? standard : "");
+  if (owner && owner !== SDR_OWNERS[rep].ownerId) return "Contact assigned to a different SDR";
+}
+
 export function ownershipProblem(rep:SdrKey, contacts:string[], companies:string[], person?:HubSpotRecord, company?:HubSpotRecord, primary?:string[]) {
   if (contacts.length>1) return "Multiple contacts on this task";
   if (!person) return "No verified task contact";
@@ -28,6 +37,24 @@ export function ownershipProblem(rep:SdrKey, contacts:string[], companies:string
 }
 
 type Reader=Pick<typeof import("./hubspot.ts"),"readAssociations"|"batchRead">;
+
+// An unlinked person has no company owner who could arbitrate two open
+// queues. Verify this exact contact's reverse links before each action.
+export async function concurrentContact(crm: Reader, rep: SdrKey, contactId: string, taskId: string) {
+  const tasks = (await crm.readAssociations("contacts","tasks",[contactId],completeLinks)).get(contactId) ?? [];
+  if (!tasks.includes(taskId)) return "Task links changed. Refresh the queue";
+  const others = tasks.filter(id => id !== taskId);
+  if (!others.length) return;
+  const rows = new Map((await crm.batchRead("tasks",others,["hs_task_status","hubspot_owner_id"])).map(r=>[r.id,r]));
+  for (const id of others) {
+    const row = rows.get(id);
+    if (!row) return "Could not verify related tasks";
+    if (row.archived || !activeStates.includes(property(row,"hs_task_status"))) continue;
+    const owner = property(row,"hubspot_owner_id");
+    if (owner !== SDR_OWNERS[rep].ownerId && Object.values(SDR_OWNERS).some(r=>r.ownerId===owner))
+      return "Contact has open tasks with another SDR";
+  }
+}
 
 // Recheck both reverse edges at the point of use. A recent change must not
 // need to wait for the next Team View refresh or HubSpot search indexing.

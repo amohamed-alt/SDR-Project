@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react'
 import { LoaderCircle, Plus } from 'lucide-react'
 import type { WorkspaceTask } from '@/lib/workspace-task-types'
+import { hasWorkContact } from '@/lib/work-contact'
 import type { WorkSession } from './Gate'
 
 const empty = { text: '', saving: false, error: '', receipt: '' }
@@ -39,7 +40,7 @@ export function SaveNote({ task, session, drafts, saved }: Props) {
   )
   if (
     !practice &&
-    (!contactId || !companyId || !task.insights || task.ownershipConflict || task.owner !== session.owner)
+    (!hasWorkContact(task) || task.owner !== session.owner)
   ) {
     return <p className="noticeText">Verify the task owner, contact and company before adding a note.</p>
   }
@@ -96,7 +97,7 @@ export function SaveNote({ task, session, drafts, saved }: Props) {
       <p className="noticeText" role="status">
         {practice
           ? 'Practice only. Notes stay in this tab.'
-          : receipt || 'Visible to your team on the contact and company.'}
+          : receipt || (task.contactOnly ? 'Visible to your team on this contact.' : 'Visible to your team on the contact and company.')}
       </p>
       {error && (
         <p className="problem" role="alert">

@@ -89,6 +89,35 @@ test("log only an explicit report, reject wrong task, consent, cross-owner and s
  await assert.rejects(x.post(),/associations/);
  assert.equal(x.count(),0);
 });
+test("only verified contact-only tasks can log a call and confirmed messages without company links",async t=>{
+ const x=await setup(t);
+ Object.assign(x.t1,{type:"CALL",companyId:""});
+ const submitted={...call,companyId:"",comment:"No response",outcome:"wrong_number"};
+ await assert.rejects(x.post(submitted),/Refresh the queue/);
+ x.t1.contactOnly=true;
+ await assert.rejects(x.post(call),/Refresh the queue/);
+ await assert.rejects(x.post(submitted),/associations/);
+ const written=[];
+ x.crm.activityLink=async(_,to)=>{assert.equal(to,"contacts");return 87};
+ x.crm.activityIds=async(from,id,to)=>to==="contacts"?["22","99"]:[];
+ await assert.rejects(x.post(submitted),/associations/);
+ x.crm.activityIds=async(from,id,to)=>to==="contacts"?["22"]:from==="contacts"&&to==="companies"?["99"]:[];
+ x.crm.createActivityOnce=async(type,properties,links)=>{
+   assert.deepEqual(links,[{id:"22",typeId:87}]);
+   const row={id:String(101+written.length),properties,associations:{contacts:{results:[{id:"22"}]}}};
+   written.push(row);
+   return row;
+ };
+ x.crm.readActivity=async(_,id)=>written.find(r=>r.id===id);
+ for(const input of [{...message,companyId:""},{...message,companyId:"",channel:"linkedin"},submitted]){
+   assert.equal((await x.post(input)).reused,false);
+   assert.equal((await x.post(input)).reused,true);
+ }
+ assert.equal(written.length,3);
+ assert.equal(written.at(-1).properties.hs_call_body,submitted.comment);
+ assert.equal((await getTrials(x.t1,x.directory)).wrong,true);
+});
+
 test("read back and deduplicate WhatsApp and LinkedIn with both associations",async t=>{
  const x=await setup(t);
  for(const [channel,code] of [["whatsapp","WHATS_APP"],["linkedin","LINKEDIN_MESSAGE"]]){

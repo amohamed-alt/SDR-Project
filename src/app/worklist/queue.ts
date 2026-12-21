@@ -6,6 +6,7 @@ import { SDR_OWNERS, type SdrKey } from '../../lib/sdr-owners.ts'
 import { priorityReason, queueLane } from '../../lib/workspace-queue.ts'
 import { channelBlocked } from '../../lib/channel-preferences.ts'
 import { suggestedStep } from '../../lib/trial-sequence.ts'
+import { hasTaskContact, hasWorkContact } from '../../lib/work-contact.ts'
 import { byTaskDue } from '../../lib/worklist-position.ts'
 
 export const kinds = ['Call', 'Email', 'LinkedIn', 'WhatsApp'] as const
@@ -118,9 +119,8 @@ export function channelFor(task: WorkspaceTask): Kind {
     const trial = task.trials
     if (
       trial?.attempts &&
-      task.contactId &&
-      task.companyId &&
-      !(task.insights && trial.attempts === 1)
+      hasTaskContact(task) &&
+      !(hasWorkContact(task) && trial.attempts === 1)
     ) {
       const step = suggestedStep(trial)
       if (step && !channelBlocked(task, step)) {

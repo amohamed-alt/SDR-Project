@@ -1,4 +1,5 @@
 import { supportsTaskCall } from "./workspace-call-source.ts";
+import { hasWorkContact } from "./work-contact.ts";
 import { recordTrial } from "./workspace-trials.ts";
 import type { SdrKey } from "./sdr-owners.ts";
 import { SDR_OWNERS } from "./sdr-owners.ts";
@@ -35,7 +36,7 @@ export function matchesRecordedCall(row:HubSpotRecord, task:WorkspaceTask, start
 // an outcome or write a second activity from the dial request.
 export async function callStatus(owner:SdrKey,taskId:string,{crm,lookup,receipt=acceptedDialTime,providerCalls,includeActivityId,confirmedConnection}:Dependencies) {
   const task=await lookup(owner,taskId);
-  if(!task || task.id!==taskId || task.owner!==owner || !supportsTaskCall(task) || task.ownershipConflict || task.workspaceStop || task.workspaceChannels?.call ||
+  if(!task || task.id!==taskId || task.owner!==owner || !supportsTaskCall(task) || task.ownershipConflict || task.ownershipReason || task.workspaceStop || task.workspaceChannels?.call ||
       !task.contactId || task.doNotContact!==false || !["NOT_STARTED","IN_PROGRESS","WAITING","DEFERRED"].includes(task.status)) {
     throw new FollowupTaskError("Refresh the queue and check this task.",403);
   }
@@ -55,7 +56,7 @@ export async function callStatus(owner:SdrKey,taskId:string,{crm,lookup,receipt=
     const row=matching[0], p=row.properties;
     // A partial match is insufficient for a later edit. Keep the legacy
     // read-only status intact, but withhold the target for a comment.
-    const target=includeActivityId && task.insights && !task.ownershipConflict && task.companyId &&
+    const target=includeActivityId && hasWorkContact(task) &&
       complete.size===calls.length && complete.size===ids.length && ids.every(id=>complete.has(id))
       ? {activityId:row.id} : {};
     const verified={"73a0d17f-1163-4015-bdd5-ec830791da20":"no_answer","9d9162e7-6cf3-4944-bf63-4dff82258764":"busy",
@@ -64,7 +65,7 @@ export async function callStatus(owner:SdrKey,taskId:string,{crm,lookup,receipt=
     const disposition=String(p.hs_call_disposition);
     const kind=(Object.hasOwn(verified,disposition)?verified[disposition as keyof typeof verified]:undefined)??
       (p.hs_call_status==="NO_ANSWER"?"no_answer":p.hs_call_status==="BUSY"?"busy":evidence.outcome);
-    if(providerCalls&&task.companyId&&kind){
+    if(providerCalls&&(task.companyId||hasWorkContact(task))&&kind){
       const ts=String(p.hs_timestamp);
       await recordTrial(task,{id:row.id,kind,at:/^\d{13}$/.test(ts)?Number(ts):Date.parse(ts)});
       if(kind==="connected" && !task.ownershipConflict && complete.size===ids.length && ids.every(id=>complete.has(id)))

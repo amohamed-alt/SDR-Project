@@ -4,6 +4,7 @@ import type { ComponentProps } from 'react'
 import type { OpenOnlineTask } from '@/lib/demo-reply'
 import type { ReceiptUpdate } from '@/lib/mail-repair'
 import { tabReviews } from '@/lib/channel-review'
+import { hasWorkContact, sameTaskContact } from '@/lib/work-contact'
 import { orderQueue, priorityReason } from '@/lib/workspace-queue'
 import { queueCapacity } from '@/lib/queue-capacity'
 import { reflectStop, reflectTrials } from '@/lib/trial-sequence'
@@ -702,13 +703,7 @@ export default function Desk({ session }: { session: WorkSession }) {
   function savePlan(p: Plan) {
     if (typeof modal !== 'object' || modal?.kind !== 'editor') return
     const eligible = all.filter(
-      (t) =>
-        t.pid === p.pid &&
-        t.raw.insights === true &&
-        !t.raw.ownershipConflict &&
-        !t.raw.doNotContact &&
-        t.raw.companyId &&
-        t.raw.contactId,
+      (t) => t.pid === p.pid && hasWorkContact(t.raw) && !t.raw.doNotContact,
     )
     const pinned = modal.source?.pid === p.pid ? modal.source : undefined
     if (!modal.task && !pinned && new Set(eligible.map((t) => t.raw.companyId)).size > 1) {
@@ -717,7 +712,7 @@ export default function Desk({ session }: { session: WorkSession }) {
     }
     const source = modal.task ?? (pinned ? eligible.find((t) => t.id === pinned.id) : eligible[0])
     if (!source) {
-      problem('Choose a contact with an open task and a verified company.')
+      problem('Choose a verified contact with an open task.')
       return
     }
     void submit(source, p, !modal.task)
@@ -787,14 +782,7 @@ export default function Desk({ session }: { session: WorkSession }) {
         receipts={logged.filter(
           ({ t: item }) => item.pid === t.pid && item.raw.companyId === t.raw.companyId,
         )}
-        others={all.filter(
-          (o) =>
-            o.id !== t.id &&
-            o.pid === t.pid &&
-            !!t.raw.contactId &&
-            !!t.raw.companyId &&
-            t.raw.companyId === o.raw.companyId,
-        )}
+        others={all.filter((o) => o.id !== t.id && sameTaskContact(t.raw, o.raw))}
         partial={partial}
         openTask={jump}
         editStatus={() => statusEditor(t)}
@@ -930,7 +918,7 @@ export default function Desk({ session }: { session: WorkSession }) {
                 <Star />
                 {stars.includes(t.pid) ? 'Unstar' : 'Star'} contact
               </button>
-              {t.raw.insights && (
+              {hasWorkContact(t.raw) && (
                 <button
                   onClick={() => {
                     d()
@@ -1843,7 +1831,7 @@ export default function Desk({ session }: { session: WorkSession }) {
               <Modal title="Contact tools" cls="desk-contact" close={close}>
                 <div className={common.app + ' ' + panels.sheet}>
                   <strong dir="auto">
-                    {byId.get(modal.task.pid)?.name} · {modal.task.raw.company}
+                    {[byId.get(modal.task.pid)?.name, modal.task.raw.company].filter(Boolean).join(' · ')}
                   </strong>
                   {!toolsTask && <p role="alert">This task changed. Close and refresh the worklist.</p>}
                   {toolsTask && !readOnly && !toolsTask.raw.ownershipConflict && (
@@ -1950,20 +1938,14 @@ export default function Desk({ session }: { session: WorkSession }) {
                   {demo
                     ? 'Practice notes stay in this tab only.'
                     : 'Saved HubSpot notes stay on the timeline.'}
-                  {modal.task.raw.contactId &&
-                    modal.task.raw.companyId &&
-                    all.some(
-                      (t) =>
-                        t.id !== modal.task.id &&
-                        t.pid === modal.task.pid &&
-                        t.raw.companyId === modal.task.raw.companyId &&
-                        t.followup,
-                    ) && (
-                      <>
-                        <br />
-                        <strong>Another follow-up is open. Check Overview before scheduling another.</strong>
-                      </>
-                    )}
+                  {all.some((t) =>
+                    t.id !== modal.task.id && t.followup && sameTaskContact(t.raw, modal.task.raw),
+                  ) && (
+                    <>
+                      <br />
+                      <strong>Another follow-up is open. Check Overview before scheduling another.</strong>
+                    </>
+                  )}
                 </p>
                 {failure && (
                   <p role="alert" className="problem">

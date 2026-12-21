@@ -65,7 +65,7 @@ test("route requires a live signed role, owner isolation and explicit confirmati
   assert.equal(await send(rep,live),403);
   assert.equal(await send(manager),403);
   assert.equal(await send(manager,{...live,"x-workspace-mode":"simulate"}),403);
-  for(const bad of [{confirm:false},{confirm:undefined},{type:"sms"},{owner:"daniel"},{contactId:""},{note:"A".repeat(501)}]){
+  for(const bad of [{confirm:false},{confirm:undefined},{type:"sms"},{owner:"daniel"},{contactId:""},{companyId:"0"},{companyId:undefined},{contactOnly:true},{note:"A".repeat(501)}]){
     assert.equal(await send(rep,{},bad),400);
   }
   process.env.DEMO_MODE="true";
@@ -74,7 +74,8 @@ test("route requires a live signed role, owner isolation and explicit confirmati
   assert.deepEqual(reads,[]);
   assert.equal(await send(rep),409);
   assert.equal(await send(manager,{...live,"x-workspace-owner":"daniel"}),409);
-  assert.deepEqual(reads,[[owner,sourceId],["daniel",sourceId]]);
+  assert.equal(await send(rep,{},{companyId:""}),409);
+  assert.deepEqual(reads,[[owner,sourceId],["daniel",sourceId],[owner,sourceId]]);
 });
 
 async function fixture(t,type){
@@ -140,6 +141,32 @@ for(const [type,hubspot] of Object.entries({Call:"CALL",Email:"EMAIL",LinkedIn:"
     assert.equal(channelFor({subject:payload.title,type:payload.type}),type);
   });
 }
+
+test("a contact-only follow-up links the person and confirms the absence of a company before a retry",async t=>{
+  const {run,task,creates,crm,links}=await fixture(t);
+  const input={companyId:""};
+  Object.assign(task,{companyId:"",insights:undefined});
+  await assert.rejects(run(input),{status:409});
+  task.contactOnly=true;
+  await assert.rejects(run(input,async()=>({...task,doNotContact:true})),{status:409});
+  await assert.rejects(run(input,async()=>({...task,ownershipReason:"Conflict"})),{status:409});
+  await assert.rejects(run(),{status:409});
+  assert.equal(creates.length,0);
+  let empty=false;
+  crm.confirmEmptyHistory=async(kind,target,id)=>{
+    assert.deepEqual([kind,target,id],["tasks","companies",createdId]);
+    return empty;
+  };
+  await assert.rejects(run(input),{status:502});
+  empty=true;
+  links["tasks/contacts"]=[contactId,"77"];
+  await assert.rejects(run(input),{status:502});
+  links["tasks/contacts"]=[contactId];
+  assert.equal((await run(input)).reused,true);
+  assert.equal(creates.length,1);
+  assert.equal(creates[0].contactId,contactId);
+  assert.ok(!creates[0].companyId);
+});
 
 test("bad timing, stale identity, ownership changes and contact holds never reach a write",async t=>{
   const {run,creates,task}=await fixture(t);

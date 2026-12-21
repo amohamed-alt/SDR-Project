@@ -15,6 +15,7 @@ import {
 } from 'lucide-react'
 import { motion, useReducedMotion } from 'motion/react'
 import { channelBlocked } from '@/lib/channel-preferences'
+import { hasTaskContact, hasWorkContact } from '@/lib/work-contact'
 import { clearReview, tabReviews, type ReturnTicket } from '@/lib/channel-review'
 import { replyDraft } from '@/lib/draft-asks'
 import { exampleDraft } from '@/lib/example-draft'
@@ -100,7 +101,7 @@ function restricted(task: WorkspaceTask, session: WorkSession) {
   if (task.ownershipReason) return task.ownershipReason
   if (task.ownershipConflict)
     return 'Another SDR owns this contact or company. Continue with the next task.'
-  if (!task.companyId || !task.contactId || !task.id)
+  if (!hasTaskContact(task) || !task.id)
     return 'Link a contact and company to this task in HubSpot first.'
   if (task.doNotContact !== false || task.workspaceStop)
     return 'Outreach is stopped for this contact. Review their preferences in HubSpot.'
@@ -141,7 +142,8 @@ function unavailable(task: WorkspaceTask, channel: Channel) {
 export function readyForFocus(task: WorkspaceTask, session: WorkSession, kind: keyof typeof channels) {
   if (session.actor === 'demo') return true
   return (
-    task.insights === true &&
+    hasWorkContact(task) &&
+    !(kind === 'Email' && task.contactOnly) &&
     !restricted(task, session) &&
     !unavailable(task, channels[kind]) &&
     (kind !== 'WhatsApp' || task.whatsappOptIn) &&
@@ -409,7 +411,7 @@ function OutreachDialog({ session, task: original, channel, close, onLogged, onR
     assignmentChanged ? comment.dirty :
       loggedHere ? !comment.saved && (Boolean(comment.activityId) || comment.dirty) : !paused && !blocked && !recovery
   )
-  const canGenerate = session.ai && !!task.company && !waiting && !hasReceipt
+  const canGenerate = session.ai && !!task.company && !task.contactOnly && !waiting && !hasReceipt
   const canLeave = () => {
     if (busy || submittingRef.current) return false
     if (comment.dirty) return window.confirm('Discard your unsaved call comment? Cancel to keep editing.')
@@ -1064,7 +1066,9 @@ function OutreachDialog({ session, task: original, channel, close, onLogged, onR
               ) : (
                 email && (
                   <div className={sharedTools.app + ' ' + s.operations} onClickCapture={holdDraft}>
-                    {(href || hasReceipt) ? (
+                    {task.contactOnly && !hasReceipt ? (
+                      <small>Copy this draft or link a company in HubSpot to send with Gmail.</small>
+                    ) : (href || hasReceipt) ? (
                       <WorkspaceGmail
                         ctaTest={ctaTest}
                         task={receipt ? { ...task, mailReceipt: receipt } : task}

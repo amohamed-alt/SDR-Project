@@ -1,6 +1,7 @@
 import type {WorkspaceTask} from "./workspace-task-types.ts";
 import type {ManagerMode} from "./rep-view.ts";
 import {channelBlocked} from "./channel-preferences.ts";
+import {hasTaskContact} from "./work-contact.ts";
 
 type External="whatsapp"|"linkedin";
 export type ReturnTicket={channel:External;receipt:string;expiresAt:number};
@@ -85,7 +86,7 @@ export function reviewList(tasks:readonly WorkspaceTask[],owner:WorkspaceTask["o
   }
   for(const task of tasks){
    if(!ids.size)break;
-   if(task.owner!==owner||!ids.delete(task.id)||!task.companyId||!task.contactId||
+   if(task.owner!==owner||!ids.delete(task.id)||!hasTaskContact(task)||
     task.workspaceStop||!["NOT_STARTED","IN_PROGRESS","WAITING","DEFERRED"].includes(task.status)||
     task.type==="TODO"&&/^Follow-up · (Wrong number|All trials) ·/i.test(task.subject))continue;
    for(const {channel,expiresAt} of readReviews(task,mode,now))items.push({id:task.id,channel,expiresAt});

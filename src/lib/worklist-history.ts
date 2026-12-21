@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { hasWorkContact } from './work-contact.ts'
 import {
   ATTEMPT_DISPOSITIONS,
   CONNECTED_DISPOSITIONS,
@@ -37,10 +38,8 @@ export type WorklistHistory = {
 }
 
 export function historyMatches(task: WorkspaceTask | null, selected: Selection) {
-  // insights is set only after checking that both links are unambiguous.
   return (
-    !!task?.insights &&
-    !task.ownershipConflict &&
+    !!task && hasWorkContact(task) &&
     task.owner === selected.owner &&
     task.id === selected.id &&
     task.contactId === selected.contactId &&

@@ -3,6 +3,7 @@ import {slotTime} from "@/lib/market-time";
 import {useEffect,useRef,useState} from "react";
 import {CalendarClock,X} from "lucide-react";
 import type {WorkspaceTask} from "@/lib/workspace-task-types";
+import {hasWorkContact} from "@/lib/work-contact";
 import {projectedLoad} from "@/lib/workspace-queue";
 import {repHeaders,type ManagerMode} from "@/lib/rep-view";
 import ui from "./WorkspaceTools.module.css";
@@ -29,8 +30,9 @@ export function TaskReschedule({task,mode,disabled,lock,onSaved,onComplete}:{
   const pending=useRef<AbortController|undefined>(undefined);
   useEffect(()=>()=>pending.current?.abort(),[]);
   const simulate=mode==="simulate";
-  const canPlan=!!(task.insights&&!simulate&&onComplete&&task.type==="CALL"&&task.phone?.trim()&&task.contactId&&task.companyId&&
-    task.doNotContact===false&&!task.ownershipConflict&&!task.trials?.exhausted&&!task.trials?.wrong&&!task.trials?.replied);
+  const linked=hasWorkContact(task);
+  const canPlan=!!(linked&&!simulate&&onComplete&&task.type==="CALL"&&task.phone?.trim()&&
+    task.doNotContact===false&&!task.trials?.exhausted&&!task.trials?.wrong&&!task.trials?.replied);
   const load=projectedLoad(week?.days.find(d=>d.date===day),task);
   const lighter=load?.heavy&&week?.days.find(d=>d.date===week.suggested&&d.date!==day&&d.open+1<load.open);
   const frozen=disabled||!!uncertain;
@@ -53,7 +55,7 @@ export function TaskReschedule({task,mode,disabled,lock,onSaved,onComplete}:{
   const open=()=>{
     jump(1);setTime(task.due&&Number.isFinite(Date.parse(task.due))?timeInRiyadh(new Date(task.due)):"10:00");
     setError("");setNext(false);dialog.current?.showModal();
-    if(task.insights)void weekLoad();
+    if(linked)void weekLoad();
   };
   async function save(){
     if(frozen||posting.current||next&&!canPlan)return;
@@ -99,7 +101,7 @@ export function TaskReschedule({task,mode,disabled,lock,onSaved,onComplete}:{
           <button type="button" aria-pressed={!next} disabled={frozen} onClick={()=>{setNext(false);setError("")}}>Move this task</button>
           <button type="button" aria-pressed={next} disabled={frozen} onClick={()=>{setNext(true);setError("")}}>Done today + schedule next call</button>
         </div>}
-        {task.insights&&<section aria-label="Next 7 days" className={schedule.load}>
+        {linked&&<section aria-label="Next 7 days" className={schedule.load}>
           <div className={ui.row}><strong>Next 7 days</strong>
             <small>{week?.suggested?"Suggested · "+label(week.suggested):week?"Choose a day":"Riyadh"}</small></div>
           {week===undefined?<small role="status">Checking HubSpot workload…</small>:!week?

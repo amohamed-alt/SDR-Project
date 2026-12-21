@@ -1,4 +1,5 @@
 import type {WorkspaceTask} from "./workspace-task-types.ts";
+import {sameTaskContact} from "./work-contact.ts";
 
 // The weekly overview counts open tasks, not distinct dialable numbers.
 export function projectedLoad(day:{date:string;open:number;calls:number}|undefined,task:Pick<WorkspaceTask,"due"|"type">) {
@@ -53,12 +54,12 @@ export function orderQueue(tasks:WorkspaceTask[], now:number,smart=false){
 // Only tasks from the loaded list are known. Different numbers can belong
 // to the same buyer. Never infer identity from a phone or an account alone.
 export function relatedTasks(t:WorkspaceTask,tasks:readonly WorkspaceTask[]|undefined,now:number){
- if(!tasks||!t.contactId||!t.companyId||!t.owner)return null;
+ if(!tasks)return null;
  const seen=new Set<string>();
  let scheduled="",first=Infinity,emailed=false;
  for(const item of tasks){
-   if(!item.id||item.id===t.id||item.owner!==t.owner||item.companyId!==t.companyId||
-      item.contactId!==t.contactId||item.status==="COMPLETED"||item.status==="ARCHIVED"||seen.has(item.id))continue;
+   if(!item.id||item.id===t.id||!sameTaskContact(t,item)||
+      item.status==="COMPLETED"||item.status==="ARCHIVED"||seen.has(item.id))continue;
    seen.add(item.id);
    if(item.trials?.email)emailed=true;
    if(queueLane(item)!=="followup")continue;

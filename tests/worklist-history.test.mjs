@@ -44,6 +44,18 @@ test('requires the original rep, task and both unambiguous links', () => {
   }
 })
 
+test('contact-only history still requires an exact verified task and contact', async () => {
+  const selection = { ...selected, companyId: '' }
+  const live = { ...selection, contactOnly: true }
+  assert.ok(historyMatches(live, selection))
+  assert.equal(historyMatches(live, selected), false)
+  for (const change of [{ contactOnly: undefined }, { ownershipConflict: true }, { ownershipReason: 'Conflict' }, { contactId: '' }]) {
+    assert.equal(historyMatches({ ...live, ...change }, selection), false)
+  }
+  const result = await worklistHistory(source({ notes: [row(8, { hs_note_body: 'Check in' })] }),selection)
+  assert.equal(result.lastNote.text,'Check in')
+})
+
 test('merges only logged messages by CRM timestamp and separates contact notes and calls', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'worklist-history-'))
   t.after(() => rm(directory, { recursive: true, force: true }))
