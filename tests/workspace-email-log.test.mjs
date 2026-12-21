@@ -191,6 +191,22 @@ test("similar content around the send time or additional associations never esta
   }
 });
 
+test("the sync monitor verifies an inherited primary even when the task has no direct company",async t=>{
+  const x=await setup(t);
+  const {inspectSentEmail}=await import("../src/lib/workspace-email-log.ts");
+  const native={id:"456",properties:props,associations};
+  x.state.history=[native];x.state.activity=native;
+  const {activityIds,batchRead}=x.crm;
+  x.crm.activityIds=(from,id,to)=>from==="tasks"&&to==="companies"?[]:activityIds(from,id,to);
+  x.crm.batchRead=async(type,...args)=>type==="contacts"?[{id:"22",properties:{email:sent.to,
+    associatedcompanyid:x.state.primary, sdr_owner:owner}}]:batchRead(type,...args);
+  x.state.primary="33";
+  assert.equal(await inspectSentEmail(sent,x.crm,x.directory),"verified");
+  x.state.primary="45";
+  assert.equal(await inspectSentEmail(sent,x.crm,x.directory),"changed");
+  assert.equal(x.created.length,0);
+});
+
 test("a manager can confirm one exact original after closure using only CRM reads",async t=>{
   const x=await setup(t);
   const {inspectSentEmail}=await import("../src/lib/workspace-email-log.ts");

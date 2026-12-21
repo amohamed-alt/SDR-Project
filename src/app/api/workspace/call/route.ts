@@ -52,11 +52,28 @@ export async function POST(request: NextRequest) {
   auditDelegation(initiator, scope, "dial", request);
   const actor = () => outreachActor(request) === initiator ? scope.owner : null;
   try {
-    // The fresh lookup under the lock must confirm the same contact and scope.
-    const target=await currentTarget(scope.owner,parsed.data,getWorkspaceTask);
-    const scopeKey = target.companyId || {contactId: target.contactId};
-    const result = await withOwnershipLock(scopeKey, () =>
-      dialWorkspaceTaskDetailed(target, { actor, lookup: (owner, id) => getWorkspaceTask(owner, id, true) }));
+    // A company match may have the contact lock for a few seconds.
+    // Wait only before entering the dial operation. Never retry a dial.
+    const until=Date.now()+5000;
+    const start=async()=>{
+      for (;;) {
+        const target=await currentTarget(scope.owner,parsed.data,getWorkspaceTask);
+        const scopeKey=target.companyId || {contactId:target.contactId};
+        let started=false;
+        try {
+          return await withOwnershipLock(scopeKey,async()=>{
+            if (request.signal.aborted) throw new OwnershipBusy();
+            started=true;
+            return dialWorkspaceTaskDetailed(target,{actor,lookup:(owner,id)=>getWorkspaceTask(owner,id,true)});
+          });
+        } catch(error) {
+          if (started || !(error instanceof OwnershipBusy) || parsed.data.companyId ||
+              request.signal.aborted || Date.now()>=until) throw error;
+          await new Promise(resolve=>setTimeout(resolve,250));
+        }
+      }
+    };
+    const result = await start();
     const {code}=result;
     const status=code==="accepted"?200:code==="forbidden"?403:
       code==="configuration"||code==="uncertain"?503:code==="throttled"||code==="recent"?429:409;

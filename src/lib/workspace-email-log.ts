@@ -110,7 +110,7 @@ async function reconcile(email:SentEmail,crm:ReadCrm,directory:string,writer?:Cr
           crm.activityIds("tasks",taskId,"contacts"),crm.activityIds("tasks",taskId,"companies"),
           crm.activityIds("contacts",contactId,"companies"),crm.batchRead("tasks",[taskId],["hubspot_owner_id"]),
           crm.activityIds("contacts",contactId,"emails"),
-          crm.batchRead("contacts",[contactId],companyId?["email"]:["email","sdr_owner","hubspot_owner_id","associatedcompanyid"]),
+          crm.batchRead("contacts",[contactId],companyId&&writer?["email"]:["email","sdr_owner","hubspot_owner_id","associatedcompanyid"]),
           companyId?crm.batchRead("companies",[companyId],["hs_object_id"]):undefined,
         ]);
         if(contacts.length!==1 || contacts[0]!==contactId || companies.length>1 ||
@@ -119,7 +119,8 @@ async function reconcile(email:SentEmail,crm:ReadCrm,directory:string,writer?:Cr
            tasks[0].properties.hubspot_owner_id!==values.hubspot_owner_id) throw new CheckStopped("changed");
         if(companyId){
           if((companies.length===1 && companies[0]!==companyId) || !affiliations.includes(companyId) ||
-             (!writer&&(affiliations.length!==1||companies.length!==1)) ||
+             (!writer&&(affiliations.length!==1||(!companies.length&&
+                (people[0].properties.associatedcompanyid!==companyId||contactOwnerProblem(owner,people[0]))))) ||
              firms?.length!==1 || firms[0].id!==companyId || firms[0].archived)throw new CheckStopped("changed");
         }else{
           // The original send was scoped to the person. Allow an inbox sync

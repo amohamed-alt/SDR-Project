@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { readdir, readFile } from "node:fs/promises";
+import { access, readdir, readFile } from "node:fs/promises";
 import {appendJournal} from "./append-journal.ts";
 import path from "node:path";
 import { z } from "zod";
@@ -24,9 +24,19 @@ const pauses=(t:Task,root?:string)=>path.join(root??process.env.SDR_WORKSPACE_DI
 type Transition=Pick<Task,"owner"|"contactId"|"companyId">;
 const validTransition=(t:Transition)=>Object.hasOwn(SDR_OWNERS,t.owner)&&
  [t.contactId,t.companyId].every(id=>typeof id==="string"&&/^[1-9]\d{0,19}$/.test(id));
-const marker=(t:Transition,root?:string)=>path.join(root??process.env.SDR_WORKSPACE_DIR??"/app/data/workspace",
+const marker=(t:Omit<Transition,"companyId">,root?:string)=>path.join(root??process.env.SDR_WORKSPACE_DIR??"/app/data/workspace",
  "company-transitions",digest(JSON.stringify([t.owner,t.contactId])));
 const destination=(t:Transition)=>digest(JSON.stringify([t.owner,t.contactId,t.companyId]));
+
+// A presence check only avoids an extra HubSpot fetch for ordinary contact
+// work. The verified destination must still match before upgrading an editor.
+export async function hasTransitionMarker(t:Omit<Transition,"companyId">,directory?:string){
+ try { await access(marker(t,directory)); return true; }
+ catch(error) {
+   if((error as NodeJS.ErrnoException).code==="ENOENT")return false;
+   throw error;
+ }
+}
 
 // Only the auto-linker, after HubSpot acknowledgement, may bridge an unlinked
 // person's history. A manual reassignment cannot inherit the same history.

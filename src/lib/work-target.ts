@@ -1,4 +1,4 @@
-import { hasCompanyTransition } from "./workspace-trials.ts";
+import { hasCompanyTransition, hasTransitionMarker } from "./workspace-trials.ts";
 import { hasWorkContact } from "./work-contact.ts";
 import type { WorkspaceTask } from "./workspace-task-types.ts";
 import type { SdrKey } from "./sdr-owners.ts";
@@ -9,7 +9,7 @@ type Lookup = (owner:SdrKey,id:string)=>Promise<WorkspaceTask|null>;
 // Continue an already-open contact editor only across our own verified
 // association. The operation still checks the refreshed target independently.
 export async function currentTarget<T extends Target>(owner:SdrKey,input:T,lookup:Lookup,directory?:string):Promise<T> {
-  if (input.companyId!=="") return input;
+  if (input.companyId!=="" || !await hasTransitionMarker({owner,contactId:input.contactId},directory)) return input;
   const t=await lookup(owner,input.taskId);
   if (!t || t.id!==input.taskId || t.owner!==owner || t.contactId!==input.contactId ||
       !t.companyId || !hasWorkContact(t) || !await hasCompanyTransition(t,directory)) return input;
