@@ -3,6 +3,8 @@ import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { createJournaledTask, taskIntentExists } from "./rm-task-journal.ts";
 import { SDR_OWNERS, type SdrKey } from "./sdr-owners.ts";
+import { contactOwnerProblem } from "./ownership-rules.ts";
+import { validMailTarget } from "./mail-review-ref.ts";
 import type { HubSpotProperties } from "./types.ts";
 
 type SentEmail = {
@@ -41,6 +43,7 @@ function sameMessage(p: HubSpotProperties, email: SentEmail) {
 
 type Links={results:{id:string}[];paging?:{next?:unknown}};
 const singleLink=(links:Links|undefined,id:string)=>!links?.paging?.next&&links?.results.length===1&&links.results[0].id===id;
+const noLinks=(links:Links|undefined)=>links===undefined||(!links.paging?.next&&links.results.length===0);
 const journalName=(key:string)=>createHash("sha256").update(key).digest("hex")+".json";
 
 // Calls for this contact are serialized by createJournaledTask. A native CRM
@@ -85,7 +88,7 @@ async function reconcile(email:SentEmail,crm:ReadCrm,directory:string,writer?:Cr
   try {
     const { owner, taskId, contactId, companyId, messageId, from, to, subject, body, sentAt }=email;
     if(!Object.hasOwn(SDR_OWNERS,owner) || !messageId.trim() || !subject.trim() || !body.trim() ||
-       ![taskId,contactId,companyId].every(id=>/^[1-9]\d{0,19}$/.test(id)) ||
+       !validMailTarget(email) ||
        ![from,to].every(value=>/^[^<>\s,;@]+@[^<>\s,;@]+$/.test(value)) ||
        !Number.isFinite(stamp(sentAt)))return "review";
     const values:Record<string,string>={
@@ -99,6 +102,7 @@ async function reconcile(email:SentEmail,crm:ReadCrm,directory:string,writer?:Cr
     let createdHere=false;
     let existing:string|undefined;
     let links:{id:string;typeId:number}[]=[];
+    let laterCompany="";
     let checked=false;
     async function check(){
         checked=true;
@@ -106,15 +110,36 @@ async function reconcile(email:SentEmail,crm:ReadCrm,directory:string,writer?:Cr
           crm.activityIds("tasks",taskId,"contacts"),crm.activityIds("tasks",taskId,"companies"),
           crm.activityIds("contacts",contactId,"companies"),crm.batchRead("tasks",[taskId],["hubspot_owner_id"]),
           crm.activityIds("contacts",contactId,"emails"),
-          crm.batchRead("contacts",[contactId],["email"]),crm.batchRead("companies",[companyId],["hs_object_id"]),
+          crm.batchRead("contacts",[contactId],companyId?["email"]:["email","sdr_owner","hubspot_owner_id","associatedcompanyid"]),
+          companyId?crm.batchRead("companies",[companyId],["hs_object_id"]):undefined,
         ]);
         if(contacts.length!==1 || contacts[0]!==contactId || companies.length>1 ||
-           (companies.length===1 && companies[0]!==companyId) || !affiliations.includes(companyId) ||
-           (!writer&&(affiliations.length!==1||companies.length!==1)) ||
            people.length!==1 || people[0].id!==contactId || people[0].archived || address(people[0].properties.email)!==address(to) ||
-           firms.length!==1 || firms[0].id!==companyId || firms[0].archived ||
            tasks.length!==1 || tasks[0].id!==taskId || tasks[0].archived ||
            tasks[0].properties.hubspot_owner_id!==values.hubspot_owner_id) throw new CheckStopped("changed");
+        if(companyId){
+          if((companies.length===1 && companies[0]!==companyId) || !affiliations.includes(companyId) ||
+             (!writer&&(affiliations.length!==1||companies.length!==1)) ||
+             firms?.length!==1 || firms[0].id!==companyId || firms[0].archived)throw new CheckStopped("changed");
+        }else{
+          // The original send was scoped to the person. Allow an inbox sync
+          // to have added a single verified company since then, but never
+          // supply that company on our own POST or change the journal key.
+          const primary=people[0].properties.associatedcompanyid;
+          if(contactOwnerProblem(owner,people[0]) || affiliations.length>1 ||
+             (primary && primary!==affiliations[0]) || (companies.length && companies[0]!==affiliations[0]))
+            throw new CheckStopped("changed");
+          if(affiliations.length){
+            const id=affiliations[0];
+            if(!id || !validMailTarget({taskId,contactId,companyId:id}) || (!primary && !companies.length))
+              throw new CheckStopped("changed");
+            const rows=await crm.batchRead("companies",[id],["sdr_owner"]);
+            if(rows.length!==1 || rows[0].id!==id || rows[0].archived ||
+               (rows[0].properties.sdr_owner && rows[0].properties.sdr_owner!==values.hubspot_owner_id))
+              throw new CheckStopped("changed");
+            laterCompany=id;
+          }
+        }
 
         // A connected inbox may have logged the same message already. Incomplete
         // history or an ambiguous recent match needs review, never a second POST.
@@ -130,7 +155,8 @@ async function reconcile(email:SentEmail,crm:ReadCrm,directory:string,writer?:Cr
         if(existing)return checkPriorMatches(directory,key,existing);
         if(!writer)throw new CheckStopped(await taskIntentExists(directory,key)?"pending":"missing");
         const [defs,contactLink,companyLink]=await Promise.all([
-          writer.getPropertyDefinitions("emails",fields),writer.activityLink("emails","contacts"),writer.activityLink("emails","companies"),
+          writer.getPropertyDefinitions("emails",fields),writer.activityLink("emails","contacts"),
+          companyId?writer.activityLink("emails","companies"):undefined,
         ]);
         for(const name of fields) {
           const def=defs.find(item=>item.name===name);
@@ -138,7 +164,8 @@ async function reconcile(email:SentEmail,crm:ReadCrm,directory:string,writer?:Cr
              (def.type==="enumeration" && name!=="hubspot_owner_id" &&
               !def.options?.some(o=>!o.hidden && o.value===values[name])))throw Error("Email field unsupported");
         }
-        links=[{id:contactId,typeId:contactLink},{id:companyId,typeId:companyLink}];
+        links=[{id:contactId,typeId:contactLink}];
+        if(companyLink!==undefined)links.push({id:companyId,typeId:companyLink});
     }
     await createJournaledTask<{id:string}>({
       key, lockKey:["email",contactId].join("/"),
@@ -155,11 +182,14 @@ async function reconcile(email:SentEmail,crm:ReadCrm,directory:string,writer?:Cr
       async verify(id){
         // A completed local journal normally skips preflight. A manager
         // inspection must still see current links, owner, address and history.
-        if(!writer&&!checked)await check();
+        if((!writer||!companyId)&&!checked)await check();
         if(!writer&&existing!==id)throw new CheckStopped("review");
         const row=await crm.readActivity("emails",id,readFields);
+        const companies=row.associations?.companies;
+        const companyMatches=companyId?singleLink(companies,companyId):
+          noLinks(companies)||(laterCompany && singleLink(companies,laterCompany));
         if(row.id!==id || row.archived || !sameMessage(row.properties,email) ||
-           !singleLink(row.associations?.contacts,contactId) || !singleLink(row.associations?.companies,companyId))throw Error("Unverified email activity");
+           !singleLink(row.associations?.contacts,contactId) || !companyMatches)throw Error("Unverified email activity");
         if(!createdHere&&existing!==id)await checkPriorMatches(directory,key,id);
         return row;
       },

@@ -35,6 +35,19 @@ test("a verified successor precedes completion, preserving logged steps and the 
  assert.equal(state.attempts,1);assert.ok(state.email);
  assert.match(rows.get("22").subject,/^Follow-up/);
 });
+test("a verified inherited contact primary can schedule a directly linked next call",async t=>{
+ const {deps,calls,rows}=await mock(t);
+ rows.get("21").insights=true;
+ const read=deps.crm.readAssociations;
+ deps.crm.confirmEmptyHistory=async(from,to,id)=>from==="tasks"&&to==="companies"&&id==="21";
+ deps.crm.readAssociations=async(from,to,ids,opts)=>{
+   const result=await read(from,to,ids,opts);
+   if(from==="tasks"&&to==="companies")result.delete("21");
+   return result;
+ };
+ assert.equal((await planCall(deps,"marita",input)).nextId,"22");
+ assert.deepEqual(calls,["create","complete"]);
+});
 test("unverified creation, existing callback and stale due never close an open task",async t=>{
  const {deps,calls,rows}=await mock(t);
  await assert.rejects(planCall(deps,"marita",{...input,expectedDue:""}));

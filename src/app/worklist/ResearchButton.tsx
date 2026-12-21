@@ -154,15 +154,19 @@ function Review({ result }: { result: Generation }) {
   )
 }
 
-export function ResearchButton({ prep, company, name }: { prep: Prep; company: string; name: string }) {
+export function ResearchButton({ prep, company, name, select, companyStatus }: {
+  prep: Prep; company: string; name: string; select?: () => void; companyStatus?: string
+}) {
   const dialog = useRef<HTMLDialogElement>(null)
   const result = prep.result?.intelligence ? prep.result : undefined
+  const identity = result?.companyResolution
   return (
     <>
       <button
         type="button"
         className={s.launch}
         onClick={() => {
+          select?.()
           dialog.current?.showModal()
           if (!result) prep.research()
         }}
@@ -175,7 +179,7 @@ export function ResearchButton({ prep, company, name }: { prep: Prep; company: s
           <div>
             <h2>Research &amp; Personalize</h2>
             <p>
-              <bdi>{company}</bdi> · <bdi>{name}</bdi>
+              {company && <><bdi>{company}</bdi> · </>}<bdi>{name}</bdi>
             </p>
           </div>
           <button type="button" aria-label="Close research" onClick={() => dialog.current?.close()}>
@@ -183,7 +187,7 @@ export function ResearchButton({ prep, company, name }: { prep: Prep; company: s
           </button>
         </header>
         <div className={s.bar}>
-          <span>Drafts only · No messages sent or CRM changes</span>
+          <span>Drafts only · No messages sent</span>
           <div>
             {(['en', 'ar'] as const).map((lang) => (
               <button
@@ -201,6 +205,14 @@ export function ResearchButton({ prep, company, name }: { prep: Prep; company: s
           </div>
         </div>
         <div className={s.body}>
+          {(companyStatus || identity) && <p className={s.scope} role="status">
+            {companyStatus && <span>{companyStatus}</span>}
+            {identity?.researchDomain
+              ? <span>Possible company site · <bdi>{identity.researchDomain}</bdi> · Verify before use</span>
+              : identity && <span>{identity.domain
+                ? <>Research domain · <bdi>{identity.domain}</bdi></>
+                : identity.name ? <>Company name only · <bdi>{identity.name}</bdi></> : 'Using contact details only'}</span>}
+          </p>}
           {prep.pending ? (
             <p className={s.loading} role="status">
               <LoaderCircle aria-hidden size={18} className="turning" />

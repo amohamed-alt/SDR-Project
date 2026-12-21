@@ -5,6 +5,7 @@ import { repApi } from "@/lib/workspace-delegation";
 import { contactCompanyId, crmId, taskJson } from "@/lib/workspace-task-api";
 import { getWorkspaceTask } from "@/lib/workspace-tasks";
 import { saveWorklistNote } from "@/lib/worklist-note";
+import { currentTarget } from "@/lib/work-target";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -19,7 +20,7 @@ const form = z.object({
 
 export function POST(req: NextRequest) {
   return repApi(req, "note", async ({ owner }) => {
-    const input = form.parse(await req.json());
+    const input = await currentTarget(owner,form.parse(await req.json()),getWorkspaceTask);
     return taskJson(await saveWorklistNote(owner, input, crm, getWorkspaceTask));
   });
 }

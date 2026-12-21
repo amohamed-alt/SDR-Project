@@ -9,6 +9,7 @@ import {replyKinds} from "@/lib/reply-options";
 import { openReply, getTrials, updateReplyEvidence, reviewedResume } from "@/lib/workspace-trials";
 import {trackOutcome} from "@/lib/workspace-hooks";
 import { recoverTrial } from "@/lib/trial-recovery";
+import { currentTarget } from "@/lib/work-target";
 
 export const runtime="nodejs";
 export const maxDuration=60;
@@ -22,7 +23,8 @@ const body=z.discriminatedUnion("action",[
 ]);
 export function POST(req:NextRequest){
  return repApi(req,"activity",async({owner})=>{
-   const input=body.parse(await req.json()), task=await getWorkspaceTask(owner,input.taskId);
+   const raw=body.parse(await req.json()), task=await getWorkspaceTask(owner,raw.taskId);
+   const input=await currentTarget(owner,raw,async()=>task);
    if(!task||task.owner!==owner||task.id!==input.taskId||task.companyId!==input.companyId||task.contactId!==input.contactId||
       !hasTaskContact(task)||task.doNotContact!==false)
      return taskJson({error:"Recheck this task, its owner and the contact preferences."},403);

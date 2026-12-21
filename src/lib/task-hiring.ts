@@ -4,6 +4,7 @@ import path from "node:path";
 import { shouldExcludeHiringCompany } from "./hiring-signals-core.ts";
 import { publicAtsLink, type WorkspaceAtsInfo } from "./workspace-ats-fields.ts";
 import { newsDomain } from "./workspace-news.ts";
+import { isContactResearch } from "./prep-eligibility.ts";
 import { hiringState, scanTaskHiring, type HiringSubject, type TaskHiring } from "./task-hiring-source.ts";
 import { createCareerHistory } from "./task-hiring-history.ts";
 import { scanDailySource } from "./daily-source.ts";
@@ -13,19 +14,24 @@ type Task = {
   companyId: string; company: string; domain: string; due?: string; ats?: WorkspaceAtsInfo;
   recruiting?: { links: { url: string }[] };
   doNotContact?: boolean; ownershipConflict?: boolean; status?: string;
+  contactId?: string; contactOnly?: true; insights?: boolean; ownershipReason?: string;
 };
 type Item = { key: string; subject: HiringSubject; due: number; id: string; identity:string };
 const filename = "daily-career-signals-v1.json";
 const dayAt = (ms: number) => new Date(ms + 3 * 3_600_000).toISOString().slice(0,10); // Riyadh
 function companyItem(task: Task): Item | null {
-  if (!task.companyId || !task.ats?.linked || task.ownershipConflict || task.doNotContact || task.status === "COMPLETED") return null;
+  const contact = isContactResearch(task);
+  if ((!contact && (!task.companyId || !task.ats?.linked || task.contactOnly)) ||
+      task.ownershipConflict || task.doNotContact || task.status === "COMPLETED") return null;
   const domain = newsDomain(task.domain);
   if (!domain || shouldExcludeHiringCompany({domain, name:task.company})) return null;
-  const urls = task.recruiting?.links?.slice(0,8).map(link => publicAtsLink(link.url)).filter(Boolean) || [];
-  const subject = {domain, company:task.company, vendor:task.ats.vendor||'', career:publicAtsLink(task.ats.careerUrl), evidence:publicAtsLink(task.ats.evidenceUrl), urls};
-  const key = createHash("sha256").update(JSON.stringify(['team-v2',task.companyId, subject])).digest("hex");
-  const identity=createHash("sha256").update(JSON.stringify([task.companyId,domain])).digest("hex");
-  return {key, subject, identity, due:Date.parse(task.due || "") || Infinity, id:task.companyId};
+  // Unlinked public scans share a domain cache, never an empty CRM ID.
+  const id = contact ? "website:" + domain : task.companyId;
+  const urls = contact ? [] : task.recruiting?.links?.slice(0,8).map(link => publicAtsLink(link.url)).filter(Boolean) || [];
+  const subject = {domain, company:task.company, vendor:task.ats?.vendor||'', career:publicAtsLink(task.ats?.careerUrl||""), evidence:publicAtsLink(task.ats?.evidenceUrl||""), urls};
+  const key = createHash("sha256").update(JSON.stringify(['team-v2',id, subject])).digest("hex");
+  const identity=createHash("sha256").update(JSON.stringify([id,domain])).digest("hex");
+  return {key, subject, identity, due:Date.parse(task.due || "") || Infinity, id};
 }
 
 // A pre-send check never queues a scan or changes the saved evidence. Routes

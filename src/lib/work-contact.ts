@@ -12,6 +12,14 @@ export function hasWorkContact(task: WorkContact): boolean {
     : task.companyId === "" && task.contactOnly === true && !task.insights;
 }
 
+// For person-scoped operations that independently verify the destination.
+// A freshly verified company can appear while that person's editor is open.
+// Never use this to authorize acting on a company supplied by the client.
+export function matchesWorkContact(task: WorkContact, contactId: string, companyId: string): boolean {
+  return hasWorkContact(task) && task.contactId === contactId &&
+    (task.companyId === companyId || (companyId === "" && !!task.companyId && task.insights === true));
+}
+
 // UI paths which previously required only the two IDs (including previews).
 // This does not authorize CRM writes. An absent account still needs explicit
 // task-store verification before the contact can appear here.

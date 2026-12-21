@@ -82,6 +82,7 @@ import { SDR_OWNERS, type SdrKey } from '@/lib/sdr-owners'
 import { TaskEditor, type Plan } from './TaskEditor'
 import Outreach, { readyForFocus, canPrepare, canResearch } from './Outreach'
 import { useContactPrep } from './ContactPrep'
+import { useCompanyMatch } from './useCompanyMatch'
 import Report from './Report'
 import { hiringBrief } from '@/lib/recruiting-brief'
 import { dailyOrder, matchesSignal, triggers, type Trigger } from './daily-order'
@@ -390,12 +391,29 @@ export default function Desk({ session }: { session: WorkSession }) {
   const expanded = modal && typeof modal === 'object' && modal.kind === 'profile' ? modal.task : undefined
   const visible = (isList || page === 'Contacts') && (!small || drawer) && !modal
   const current = run?.t ?? expanded ?? (visible ? task : undefined)
+  const activeSelection = !!run || !!expanded || (!!current && (current.id === selected || current.id === attention))
+  const match = useCompanyMatch(session, current?.raw, activeSelection && !error && !busy)
+  const matched = match?.linked && match.linked === current?.raw ? match.source : undefined
   const prep = useContactPrep(
     session,
     current && !error && canResearch(current.raw, session) ? current.raw : undefined,
-    !!run || !!expanded || (!!current && (current.id === selected || current.id === attention)),
+    activeSelection,
     !!current && canPrepare(current.raw, session),
+    matched,
   )
+  useEffect(() => {
+    // Never re-key an editor or detach a receipt while an action is in progress.
+    // Object equality also protects against a new queue snapshot or status write.
+    if (!match?.linked || match.source !== current?.raw || run || modal || busy || error ||
+        loading || prep?.pending || mutex.current) return
+    const { source, linked } = match
+    const note = noteDrafts.read(JSON.stringify([source.id, source.contactId, source.companyId]))
+    if (note.saving || note.text || note.receipt || tabReviews(source, mode).length) return
+    setData(old => {
+      if (!old.tasks.some(t => t.raw === source)) return old
+      return { ...mapQueue(old.tasks.map(t => t.raw === source ? linked : t.raw)), partial: old.partial }
+    })
+  }, [match, current, run, modal, busy, error, loading, prep?.pending, noteDrafts, mode, setData])
   const bucketsFor = (t: Task) => groupOf(t)
   function choose(t: Task) {
     setSelected(t.id)
@@ -773,8 +791,9 @@ export default function Desk({ session }: { session: WorkSession }) {
     const contact = JSON.stringify([p.id, t.raw.companyId])
     return (
       <Profile
-        key={t.id + ':' + contact}
+        key={t.id + ':' + (matched && t === current ? JSON.stringify([p.id, matched.companyId]) : contact)}
         session={session}
+        companyStatus={t === current ? match?.status : undefined}
         prep={prep?.id === t.id ? prep : undefined}
         selectForPrep={() => choose(t)}
         p={p}
@@ -2058,6 +2077,7 @@ export default function Desk({ session }: { session: WorkSession }) {
           <Outreach
             key={run.t.id}
             task={run.t.raw}
+            companyStatus={match?.status}
             seed={run.seed}
             onReceipt={recordMail}
             onQueueChange={refresh}

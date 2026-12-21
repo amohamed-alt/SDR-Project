@@ -4,6 +4,7 @@ import { mkdir, rmdir } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import { acceptedDialTime } from "./maqsam-dial.ts";
+import { currentTarget } from "./work-target.ts";
 import { FollowupTaskError } from "./rm-task-journal.ts";
 import type { SdrKey } from "./sdr-owners.ts";
 import { callComment, callCommentBody } from "./workspace-call-comment-text.ts";
@@ -27,7 +28,7 @@ const changed=()=>new FollowupTaskError("Could not match this call to the curren
 export async function saveCallComment(owner:SdrKey, raw:unknown, {
   crm, lookup, receipt=acceptedDialTime, directory="/app/data/workspace-activities/call-comments",
 }:Context){
-  const {taskId,contactId,companyId,activityId,comment}=inputSchema.parse(raw);
+  const {taskId,contactId,companyId,activityId,comment}=await currentTarget(owner,inputSchema.parse(raw),lookup);
   const fields=[...callMatchFields,"hs_call_body"];
   async function currentTask(){
     const task=await lookup(owner,taskId);

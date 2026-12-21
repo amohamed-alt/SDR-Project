@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { employerAts, personalizeEvidence } from "../src/lib/personalize-evidence.ts";
 import { createTaskHiring } from "../src/lib/task-hiring.ts";
+import { hiringEvent } from "../src/lib/contact-prep.ts";
 
 const now = Date.parse("2026-12-20T12:30:00.000Z");
 const checkedAt = new Date(now).toISOString();
@@ -57,6 +58,28 @@ test("uses linked employer evidence for a read-only brief without changing the o
   assert.equal(hiring.jobs[0].title, job.title);
   assert.equal(task.ats.vendor, "");
   assert.equal(JSON.stringify(evidence).includes("secret"), false);
+});
+
+test("an owned contact without a company can use public evidence without manufacturing a linked ATS", async t=>{
+  const subject={...task,contactOnly:true,company:"",companyId:"",ats:undefined};
+  const dir=await mkdtemp(path.join(os.tmpdir(),"public-employer-"));
+  t.after(()=>rm(dir,{force:true,recursive:true}));
+  const requests=[];
+  const worker=createTaskHiring({directory:dir,now:()=>now,scan:async s=>{requests.push(s);return opening}});
+  try{
+    const run=contactId=>personalizeEvidence({...subject,contactId},{...deps,scan:worker.selected});
+    const result=await run("34");
+    assert.equal(result.ats.linked,false);
+    assert.equal(result.evidence.ats.status,"verified");
+    assert.equal(result.evidence.jobs.status,"verified");
+    assert.equal(hiringEvent({...subject,...result},now).source.title,job.title);
+    await run("36");
+    assert.equal(requests.length,1);
+    assert.deepEqual(requests[0],{domain:"acme.org",company:"",career:url,
+      evidence:checked.evidenceUrl,vendor:"Greenhouse",urls:[]});
+    assert.equal(await worker.selected({...subject,ownershipReason:"conflict"},0),undefined);
+    assert.equal(await worker.selected({...subject,domain:"gmail.com"},0),undefined);
+  }finally{await worker.idle()}
 });
 
 test("unlinked, restricted, ambiguous and invalid tasks never start research", async () => {

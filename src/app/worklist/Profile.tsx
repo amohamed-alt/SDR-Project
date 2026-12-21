@@ -50,6 +50,7 @@ import { hubLink } from './model'
 
 type Props = {
   session: WorkSession
+  companyStatus?: string
   prep?: Prep
   selectForPrep: () => void
   others: Task[]
@@ -94,6 +95,7 @@ export default function Profile({
   drafts,
   save,
   session,
+  companyStatus,
   prep,
   selectForPrep,
   notify,
@@ -220,8 +222,9 @@ export default function Profile({
             {p.title}
             {p.title && t.raw.company ? ' at ' : ''}
             <b>{t.raw.company}</b>
-            {linked && t.raw.contactOnly && <span>{p.title || t.raw.company ? ' · ' : ''}Contact only</span>}
+            {linked && t.raw.contactOnly && !companyStatus && <span>{p.title || t.raw.company ? ' · ' : ''}Contact only</span>}
           </p>
+          {companyStatus && <p role="status">{companyStatus}</p>}
         </div>
       </div>
       <button
@@ -290,7 +293,10 @@ export default function Profile({
           </div>
         </>
       )}
-      {prep && t.raw.ats?.linked && <ResearchButton prep={prep} company={t.raw.company} name={p.name} />}
+      {prep && (t.raw.ats?.linked || t.raw.contactOnly) && (
+        <ResearchButton prep={prep} company={t.raw.company} name={p.name}
+          select={t.raw.contactOnly ? selectForPrep : undefined} companyStatus={companyStatus} />
+      )}
       <div className="prof-actions">
         {noteOnly ? (
           <button className="btn primary" onClick={() => tab === 'Notes' ? focusNote() : select('Notes')}>

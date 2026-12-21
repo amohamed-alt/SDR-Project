@@ -68,6 +68,7 @@ const icons = { call: PhoneCall, email: Mail, linkedin: Linkedin, whatsapp: Mess
 const channelNames = { call: 'Call', email: 'Email', linkedin: 'LinkedIn', whatsapp: 'WhatsApp' } as const
 type Props = {
   session: WorkSession
+  companyStatus?: string
   prep?: Prep
   seed?: { lang: OutreachLanguage; draft: Partial<DraftSet> }
   task: WorkspaceTask
@@ -143,7 +144,6 @@ export function readyForFocus(task: WorkspaceTask, session: WorkSession, kind: k
   if (session.actor === 'demo') return true
   return (
     hasWorkContact(task) &&
-    !(kind === 'Email' && task.contactOnly) &&
     !restricted(task, session) &&
     !unavailable(task, channels[kind]) &&
     (kind !== 'WhatsApp' || task.whatsappOptIn) &&
@@ -153,7 +153,7 @@ export function readyForFocus(task: WorkspaceTask, session: WorkSession, kind: k
 
 export function canResearch(task: WorkspaceTask, session: WorkSession) {
   if (!session.ai || session.guest || session.actor === 'demo' ||
-      !eligibleForPrep(task) || !task.insights || restricted(task, session) ||
+      !eligibleForPrep(task) || !hasWorkContact(task) || restricted(task, session) ||
       task.mailReceipt && task.mailReceipt !== 'logged' ||
       tabReviews(task, session.actor === 'manager' ? 'live' : undefined).length) return false
   return true
@@ -294,7 +294,7 @@ function PracticeCall({ complete }: { complete: () => void }) {
   )
 }
 
-function OutreachDialog({ session, task: original, channel, close, onLogged, onReceipt, onQueueChange, flow, next, followUp, prep, seed }: Props) {
+function OutreachDialog({ session, task: original, channel, close, onLogged, onReceipt, onQueueChange, flow, next, followUp, prep, seed, companyStatus }: Props) {
   const [verifiedPhone, setVerifiedPhone] = useState('')
   const [assignmentChanged, setAssignmentChanged] = useState(false)
   const opened = verifiedPhone ? { ...original, phone: verifiedPhone } : original
@@ -411,7 +411,8 @@ function OutreachDialog({ session, task: original, channel, close, onLogged, onR
     assignmentChanged ? comment.dirty :
       loggedHere ? !comment.saved && (Boolean(comment.activityId) || comment.dirty) : !paused && !blocked && !recovery
   )
-  const canGenerate = session.ai && !!task.company && !task.contactOnly && !waiting && !hasReceipt
+  const contactPrep = task.contactOnly && eligibleForPrep(task)
+  const canGenerate = session.ai && !session.guest && (task.contactOnly ? contactPrep : !!task.company) && !waiting && !hasReceipt
   const canLeave = () => {
     if (busy || submittingRef.current) return false
     if (comment.dirty) return window.confirm('Discard your unsaved call comment? Cancel to keep editing.')
@@ -593,6 +594,7 @@ function OutreachDialog({ session, task: original, channel, close, onLogged, onR
   const contextPanel = (
     <>
       <OutreachContext task={task} />
+      {companyStatus && <p className={s.note} role="status">{companyStatus}</p>}
       {prep && !pending && !paused && !waiting && (
         <ContactBrief task={task} prep={prep} source={evidence} compact />
       )}
@@ -900,8 +902,8 @@ function OutreachDialog({ session, task: original, channel, close, onLogged, onR
                     </button>
                   )}
                   {!demo && canGenerate && (
-                    <button type="button" disabled={locked || prep?.pending || !task.domain}
-                      title={task.domain ? 'Look for dated company news and draft all channels. Uses the shared search allowance when uncached.' : 'A company domain is required for news research.'}
+                    <button type="button" disabled={locked || prep?.pending || (!task.domain && !contactPrep)}
+                      title={contactPrep ? 'Check the work email domain or company name for news. Uncached searches use the shared allowance.' : task.domain ? 'Look for dated company news and draft all channels. Uses the shared search allowance when uncached.' : 'A company domain is required for news research.'}
                       onClick={() => generate(true)}>Find news &amp; draft</button>
                   )}
                   {!session.preview && !hasReceipt && (
@@ -927,6 +929,9 @@ function OutreachDialog({ session, task: original, channel, close, onLogged, onR
               </div>
               {activeCall && contextPanel}
               {draftTools}
+              {!prep && evidence?.companyResolution?.researchDomain && <p className={s.note} role="status">
+                Possible site · <bdi>{evidence.companyResolution.researchDomain}</bdi> · Verify before use
+              </p>}
               {!prep && evidence?.newsStatus && <p className={s.note} role="status">
                 {evidence.source && publicAtsLink(evidence.source.url) && (
                   <><a target="_blank" rel="noreferrer" href={publicAtsLink(evidence.source.url)}>{evidence.source.title}</a>
@@ -1066,9 +1071,7 @@ function OutreachDialog({ session, task: original, channel, close, onLogged, onR
               ) : (
                 email && (
                   <div className={sharedTools.app + ' ' + s.operations} onClickCapture={holdDraft}>
-                    {task.contactOnly && !hasReceipt ? (
-                      <small>Copy this draft or link a company in HubSpot to send with Gmail.</small>
-                    ) : (href || hasReceipt) ? (
+                    {(href || hasReceipt) ? (
                       <WorkspaceGmail
                         ctaTest={ctaTest}
                         task={receipt ? { ...task, mailReceipt: receipt } : task}

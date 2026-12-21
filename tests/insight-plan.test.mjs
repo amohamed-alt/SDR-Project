@@ -51,6 +51,16 @@ test('reserves commitments and counts each routable person once for ordinary tas
   assert.equal(schedulePlan(tasks, { ...budget, reserved: 61 }, today), null)
   assert.equal(schedulePlan(tasks, { ...budget, times: { ...budget.times, Email: 0 } }, today), null)
 })
+test('a verified contact-only email can be planned while unverified or opted-out rows stay held', () => {
+  const contact = { companyId: '', contactOnly: true, insights: undefined, email: 'sample@example.org' }
+  const plan = schedulePlan([
+    { ...task('1', contact), type: 'Email' },
+    { ...task('2', { ...contact, contactOnly: undefined }), type: 'Email' },
+    { ...task('3', { ...contact, emailOptOut: true }), type: 'Email' },
+  ], budget, today)
+  assert.deepEqual(ids(plan.fits), ['1'])
+  assert.deepEqual(ids(plan.held), ['2','3'])
+})
 test('cannot increase capacity by skipping a fixed commitment or a blocked channel', () => {
   const plan = schedulePlan(
     [

@@ -1,6 +1,6 @@
 import type { WorkspaceTask } from "./workspace-task-types.ts";
-import { canPrepare } from "./prep-eligibility.ts";
-import { publicAtsLink, type WorkspaceAtsInfo } from "./workspace-ats-fields.ts";
+import { canPrepare, isContactResearch } from "./prep-eligibility.ts";
+import { publicAtsLink, workspaceAtsInfo, type WorkspaceAtsInfo } from "./workspace-ats-fields.ts";
 import { lookupWorkspaceAts, reviewAtsSources, type AtsFinding } from "./workspace-ats-research.ts";
 import { readPublicCareerResource } from "./workspace-ats-home.ts";
 import { employerPage } from "./employer-jobs.ts";
@@ -128,12 +128,16 @@ export async function personalizeEvidence(task: WorkspaceTask, options: Options 
 }> {
   const now = options.now ?? Date.now;
   const domain = newsDomain(task.domain || "");
+  const contact = isContactResearch(task);
+  const saved = contact ? workspaceAtsInfo({}, false) : task.ats;
   const missing = {vendor: "", careerUrl: "", evidenceUrl: ""};
-  if (!task.id || !task.companyId || !task.ats?.linked || !domain || !canPrepare(task) ||
+  if (!task.id || !saved || (!contact && (!task.companyId || !saved.linked)) || !domain || !canPrepare(task) ||
       process.env.DEMO_MODE === "true" || shouldExcludeHiringCompany({name:task.company,domain})) {
-    const reason = "Check the linked employer and its public domain before researching.";
+    const reason = contact ? "No unique public employer website was confirmed. Drafts can still use the contact’s role." :
+      "Check the linked employer and its public domain before researching.";
     return {evidence:{ats:{...missing,status:"unavailable",reason},jobs:{...jobs(undefined,now()),reason}}};
   }
+  if (contact) task = {...task, ats:saved, hiring:undefined, recruiting:undefined};
   const max = Math.min(12_000, options.timeoutMs ?? 12_000);
   const end = now() + max;
   const cached = await bounded(() => (options.cached ?? cachedTaskHiring)(task), Math.min(600, max)).catch(() => undefined);
@@ -142,7 +146,7 @@ export async function personalizeEvidence(task: WorkspaceTask, options: Options 
   let finding = portal(hiring, proof);
   let failure = "ATS research could not finish. No platform was confirmed.";
   if (!finding) {
-    const lookup = options.lookup ?? ((domain: string) => employerAts(domain, task.ats?.careerUrl || proof.sourceUrl));
+    const lookup = options.lookup ?? ((domain: string) => employerAts(domain, saved.careerUrl || proof.sourceUrl));
     const reserve = proof.status === "verified" || proof.status === "empty" ? 0 : max * 0.4;
     finding = await bounded(() => lookup(domain), end - now() - reserve).catch(error => {
       if (error instanceof Error && error.message === "Daily news limit reached.") {
@@ -152,7 +156,7 @@ export async function personalizeEvidence(task: WorkspaceTask, options: Options 
     });
   }
   if (proof.status !== "verified" && proof.status !== "empty") {
-    const ats = {...task.ats};
+    const ats = {...saved};
     if (finding?.careerUrl && publicAtsLink(finding.careerUrl)) {
       ats.careerUrl = publicAtsLink(finding.careerUrl);
       ats.evidenceUrl = publicAtsLink(finding.evidenceUrl);
@@ -172,7 +176,6 @@ export async function personalizeEvidence(task: WorkspaceTask, options: Options 
   const board = proof.status === "verified" || proof.status === "empty" ? proof.sourceUrl : "";
   const careerUrl = publicAtsLink(finding?.careerUrl || "") || board;
   const evidenceUrl = publicAtsLink(finding?.evidenceUrl || "");
-  const saved = task.ats;
   let ats: PersonalizeEvidence["ats"];
   if (finding?.kind === "vendor" && finding.vendor && evidenceUrl && careerUrl) {
     ats = {status:"verified",vendor:finding.vendor,careerUrl,evidenceUrl,reason:finding.reason};
@@ -186,7 +189,7 @@ export async function personalizeEvidence(task: WorkspaceTask, options: Options 
   }
   return {
     evidence:{ats,jobs:proof},
-    ats:{linked:true,careerUrl,careerNotFound:false,evidenceUrl,
+    ats:{linked:saved.linked,careerUrl,careerNotFound:false,evidenceUrl,
       status:ats.status==="verified"?"detected":"",vendor:ats.status==="verified"?ats.vendor:""},
     hiring:hiring && proof.status==="verified" ? {...hiring,sourceUrl:proof.sourceUrl,jobs:proof.items} : undefined,
   };

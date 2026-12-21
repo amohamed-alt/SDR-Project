@@ -43,6 +43,64 @@ async function setup(t){
   };
   return {created,state,crm,directory,log:(changes={})=>logSentEmail({...sent,...changes},crm,directory)};
 }
+async function soloSetup(t){
+  const x=await setup(t);
+  const {activityIds,batchRead,activityLink,createActivityOnce}=x.crm;
+  const state=x.state;
+  state.companies=[];state.affiliations=[];
+  x.crm.activityIds=(from,id,to)=>to==="companies"&&from==="tasks"?state.companies:activityIds(from,id,to);
+  x.crm.batchRead=async(type,ids,fields)=>{
+    if(type==="contacts")return [{id:"22",properties:{email:sent.to,sdr_owner:state.contactOwner,
+      associatedcompanyid:state.primary}}];
+    if(type==="companies")assert.deepEqual(ids,["33"]);
+    return batchRead(type,ids,fields);
+  };
+  x.crm.activityLink=(type,to)=>{
+    assert.equal(to,"contacts");
+    return activityLink(type,to);
+  };
+  x.crm.createActivityOnce=async(...args)=>{
+    const row=await createActivityOnce(...args);
+    row.associations={contacts:associations.contacts};
+    return row;
+  };
+  return {...x,log:()=>x.log({companyId:""})};
+}
+
+test("a Gmail activity on a verified person alone is written once and read back without an invented company",async t=>{
+  const x=await soloSetup(t);
+  assert.equal(await x.log(),true);
+  assert.equal(await x.log(),true);
+  assert.deepEqual(x.created[0].links,[{id:sent.contactId,typeId:7}]);
+  x.state.history=[x.state.activity];
+  const {inspectSentEmail}=await import("../src/lib/workspace-email-log.ts");
+  const inspect=()=>inspectSentEmail({...sent,companyId:""},x.crm,x.directory);
+  assert.equal(await inspect(),"verified");
+  x.state.activity.associations.companies={results:[],paging:{next:{after:"2"}}};
+  assert.equal(await x.log(),false);
+  x.state.activity.associations.companies=associations.companies;
+  assert.equal(await inspect(),"review");
+  x.state.primary="33";x.state.companies=["33"];x.state.affiliations=["33"];
+  assert.equal(await inspect(),"verified");
+  assert.equal(x.created.length,1);
+});
+
+test("a delayed contact-only log checks a new link, owner and ambiguous history before writing",async t=>{
+  const x=await soloSetup(t);
+  for(const change of [{contactOwner:"999"},{taskOwner:"999"},{affiliations:["33","44"]},
+    {primary:"44",affiliations:["33"]},{companies:["33"]},{companies:["33"],affiliations:["44"]},
+    {history:[{id:"456",properties:props},{id:"457",properties:props}]}]){
+    const previous={...x.state};
+    Object.assign(x.state,change);
+    assert.equal(await x.log(),false,JSON.stringify(change));
+    for(const k of Object.keys(change))x.state[k]=previous[k];
+  }
+  assert.equal(x.created.length,0);
+  x.state.primary="33";x.state.companies=["33"];x.state.affiliations=["33"];
+  assert.equal(await x.log(),true);
+  assert.deepEqual(x.created[0].links,[{id:sent.contactId,typeId:7}]);
+});
+
 test("Only the verified sent email and the two CRM associations are logged once",async t=>{
   const x=await setup(t);
   assert.equal(await x.log(),true);

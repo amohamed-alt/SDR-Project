@@ -10,6 +10,7 @@ import * as crm from "@/lib/hubspot";
 import { getWorkspaceTask } from "@/lib/workspace-tasks";
 import { dialWorkspaceTaskDetailed } from "@/lib/maqsam-dial";
 import { OwnershipBusy, withOwnershipLock } from "@/lib/ownership-lock";
+import { currentTarget } from "@/lib/work-target";
 
 export const runtime = "nodejs";
 const input = z.strictObject({
@@ -52,9 +53,10 @@ export async function POST(request: NextRequest) {
   const actor = () => outreachActor(request) === initiator ? scope.owner : null;
   try {
     // The fresh lookup under the lock must confirm the same contact and scope.
-    const scopeKey = parsed.data.companyId || {contactId: parsed.data.contactId};
+    const target=await currentTarget(scope.owner,parsed.data,getWorkspaceTask);
+    const scopeKey = target.companyId || {contactId: target.contactId};
     const result = await withOwnershipLock(scopeKey, () =>
-      dialWorkspaceTaskDetailed(parsed.data, { actor, lookup: (owner, id) => getWorkspaceTask(owner, id, true) }));
+      dialWorkspaceTaskDetailed(target, { actor, lookup: (owner, id) => getWorkspaceTask(owner, id, true) }));
     const {code}=result;
     const status=code==="accepted"?200:code==="forbidden"?403:
       code==="configuration"||code==="uncertain"?503:code==="throttled"||code==="recent"?429:409;

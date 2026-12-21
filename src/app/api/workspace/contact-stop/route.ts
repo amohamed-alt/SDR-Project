@@ -5,6 +5,7 @@ import {workspaceManagerName} from "@/lib/workspace-auth";
 import {taskJson,crmId,contactCompanyId} from "@/lib/workspace-task-api";
 import {hasTaskContact} from "@/lib/work-contact";
 import {getWorkspaceTask} from "@/lib/workspace-tasks";
+import {currentTarget} from "@/lib/work-target";
 import {contactChannels} from "@/lib/channel-preferences";
 import {addChannelStops,addStop,releaseStop} from "@/lib/workspace-contact-stop";
 
@@ -22,7 +23,7 @@ export function POST(req:NextRequest){
   if(data.action==="release"&&(!delegated||workspaceManagerName(req)!=="Abdullah"))return taskJson({error:"Lead review required."},403);
   const task=await getWorkspaceTask(owner,data.taskId);
   if(!task||task.id!==data.taskId||task.owner!==owner||task.contactId!==data.contactId||
-     task.companyId!==data.companyId||!hasTaskContact(task)||task.status==="COMPLETED")
+     task.companyId!==(await currentTarget(owner,data,async()=>task)).companyId||!hasTaskContact(task)||task.status==="COMPLETED")
     return taskJson({error:"Review the current task and its owner."},403);
   if(data.action==="stop")return taskJson({key:await addStop(task.contactId,delegated?"manager":owner)});
   if(data.action==="restrict")return taskJson({keys:await addChannelStops(task.contactId,delegated?"manager":owner,data.channels)});

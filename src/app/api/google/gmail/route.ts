@@ -10,18 +10,16 @@ import { workspaceManagerName } from "@/lib/workspace-auth";
 import { syncMailboxStatus } from "@/lib/workspace-verification-sync";
 import { checkMailRecipient, verifyMailbox } from "@/lib/workspace-verification";
 import { hasRepHeaders, repApi } from "@/lib/workspace-delegation";
-import { crmId, taskApi, taskJson } from "@/lib/workspace-task-api";
+import { contactCompanyId, crmId, taskApi, taskJson } from "@/lib/workspace-task-api";
 
 export const runtime = "nodejs";
 
 const email=z.string().max(254).email();
-const target=z.strictObject({taskId:crmId,companyId:crmId,contactId:crmId});
+const target=z.strictObject({taskId:crmId,companyId:contactCompanyId,contactId:crmId});
 const retry=target.extend({action:z.literal("retryLog")});
-const verification=z.strictObject({
-  action:z.literal("verify"),taskId:crmId,companyId:crmId,contactId:crmId,to:email,
-});
-const message=z.strictObject({
-  taskId:crmId,companyId:crmId,contactId:crmId,from:email,to:email,
+const verification=target.extend({action:z.literal("verify"),to:email});
+const message=target.extend({
+  from:email,to:email,
   subject:z.string().trim().min(1).max(240).regex(/^[^\r\n\0]+$/),
   body:z.string().trim().min(1).max(12000),confirm:z.literal(true),
 });

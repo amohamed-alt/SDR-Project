@@ -27,7 +27,10 @@ test('companyless tasks share reply holds and follow-up warnings only for the sa
   assert.deepEqual(relatedTasks(active, rows, now), { count: 1, emailed: false, scheduled: sibling.due })
   const result = reflectTrials(rows, active, summarizeTrials([{ kind: 'reply', at: now }]))
   assert.deepEqual(result.map(t => t.trials.replied), [true, true, false, false, false, false])
-  assert.equal(recommendTouch(active, history, [], false, now).step, 'whatsapp')
+  assert.equal(recommendTouch(active, history, [], false, now).step, 'email')
+  assert.equal(recommendTouch({ ...active, emailOptOut: true }, history, [], false, now).step, 'whatsapp')
+  assert.equal(recommendTouch({ ...active, mailReceipt: 'retry' }, history, [], false, now).step, undefined)
+  assert.equal(recommendTouch({ ...active, contactOnly: undefined }, history, [], false, now).step, undefined)
 })
 
 test('only confirmed trials for this number advance a task and unknown imports do not claim first call', () => {

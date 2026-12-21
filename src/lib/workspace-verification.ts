@@ -3,6 +3,7 @@ import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { FollowupTaskError } from "./rm-task-journal.ts";
 import { canInvite } from "./workspace-scheduler.ts";
+import { hasTaskContact, matchesWorkContact } from "./work-contact.ts";
 import type { WorkspaceTask } from "./workspace-task-types.ts";
 import type { SdrKey } from "./sdr-owners.ts";
 
@@ -19,7 +20,13 @@ const normalize = (value:string) => value.trim().toLowerCase();
 
 export async function checkMailRecipient(owner:SdrKey, m:Recipient, lookup:Lookup) {
   const task = await lookup(owner,m.taskId);
-  if (!task || task.trials?.wrong || task.trials?.exhausted || task.trials?.replied || task.id!==m.taskId || task.companyId!==m.companyId || !canInvite(task,owner,m.contactId,m.to))
+  // A blank ID never authorizes a recipient by itself. A verified company may
+  // have been linked during drafting, but the contact must remain the same.
+  if (m.companyId==="" && (!task || !matchesWorkContact(task,m.contactId,m.companyId)))
+    throw new FollowupTaskError("Check the task and recipient. Refresh the worklist.",400);
+  if (!task || !hasTaskContact(task) || task.workspaceStop || task.trials?.wrong || task.trials?.exhausted ||
+      task.trials?.replied || task.id!==m.taskId || (m.companyId!=="" && task.companyId!==m.companyId) ||
+      !canInvite(task,owner,m.contactId,m.to))
     throw new FollowupTaskError("This task or recipient has changed or cannot be emailed. Refresh the worklist.");
   return task;
 }

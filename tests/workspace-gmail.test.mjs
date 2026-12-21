@@ -224,6 +224,84 @@ test("sender confirmation, ownership, CRM associations and opt-outs are rechecke
   assert.deepEqual(x.logs, []);
 });
 
+test("contact-only Gmail requires explicit verified task evidence, including after verification",async t=>{
+  const x=await fixture(t);
+  await x.connect();
+  const solo={...verified,companyId:"",contactOnly:true};
+  for(const patch of [{contactOnly:false},{insights:true},{ownershipReason:"Owner changed"},{workspaceStop:{key:"all"}},
+    {workspaceChannels:{email:{key:"stop"}}},{emailOptOut:true},{trials:{replied:true}},{trials:{exhausted:true}},
+    {trials:{wrong:true}},{owner:"marita"},{contactId:"303"},{email:"changed@example.invalid"}]){
+    x.task={...solo,...patch};
+    await assert.rejects(x.send({companyId:""}));
+  }
+  x.task=solo;
+  for(const companyId of [null,undefined,"0"," ",message.companyId])await assert.rejects(x.send({companyId}));
+  assert.equal(x.checks,0);
+  x.changeDuringVerification={ownershipConflict:true};
+  await assert.rejects(x.send({companyId:""}));
+  assert.equal(x.checks,1);
+  assert.equal(x.raw.length,0);
+  assert.equal(x.logs.length,0);
+});
+
+test("a contact-only receipt survives company assignment and retries the original sealed log only",async t=>{
+  const x=await fixture(t);
+  await x.connect();
+  x.failLog=true;
+  x.task={...verified,companyId:"",contactOnly:true};
+  const {withMailReceipts,inspectGmailReceipt}=await import("../src/lib/workspace-gmail.ts");
+  const {readQualityReceipts}=await import("../src/lib/quality-receipts.ts");
+  const page=async()=> (await withMailReceipts({owner:"daniel",tasks:[x.task]})).tasks[0].mailReceipt;
+  assert.deepEqual(await x.send({companyId:""}),{sent:true,logged:false,reused:false});
+  assert.equal(await page(),"retry");
+  assert.equal(x.logs[0].companyId,"");
+  const [report]=await readQualityReceipts(Date.now()-60000,Date.now()+1000,x.dir,x.dir);
+  assert.equal(await inspectGmailReceipt(report.gaps[0].check,async entry=>{
+    assert.equal(entry.companyId,"");
+    return "pending";
+  }),"pending");
+  x.task={...verified,insights:true};
+  assert.equal(await page(),"retry");
+  assert.equal(await gmailSentAt("daniel","101","202","303"),x.logs[0].sentAt);
+  assert.equal(await deliveryStatus("daniel",{...message,contactId:"999"}),null);
+  await assert.rejects(x.send({subject:"Another message"}));
+  const repaired=await retryGmailLog("daniel",message,async entry=>{
+    assert.equal(entry.companyId,"");
+    assert.equal(entry.to,message.to);
+    return true;
+  });
+  assert.equal(repaired.logged,true);
+  assert.equal(await page(),"logged");
+  assert.deepEqual(await x.send(),{sent:true,logged:true,reused:true});
+  assert.equal(x.raw.length,1);
+  assert.equal(x.checks,1);
+  assert.equal(x.trials.size,1);
+});
+
+test("a contact-only composition can finish after a verified link with the same recipient",async t=>{
+  const x=await fixture(t);
+  await x.connect();
+  x.task={...verified,companyId:"",contactOnly:true};
+  x.changeDuringVerification={contactOnly:undefined,companyId:verified.companyId,insights:true};
+  assert.equal((await x.send({companyId:""})).sent,true);
+  assert.equal(x.logs[0].companyId,"");
+  assert.equal(x.raw.length,1);
+});
+
+test("an uncertain contact-only send remains blocked when a company appears",async t=>{
+  const x=await fixture(t);
+  await x.connect();
+  x.task={...verified,companyId:"",contactOnly:true};
+  x.failDelivery=true;
+  await assert.rejects(x.send({companyId:""}));
+  x.task={...verified,insights:true};
+  x.failDelivery=false;
+  assert.equal(await deliveryStatus("daniel",message),"uncertain");
+  await assert.rejects(x.send());
+  assert.equal(x.raw.length,1);
+  assert.equal(x.logs.length,0);
+});
+
 test("Gmail aborts before delivery if access is revoked during a refresh", async t => {
   const x = await fixture(t);
   await x.connect();
@@ -486,11 +564,12 @@ test("Daniel may switch to his pinned Talentera Gmail without sharing the other 
 
 test("Gmail routes expose manager controls only to Abdullah and return to the authorized worklist without sending",async t=>{
   const x=await fixture(t);
+  const tasks=[verified,{...verified,id:"102",companyId:"",contactOnly:true}];
   rotateCode("daniel");rotateCode("marita");setPinsPaused(true);
   const hooks=registerHooks({resolve(id,context,next){
     if(id==="@/lib/hubspot")return {url:"data:text/javascript,export default {}",shortCircuit:true};
     if(id==="@/lib/google-calendar")return {url:"data:text/javascript,export function connectGoogleCalendar(){throw Error()}",shortCircuit:true};
-    if(id==="@/lib/workspace-tasks")return {url:"data:text/javascript,export const getWorkspaceTask=async()=>("+encodeURIComponent(JSON.stringify(verified))+")",shortCircuit:true};
+    if(id==="@/lib/workspace-tasks")return {url:"data:text/javascript,export const getWorkspaceTask=async(_,id)=>("+encodeURIComponent(JSON.stringify(tasks))+").find(t=>t.id===id)",shortCircuit:true};
     if(id.startsWith("@/lib/"))return next("../src/"+id.slice(2)+".ts",{...context,parentURL:import.meta.url});
     return next(id==="next/server"?"next/server.js":id,context);
   }});
@@ -552,6 +631,19 @@ test("Gmail routes expose manager controls only to Abdullah and return to the au
   assert.equal(sent.status,200);
   assert.equal((await sent.json()).sent,true);
   assert.equal(x.raw.length,1);
+  const solo={...body,taskId:"102",companyId:""};
+  const post=async input=>POST(request("manager","daniel",live,"POST",input));
+  for(const input of [{...solo,contactOnly:true},{...solo,companyId:undefined},{...solo,companyId:null},
+    {...solo,companyId:"0"},{...solo,confirm:false}])assert.equal((await post(input)).status,400);
+  const target={taskId:solo.taskId,contactId:solo.contactId,companyId:""};
+  assert.equal((await (await post({...target,to:solo.to,action:"verify"})).json()).result,"ok");
+  assert.equal(x.raw.length,1);
+  assert.equal((await (await post(solo)).json()).sent,true);
+  const query=new URLSearchParams(target);
+  assert.equal((await (await GET(request("manager","daniel&"+query,live))).json()).delivery,"retry");
+  assert.equal((await (await post({...target,action:"retryLog"})).json()).reused,true);
+  assert.equal(x.raw.length,2);
+  assert.equal(x.checks,1);
   assert.equal((await DELETE(request("manager","daniel",live,"DELETE"))).status,403);
   assert.equal((await DELETE(request("manager","abdullah",{},"DELETE"))).status,200);
   assert.equal((await gmailStatus("abdullah",false)).connected,false);

@@ -2,6 +2,7 @@ import {createHash} from "node:crypto";
 import {createJournaledTask,FollowupTaskError} from "./rm-task-journal.ts";
 import {copyTrials} from "./workspace-trials.ts";
 import {hasWorkContact} from "./work-contact.ts";
+import {completeLinks,primaryLinks} from "./ownership-rules.ts";
 import {SDR_OWNERS,type SdrKey} from "./sdr-owners.ts";
 import type {WorkspaceTask} from "./workspace-task-types.ts";
 import {nextObjectId} from "./workspace-task-page.ts";
@@ -66,8 +67,20 @@ export async function planCall({crm,get,directory,trialDirectory,done}:Deps,owne
   const verifyLinks=async(ids:string[])=>{
     const [linked,accountsVerified]=await Promise.all([
       crm.readAssociations("tasks","contacts",ids,strict),
-      companyId ? crm.readAssociations("tasks","companies",ids,strict)
-        .then(accounts=>ids.every(id=>accounts.get(id)?.length===1&&accounts.get(id)?.[0]===companyId))
+      companyId ? crm.readAssociations("tasks","companies",ids,completeLinks)
+        .then(async accounts=>{
+          // Older tasks can inherit the verified contact primary. The newly
+          // created successor must still have its own exact, direct link.
+          for(const id of ids){
+            const row=accounts.get(id);
+            if(row?.length===1 && row[0]===companyId)continue;
+            if(id!==taskId || row?.length || !hasWorkContact(original) ||
+              !await crm.confirmEmptyHistory("tasks","companies",id))return false;
+            const primary=(await crm.readAssociations("contacts","companies",[contactId],primaryLinks)).get(contactId);
+            if(primary?.length!==1||primary[0]!==companyId)return false;
+          }
+          return true;
+        })
         : Promise.all(ids.map(id=>crm.confirmEmptyHistory("tasks","companies",id))).then(results=>results.every(Boolean)),
     ]);
     if(!accountsVerified||ids.some(id=>linked.get(id)?.length!==1||linked.get(id)?.[0]!==contactId))

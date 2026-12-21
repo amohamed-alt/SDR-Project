@@ -3,9 +3,11 @@ import type {News,NewsResult} from "./workspace-news.ts";
 import {newsDomain} from "./workspace-news.ts";
 import {publicAtsLink} from "./workspace-ats-fields.ts";
 import type {DraftSet,OutreachLanguage} from "./outreach-copy.ts";
+import {isContactResearch} from "./prep-eligibility.ts";
 
 type Contact = Pick<WorkspaceTask,"owner"|"company"|"title"|"country"> &
-  Partial<Pick<WorkspaceTask,"context"|"ats"|"hiring"|"domain"|"trials"|"kind"|"sector"|"recentInbound">>;
+  Partial<Pick<WorkspaceTask,"context"|"ats"|"hiring"|"domain"|"trials"|"kind"|"sector"|"recentInbound"|
+    "contactOnly"|"contactId"|"companyId"|"insights"|"ownershipConflict"|"ownershipReason">>;
 
 // Turn free-form CRM text into bounded business cues. Never pass a raw task
 // body, phone, personal address, instructions or links to a search or model.
@@ -35,7 +37,7 @@ export { canPrepare } from "./prep-eligibility.ts";
 // boards are frequently hosted on a vendor domain and already tenant-checked.
 export function hiringEvent(task:Contact,now=Date.now()): NewsResult|undefined {
   const h=task.hiring;
-  if(!h||!task.ats?.linked||!newsDomain(task.domain||"")||h.status!=="verified"||h.activeJobs<1)return;
+  if(!h||(!task.ats?.linked&&!isContactResearch(task))||!newsDomain(task.domain||"")||h.status!=="verified"||h.activeJobs<1)return;
   const age=now-Date.parse(h.checkedAt);
   if(!(age>=0&&age<86400000))return;
   const jobs=h.jobs.filter(job=>{

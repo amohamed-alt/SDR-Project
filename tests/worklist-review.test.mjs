@@ -37,6 +37,19 @@ test('end-of-day review separates roles, conflicts, replies, pending commitments
   assert.match(result.next.find(r=>r.task.id==='5').reason,/In progress/)
 })
 
+test('contact-only reviews surface Gmail receipts without grouping unlinked companies', () => {
+  const contact = { companyId: '', contactOnly: true }
+  const {result} = reviewQueue([
+    row('1', { ...contact, mailReceipt: 'retry' }),
+    row('2', { ...contact, contactId: '39' }, {followup: true}),
+    row('3', { companyId: '' }),
+  ], now)
+  assert.deepEqual(result.roles, [])
+  assert.deepEqual(result.next.map(r => r.task.id), ['2'])
+  assert.match(result.data.find(r => r.task.id === '1').reason, /receipt/)
+  assert.match(result.data.find(r => r.task.id === '3').reason, /links/)
+})
+
 test('online lead review deduplicates by contact, retains unknowns and keeps later demo requests separate', () => {
   const lead={onlineSource:true,inboundCreatedAt:new Date(now-day*2).toISOString()}
   const rows=[
