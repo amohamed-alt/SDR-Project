@@ -1,5 +1,6 @@
 import { normalizeCountry } from './country-normalization.ts'
 import { channelBlocked } from './channel-preferences.ts'
+import { hasTaskContact } from './work-contact.ts'
 import type { WorkspaceTask } from './workspace-task-types.ts'
 import type { Task, Kind } from '../app/worklist/queue.ts'
 
@@ -19,7 +20,7 @@ export function feasible(t: WorkspaceTask) {
 }
 function hasRoute(t: Task) {
   const x = t.raw
-  if (!feasible(x) || !x.contactId || !x.companyId) return false
+  if (!feasible(x) || !hasTaskContact(x)) return false
   if (t.type === 'Call') return x.phone && !channelBlocked(x, 'call')
   if (t.type === 'Email') return x.email && !channelBlocked(x, 'email')
   if (t.type === 'LinkedIn') return x.linkedin && !channelBlocked(x, 'linkedin')

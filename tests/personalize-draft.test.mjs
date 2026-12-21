@@ -10,7 +10,7 @@ import { SESSION, issueSession } from "../src/lib/workspace-auth.ts";
 
 // Exercise signed manager delegation, server-side validation and the real
 // draft route. No HubSpot, ATS, news or model credentials are needed.
-const mocks = new Set(["workspace-tasks", "personalize-evidence", "workspace-copy-ai", "workspace-hooks", "task-hiring"]);
+const mocks = new Set(["workspace-tasks", "personalize-evidence", "workspace-copy-ai", "workspace-hooks", "task-hiring", "work-company"]);
 const stub = `
   export const io = {};
   export const getWorkspaceTask = (...args) => io.lookup(...args);
@@ -18,8 +18,10 @@ const stub = `
   export const personalizeNews = (...args) => io.news(...args);
   export const draftTask = (...args) => io.draft(...args);
   export const rememberDraft = (...args) => io.remember(...args);
-  export const cachedTaskHiring = async () => {throw Error("Unexpected automatic prep")};
-  export const taskHiring = cachedTaskHiring;
+  export const resolveWorkCompany = (...args) => io.company(...args);
+  export const cachedTaskHiring = (...args) => io.cached(...args);
+  export const selectedTaskHiring = (...args) => io.selected(...args);
+  export const taskHiring = async () => {throw Error("Unexpected queue scan")};
 `;
 const hooks = registerHooks({resolve(id, context, next) {
   if (id.startsWith("@/lib/")) {
@@ -61,13 +63,16 @@ async function setup(t) {
   const session = issueSession("manager", password);
   assert.ok(session);
   io.lookup = t.mock.fn(async () => structuredClone(task));
+  io.company = t.mock.fn(async () => ({name:"",domain:"acme.org",state:"unverified"}));
+  io.cached = t.mock.fn(async () => undefined);
+  io.selected = t.mock.fn(async () => hiring);
   io.evidence = t.mock.fn(async () => ({ats, hiring, evidence}));
   io.news = t.mock.fn(async () => news);
   io.draft = t.mock.fn(async () => ({...news, draft}));
   io.remember = t.mock.fn(async () => {});
-  return (fields = {}, signed = true) => POST(new NextRequest("https://example.invalid/api/workspace/draft", {
+  return (fields = {}, signed = true, mode = "simulate") => POST(new NextRequest("https://example.invalid/api/workspace/draft", {
     method: "POST", body: JSON.stringify({...input, ...fields}),
-    headers: {"content-type": "application/json", "x-workspace-owner": "daniel", "x-workspace-mode": "simulate",
+    headers: {"content-type": "application/json", "x-workspace-owner": "daniel", "x-workspace-mode": mode,
       ...(signed ? {cookie: SESSION + "=" + session} : {})},
   }));
 }
@@ -110,4 +115,74 @@ test("personalization refuses untrusted inputs, changed associations and stopped
     assert.equal(response.status, 422, JSON.stringify(patch));
   }
   for (const operation of [io.evidence, io.news, io.draft, io.remember]) assert.equal(operation.mock.callCount(), 0);
+});
+
+const solo = {...task,companyId:"",company:"",domain:"",contactOnly:true,insights:undefined,ats:undefined,email:"sam@acme.org"};
+test("contact-only research uses only server hints and never invents an account",async t=>{
+  const request = await setup(t);
+  io.lookup.mock.mockImplementation(async()=>({...solo}));
+  const response = await request({companyId:""});
+  assert.equal(response.status,200);
+  const result=await response.json();
+  assert.deepEqual(result.companyResolution,{name:"",domain:"acme.org",state:"unverified"});
+  assert.deepEqual(result.draft,draft);
+  assert.equal(io.company.mock.callCount(),1);
+  for(const fn of [io.evidence,io.news,io.draft]){
+    const [row] = fn.mock.calls[0].arguments;
+    assert.equal(row.domain,"acme.org");
+    assert.equal(row.companyId,"");
+    assert.equal(row.contactOnly,true);
+  }
+  assert.equal(io.remember.mock.callCount(),0);
+});
+
+test("contact-only automatic prep can queue a public scan, and no site still allows role-based copy",async t=>{
+  const request=await setup(t);
+  io.lookup.mock.mockImplementation(async()=>({...solo}));
+  const auto = {companyId:undefined,contactId:undefined,personalize:undefined,prepare:true};
+  assert.equal((await request(auto,true,"live")).status,200);
+  assert.equal(io.selected.mock.calls[0].arguments[1],0);
+  assert.equal(io.draft.mock.calls[0].arguments[0].hiring.status,"verified");
+  io.company.mock.mockImplementation(async()=>{throw Error("CRM unavailable")});
+  const fallback = await request({companyId:""});
+  assert.equal(fallback.status,200);
+  const result = await fallback.json();
+  assert.equal(result.intelligence.news.newsStatus,"missing_domain");
+  assert.equal(io.news.mock.callCount(),0);
+  assert.equal(io.draft.mock.callCount(),2);
+  assert.equal((await request({...auto,prepare:undefined,research:false})).status,200);
+});
+
+test("empty company pin survives a verified link for the same person, never a conflict or missing owner check",async t=>{
+  const request=await setup(t);
+  const input={companyId:""};
+  for(const patch of [{contactOnly:undefined},{insights:true},{ownershipReason:"Conflicting owner"},
+    {contactId:"45"},{trials:{wrong:true}},{workspaceStop:{}},{ats:{linked:true}},{ownershipConflict:true}]){
+    io.lookup.mock.mockImplementation(async()=>({...solo,...patch}));
+    assert.equal((await request(input)).status,422,JSON.stringify(patch));
+  }
+  io.lookup.mock.mockImplementation(async()=>({...solo}));
+  assert.equal((await request()).status,422);
+  assert.equal((await request({...input,domain:"external.org"})).status,400);
+  assert.equal((await request({...input,contactOnly:true})).status,400);
+  io.lookup.mock.mockImplementation(async()=>({...solo,contactOnly:undefined,company:"Acme Retail"}));
+  assert.equal((await request({companyId:undefined,contactId:undefined,personalize:undefined,research:false})).status,422);
+  assert.equal(io.company.mock.callCount(),0);
+  assert.equal(io.draft.mock.callCount(),0);
+  io.lookup.mock.mockImplementation(async()=>({...task}));
+  assert.equal((await request(input)).status,200);
+  assert.equal(io.draft.mock.calls[0].arguments[0].companyId,task.companyId);
+  assert.equal(io.company.mock.callCount(),0);
+});
+
+test("conflicting company or owner evidence cannot feed an employer-specific draft",async t=>{
+  const request=await setup(t);
+  io.lookup.mock.mockImplementation(async()=>({...solo}));
+  io.company.mock.mockImplementation(async()=>({name:"Acme Retail",domain:"acme.org",state:"conflict"}));
+  const result=await (await request({companyId:""})).json();
+  assert.deepEqual(result.companyResolution,{state:"conflict",name:"",domain:""});
+  assert.equal(io.news.mock.callCount(),0);
+  const [row]=io.draft.mock.calls[0].arguments;
+  assert.equal(row.domain,"");
+  assert.equal(row.company,"");
 });

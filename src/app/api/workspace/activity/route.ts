@@ -6,6 +6,7 @@ import {trackTouch} from "@/lib/workspace-hooks";
 import {logActivity,logInput} from "@/lib/workspace-activity";
 import {workspaceCrmReadiness} from "@/lib/workspace-crm-readiness";
 import {getWorkspaceTask} from "@/lib/workspace-tasks";
+import {currentTarget,handoffContact} from "@/lib/work-target";
 import * as crm from "@/lib/hubspot";
 
 export const runtime="nodejs";
@@ -19,11 +20,12 @@ export function POST(req:NextRequest) {
   return repApi(req,"activity",async ({owner})=>{
     const raw=await req.json();
     const {handoff,...fields}=raw??{};
-    const input=logInput.parse(fields);
+    const original=logInput.parse(fields);
+    const input=await currentTarget(owner,original,getWorkspaceTask);
     const matched:{task?:Awaited<ReturnType<typeof getWorkspaceTask>>}={};
     const receipt=await logActivity(owner,input,{crm,lookup:async(rep,id)=>{
       const current=await getWorkspaceTask(rep,id);
-      if(input.channel!=="call")checkHandoff(rep,hasRepHeaders(req),current,input,handoff);
+      if(original.channel!=="call")checkHandoff(rep,hasRepHeaders(req),await handoffContact(rep,original,current),original,handoff);
       matched.task=current;
       return current;
     }});

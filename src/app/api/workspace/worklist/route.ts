@@ -4,6 +4,7 @@ import { repApi } from '@/lib/workspace-delegation'
 import { contactCompanyId, crmId, taskJson } from '@/lib/workspace-task-api'
 import { getWorkspaceTask } from '@/lib/workspace-tasks'
 import { createWorklistFollowup } from '@/lib/worklist-followup'
+import { currentTarget } from '@/lib/work-target'
 import * as crm from '@/lib/hubspot'
 
 export const runtime = 'nodejs'
@@ -23,7 +24,7 @@ const form = z
   .strict()
 export function POST(req: NextRequest) {
   return repApi(req, 'followup', async ({ owner }) => {
-    const input = form.parse(await req.json())
+    const input = await currentTarget(owner,form.parse(await req.json()),getWorkspaceTask)
     return taskJson(await createWorklistFollowup(owner, input, crm, getWorkspaceTask))
   })
 }

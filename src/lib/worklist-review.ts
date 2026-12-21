@@ -1,6 +1,7 @@
 import type { Task } from '../app/worklist/queue.ts'
 import type { HookRow } from './workspace-hooks.ts'
 import type { CtaArm } from './cta-test.ts'
+import { hasWorkContact } from './work-contact.ts'
 
 type Finding = { task: Task; reason: string; when: number }
 export type ReviewGroup = 'next' | 'online' | 'data' | 'roles'
@@ -27,7 +28,8 @@ export function reviewQueue(tasks: readonly Task[], now: number) {
     if (task.done || !task.id || seen.has(task.id) || ['COMPLETED','ARCHIVED'].includes(t.status)) continue
     seen.add(task.id)
     const due = stamp(t.due)
-    const issue = !t.contactId || !t.companyId ? 'Verify contact and company links'
+    const identified = !!t.contactId && (!!t.companyId || hasWorkContact(t))
+    const issue = !identified ? 'Verify contact and company links'
       : t.ownershipConflict ? 'Resolve owner conflict before contact'
       : t.doNotContact || t.workspaceStop || t.trials?.evidenceUnavailable ? 'Review contact restriction'
       : t.trials?.wrong ? 'Check phone number'
@@ -36,13 +38,16 @@ export function reviewQueue(tasks: readonly Task[], now: number) {
       : !t.title?.trim() ? 'Verify job title'
       : t.leadStatus === '' ? 'Check missing contact status' : ''
     if (issue) result.data.push({ task, reason: issue, when: Number.isFinite(due) ? due : 0 })
-    if (!t.contactId || !t.companyId || t.ownershipConflict || t.doNotContact || t.workspaceStop ||
+    if (!identified || t.ownershipConflict || t.doNotContact || t.workspaceStop ||
         t.trials?.wrong || t.trials?.evidenceUnavailable) continue
     const acct = t.owner + '/' + t.companyId
     const person = acct + '/' + t.contactId
-    const members = accounts.get(acct) || new Map<string, Task>()
-    members.set(t.contactId, task)
-    accounts.set(acct, members)
+    // Keep person-level follow-ups and receipts, never group unknown employers.
+    if (t.companyId) {
+      const members = accounts.get(acct) || new Map<string, Task>()
+      members.set(t.contactId, task)
+      accounts.set(acct, members)
+    }
     const related = contacts.get(person) || []
     related.push(task)
     contacts.set(person, related)

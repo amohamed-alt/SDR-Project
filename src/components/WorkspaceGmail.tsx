@@ -6,6 +6,7 @@ import { calendarOrganizer, type CalendarOrganizerId } from "@/lib/calendar-orga
 import { withSender, type DraftSet, type OutreachLanguage } from "@/lib/outreach-copy";
 import { repHeaders, type ManagerMode } from "@/lib/rep-view";
 import { canInvite, gmailCompose, schedulerEmail } from "@/lib/workspace-scheduler";
+import { hasTaskContact } from "@/lib/work-contact";
 import type { WorkspaceTask } from "@/lib/workspace-task-types";
 import { ctaHeaders, type CtaReceipt } from "@/lib/cta-test";
 import { repairMailLog, type MailReceipt, type ReceiptUpdate } from "@/lib/mail-repair";
@@ -275,7 +276,7 @@ function GmailAction({ task, draft, lang="en", managerMode, onPending, onSent, o
     {error&&<small role="alert" className={ui.warning}>{error}</small>}
   </div>;
   if (status === undefined) return <small>Checking Gmail…</small>;
-  if (!task.companyId || !canInvite(task,task.owner,task.contactId,task.email)) return <small>Check the contact, company and task ownership in HubSpot.</small>;
+  if (!hasTaskContact(task) || !canInvite(task,task.owner,task.contactId,task.email)) return <small>Check the contact, email and task ownership in HubSpot.</small>;
   const selectSender=own&&rep&&(task.owner==="daniel"||task.owner==="marita")&&<div className={styles.sender}>
     <label>From
       <select aria-label="Email sender" value={sender} disabled={disabled||busy||reviewing||verifying}

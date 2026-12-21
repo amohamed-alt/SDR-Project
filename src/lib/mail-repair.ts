@@ -1,6 +1,7 @@
 import { repHeaders, type ManagerMode } from "./rep-view.ts";
 import type { WorkspaceTask } from "./workspace-task-types.ts";
 import { channelBlocked } from "./channel-preferences.ts";
+import { hasTaskContact } from "./work-contact.ts";
 
 export type MailReceipt = NonNullable<WorkspaceTask["mailReceipt"]>;
 export type ReceiptUpdate = (task:WorkspaceTask,receipt:MailReceipt)=>void;
@@ -9,7 +10,7 @@ export function mailToCheck(tasks:readonly WorkspaceTask[],owner:WorkspaceTask["
  if(mode==="simulate")return [];
  const seen=new Set<string>();
  return tasks.filter(task=>{
-  if(task.owner!==owner||!task.contactId||!task.companyId||!task.id||task.workspaceStop||
+  if(task.owner!==owner||!hasTaskContact(task)||!task.id||task.workspaceStop||
      channelBlocked(task,"email")||!["NOT_STARTED","IN_PROGRESS","WAITING","DEFERRED"].includes(task.status)||
      !task.mailReceipt||!["review","retry","uncertain"].includes(task.mailReceipt)||seen.has(task.id))return false;
   seen.add(task.id);

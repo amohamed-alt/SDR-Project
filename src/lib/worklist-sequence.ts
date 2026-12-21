@@ -53,7 +53,7 @@ export function channelStatus(task: WorkspaceTask, history: WorklistHistory, cha
 
 function canReach(task: WorkspaceTask, c: MessageStep) {
   if (channelBlocked(task, c)) return false
-  if (c === 'email') return !!task.email && !task.mailReceipt && !task.contactOnly
+  if (c === 'email') return !!task.email && !task.mailReceipt && hasWorkContact(task)
   if (c === 'whatsapp') return task.whatsappOptIn && !!maqsamPhone(task.phone, task.country)
   return safeLinkedInProfileUrl(task.linkedin).startsWith('https://www.linkedin.com/in/')
 }

@@ -22,7 +22,7 @@ import { exampleDraft } from '@/lib/example-draft'
 import { formSummary, productReview, possibleRepeats } from '@/lib/inbound-evidence'
 import { marketTime } from '@/lib/market-time'
 import { maqsamPhone } from '@/lib/maqsam-phone'
-import { reviewTaskNote } from '@/lib/prep-eligibility'
+import { canPrepare, reviewTaskNote } from '@/lib/prep-eligibility'
 import { sharedNumber } from '@/lib/queue-capacity'
 import { invitationHeld, reviewHold, replyKinds, replyLabels, type ReplyKind } from '@/lib/reply-options'
 import { summarizeTrials, type Trials } from '@/lib/trial-sequence'
@@ -69,7 +69,10 @@ export function ContactTools(props: Props) {
     !hasTaskContact(task)
   )
     return <p>Check this task, owner and linked contact in HubSpot.</p>
-  if (session.preview && task.contactOnly) return <p>Contact only · No linked company to research.</p>
+  if (session.preview && task.contactOnly)
+    return <p>{session.ai && canPrepare(task)
+      ? 'Use Research & Personalize on the contact profile. Preview keeps HubSpot unchanged.'
+      : 'Contact only · No linked company details.'}</p>
   if (session.preview)
     return <WorkspaceAts task={task} canWork ai={session.ai} managerMode="simulate" onPending={props.lock} />
   return (
@@ -355,7 +358,7 @@ function Tools({
                 onPause={!paused ? () => void pause(true, false) : undefined}
                 onLocal={canDraftEmail && !progress.connected ? () => void prepare('local') : undefined}
                 onDraft={
-                  canDraftEmail && session.ai && !task.contactOnly && !progress.connected ? () => void prepare('ai') : undefined
+                  canDraftEmail && session.ai && (!task.contactOnly || canPrepare(task)) && !progress.connected ? () => void prepare('ai') : undefined
                 }
                 onEmail={canDraftEmail ? () => void prepare('sample') : undefined}
               />

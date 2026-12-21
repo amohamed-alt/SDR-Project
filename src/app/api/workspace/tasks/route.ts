@@ -2,6 +2,7 @@ import type { NextRequest } from "next/server";
 import { z } from "zod";
 import { contactCompanyId, crmId, cursor, ownerKey, taskApi, taskJson } from "@/lib/workspace-task-api";
 import { workspaceTasks } from "@/lib/workspace-tasks";
+import { currentTarget } from "@/lib/work-target";
 import { auditDelegation, repScope } from "@/lib/workspace-delegation";
 import { taskReadOwner } from "@/lib/workspace-task-scope";
 import { taskHiring } from "@/lib/task-hiring";
@@ -53,7 +54,8 @@ export function POST(req:NextRequest) {
     const scope = repScope(req,actor,data.action);
     if (!scope || scope.preview) return taskJson({error:"Select a rep and switch to live mode."},403);
     auditDelegation(actor,scope,data.action,req);
-    if(data.action==="nextCall")return taskJson(await workspaceTasks.nextCall(scope.owner,data));
+    if(data.action==="nextCall")return taskJson(await workspaceTasks.nextCall(scope.owner,
+      await currentTarget(scope.owner,data,workspaceTasks.get)));
     return taskJson(data.action==="complete" ? await workspaceTasks.complete(scope.owner,data.taskId,data.expectedDue)
       : await workspaceTasks.reschedule(scope.owner,data.taskId,data.expectedDue,data.due));
   });

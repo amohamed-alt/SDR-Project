@@ -9,9 +9,10 @@ import { checkMailRecipient, requireVerifiedMailbox } from "./workspace-verifica
 import { FollowupTaskError } from "./rm-task-journal.ts";
 import { openWorkspace, sealWorkspace } from "./workspace-sealed.ts";
 import { SDR_OWNERS, type SdrKey } from "./sdr-owners.ts";
-import {mailFileName,readReviewTicket,sealReviewTarget} from "./mail-review-ref.ts";
+import {mailFileName,readReviewTicket,sealReviewTarget,validMailTarget} from "./mail-review-ref.ts";
 import type {EmailCheck} from "./workspace-email-log.ts";
 import { channelBlocked } from "./channel-preferences.ts";
+import { hasWorkContact } from "./work-contact.ts";
 import type { WorkspaceTask, WorkspaceTasksResponse } from "./workspace-task-types.ts";
 
 export const gmailCookie = "sdr_gmail_grant";
@@ -173,10 +174,17 @@ type Target=Pick<Message,"taskId"|"contactId"|"companyId">;
 const logContext=(owner:SdrKey,taskId:string,r:Delivery)=>JSON.stringify(["gmail-log",owner,taskId,r.contact,r.fingerprint,r.messageId,r.sentAt]);
 const trialKey=(t:WorkspaceTask)=>sha([t.owner,t.id,t.contactId,t.companyId,t.phone].join("|"));
 const receiptPath=(owner:SdrKey,taskId:string)=>join(dir(),mailFileName(owner,taskId));
+// A contact-only send remains visible after research links the company.
+// Never transfer a company-bound receipt to another company or contact.
+function matchesReceipt(row:Delivery,owner:SdrKey,target:Target){
+  return (row.owner===undefined||row.owner===owner) && validMailTarget(target) &&
+    (row.contact===sha([target.contactId,target.companyId].join("/")) ||
+     (target.companyId!=="" && row.contact===sha([target.contactId,""].join("/"))));
+}
 export async function gmailSentAt(owner:SdrKey,taskId:string,contactId:string,companyId:string):Promise<string|null> {
   try {
     const receipt:Delivery=JSON.parse(await readFile(/* turbopackIgnore: true */ receiptPath(owner,taskId),"utf8"));
-    return (!receipt.owner||receipt.owner===owner) && receipt.contact===sha([contactId,companyId].join("/")) && receipt.messageId &&
+    return matchesReceipt(receipt,owner,{taskId,contactId,companyId}) && receipt.messageId &&
       receipt.sentAt && Number.isFinite(Date.parse(receipt.sentAt)) ? receipt.sentAt : null;
   } catch(e) {
     if ((e as NodeJS.ErrnoException).code==="ENOENT") return null;
@@ -192,7 +200,7 @@ type MailDeps = {
 async function receiptFor(owner:SdrKey,target:Target){
   try{
     const row:Delivery=JSON.parse(await readFile(/* turbopackIgnore: true */ receiptPath(owner,target.taskId),"utf8"));
-    if((row.owner!==undefined&&row.owner!==owner)||row.contact!==sha([target.contactId,target.companyId].join("/")))return null;
+    if(!matchesReceipt(row,owner,target))return null;
     return row;
   }catch(error){
     if((error as NodeJS.ErrnoException).code==="ENOENT")return null;
@@ -217,7 +225,7 @@ export async function deliveryStatus(owner:SdrKey,target:Target){
 // read a mailbox or expose a message, message ID, sender, grant or sealed log.
 export async function withMailReceipts(page:WorkspaceTasksResponse):Promise<WorkspaceTasksResponse>{
   const tasks=await Promise.all(page.tasks.map(async(task):Promise<WorkspaceTask>=>{
-    if(task.owner!==page.owner||!task.insights||!task.contactId||!task.companyId||
+    if(task.owner!==page.owner||!hasWorkContact(task)||
        task.workspaceStop||channelBlocked(task,"email")||
        !["NOT_STARTED","IN_PROGRESS","WAITING","DEFERRED"].includes(task.status))return task;
     const receipt=await deliveryStatus(task.owner,{
@@ -233,7 +241,8 @@ type CheckedMail=Parameters<MailDeps["log"]>[0];
 function openPending(owner:SdrKey,target:Target,row:Delivery):CheckedMail{
   if(!row.messageId||!row.sentAt||receiptState(row)!=="retry"||!row.pendingLog)throw conflict();
   const m=openWorkspace(logContext(owner,target.taskId,row),row.pendingLog) as Message;
-  if(m.taskId!==target.taskId||m.contactId!==target.contactId||m.companyId!==target.companyId||
+  if(m.taskId!==target.taskId||m.contactId!==target.contactId||(m.companyId!==""&&m.companyId!==target.companyId)||
+    row.contact!==sha([m.contactId,m.companyId].join("/"))||
     sha([m.contactId,m.companyId,rawMail(m)].join("|"))!==row.fingerprint)throw conflict();
   return {...m,owner,messageId:row.messageId,sentAt:row.sentAt};
 }
@@ -275,7 +284,7 @@ export async function sendGmail(owner:SdrKey, manager:boolean, m:Message, deps:M
   const grant=c && await readGrant(c);
   if (!c || !grant || (manager && c.owner!=="abdullah" && !grant.delegated) || m.from!==c.email || m.confirm!==true)
     throw new FollowupTaskError("Connect the correct Gmail account and check sender permissions.",403);
-  if (![m.taskId,m.contactId,m.companyId].every(id=>/^[1-9]\d{0,19}$/.test(id)) ||
+  if (!validMailTarget(m) ||
       !m.body.trim() || !m.subject.trim() || /[\r\n\0]/.test(m.subject+m.to+m.from))
     throw new FollowupTaskError("Check the recipient and message.",400);
   if (privateBriefText(m.subject) || privateBriefText(m.body))
@@ -287,7 +296,14 @@ export async function sendGmail(owner:SdrKey, manager:boolean, m:Message, deps:M
   let prior:Delivery|undefined;
   try { prior=JSON.parse(await readFile(/* turbopackIgnore: true */ path,"utf8")); }
   catch(e) { if ((e as NodeJS.ErrnoException).code!=="ENOENT") throw conflict(); }
-  if (prior && (prior.fingerprint!==fingerprint || !prior.messageId || !prior.sentAt)) throw conflict();
+  if (prior && (!matchesReceipt(prior,owner,m) || !prior.messageId || !prior.sentAt)) throw conflict();
+  if (prior && prior.fingerprint!==fingerprint) {
+    // A linked worklist may resubmit an already sent contact-only email.
+    // Recover the original sealed payload, never rewrite its associations.
+    if (!m.companyId || prior.contact!==sha([m.contactId,""].join("/")) ||
+        prior.fingerprint!==sha([m.contactId,"",raw].join("|"))) throw conflict();
+    return retryGmailLog(owner,m,deps.log);
+  }
   const result:Delivery=prior||{fingerprint,owner,startedAt:new Date().toISOString(),contact:sha([m.contactId,m.companyId].join("/"))};
   if (!prior) {
     const verdict=await requireVerifiedMailbox(m.to,v=>deps.onVerification?.(current,v)??Promise.resolve());

@@ -13,6 +13,7 @@ import type { WorkSession } from './Gate'
 import s from './ContactPrep.module.css'
 
 export type Generation = Partial<NewsResult> & {
+  companyResolution?: { name: string; domain: string; state: string; researchDomain?: string }
   opportunity?: string
   intelligence?: PersonalizeEvidence & { news: NewsResult }
   draft: DraftSet
@@ -42,7 +43,7 @@ export type Prep = NonNullable<ReturnType<typeof useContactPrep>>
 
 // Shared by the inspector and the outreach dialog. An implicit first row, a
 // hidden tab and a quick pass through the list never trigger a paid request.
-export function useContactPrep(session: WorkSession, task: WorkspaceTask | undefined, selected: boolean, automatic: boolean) {
+export function useContactPrep(session: WorkSession, task: WorkspaceTask | undefined, selected: boolean, automatic: boolean, linkedFrom?: WorkspaceTask) {
   const [lang, setLang] = useState<OutreachLanguage>('en')
   const [meeting, setMeeting] = useState(true)
   const [paused, setPaused] = useState(false)
@@ -51,10 +52,13 @@ export function useContactPrep(session: WorkSession, task: WorkspaceTask | undef
   const [entries, save] = useState<Entry[]>([])
   const id = task?.id
   const [requestKey, requestResearch] = useState('')
-  const keyFor = (language: OutreachLanguage) => task ? JSON.stringify([
-    session.actor, session.owner, task.id, task.contactId, task.companyId, task.subject, task.context,
-    task.firstName, task.lastName, task.title, task.company, task.domain, task.country, task.industry,
-    task.lastContacted, task.trials, task.hiring, task.ats, task.recruiting, task.form, language,
+  // Keep the prepared pack through this exact verified transition only. New
+  // requests still carry the current IDs. A fresh CRM snapshot gets a new key.
+  const source = linkedFrom ?? task
+  const keyFor = (language: OutreachLanguage) => task && source ? JSON.stringify([
+    session.actor, session.owner, task.id, task.contactId, source.companyId, task.subject, task.context,
+    task.firstName, task.lastName, task.title, task.email, source.company, source.domain, source.country, source.industry,
+    task.lastContacted, task.trials, source.hiring, source.ats, source.recruiting, task.form, language,
   ]) : ''
   const key = keyFor(lang)
   const entry = entries.find((e) => e.key === key)
@@ -200,6 +204,9 @@ export function ContactBrief({ task, prep, choose, compact, source, channel }: {
       {hook && <p className={s.hook} dir="auto">{hook}</p>}
       {brief?.question && !compact && !preview && <p dir="auto">{brief.question}</p>}
       {brief?.basis && <small dir="auto">{brief.basis}</small>}
+      {result?.companyResolution?.researchDomain && <small>
+        Possible site · <bdi>{result.companyResolution.researchDomain}</bdi> · Verify before use
+      </small>}
       {news && url && <a href={url} target="_blank" rel="noreferrer">
         <ArrowUpRight size={13}/><span dir="auto">{news.title}</span> · {news.date}
       </a>}

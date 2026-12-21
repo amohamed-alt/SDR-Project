@@ -7,6 +7,9 @@ const cipherPattern=/^[\w-]{16}\.[\w-]{22}\.[\w-]+$/;
 const ticketContext="manager-mail-check-v1";
 const ttl=15*60000;
 type Link={taskId:string;companyId:string;contactId:string};
+const validId=(id:string)=>typeof id==="string"&&/^[1-9]\d{0,19}$/.test(id);
+export const validMailTarget=(link:Link)=>validId(link.taskId)&&validId(link.contactId)&&
+  (link.companyId===""||validId(link.companyId));
 type RecordFields={
   owner?:unknown;contact?:unknown;messageId?:unknown;sentAt?:unknown;fingerprint?:unknown;
   pendingLog?:unknown;logged?:unknown;reviewPointer?:unknown;
@@ -48,7 +51,7 @@ export function readReviewTicket(token:string,now=Date.now()){
     if(!row.reviewPointer||typeof row.reviewPointer!=="string"||row.logged===true||stamp(r.name,row)!==r.hash)
       throw Error("Receipt changed");
     const link=openWorkspace(context(r.name,row),row.reviewPointer) as Link;
-    if(![link.taskId,link.contactId,link.companyId].every(id=>typeof id==="string"&&/^[1-9]\d{0,19}$/.test(id))||
+    if(!validMailTarget(link)||
        typeof row.owner!=="string"||!Object.hasOwn(SDR_OWNERS,row.owner)||
        mailFileName(row.owner as SdrKey,link.taskId)!==r.name||hash([link.contactId,link.companyId].join("/"))!==row.contact)
       throw Error("Receipt links changed");

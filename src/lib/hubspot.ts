@@ -711,6 +711,14 @@ export async function searchPhoneContacts(filters:SearchFilter[]){
   return page.results.map(r=>r.id);
 }
 
+// Only called for a verified contact with zero company associations. Use
+// default associations so an existing primary can never be overwritten.
+export async function associateWorkCompanyOnce(contactId:string,companyId:string) {
+  if (![contactId,companyId].every(id=>/^[1-9]\d{0,19}$/.test(id))) throw Error("Invalid company link");
+  await hubspotRequest("/crm/v4/objects/contacts/"+contactId+"/associations/default/companies/"+companyId,
+    {method:"PUT"},0);
+}
+
 export function primaryContactCompanyType(){
   return cachedReference("contact-primary-company-type",async()=>{
     const data=await hubspotRequest<{results:Array<{category:string;typeId:number}>}>("/crm/v4/associations/contacts/companies/labels");
