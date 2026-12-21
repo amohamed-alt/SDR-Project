@@ -4,6 +4,7 @@ import { useRef, useState } from 'react'
 import type { WorkSession } from '@/app/worklist/Gate'
 import { readGeneration } from '@/app/worklist/ContactPrep'
 import { type WorkspaceTask } from '@/lib/workspace-task-types'
+import { hasTaskContact, hasWorkContact } from '@/lib/work-contact'
 import {
   type OutreachLanguage,
   type DraftSet,
@@ -64,12 +65,11 @@ export function ContactTools(props: Props) {
     session.owner !== task.owner ||
     (session.actor !== 'manager' && session.actor !== task.owner) ||
     !['NOT_STARTED', 'IN_PROGRESS', 'WAITING', 'DEFERRED'].includes(task.status) ||
-    task.ownershipConflict ||
     !task.id ||
-    !task.contactId ||
-    !task.companyId
+    !hasTaskContact(task)
   )
     return <p>Check this task, owner and linked contact in HubSpot.</p>
+  if (session.preview && task.contactOnly) return <p>Contact only · No linked company to research.</p>
   if (session.preview)
     return <WorkspaceAts task={task} canWork ai={session.ai} managerMode="simulate" onPending={props.lock} />
   return (
@@ -125,7 +125,7 @@ function Tools({
   const repeatForm = !!task.form && possibleRepeats(siblings ?? []).has(task.contactId)
   const shared = sharedNumber(task, siblings)
   const allow = !uncertain && !reviewLocked && !recovery && !checkProduct && !reviewTaskNote(task)
-  const calendar = allow && !holdInvite && !returned && !channelBlocked(task, 'email') && !!task.email
+  const calendar = !task.contactOnly && allow && !holdInvite && !returned && !channelBlocked(task, 'email') && !!task.email
   const draftable = allow && !paused && !returned && openDraft
   const headers = { 'Content-Type': 'application/json', ...session.headers }
   const ids = { taskId: task.id, companyId: task.companyId, contactId: task.contactId }
@@ -209,7 +209,9 @@ function Tools({
       }
       setMessage(
         value
-          ? 'Outreach paused for this contact across your tasks for this company.'
+          ? task.contactOnly
+            ? 'Outreach paused across your contact-only tasks for this person.'
+            : 'Outreach paused for this contact across your tasks for this company.'
           : 'Outreach resumed after review.'
       )
       if (attribute && value && response !== 'unknown')
@@ -307,7 +309,7 @@ function Tools({
       !demoReview ||
       repeatForm ||
       related ||
-      (task.insights && history?.contact !== 'none') ||
+      (hasWorkContact(task) && history?.contact !== 'none') ||
       (via === 'whatsapp' && (!maqsamPhone(task.phone, task.country) || shared)) ||
       task.mailReceipt
     )
@@ -353,7 +355,7 @@ function Tools({
                 onPause={!paused ? () => void pause(true, false) : undefined}
                 onLocal={canDraftEmail && !progress.connected ? () => void prepare('local') : undefined}
                 onDraft={
-                  canDraftEmail && session.ai && !progress.connected ? () => void prepare('ai') : undefined
+                  canDraftEmail && session.ai && !task.contactOnly && !progress.connected ? () => void prepare('ai') : undefined
                 }
                 onEmail={canDraftEmail ? () => void prepare('sample') : undefined}
               />
@@ -506,7 +508,7 @@ function Tools({
               </button>
             </div>
           )}
-          {task.insights && <ContactHistory history={history} unknown={task.kind === 'unknown'} />}
+          {hasWorkContact(task) && <ContactHistory history={history} unknown={task.kind === 'unknown'} contactOnly={task.contactOnly} />}
           {shared && (
             <p role="note" aria-label="Shared number" className={local.notice}>
               Another contact shares this number. Verify the recipient before calling or using WhatsApp.

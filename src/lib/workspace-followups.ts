@@ -1,11 +1,12 @@
 import {createHash} from "node:crypto";
 import {createJournaledTask,FollowupTaskError} from "./rm-task-journal.ts";
 import {copyTrials} from "./workspace-trials.ts";
+import {hasWorkContact} from "./work-contact.ts";
 import {SDR_OWNERS,type SdrKey} from "./sdr-owners.ts";
 import type {WorkspaceTask} from "./workspace-task-types.ts";
 import {nextObjectId} from "./workspace-task-page.ts";
 
-type Crm=Pick<typeof import("./hubspot.ts"),"completeTaskOnce"|"createFollowupTaskOnce"|"readAssociations"|"batchRead">;
+type Crm=Pick<typeof import("./hubspot.ts"),"completeTaskOnce"|"createFollowupTaskOnce"|"readAssociations"|"batchRead"|"confirmEmptyHistory">;
 type Deps={crm:Crm;directory:string;trialDirectory?:string;
  get:(owner:SdrKey,id:string)=>Promise<WorkspaceTask|null>;
  done:(owner:SdrKey,id:string)=>Promise<boolean>};
@@ -52,34 +53,36 @@ export async function planCall({crm,get,directory,trialDirectory,done}:Deps,owne
   const source=async()=>{
     const t=await get(owner,taskId);
     if(!t||t.owner!==owner||t.id!==taskId||t.companyId!==companyId||t.contactId!==contactId||
-      !open.includes(t.status)||
+      (!companyId&&!hasWorkContact(t))||!open.includes(t.status)||
       t.due!==expectedDue||t.doNotContact!==false||t.workspaceChannels?.call||t.ownershipConflict||t.trials?.wrong||t.trials?.exhausted||
       t.trials?.replied||!t.phone||t.type!=="CALL")throw new FollowupTaskError("Task, owner or contact changed. Refresh before scheduling.");
     return t;
   };
   const original=await source();
   const title=("Follow-up · Call · "+[original.firstName,original.lastName,original.company].filter(Boolean).join(" · ")).replace(/[<>\r\n]/g," ").slice(0,180).trim();
-  const payload={ownerId:SDR_OWNERS[owner].ownerId,contactId,companyId,dealId:"",dueAt:due,title,type:"CALL" as const};
-  // The card can show a company inferred from the contact. Require actual
-  // one-to-one task links, including when reusing a previous creation receipt.
+  const payload={ownerId:SDR_OWNERS[owner].ownerId,contactId,...(companyId?{companyId}:{}),dealId:"",dueAt:due,title,type:"CALL" as const};
+  // Verify the direct task links even on a retry. A missing batch source
+  // cannot establish that a contact-only task has no company association.
   const verifyLinks=async(ids:string[])=>{
-    const [linked,accounts]=await Promise.all([
-      crm.readAssociations("tasks","contacts",ids,strict),crm.readAssociations("tasks","companies",ids,strict),
+    const [linked,accountsVerified]=await Promise.all([
+      crm.readAssociations("tasks","contacts",ids,strict),
+      companyId ? crm.readAssociations("tasks","companies",ids,strict)
+        .then(accounts=>ids.every(id=>accounts.get(id)?.length===1&&accounts.get(id)?.[0]===companyId))
+        : Promise.all(ids.map(id=>crm.confirmEmptyHistory("tasks","companies",id))).then(results=>results.every(Boolean)),
     ]);
-    if(ids.some(id=>linked.get(id)?.length!==1||linked.get(id)?.[0]!==contactId||
-      accounts.get(id)?.length!==1||accounts.get(id)?.[0]!==companyId))
+    if(!accountsVerified||ids.some(id=>linked.get(id)?.length!==1||linked.get(id)?.[0]!==contactId))
       throw new FollowupTaskError("Review the task and company links before continuing.");
   };
   const verify=async(id:string)=>{
     const t=await get(owner,id);
     if(!t||id===taskId||t.id!==id||t.owner!==owner||t.type!=="CALL"||t.subject!==title||
-      !open.includes(t.status)||
+      (!companyId&&!hasWorkContact(t))||!open.includes(t.status)||
       t.contactId!==contactId||t.companyId!==companyId||t.due!==due||t.ownershipConflict||t.doNotContact!==false||t.workspaceChannels?.call||t.phone!==original.phone)
       throw new FollowupTaskError("Could not verify the next call. The current task stays open.",502);
     return {id};
   };
   const receipt=await createJournaledTask({
-    directory,key:"next-call:"+taskId,lockKey:"company:"+companyId,
+    directory,key:"next-call:"+taskId,lockKey:companyId?"company:"+companyId:"contact:"+contactId,
     payload:{...payload,expectedDue,phoneHash:createHash("sha256").update(original.phone).digest("hex")},
     check:async()=>{
       const current=await source();

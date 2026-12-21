@@ -1,5 +1,6 @@
 import { supportsTaskCall } from "./workspace-call-source.ts";
 import { channelBlocked } from './channel-preferences.ts'
+import { hasWorkContact } from './work-contact.ts'
 import { maqsamPhone } from './maqsam-phone.ts'
 import { safeLinkedInProfileUrl } from './linkedin-profile.ts'
 import { analyzeContact } from './worklist-assistant.ts'
@@ -22,7 +23,7 @@ export function callAttemptLabel(task: WorkspaceTask) {
   if (t?.exhausted || (t?.attempts ?? 0) >= 3) return '3 calls done'
   if (t?.attempts === 2) return '3rd call'
   if (t?.attempts === 1) return '2nd call'
-  if (task.kind === 'new' && task.lastContacted === '' && task.insights) return '1st call'
+  if (task.kind === 'new' && task.lastContacted === '' && hasWorkContact(task)) return '1st call'
   return 'Check history'
 }
 
@@ -52,7 +53,7 @@ export function channelStatus(task: WorkspaceTask, history: WorklistHistory, cha
 
 function canReach(task: WorkspaceTask, c: MessageStep) {
   if (channelBlocked(task, c)) return false
-  if (c === 'email') return !!task.email && !task.mailReceipt
+  if (c === 'email') return !!task.email && !task.mailReceipt && !task.contactOnly
   if (c === 'whatsapp') return task.whatsappOptIn && !!maqsamPhone(task.phone, task.country)
   return safeLinkedInProfileUrl(task.linkedin).startsWith('https://www.linkedin.com/in/')
 }

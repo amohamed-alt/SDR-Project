@@ -83,6 +83,24 @@ test("Only an accepted dial for the same task, owner, contact and destination ca
   assert.equal(acceptedDialTime(task,unsure.env),null);
 });
 
+test("a contact-only dial requires the current verified contact, no conflicting links and no stop",async t=>{
+  const {deps,env,requests}=mock(t);
+  const payload={...input,companyId:""};
+  const source={...task,companyId:"",insights:undefined,contactOnly:true,type:"TODO",subject:"Check in"};
+  const dial=(patch={},body=payload)=>dialWorkspaceTask(body,{...deps,lookup:async()=>({...source,...patch})});
+  for(const patch of [{contactOnly:undefined},{insights:true},{ownershipConflict:true},{ownershipReason:"Owner changed"},
+    {contactId:"77"},{companyId:"29",insights:true,contactOnly:undefined}])assert.equal(await dial(patch),"ownership");
+  assert.equal(await dial({},input),"ownership");
+  for(const patch of [{subject:"Follow-up · Wrong number · Check again"},{doNotContact:true},{workspaceChannels:{call:{}}},
+    {trials:{wrong:true}},{trials:{exhausted:true}},{workspaceStop:{}}])assert.equal(await dial(patch),"task");
+  assert.equal(requests.length,0);
+  assert.equal(await dial(),"accepted");
+  assert.equal(await dial(),"recent");
+  assert.equal(requests.length,1);
+  assert.equal(acceptedDialReceipt(source,env)?.referenceId,"synthetic-reference");
+  assert.equal(acceptedDialReceipt(task,env),null);
+});
+
 test("Cooldown reports the real remaining seconds and survives A → B → A with both exact receipts",async t=>{
   const start=Date.now();
   let now=start;

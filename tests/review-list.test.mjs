@@ -35,6 +35,8 @@ test("tab review exposes only task IDs, channels and deadlines for loaded, open 
  assert.equal(changes(),4);
  const result=rep([sample,sample,{...sample,owner:"marita"}]);
  assert.deepEqual(result,{available:true,items:[{id:"22",channel:"whatsapp",expiresAt:expires}]});
+ assert.deepEqual(rep([{...sample,companyId:"",contactOnly:true}]),result);
+ assert.equal(rep([{...sample,companyId:"",contactOnly:true,ownershipReason:"Reassigned"}]).items.length,0);
  assert.deepEqual(reviewList([sample],"daniel","live",now).items,[{id:"22",channel:"linkedin",expiresAt:expires}]);
  assert.equal(reviewList([sample],"daniel","simulate",now).items.length,0);
  assert.equal(reviewList([sample],"marita",undefined,now).items.length,0);

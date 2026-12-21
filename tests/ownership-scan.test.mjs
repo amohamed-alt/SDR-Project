@@ -7,6 +7,8 @@ import { scanOwnership } from "../src/lib/ownership-scan.ts";
 import { withOwnershipLock } from "../src/lib/ownership-lock.ts";
 import { SDR_OWNERS } from "../src/lib/sdr-owners.ts";
 import { createWorkspaceTaskStore } from "../src/lib/workspace-task-store.ts";
+import { hasWorkContact } from "../src/lib/work-contact.ts";
+import { getTrials, recordTrial, openReply, reviewedResume } from "../src/lib/workspace-trials.ts";
 
 const m=SDR_OWNERS.marita.ownerId,d=SDR_OWNERS.daniel.ownerId;
 const task=(owner=m)=>({hubspot_owner_id:owner,hs_task_status:"NOT_STARTED",hs_task_subject:"New account",
@@ -56,6 +58,94 @@ async function fixture(t) {
   const run=(mode="automatic",check=async()=>{})=>scanOwnership(crm,mode,check,dir);
   return {dir,rows,crm,edges,writes,pages,run};
 }
+
+async function unlinked(t,rep="marita"){
+  const f=await fixture(t);
+  f.rows.tasks[10]={...task(SDR_OWNERS[rep].ownerId),hs_task_type:"TODO"};
+  f.edges["contacts/companies"][21]=[];
+  f.edges["tasks/companies"][10]=[];
+  f.rows.contacts[21]={sdr_owner:SDR_OWNERS[rep].ownerId,company_id:"30",phone:"+12025550101"};
+  f.crm.searchWorkspacePage=async()=>({results:[{id:"10"}],total:1});
+  return {...f,store:createWorkspaceTaskStore(f.crm,f.dir,true)};
+}
+test("one verified person works without a company in both queues, even with a stale custom ID",async t=>{
+  for(const rep of ["marita","daniel"]){
+    const {store,rows,writes}=await unlinked(t,rep);
+    const page=await store.list(rep,"all");
+    for(const row of [page.tasks[0],await store.get(rep,"10"),await store.get(rep,"10",true)]){
+      assert.equal(row.contactOnly,true);
+      assert.equal(row.insights,undefined);
+      assert.equal(row.companyId,"");
+      assert.equal(row.ownershipReason,undefined);
+      assert.equal(row.contactId,"21");
+      assert.equal(row.phoneDetails[0].number,"+12025550101");
+      assert.equal(hasWorkContact(row),true);
+      assert.equal(hasWorkContact({...row,contactOnly:undefined}),false);
+      assert.equal(hasWorkContact({...row,companyId:"30"}),false);
+    }
+    rows.contacts[21].sdr_owner=null;
+    assert.equal((await store.get(rep,"10",true)).contactOnly,true);
+    rows.contacts[21].do_not_contact="true";
+    assert.equal((await store.get(rep,"10",true)).doNotContact,true);
+    assert.deepEqual(writes,[]);
+  }
+});
+
+test("unlinked task checks contact owner, other active queues and current links on every action",async t=>{
+  const {store,rows,edges,crm}=await unlinked(t);
+  const get=()=>store.get("marita","10",true);
+  rows.contacts[21].sdr_owner=d;
+  assert.equal((await get()).ownershipConflict,true);
+  Object.assign(rows.contacts[21],{sdr_owner:"",hubspot_owner_id:d});
+  assert.equal(hasWorkContact(await get()),false);
+  rows.contacts[21].hubspot_owner_id=m;
+  rows.tasks[11]=task(d);
+  edges["contacts/tasks"][21]=["10","11"];
+  assert.equal((await store.get("marita","10")).ownershipConflict,true);
+  rows.tasks[11].hs_task_status="COMPLETED";
+  assert.equal(hasWorkContact(await get()),true);
+  edges["contacts/tasks"][21]=["11"];
+  assert.equal(hasWorkContact(await get()),false);
+  edges["contacts/tasks"][21]=["10"];
+  edges["tasks/contacts"][10]=["21","22"];
+  assert.equal(hasWorkContact(await get()),false);
+  edges["tasks/contacts"][10]=["21"];
+  edges["contacts/companies"][21]=["30","31"];
+  assert.equal(hasWorkContact(await get()),false);
+  edges["contacts/companies"][21]=["31"];
+  assert.equal(hasWorkContact(await get()),false);
+  edges["contacts/companies"][21]=["30"];
+  rows.companies[30].sdr_owner=m;
+  const linked=await get();
+  assert.equal(linked.companyId,"30");
+  assert.equal(linked.contactOnly,undefined);
+  assert.equal(hasWorkContact(linked),true);
+  const read=crm.readAssociations;
+  crm.readAssociations=async(a,b,...rest)=>b==="companies"?new Map():read(a,b,...rest);
+  crm.confirmEmptyHistory=async()=>false;
+  assert.equal(hasWorkContact(await get()),false);
+  rows.tasks[10].hubspot_owner_id=d;
+  assert.equal(await get(),null);
+});
+
+test("unlinked call attempts and reply holds persist without crossing contacts, owners or company links",async t=>{
+  const {store,dir}=await unlinked(t);
+  const row=await store.get("marita","10");
+  const event={kind:"no_answer",at:Date.now()-1000,id:"121"};
+  await recordTrial(row,event,dir);
+  await recordTrial(row,event,dir);
+  assert.equal((await getTrials(row,dir)).attempts,1);
+  const at=await openReply(row,dir);
+  assert.ok(at);
+  assert.equal((await getTrials({...row,id:"20"},dir)).replied,true);
+  for(const change of [{contactId:"22"},{companyId:"30",contactOnly:undefined},{owner:"daniel"}]){
+    const trials=await getTrials({...row,...change},dir);
+    assert.equal(trials.replied,false);
+    assert.equal(trials.attempts,0);
+  }
+  assert.equal(await reviewedResume(row,{reviewedAt:at},"rep",dir),true);
+  assert.equal((await getTrials(row,dir)).replied,false);
+});
 
 test("a read-only scan follows contact primary even without a task company and never exports personal fields",async t=>{
   const f=await fixture(t);

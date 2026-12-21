@@ -17,7 +17,8 @@ const fake={
   "workspace-tasks": 'export const workspaceTasks={list:async owner=>({owner,tasks:[],total:0,after:null}),complete:async(owner,id)=>({owner,id}),'+
     'reschedule:async(owner,taskId,expectedDue,due)=>({owner,taskId,expectedDue,due}),online:async(owner,after)=>({owner,after})};'+
     'export const getWorkspaceTask=async(owner,id,beforeDial)=>({owner:id==="2"?"marita":owner,id,company:"Example",'+
-    'contactId:"3",companyId:"8",insights:beforeDial===true,type:id==="9"?"EMAIL":"CALL",trials:id==="10"?{replied:true}:undefined,status:"NOT_STARTED",phone:"+12025550125",email:"",doNotContact:false});',
+    'contactId:"3",...(id==="213"?{companyId:"",contactOnly:beforeDial===true}:{companyId:"8",insights:beforeDial===true}),'+
+    'type:id==="9"?"EMAIL":"CALL",trials:id==="10"?{replied:true}:undefined,status:"NOT_STARTED",phone:"+12025550125",email:"",doNotContact:false});',
   "hubspot":"export const activityIds=async()=>[];",
   "worklist-status":"export const readWorklistStatus=async(owner,taskId)=>({owner,taskId}),updateWorklistStatus=async(owner,taskId)=>({owner,taskId});",
   "worklist-note":"export const saveWorklistNote=async(owner,input)=>({owner,taskId:input.taskId});",
@@ -96,9 +97,10 @@ test("contact notes require explicit confirmation and an authenticated live rep 
   assert.equal((await save(rep,live)).status,403);
   assert.equal((await save(manager,sim)).status,403);
   assert.equal((await save(manager,{})).status,403);
-  for (const bad of [{owner:"marita"},{confirm:false},{body:" "},{body:"a".repeat(4001)},{companyId:""},{contactId:"01"}])
+  for (const bad of [{owner:"marita"},{confirm:false},{body:" "},{body:"a".repeat(4001)},{companyId:"0"},{companyId:undefined},{contactOnly:true},{contactId:"01"}])
     assert.equal((await save(rep,{},bad)).status,400);
   assert.deepEqual(await (await save(rep,{})).json(),{owner:"daniel",taskId:"1"});
+  assert.deepEqual(await (await save(rep,{},{companyId:""})).json(),{owner:"daniel",taskId:"1"});
   assert.deepEqual(await (await save(manager,scope("live","marita"))).json(),{owner:"marita",taskId:"1"});
   assert.ok(logs.some(([,entry])=>entry.owner==="marita"&&entry.mode==="live"&&entry.action==="note"));
   assert.ok(!JSON.stringify(logs).includes(note.body));
@@ -273,6 +275,18 @@ test("a live manager call needs the explicit dial confirmation and an exact curr
   assert.equal(calls.length,1);
   assert.equal(calls[0].get("email"),"rep@example.org");
   assert.equal(calls[0].get("phone"),"12025550125");
+});
+
+test("contact-only dispatch is bound to the server's current task, contact and session",async t=>{
+  const {manager,calls}=await setup(t);
+  const input={...bodies.call,taskId:"213",companyId:""};
+  for(const patch of [{contactId:"5"},{companyId:"8"},{taskId:"1"},{companyId:undefined}])
+    assert.equal((await post("call",manager,dial,{...input,...patch})).status,409);
+  assert.equal((await post("call",manager,dial,{...input,contactOnly:true})).status,400);
+  assert.equal(calls.length,0);
+  assert.equal((await post("call",manager,dial,input)).status,200);
+  assert.equal((await post("call",manager,dial,input)).status,429);
+  assert.equal(calls.length,1);
 });
 
 test("Only live sessions can check accepted calls, scoped to a rep without dialing again",async t=>{

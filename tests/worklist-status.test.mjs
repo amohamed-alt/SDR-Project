@@ -17,7 +17,7 @@ function fixture() {
     batchRead:async(kind,ids,fields)=>{
       assert.equal(kind,"contacts");
       assert.deepEqual(ids,["20"]);
-      assert.deepEqual(fields,["sdr_owner","hs_lead_status"]);
+      assert.deepEqual(fields,["sdr_owner","hs_lead_status",...(task.contactOnly?["hubspot_owner_id","associatedcompanyid"]:[])]);
       return [contact];
     },
     setContactLeadStatusOnce:async(id,status)=>{
@@ -109,4 +109,29 @@ test("same-value confirmation performs no redundant PATCH",async()=>{
   task.leadStatus=contact.properties.hs_lead_status="NEW";
   assert.equal((await save({expectedStatus:"NEW"})).verified,true);
   assert.equal(writes.length,0);
+});
+
+test("a verified contact-only task can change status without a company, including an unassigned contact",async()=>{
+  for (const sdr of [SDR_OWNERS.daniel.ownerId,null]) {
+    const {task,contact,read,save,writes}=fixture();
+    Object.assign(task,{companyId:"",contactOnly:true,insights:undefined,companyLeadStatus:undefined});
+    contact.properties.sdr_owner=sdr;
+    assert.equal((await read()).status,"");
+    assert.equal((await save()).verified,true);
+    assert.deepEqual(writes,[["20","NEW"]]);
+  }
+});
+
+test("contact-only status refuses stale account links, restrictions and reassignment",async()=>{
+  for (const [fields,props] of [
+    [{contactOnly:undefined},{}],[{doNotContact:true},{}],[{ownershipReason:"Conflict"},{}],
+    [{},{associatedcompanyid:"19"}],[{},{sdr_owner:SDR_OWNERS.marita.ownerId}],
+    [{},{sdr_owner:null,hubspot_owner_id:SDR_OWNERS.marita.ownerId}],
+  ]) {
+    const {task,contact,save,writes}=fixture();
+    Object.assign(task,{companyId:"",contactOnly:true,insights:undefined,companyLeadStatus:undefined},fields);
+    Object.assign(contact.properties,props);
+    await assert.rejects(save(),{status:409});
+    assert.deepEqual(writes,[]);
+  }
 });

@@ -1,7 +1,7 @@
 import type { NextRequest } from 'next/server'
 import { z } from 'zod'
 import { repApi } from '@/lib/workspace-delegation'
-import { crmId, taskJson } from '@/lib/workspace-task-api'
+import { contactCompanyId, crmId, taskJson } from '@/lib/workspace-task-api'
 import { getWorkspaceTask } from '@/lib/workspace-tasks'
 import { createWorklistFollowup } from '@/lib/worklist-followup'
 import * as crm from '@/lib/hubspot'
@@ -12,7 +12,7 @@ const form = z
   .object({
     taskId: crmId,
     contactId: crmId,
-    companyId: crmId,
+    companyId: contactCompanyId,
     expectedDue: z.union([z.iso.datetime(), z.literal('')]),
     due: z.iso.datetime({ precision: 3 }),
     type: z.enum(['Call', 'Email', 'LinkedIn', 'WhatsApp']),

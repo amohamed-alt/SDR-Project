@@ -30,11 +30,11 @@ async function setup(t,source=task){
   const crm={
     async getPropertyDefinitions(_type,names){return names.map(name=>({name,type:"string"}));},
     async activityLink(_type,to){return to==="contacts"?7:8;},
-    async activityIds(_from,_id,to){return to==="contacts"?[task.contactId]:to==="companies"?[task.companyId]:[];},
+    async activityIds(_from,_id,to){return to==="contacts"?[task.contactId]:to==="companies"&&source.companyId?[source.companyId]:[];},
     async batchRead(){return [];},
     async createActivityOnce(type,properties,links){
       const result={type,id:"999",properties,links,associations:{
-        contacts:{results:[{id:task.contactId}]},companies:{results:[{id:task.companyId}]},
+        contacts:{results:[{id:task.contactId}]},...(source.companyId?{companies:{results:[{id:source.companyId}]}}:{}),
       }};
       writes.push(result);
       return result;
@@ -52,12 +52,12 @@ async function setup(t,source=task){
     return logVerifiedCall(owner,current,final,{crm,lookup,directory});
   };
   async function dial(response={message:"success",call:{referenceId:row.referenceId}}){
-    const result=await dialWorkspaceTask({owner:task.owner,taskId:task.id,contactId:task.contactId,companyId:task.companyId,phone:"+"+row.phone},
+    const result=await dialWorkspaceTask({owner:task.owner,taskId:task.id,contactId:task.contactId,companyId:source.companyId,phone:"+"+row.phone},
       {actor:()=>task.owner,lookup,fetchImpl:async()=>Response.json(response)});
     now=started+60_000;
     return result;
   }
-  return {writes,dispatched,dial,file:join(directory,"daniel.dial"),setTime:value=>{now=value;},
+  return {crm,writes,dispatched,dial,file:join(directory,"daniel.dial"),setTime:value=>{now=value;},
     status:events=>callStatus(task.owner,task.id,{crm,lookup,providerCalls:async()=>events}),
     reconcile:(changes={},current=source)=>reconcileProviderCall({...row,...changes},{lookup:async()=>current,log})};
 }
@@ -99,6 +99,34 @@ test("Maqsam reconciliation on a linked to-do records one verified call and tria
   assert.equal(x.writes.length,1);
   assert.equal(x.writes[0].type,"calls");
   assert.equal((await getTrials(source)).connected,true);
+});
+
+test("contact-only dial, provider match and trial survive duplicate delivery without a company association",async t=>{
+  const source={...task,companyId:"",contactOnly:true,insights:undefined,type:"EMAIL"};
+  const x=await setup(t,source);
+  assert.equal(await x.dial(),"accepted");
+  assert.deepEqual(await x.status([row]),{status:"pending",outcome:"connected"});
+  assert.equal(await x.reconcile({},task),false);
+  assert.equal(await x.reconcile(),true);
+  assert.equal(await x.reconcile(),true);
+  assert.deepEqual(x.writes.map(w=>w.links),[[{id:source.contactId,typeId:7}]]);
+  assert.equal((await getTrials(source)).connected,true);
+});
+
+test("a native wrong-number outcome on a contact-only task holds repeat calls even after a status refresh",async t=>{
+  const source={...task,companyId:"",contactOnly:true,insights:undefined};
+  const x=await setup(t,source);
+  assert.equal(await x.dial(),"accepted");
+  x.crm.activityIds=async()=>["801"];
+  x.crm.batchRead=async()=>[{id:"801",properties:{hs_timestamp:String(started),hs_call_direction:"OUTBOUND",
+    hs_call_status:"COMPLETED",hs_call_to_number:task.phone,hubspot_owner_id:SDR_OWNERS.daniel.ownerId,
+    hs_call_disposition:"17b47fee-58de-441e-a44c-c6300d46f273"}}];
+  for(let i=0;i<2;i++)assert.deepEqual(await x.status([]),{status:"logged",outcome:"wrong_number"});
+  source.trials=await getTrials(source);
+  assert.equal(source.trials.wrong,true);
+  x.setTime(started+120_000);
+  assert.equal(await x.dial(),"task");
+  assert.equal(x.writes.length,0);
 });
 
 test("Reject ambiguous outcomes, inconsistent duration, stale task associations and mismatched IDs",async t=>{

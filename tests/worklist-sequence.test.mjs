@@ -1,7 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { callAttemptLabel, canRecoverContact, channelStatus, recommendTouch } from '../src/lib/worklist-sequence.ts'
-import { summarizeTrials } from '../src/lib/trial-sequence.ts'
+import { summarizeTrials, reflectTrials } from '../src/lib/trial-sequence.ts'
+import { relatedTasks } from '../src/lib/workspace-queue.ts'
 
 const now = Date.parse('2026-12-17T09:00:00Z')
 const trials = (n) => summarizeTrials(Array.from({ length: n }, (_, i) => ({ kind: 'no_answer', at: now - 1000 + i })))
@@ -16,6 +17,18 @@ const history = {
   coverage: { outboundCalls: 1, whatsapp: 'none', linkedin: 'none', email: 'none' },
 }
 const row = { ...task, trials: trials(1) }
+
+test('companyless tasks share reply holds and follow-up warnings only for the same verified person', () => {
+  const active = { ...row, companyId: '', contactOnly: true, insights: undefined }
+  const sibling = { ...active, id: '52', kind: 'followup', due: new Date(now + 60000).toISOString() }
+  const rows = [active, sibling, { ...sibling, id: '53', contactId: '59' },
+    { ...sibling, id: '54', contactOnly: undefined }, { ...sibling, id: '55', owner: 'marita' },
+    { ...sibling, id: '56', companyId: '101', insights: true, contactOnly: undefined }]
+  assert.deepEqual(relatedTasks(active, rows, now), { count: 1, emailed: false, scheduled: sibling.due })
+  const result = reflectTrials(rows, active, summarizeTrials([{ kind: 'reply', at: now }]))
+  assert.deepEqual(result.map(t => t.trials.replied), [true, true, false, false, false, false])
+  assert.equal(recommendTouch(active, history, [], false, now).step, 'whatsapp')
+})
 
 test('only confirmed trials for this number advance a task and unknown imports do not claim first call', () => {
   assert.equal(callAttemptLabel(task), 'Check history')

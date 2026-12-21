@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react'
 import { ChevronDown, Mail, MessageCircle, MessageSquare, NotebookPen, Phone, RefreshCw } from 'lucide-react'
 import type { WorkspaceTask } from '@/lib/workspace-task-types'
+import { hasWorkContact } from '@/lib/work-contact'
 import type { HistoryEntry, WorklistHistory } from '@/lib/worklist-history'
 import { reviewEvent, tabReviews } from '@/lib/channel-review'
 import {
@@ -232,14 +233,7 @@ function History({ task, session, reload, overview, onReview, ...steps }: Props 
 
 export default function LastTouch({ task, session, ...steps }: Props) {
   const [revision, bump] = useState(0)
-  if (
-    session.actor !== 'demo' &&
-    (task.owner !== session.owner ||
-      task.ownershipConflict ||
-      !task.insights ||
-      !task.contactId ||
-      !task.companyId)
-  )
+  if (session.actor !== 'demo' && (task.owner !== session.owner || !hasWorkContact(task)))
     return null
   const key = [
     session.actor,

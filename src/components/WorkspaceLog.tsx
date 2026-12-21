@@ -1,6 +1,7 @@
 "use client";
 import {useEffect,useEffectEvent,useRef,useState} from "react";
 import { supportsTaskCall } from "@/lib/workspace-call-source";
+import {hasTaskContact} from "@/lib/work-contact";
 import {privateBriefText} from "@/lib/private-brief";
 import {CheckCircle2,BookCheck,Copy} from "lucide-react";
 import type {Channel} from "@/lib/outreach-copy";
@@ -28,7 +29,7 @@ export function WorkspaceLog({task,channel,body,consent,disabled,lock,logged,mar
   const [copyState,setCopyState]=useState(copyFailed?"failed":copyFailed===false?"copied":"");
   const call=channel==="call";
   const simulate=managerMode==="simulate";
-  const reconcile=call&&!simulate&&!logged&&!!dialedAt&&!!task.contactId&&!!task.companyId;
+  const reconcile=call&&!simulate&&!logged&&!!dialedAt&&hasTaskContact(task);
   const [sync,setSync]=useState<"waiting"|"checking"|"pending"|"unknown">("waiting");
   const [provider,setProvider]=useState("");
   const [retry,recheck]=useState(0);
@@ -68,7 +69,7 @@ export function WorkspaceLog({task,channel,body,consent,disabled,lock,logged,mar
     const timers=delays.map(delay=>window.setTimeout(check,delay));
     return ()=>{controller.abort();timers.forEach(timer=>window.clearTimeout(timer));};
   },[reconcile,dialedAt,task.id,task.owner,managerMode,retry]);
-  if(!task.companyId||!task.contactId||(call&&(!supportsTaskCall(task)||!task.phone)))return null;
+  if(!hasTaskContact(task)||(call&&(!supportsTaskCall(task)||!task.phone)))return null;
   if(logged)return <div className={s.box} role="status"><CheckCircle2 size={16}/> {call?"Call":names[channel]} {simulate?"log simulated. HubSpot is unchanged.":"logged in HubSpot"}{call&&provider&&<strong> · Maqsam · {provider}</strong>}</div>;
   const internal=!call&&privateBriefText(sentText);
   const callOpening=call&&outcome==="connected"&&isTrigger(used)&&hooks?.includes(used)?used:undefined;

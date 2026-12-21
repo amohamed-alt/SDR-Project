@@ -1,4 +1,4 @@
-import { activeStates, concurrentQueue, ownershipProblem, primaryLinks } from "./ownership-rules.ts";
+import { activeStates, concurrentContact, concurrentQueue, contactOwnerProblem, ownershipProblem, primaryLinks } from "./ownership-rules.ts";
 import { RECRUITING_FIELDS, recruitingEvidence } from "./recruiting-evidence.ts";
 import {formEvidence} from "./inbound-evidence.ts";
 import { createHash } from "node:crypto";
@@ -49,7 +49,7 @@ const OPTIONAL_CONTACT = [...CONTACT_LINKEDIN_PROPERTIES, ...CONTACT_REVIEW_FIEL
   "whatsapp_opt_in", "whatsapp_opt_out", "hs_whatsapp_opt_out", "do_not_whatsapp"];
 // HubSpot can return 207 for a mix of linked and unlinked tasks. Accept only
 // individually accounted-for missing sources. A missing link never supplies
-// contact details or proves eligibility. Writes still require both links.
+// contact details or proves eligibility for a company write.
 const ACCOUNTED = { complete: true, allowMissingSources: true } as const;
 const STRICT = { complete: true, requireEverySource: true } as const;
 const unique = (ids: string[]) => [...new Set(ids.filter(Boolean))];
@@ -212,7 +212,7 @@ export function createWorkspaceTaskStore(crm: Crm, directory = "/app/data/worksp
     return unique([...BASE_CONTACT, ...optional.filter(k => available.has(k))]);
   }
 
-  async function rows(owner: SdrKey, records: HubSpotRecord[], beforeDial = false): Promise<WorkspaceTask[]> {
+  async function rows(owner: SdrKey, records: HubSpotRecord[], beforeDial = false, fresh = false): Promise<WorkspaceTask[]> {
     // Rejected owners must be removed before any associated personal data is fetched.
     const tasks = records.filter(r => owns(r, owner) && isOpen(r) && !r.archived);
     if (!tasks.length) return [];
@@ -224,10 +224,14 @@ export function createWorkspaceTaskStore(crm: Crm, directory = "/app/data/worksp
       crm.availablePropertyNames("companies", companyLabels).then(known=>[...ACCOUNT_DETAILS,...ATS_FIELDS,...RECRUITING_FIELDS].filter(key=>known.has(key))).catch((): string[]=>[]),
     ]);
     // Never choose an arbitrary person when a task is associated with multiple contacts.
-    const people = byId(await crm.batchRead("contacts", unique(ids.map(id => single(links.get(id)))), unique([...fields,"sdr_owner"])));
-    const primary = checkPrimary && (owner==="marita" || owner==="daniel")
+    const people = byId(await crm.batchRead("contacts", unique(ids.map(id => single(links.get(id)))), unique([...fields,"sdr_owner","hubspot_owner_id"])));
+    const primary = checkPrimary
       ? await crm.readAssociations("contacts","companies",[...people.keys()],primaryLinks) : undefined;
-    const accountFor=(person?:HubSpotRecord) => (person && single(primary?.get(person.id))) || companyOf(person);
+    // A legacy company_id may linger after a real association was removed.
+    // Never load that record or attach work to it in the verified Worklist.
+    const accountFor=(person?:HubSpotRecord) => primary
+      ? (person && single(primary.get(person.id))) || value(person, "associatedcompanyid")
+      : companyOf(person);
     const companyIds = unique([...ids.map(id => single(companies.get(id))), ...[...people.values()].map(accountFor)]);
     const industryFields = INDUSTRY_FIELDS.filter(key => companyFields.includes(key));
     const accounts = byId(await crm.batchRead("companies", companyIds, [...COMPANY_FIELDS,...companyFields,"sdr_owner","hs_lead_status"]));
@@ -240,14 +244,27 @@ export function createWorkspaceTaskStore(crm: Crm, directory = "/app/data/worksp
       const linked = !!company && !!contact && linkedCompanies.length <= 1 &&
         (linkedCompanies[0] || single(actual) || value(contact, "associatedcompanyid")) === company.id &&
         (!accountFor(contact) || accountFor(contact) === company.id);
-      let ownershipReason = ownershipProblem(owner,links.get(task.id)??[],linkedCompanies,contact,company,actual);
+      const personIds = links.get(task.id) ?? [];
+      const solo = !!primary && !!contact && personIds.length === 1 && !linkedCompanies.length &&
+        !actual?.length && !value(contact,"associatedcompanyid");
+      let ownershipReason = solo ? contactOwnerProblem(owner,contact)
+        : ownershipProblem(owner,personIds,linkedCompanies,contact,company,actual);
+      if (solo && !ownershipReason && fresh) {
+        // A 207 missing source is not proof of an empty association. Confirm
+        // only the missing edges on use, not for every row in a page.
+        if ((!companies.has(task.id) && !await crm.confirmEmptyHistory("tasks","companies",task.id)) ||
+            (!primary.has(contact.id) && !await crm.confirmEmptyHistory("contacts","companies",contact.id)))
+          ownershipReason = "Task links changed. Refresh the queue";
+        else ownershipReason = await concurrentContact(crm,owner,contact.id,task.id);
+      }
       if (beforeDial && !ownershipReason && linked && contact && company)
         ownershipReason = await concurrentQueue(crm,owner,contact,company,task.id);
       const { country, countrySource } = countryDetails(contact, company);
       const details = describe(contact, company, country);
       const worklist = worklistDetails(contact, company, personLabels, companyLabels);
       const subject = value(task, "hs_task_subject");
-      const ownershipConflict=!!(ownershipReason && linked) || [contact,company].some(row=>value(row,"sdr_owner")&&value(row,"sdr_owner")!==SDR_OWNERS[owner].ownerId);
+      const ownershipConflict=!!(ownershipReason && (linked || solo)) || [contact,company].some(row=>value(row,"sdr_owner")&&value(row,"sdr_owner")!==SDR_OWNERS[owner].ownerId);
+      const contactOnly = solo && !ownershipConflict;
       const stock = managedNew(task)&&!ownershipConflict;
       if(ownershipConflict)details.doNotContact=true;
       const body = value(task, "hs_task_body");
@@ -262,11 +279,12 @@ export function createWorkspaceTaskStore(crm: Crm, directory = "/app/data/worksp
       const stops=await contactStops(details.contactId),stop=stops.all;
       const workspaceStop=stop?{key:stop,crmBlocked:details.doNotContact}:undefined;
       if(stop)details.doNotContact=true;
-      const trials = details.contactId && details.companyId
-        ? await getTrials({...details,id:task.id,owner}) : undefined;
+      const trials = details.contactId && (details.companyId || contactOnly)
+        ? await getTrials({...details,id:task.id,owner,contactOnly:contactOnly || undefined}) : undefined;
       return {
         ...worklist, countrySource,
-        ...(linked && contact && !ownershipConflict && !details.doNotContact && !stops.call && details.phone
+        ...(contactOnly ? {contactOnly:true as const} : {}),
+        ...((linked || contactOnly) && contact && !ownershipConflict && !details.doNotContact && !stops.call && details.phone
           ? {phoneDetails:profilePhones(contact,country)} : {}),
         ...(linked&&!ownershipConflict&&company?{recruiting:recruitingEvidence(company.properties)}:{}),
         ...(Number.isFinite(created)&&created>0&&created<=now?{inboundCreatedAt:new Date(created).toISOString()}:{}),
@@ -344,7 +362,7 @@ export function createWorkspaceTaskStore(crm: Crm, directory = "/app/data/worksp
 
   async function get(owner: SdrKey, taskId: string, beforeDial = false) {
     const task = await owned(owner, taskId);
-    return task && isOpen(task) ? (await rows(owner, [task], beforeDial))[0] || null : null;
+    return task && isOpen(task) ? (await rows(owner, [task], beforeDial, true))[0] || null : null;
   }
 
   async function verifyOptions(options: Record<string, string>) {

@@ -1,4 +1,6 @@
 import { FollowupTaskError } from "./rm-task-journal.ts";
+import { contactOwnerProblem } from "./ownership-rules.ts";
+import { hasWorkContact } from "./work-contact.ts";
 import { SDR_OWNERS, type SdrKey } from "./sdr-owners.ts";
 import type { WorkspaceTask } from "./workspace-task-types.ts";
 
@@ -19,29 +21,32 @@ async function activeOptions(crm: Crm) {
   throw new FollowupTaskError("HubSpot lead status options are unavailable. No change was made.", 502);
 }
 
-// The task owner is not proof of contact ownership. Re-read the contact's
-// assigned SDR and exact status before changing it and after the single PATCH.
-async function contactStatus(crm: Crm, owner: SdrKey, contactId: string) {
-  const rows = await crm.batchRead("contacts", [contactId], ["sdr_owner", "hs_lead_status"]);
+// Recheck assignment and exact status before and after the single PATCH.
+// Contact-only tasks have an additional ownership and reverse-link check in the store.
+async function contactStatus(crm: Crm, task: WorkspaceTask) {
+  const { owner, contactId, contactOnly } = task;
+  const rows = await crm.batchRead("contacts", [contactId], ["sdr_owner", "hs_lead_status",
+    ...(contactOnly ? ["hubspot_owner_id", "associatedcompanyid"] : [])]);
   const row = rows[0];
   if (rows.length !== 1 || !row || row.archived || row.id !== contactId ||
-      row.properties.sdr_owner !== SDR_OWNERS[owner].ownerId || row.properties.hs_lead_status === undefined)
+      row.properties.hs_lead_status === undefined ||
+      (contactOnly ? row.properties.associatedcompanyid || contactOwnerProblem(owner, row)
+        : row.properties.sdr_owner !== SDR_OWNERS[owner].ownerId))
     throw new FollowupTaskError("Contact assignment or lead status could not be verified. Refresh the worklist.");
   return row.properties.hs_lead_status ?? "";
 }
 
 async function assignedTask(owner: SdrKey, taskId: string, lookup: Lookup) {
   const task = await lookup(owner, taskId);
-  if (!task || task.id !== taskId || task.owner !== owner || !task.contactId || !task.companyId ||
-      task.insights !== true || task.ownershipConflict ||
+  if (!task || task.id !== taskId || task.owner !== owner || !hasWorkContact(task) ||
       !["NOT_STARTED", "IN_PROGRESS", "WAITING", "DEFERRED"].includes(task.status))
-    throw new FollowupTaskError("The active task, contact and company could not be verified. Refresh the worklist.");
+    throw new FollowupTaskError("The active task or its contact could not be verified. Refresh the worklist.");
   return task;
 }
 
 export async function readWorklistStatus(owner: SdrKey, taskId: string, crm: Crm, lookup: Lookup) {
   const task = await assignedTask(owner, taskId, lookup);
-  const [status, options] = await Promise.all([contactStatus(crm, owner, task.contactId), activeOptions(crm)]);
+  const [status, options] = await Promise.all([contactStatus(crm, task), activeOptions(crm)]);
   return { status, options };
 }
 
@@ -57,15 +62,15 @@ export async function updateWorklistStatus(owner: SdrKey, taskId: string, change
     const task = await assignedTask(owner, taskId, lookup);
     if (task.contactId !== contactId || task.leadStatus !== expectedStatus)
       throw new FollowupTaskError("The contact or lead status changed. Refresh the worklist.");
-    if (task.doNotContact !== false || task.companyLeadStatus === undefined ||
-        task.companyLeadStatus.toUpperCase() === "UNQUALIFIED")
+    if (task.doNotContact !== false || (!task.contactOnly && task.companyLeadStatus === undefined) ||
+        task.companyLeadStatus?.toUpperCase() === "UNQUALIFIED")
       throw new FollowupTaskError("The contact or company is restricted or could not be verified.");
-    if (await contactStatus(crm, owner, contactId) !== expectedStatus)
+    if (await contactStatus(crm, task) !== expectedStatus)
       throw new FollowupTaskError("The contact or lead status changed. Refresh the worklist.");
     if (expectedStatus !== status) {
       // A timeout can follow a committed write. Only a fresh read can confirm it.
       await crm.setContactLeadStatusOnce(contactId, status).catch(() => undefined);
-      const verified = await contactStatus(crm, owner, contactId).catch(() => null);
+      const verified = await contactStatus(crm, task).catch(() => null);
       if (verified !== status)
         throw new FollowupTaskError("Lead status could not be confirmed. Check HubSpot before retrying.", 502);
     }

@@ -2,6 +2,7 @@ import {withChannelStops,type StopKeys} from "./channel-preferences.ts";
 import type { TrialEvent } from "./workspace-trials.ts";
 import type { WorkspaceTask } from "./workspace-task-types.ts";
 import type { ReplyEvidence } from "./reply-options.ts";
+import {sameTaskContact} from "./work-contact.ts";
 export type Trials = ReturnType<typeof summarizeTrials> & {evidence?: ReplyEvidence;evidenceUnavailable?:boolean};
 export function summarizeTrials(events:TrialEvent[]){
  const ordered=[...events].sort((a,b)=>a.at-b.at);
@@ -23,7 +24,7 @@ export function reflectTrials(rows:WorkspaceTask[],active:WorkspaceTask,next:Tri
  return rows.map(row=>{
    if(row.owner!==active.owner)return row;
    if(row.id===active.id)return {...row,trials:next};
-   if(!changed||!active.companyId||!active.contactId||row.companyId!==active.companyId||row.contactId!==active.contactId)return row;
+   if(!changed||!sameTaskContact(active,row))return row;
    const t=row.trials??summarizeTrials([]);
    return {...row,trials:{...t,replied:next.replied,replyAt:next.replyAt,evidence:next.evidence,evidenceUnavailable:next.evidenceUnavailable,
        exhausted:t.attempts>=3&&!t.connected&&!t.wrong&&!next.replied}};

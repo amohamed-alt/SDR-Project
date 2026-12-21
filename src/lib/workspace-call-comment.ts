@@ -1,4 +1,5 @@
 import { supportsTaskCall } from "./workspace-call-source.ts";
+import { hasWorkContact } from "./work-contact.ts";
 import { mkdir, rmdir } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
@@ -11,7 +12,7 @@ import type { WorkspaceTask } from "./workspace-task-types.ts";
 
 const id=z.string().regex(/^[1-9]\d{0,19}$/);
 const inputSchema=z.strictObject({
-  taskId:id, contactId:id, companyId:id, activityId:id, comment:callComment, confirm:z.literal(true),
+  taskId:id, contactId:id, companyId:id.or(z.literal("")), activityId:id, comment:callComment, confirm:z.literal(true),
 });
 type Context={
   crm:Pick<typeof import("./hubspot.ts"),"activityIds"|"batchRead"|"readActivity"|"getPropertyDefinitions"|"updateCallBodyOnce">;
@@ -30,7 +31,7 @@ export async function saveCallComment(owner:SdrKey, raw:unknown, {
   const fields=[...callMatchFields,"hs_call_body"];
   async function currentTask(){
     const task=await lookup(owner,taskId);
-    if(!task?.insights || task.ownershipConflict || task.workspaceStop || task.workspaceChannels?.call ||
+    if(!task || !hasWorkContact(task) || task.workspaceStop || task.workspaceChannels?.call ||
        task.contactId!==contactId || task.companyId!==companyId || task.owner!==owner || task.id!==taskId ||
        !supportsTaskCall(task) || task.doNotContact!==false ||
        !["NOT_STARTED","IN_PROGRESS","WAITING","DEFERRED"].includes(task.status))throw changed();
@@ -56,20 +57,19 @@ export async function saveCallComment(owner:SdrKey, raw:unknown, {
     async function read(){
       const row=await crm.readActivity("calls",activityId,fields);
       const contacts=row.associations?.contacts, companies=row.associations?.companies;
-      // Native calls can link directly to the person only. In that case
-      // require their sole linked company to match the verified task as well.
+      // A contact-only task may update only a contact-only native call.
       if(row.id!==activityId || !matchesRecordedCall(row,task,start) ||
          !contacts || "paging" in contacts || contacts.results.length!==1 || contacts.results[0].id!==contactId ||
-         (companies && ("paging" in companies || companies.results.length>1 ||
+         (companies && ("paging" in companies || companies.results.length>(task.contactOnly ? 0 : 1) ||
            (companies.results.length===1 && companies.results[0].id!==companyId))) ||
          row.properties.hs_call_body===undefined)throw changed();
       return {body:row.properties.hs_call_body??"", updated:row.updatedAt, hasCompany:!!companies?.results.length};
     }
     const [before,defs,companies]=await Promise.all([
       read(), crm.getPropertyDefinitions("calls",["hs_call_body"]),
-      crm.activityIds("contacts",contactId,"companies"),
+      companyId ? crm.activityIds("contacts",contactId,"companies") : undefined,
     ]);
-    if(!companies.includes(companyId) || (!before.hasCompany && companies.length!==1))throw changed();
+    if(companyId && (!companies?.includes(companyId) || (!before.hasCompany && companies.length!==1)))throw changed();
     const field=defs.find(d=>d.name==="hs_call_body");
     if(!field || field.archived || field.modificationMetadata?.readOnlyValue)
       throw new FollowupTaskError("HubSpot cannot accept call comments. Check the call in HubSpot.");

@@ -2,14 +2,16 @@
 import {useEffect,useState} from "react";
 import {repHeaders,type ManagerMode} from "@/lib/rep-view";
 import type {WorkspaceTask} from "@/lib/workspace-task-types";
+import {hasWorkContact} from "@/lib/work-contact";
 import type {ContactHistory as History} from "@/lib/workspace-history";
 import css from "./ContactHistory.module.css";
 
 export function useHistory(task:WorkspaceTask,mode?:ManagerMode){
- const {owner,id,companyId,contactId,insights}=task;
+ const {owner,id,companyId,contactId}=task;
+ const linked=hasWorkContact(task);
  const [history,set]=useState<History|null>();
  useEffect(()=>{
-   if(!insights||!contactId||!companyId)return;
+   if(!linked)return;
    const ctl=new AbortController();
    const timer=setTimeout(async()=>{
     try{
@@ -21,12 +23,12 @@ export function useHistory(task:WorkspaceTask,mode?:ManagerMode){
     }catch{if(!ctl.signal.aborted)set(null)}
    },220);
    return ()=>{clearTimeout(timer);ctl.abort()};
- },[owner,id,companyId,contactId,insights,mode]);
+ },[owner,id,companyId,contactId,linked,mode]);
  return history;
 }
 const labels:Record<string,string>={unknown:"history incomplete",none:"no calls linked",connected:"connected",attempted:"no connection"};
 const date=(at:number)=>at?new Date(at).toLocaleDateString("en-GB",{timeZone:"Asia/Riyadh",day:"numeric",month:"short",year:"numeric"}):"Date unknown";
-export function ContactHistory({history:h,unknown}:{history:History|null|undefined;unknown:boolean}){
+export function ContactHistory({history:h,unknown,contactOnly}:{history:History|null|undefined;unknown:boolean;contactOnly?:boolean}){
  if(!h)return <small role="status">{h===null?"History unavailable. Check before calling.":"Checking HubSpot call history…"}</small>;
  const latest=h.lastCall,note=h.lastNote;
  const feedback=[latest?.note,note?.note].filter(Boolean).join(" ");
@@ -35,7 +37,7 @@ export function ContactHistory({history:h,unknown}:{history:History|null|undefin
  return <div className={css.box} aria-label="Contact history">
   <div className={css.line}>
    <b>Contact · {labels[h.contact]}{h.count?" ("+h.count+")":""}</b>
-   <span>Company-linked calls · {labels[h.company]}</span>
+   {!contactOnly&&<span>Company-linked calls · {labels[h.company]}</span>}
    {caution?<strong>Review feedback before calling</strong>:callback?<strong>Check the callback request</strong>:null}
   </div>
   {latest&&<div><b>{latest.outcome} · {date(latest.at)}</b> <bdi>{latest.note||"No call note"}</bdi></div>}

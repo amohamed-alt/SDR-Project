@@ -8,10 +8,11 @@ import {FollowupTaskError} from "./rm-task-journal.ts";
 import {sdrAdminSecret} from "./sdr-admin-auth.ts";
 import type {SdrKey} from "./sdr-owners.ts";
 import type {WorkspaceTask} from "./workspace-task-types.ts";
+import {hasTaskContact} from "./work-contact.ts";
 
 const id=z.string().regex(/^[1-9]\d{0,19}$/);
 export const handoffInput=z.strictObject({
-  taskId:id,contactId:id,companyId:id,channel:z.enum(["whatsapp","linkedin"]),
+  taskId:id,contactId:id,companyId:id.or(z.literal("")),channel:z.enum(["whatsapp","linkedin"]),
   destination:z.string().min(1).max(1500),consent:z.boolean(),
 });
 type Input=z.infer<typeof handoffInput>;
@@ -26,7 +27,7 @@ function destination(t:WorkspaceTask,c:Input["channel"]){
 export function beginHandoff(owner:SdrKey,delegated:boolean,t:WorkspaceTask|null,i:Input,now=Date.now()){
   const secret=sdrAdminSecret();
   if(!secret||!t||t.owner!==owner||t.id!==i.taskId||t.companyId!==i.companyId||t.contactId!==i.contactId||
-    t.ownershipConflict||t.doNotContact!==false||t.workspaceChannels?.[i.channel]||!["NOT_STARTED","IN_PROGRESS","WAITING","DEFERRED"].includes(t.status)||
+    !hasTaskContact(t)||t.doNotContact!==false||t.workspaceChannels?.[i.channel]||!["NOT_STARTED","IN_PROGRESS","WAITING","DEFERRED"].includes(t.status)||
     t.trials?.replied||t.trials?.wrong||t.trials?.exhausted||t.trials?.[i.channel]||
     (i.channel==="whatsapp"&&(t.whatsappDeclined||(!t.whatsappOptIn&&!i.consent))))throw denied();
   const target=destination(t,i.channel);

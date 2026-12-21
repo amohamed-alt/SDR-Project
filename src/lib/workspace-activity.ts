@@ -1,4 +1,5 @@
 import { supportsTaskCall } from "./workspace-call-source.ts";
+import { hasWorkContact } from "./work-contact.ts";
 import {privateBriefText} from "./private-brief.ts";
 import {recordTrial} from "./workspace-trials.ts";
 import {z} from "zod";
@@ -11,7 +12,7 @@ import {trackConfirmation} from "./quality-receipts.ts";
 import {callComment,callCommentBody} from "./workspace-call-comment-text.ts";
 
 const id=z.string().regex(/^[1-9]\d{0,19}$/);
-const shared={taskId:id,contactId:id,companyId:id,confirm:z.literal(true)};
+const shared={taskId:id,contactId:id,companyId:id.or(z.literal("")),confirm:z.literal(true)};
 export const logInput=z.discriminatedUnion("channel",[
   z.strictObject({...shared,channel:z.literal("call"),comment:callComment.optional(),attempt:z.number().int().min(1).max(3).optional(),outcome:z.enum(["connected","busy","no_answer","voicemail","wrong_number"])}),
   z.strictObject({...shared,channel:z.enum(["whatsapp","linkedin"]),body:z.string().trim().min(1).max(5000).refine(t=>!privateBriefText(t)),
@@ -34,7 +35,8 @@ const dispositions={
 };
 function assertTask(owner:SdrKey,input:Input,t:WorkspaceTask|null): asserts t is WorkspaceTask {
   if (!t || t.owner!==owner || t.id!==input.taskId || t.contactId!==input.contactId || t.companyId!==input.companyId ||
-      !["NOT_STARTED","IN_PROGRESS","WAITING","DEFERRED"].includes(t.status) || t.doNotContact || t.ownershipConflict ||
+      !["NOT_STARTED","IN_PROGRESS","WAITING","DEFERRED"].includes(t.status) || t.doNotContact || t.ownershipConflict || t.ownershipReason ||
+      ((!input.companyId || t.contactOnly) && (!hasWorkContact(t) || t.doNotContact!==false || t.workspaceStop)) ||
       (input.channel!=="call"&&t.workspaceChannels?.[input.channel]) ||
       (input.channel==="linkedin"&&!t.linkedin) ||
       (input.channel==="call"&&(!supportsTaskCall(t)||!t.phone||t.workspaceChannels?.call||t.workspaceStop)) ||
@@ -159,15 +161,21 @@ async function writeActivity(owner:SdrKey,input:Input,{crm,lookup,directory,now=
     directory:directory||"/app/data/workspace-activities",
     payload:{values,company:input.companyId,contact:input.contactId,...(verified && {time:verified.time})},
     async check(){
+      const contactOnly=task.contactOnly===true;
       const [defs,contactLink,companyLink,companyIds,contactCompanies,history,taskContacts]=await Promise.all([
-        crm.getPropertyDefinitions(type,fields),crm.activityLink(type,"contacts"),crm.activityLink(type,"companies"),
-        crm.activityIds("tasks",input.taskId,"companies"),crm.activityIds("contacts",input.contactId,"companies"),
+        crm.getPropertyDefinitions(type,fields),crm.activityLink(type,"contacts"),
+        contactOnly ? undefined : crm.activityLink(type,"companies"),
+        crm.activityIds("tasks",input.taskId,"companies"),
+        contactOnly ? undefined : crm.activityIds("contacts",input.contactId,"companies"),
         crm.activityIds("contacts",input.contactId,type),
-        verified ? crm.activityIds("tasks",input.taskId,"contacts") : undefined,
+        verified || contactOnly ? crm.activityIds("tasks",input.taskId,"contacts") : undefined,
       ]);
-      if (companyIds.length>1 || (companyIds.length===1&&companyIds[0]!==input.companyId) || !contactCompanies.includes(input.companyId)
-          || (verified && (taskContacts?.length!==1 || taskContacts[0]!==input.contactId ||
-              (!companyIds.length && contactCompanies.length!==1)))) {
+      // A secondary account must never be used as the target for an unlinked
+      // task. The fresh store read below checks primary links again.
+      const badCompany=contactOnly ? companyIds.length!==0 :
+        companyIds.length>1 || (companyIds.length===1&&companyIds[0]!==input.companyId) ||
+        !contactCompanies?.includes(input.companyId) || (verified && !companyIds.length && contactCompanies.length!==1);
+      if (badCompany || ((verified || contactOnly) && (taskContacts?.length!==1 || taskContacts[0]!==input.contactId))) {
         throw new FollowupTaskError("Verify the task and company associations in HubSpot.");
       }
       for(const name of fields) {
@@ -177,7 +185,8 @@ async function writeActivity(owner:SdrKey,input:Input,{crm,lookup,directory,now=
           throw new FollowupTaskError("HubSpot cannot accept this activity type or outcome. Review the CRM settings.",409);
         }
       }
-      links=[{id:input.contactId,typeId:contactLink},{id:input.companyId,typeId:companyLink}];
+      links=[{id:input.contactId,typeId:contactLink}];
+      if (companyLink!==undefined) links.push({id:input.companyId,typeId:companyLink});
       const recent=await crm.batchRead(type,history,fields);
       const active=new Set(recent.filter(r=>!r.archived).map(r=>r.id));
       if (active.size!==new Set(history).size || history.some(id=>!active.has(id)) ||
@@ -212,12 +221,15 @@ async function writeActivity(owner:SdrKey,input:Input,{crm,lookup,directory,now=
     create:()=>crm.createActivityOnce(type,{...values,hs_timestamp:new Date(verified?.time??now()).toISOString()},links),
     async verify(id) {
       const record=await crm.readActivity(type,id,fields);
+      const contacts=record.associations?.contacts,companies=record.associations?.companies;
       if(record.id!==id || record.archived || !record.properties.hs_timestamp ||
         (verified && timestamp(record.properties.hs_timestamp)!==verified.time) ||
         Object.entries(values).some(([k,v])=>record.properties[k]!==v) ||
-        !record.associations?.contacts?.results.some(r=>r.id===input.contactId) ||
-        !record.associations?.companies?.results.some(r=>r.id===input.companyId)) {
-        throw new FollowupTaskError("Could not verify the activity and both links. Check the HubSpot timeline.",502);
+        !contacts?.results.some(r=>r.id===input.contactId) ||
+        (task.contactOnly ? "paging" in contacts || contacts.results.length!==1 ||
+          (companies && ("paging" in companies || companies.results.length!==0)) :
+          !companies?.results.some(r=>r.id===input.companyId))) {
+        throw new FollowupTaskError("Could not verify the activity and its links. Check the HubSpot timeline.",502);
       }
       return record;
     },

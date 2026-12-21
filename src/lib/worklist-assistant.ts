@@ -1,5 +1,6 @@
 import { chooseCase, liveResponse, type BuyerReply } from './conversation-kit.ts'
 import { channelBlocked } from './channel-preferences.ts'
+import { hasWorkContact } from './work-contact.ts'
 import { productReview } from './inbound-evidence.ts'
 import { hiringBrief } from './recruiting-brief.ts'
 import { appliedVia, postedOn } from './recruiting-evidence.ts'
@@ -167,11 +168,8 @@ export function analyzeContact(
   )
   const trials = task.trials
   const restricted = !!(
-    !task.insights ||
-    !task.contactId ||
-    !task.companyId ||
+    !hasWorkContact(task) ||
     !open.includes(task.status) ||
-    task.ownershipConflict ||
     task.doNotContact !== false ||
     task.workspaceStop ||
     (task.mailReceipt && task.mailReceipt !== 'logged') ||

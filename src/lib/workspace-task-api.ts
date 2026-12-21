@@ -5,6 +5,9 @@ import { outreachActor, workspaceActor, type WorkspaceActor } from "./workspace-
 
 export const ownerKey = z.enum(["marita", "daniel", "ursula", "zein"]);
 export const crmId = z.string().regex(/^[1-9]\d{0,19}$/);
+// An explicit empty value pins an action to an unlinked contact. Compare to
+// the fresh task on the server; never accept this as a company record ID.
+export const contactCompanyId = crmId.or(z.literal(""));
 export const cursor = z.string().regex(/^\d{1,20}$/).optional();
 
 export function taskJson(value: unknown, status = 200) {

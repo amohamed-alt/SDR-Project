@@ -1,5 +1,96 @@
 import { test, expect } from '@playwright/test'
 
+test('a verified contact without a company can work the task without automatically closing it', async ({ page }) => {
+  const now = Date.parse('2026-12-20T10:00:00Z')
+  await page.clock.setFixedTime(new Date(now))
+  const task = {
+    id: '111', companyId: '', contactOnly: true, contactId: '311', owner: 'marita',
+    firstName: 'Alex', lastName: 'Sample', company: '', country: 'Egypt', leadStatus: '',
+    type: 'TODO', subject: 'Find current decision maker', status: 'NOT_STARTED', kind: 'new',
+    due: new Date(now - 120000).toISOString(), phone: '+12025550101', doNotContact: false,
+  }
+  const second = {
+    ...task, id: '112', contactId: '312', firstName: 'Bea', phone: '+12025550102',
+    subject: 'Call Bea', due: new Date(now - 60000).toISOString(), doNotContact: true,
+  }
+  const posts: unknown[] = []
+  let completed = false
+  await page.route('**/api/**', route => {
+    const req = route.request()
+    const url = new URL(req.url())
+    const path = url.pathname
+    const send = (json: object) => route.fulfill({ json })
+    if (req.method() === 'POST') {
+      const body = req.postDataJSON()
+      posts.push(body)
+      if (path.endsWith('/note')) return send({ noteId: '901', verified: true })
+      if (path.endsWith('/status')) {
+        task.leadStatus = body.status
+        return send({ contactId: task.contactId, status: body.status, verified: true })
+      }
+      if (path.endsWith('/call')) return send({ code: 'accepted', retryAfterSeconds: 90 })
+      if (path.endsWith('/activity')) return send({ logged: true, activityId: '405' })
+      if (path.endsWith('/tasks') && body.action === 'complete') {
+        completed = true
+        return send({ completed, taskId: task.id })
+      }
+    } else {
+      if (path.endsWith('/session')) return send({ actor: task.owner, demo: false, ai: false })
+      if (path.endsWith('/tasks')) {
+        const tasks = completed ? [second] : [task, second]
+        return send({ owner: task.owner, tasks, after: null, total: tasks.length })
+      }
+      if (path.endsWith('/status')) return send({ status: task.leadStatus, options: [{value: 'IN_PROGRESS', label: 'In Progress'}] })
+      if (url.searchParams.get('companyId') === '' && url.searchParams.get('contactId') === task.contactId) {
+        if (path.endsWith('/context')) return send({ contact: 'none', company: 'unknown', count: 0, notesChecked: true })
+        if (path.endsWith('/history')) return send({ messages: [], partial: false, coverage: {outboundCalls: 1} })
+      }
+    }
+    return route.fulfill({ status: 503, json: {} })
+  })
+  await page.setViewportSize({ width: 1366, height: 768 })
+  await page.goto('/worklist')
+  const btn = (name: string) => page.getByRole('button', { name, exact: true })
+  await btn('View Alex Sample').click()
+  await expect(page.locator('.profile')).not.toContainText('No verified task company')
+  for (const name of ['Start call', 'Contact lead status', 'Mark complete', 'Schedule follow-up', 'Next contact task'])
+    await expect(btn(name)).toBeEnabled()
+  await expect(page.getByText('1 outbound call on this contact', { exact: true })).toBeVisible()
+  await btn('Schedule follow-up').click()
+  await expect(btn('Create in HubSpot')).toBeEnabled()
+  await btn('Cancel').click()
+  await page.locator('.profile').getByRole('button', { name: 'Notes', exact: true }).click()
+  await expect(page.getByText('No HubSpot notes yet.')).toBeVisible()
+  await page.getByLabel('HubSpot note', { exact: true }).fill('Call after the meeting')
+  await btn('Save to HubSpot').click()
+  await expect(page.getByText('Saved in HubSpot.', {exact: true})).toBeVisible()
+  await btn('Start call').click()
+  const run = page.getByRole('dialog', { name: 'Outreach for Alex Sample' })
+  await run.getByRole('button', { name: /^Lead status/ }).click()
+  const editor = page.getByRole('dialog', { name: 'Contact lead status' })
+  await editor.getByRole('button', { name: 'In Progress' }).click()
+  await editor.getByRole('button', { name: 'Save to HubSpot' }).click()
+  await expect(editor).toBeHidden()
+  await run.getByLabel('Call comment', { exact: true }).fill('No answer today')
+  await run.getByRole('button', { name: /Call via Maqsam/ }).click()
+  await expect(run.getByText(/Call requested on/)).toBeVisible()
+  await run.getByLabel('Call outcome').selectOption('no_answer')
+  await run.getByRole('button', { name: 'Log call in HubSpot' }).click()
+  await expect(page.getByText('Call comment saved in HubSpot.')).toBeVisible()
+  expect(posts).toMatchObject([
+    { taskId: task.id, contactId: task.contactId, companyId: '', body: 'Call after the meeting' },
+    { taskId: task.id, contactId: task.contactId, status: 'IN_PROGRESS' },
+    { taskId: task.id, contactId: task.contactId, companyId: '', phone: task.phone },
+    { taskId: task.id, contactId: task.contactId, companyId: '', channel: 'call', comment: 'No answer today' },
+  ])
+  expect(completed).toBe(false)
+  await run.getByRole('button', { name: 'Complete & next' }).click()
+  const next = page.getByRole('dialog', { name: 'Outreach for Bea Sample' })
+  await expect(next.getByText(/Outreach is stopped/)).toBeVisible()
+  await expect(next.getByRole('button', { name: /Call via Maqsam/ })).toHaveCount(0)
+  expect(posts[4]).toMatchObject({ taskId: task.id, action: 'complete', confirm: true })
+})
+
 for (const type of ['CALL', 'TODO']) test(type + ' saves a call comment and a new follow-up requires its own confirmation', async ({ page }) => {
   const task = {
     id: '123', companyId: '234', contactId: '345', insights: true, owner: 'daniel',

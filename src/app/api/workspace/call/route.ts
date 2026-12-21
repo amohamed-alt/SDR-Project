@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { outreachActor } from "@/lib/workspace-auth";
 import { auditDelegation, repApi, repScope } from "@/lib/workspace-delegation";
-import { crmId, taskJson } from "@/lib/workspace-task-api";
+import { contactCompanyId, crmId, taskJson } from "@/lib/workspace-task-api";
 import { callStatus } from "@/lib/workspace-call-status";
 import { trackTouch } from "@/lib/workspace-hooks";
 import { listMaqsamCalls } from "@/lib/maqsam-calls";
@@ -16,7 +16,7 @@ const input = z.strictObject({
   owner: z.string().max(24),
   taskId: z.string().regex(/^\d{1,32}$/),
   contactId: crmId,
-  companyId: crmId,
+  companyId: contactCompanyId,
   phone: z.string().regex(/^\+[1-9]\d{7,14}$/),
 });
 
@@ -51,8 +51,9 @@ export async function POST(request: NextRequest) {
   auditDelegation(initiator, scope, "dial", request);
   const actor = () => outreachActor(request) === initiator ? scope.owner : null;
   try {
-    // Keep the company stable from the full ownership check through dispatch.
-    const result = await withOwnershipLock(parsed.data.companyId, () =>
+    // The fresh lookup under the lock must confirm the same contact and scope.
+    const scopeKey = parsed.data.companyId || {contactId: parsed.data.contactId};
+    const result = await withOwnershipLock(scopeKey, () =>
       dialWorkspaceTaskDetailed(parsed.data, { actor, lookup: (owner, id) => getWorkspaceTask(owner, id, true) }));
     const {code}=result;
     const status=code==="accepted"?200:code==="forbidden"?403:
