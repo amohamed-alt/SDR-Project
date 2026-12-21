@@ -8,6 +8,8 @@ import {currentTarget,handoffContact} from "../src/lib/work-target.ts";
 import {markCompanyTransition,recordTrial} from "../src/lib/workspace-trials.ts";
 import {SDR_OWNERS} from "../src/lib/sdr-owners.ts";
 import {repScope} from "../src/lib/workspace-delegation.ts";
+import {updateWorklistStatus} from "../src/lib/worklist-status.ts";
+import {saveWorklistNote} from "../src/lib/worklist-note.ts";
 
 async function fixture(t,owner="marita"){
   const directory=await mkdtemp(join(tmpdir(),"company-fixture-"));
@@ -137,4 +139,33 @@ test("manager previews cannot launch association writes",()=>{
   assert.equal(repScope(req,"manager","resolveCompany"),null);
   req.headers.set("x-workspace-mode","live");
   assert.equal(repScope(req,"manager","resolveCompany").owner,"marita");
+});
+
+test("confirmed automatic links retain lead status and notes for the original standard owner only",async t=>{
+  const x=await fixture(t);
+  const before=process.env.SDR_WORKSPACE_DIR;
+  process.env.SDR_WORKSPACE_DIR=x.directory;
+  t.after(()=>{if (before===undefined)delete process.env.SDR_WORKSPACE_DIR;else process.env.SDR_WORKSPACE_DIR=before});
+  Object.assign(x.task,{leadStatus:"",companyLeadStatus:""});
+  assert.equal((await x.run()).state,"linked");
+  const person={id:"43",properties:{sdr_owner:null,hubspot_owner_id:SDR_OWNERS.marita.ownerId,
+    associatedcompanyid:"58",hs_lead_status:null}};
+  const notes=[];
+  Object.assign(x.crm,{
+    batchRead:async kind=>[kind==="contacts"?person:x.row],
+    contactLeadStatusDefinition:async()=>({name:"hs_lead_status",type:"enumeration",options:[{value:"NEW",label:"New"}]}),
+    setContactLeadStatusOnce:async(id,status)=>{person.properties.hs_lead_status=status},
+    activityIds:async()=>["58"],activityLink:async(_,to)=>to==="contacts"?202:190,
+    getPropertyDefinitions:async(_,fields)=>fields.map(name=>({name})),
+    createActivityOnce:async(_,properties)=>{notes.push(properties);return {id:"83"}},
+    readActivity:async()=>({id:"83",properties:notes[0],associations:{contacts:{results:[{id:"43"}]},companies:{results:[{id:"58"}]}}}),
+  });
+  const status=()=>updateWorklistStatus("marita","71",{contactId:"43",expectedStatus:"",status:"NEW",confirm:true},x.crm,x.lookup);
+  const note=()=>saveWorklistNote("marita",{taskId:"71",contactId:"43",companyId:"58",confirm:true,body:"Test note"},x.crm,x.lookup,x.directory);
+  assert.equal((await status()).verified,true);
+  await note();
+  person.properties.hubspot_owner_id=SDR_OWNERS.daniel.ownerId;
+  person.properties.hs_lead_status=null;
+  await assert.rejects(status());await assert.rejects(note());
+  assert.equal(notes.length,1);assert.equal(person.properties.hs_lead_status,null);
 });

@@ -1,6 +1,7 @@
 import { FollowupTaskError } from "./rm-task-journal.ts";
 import { contactOwnerProblem } from "./ownership-rules.ts";
 import { hasWorkContact } from "./work-contact.ts";
+import { hasCompanyTransition } from "./workspace-trials.ts";
 import { SDR_OWNERS, type SdrKey } from "./sdr-owners.ts";
 import type { WorkspaceTask } from "./workspace-task-types.ts";
 
@@ -25,12 +26,14 @@ async function activeOptions(crm: Crm) {
 // Contact-only tasks have an additional ownership and reverse-link check in the store.
 async function contactStatus(crm: Crm, task: WorkspaceTask) {
   const { owner, contactId, contactOnly } = task;
+  const automatic = !!task.companyId && await hasCompanyTransition(task);
   const rows = await crm.batchRead("contacts", [contactId], ["sdr_owner", "hs_lead_status",
-    ...(contactOnly ? ["hubspot_owner_id", "associatedcompanyid"] : [])]);
+    ...(contactOnly || automatic ? ["hubspot_owner_id", "associatedcompanyid"] : [])]);
   const row = rows[0];
   if (rows.length !== 1 || !row || row.archived || row.id !== contactId ||
       row.properties.hs_lead_status === undefined ||
       (contactOnly ? row.properties.associatedcompanyid || contactOwnerProblem(owner, row)
+        : automatic ? row.properties.associatedcompanyid !== task.companyId || contactOwnerProblem(owner, row)
         : row.properties.sdr_owner !== SDR_OWNERS[owner].ownerId))
     throw new FollowupTaskError("Contact assignment or lead status could not be verified. Refresh the worklist.");
   return row.properties.hs_lead_status ?? "";

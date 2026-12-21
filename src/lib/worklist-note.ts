@@ -1,6 +1,7 @@
 import { createJournaledTask, FollowupTaskError } from "./rm-task-journal.ts";
 import { contactOwnerProblem } from "./ownership-rules.ts";
 import { hasWorkContact } from "./work-contact.ts";
+import { hasCompanyTransition } from "./workspace-trials.ts";
 import { SDR_OWNERS, type SdrKey } from "./sdr-owners.ts";
 import type { WorkspaceTask } from "./workspace-task-types.ts";
 
@@ -30,8 +31,9 @@ export async function saveWorklistNote(
       !["NOT_STARTED", "IN_PROGRESS", "WAITING", "DEFERRED"].includes(task.status))
     throw new FollowupTaskError("The task, contact or company changed. Refresh your worklist.");
 
+  const automatic = !!companyId && await hasCompanyTransition(task);
   const [contacts, companies, linked] = await Promise.all([
-    crm.batchRead("contacts", [contactId], ["sdr_owner", "associatedcompanyid", ...(task.contactOnly ? ["hubspot_owner_id"] : [])]),
+    crm.batchRead("contacts", [contactId], ["sdr_owner", "associatedcompanyid", ...(task.contactOnly || automatic ? ["hubspot_owner_id"] : [])]),
     companyId ? crm.batchRead("companies", [companyId], ["sdr_owner"]) : [],
     companyId ? crm.activityIds("contacts", contactId, "companies") : undefined,
   ]);
@@ -39,7 +41,8 @@ export async function saveWorklistNote(
   if (contacts.length !== 1 || person?.id !== contactId || person.archived ||
       (person.properties.associatedcompanyid && person.properties.associatedcompanyid !== companyId) ||
       (task.contactOnly ? contactOwnerProblem(owner, person) :
-        person.properties.sdr_owner !== ownerId || !linked?.includes(companyId) ||
+        (person.properties.sdr_owner !== ownerId && (!automatic || person.properties.associatedcompanyid !== companyId ||
+          contactOwnerProblem(owner,person))) || !linked?.includes(companyId) ||
         companies.length !== 1 || company?.id !== companyId || company.archived ||
         (company.properties.sdr_owner && company.properties.sdr_owner !== ownerId)))
     throw new FollowupTaskError("Check the contact's owner and company in HubSpot before saving.");
