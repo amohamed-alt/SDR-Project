@@ -12,6 +12,7 @@ test('KSA midnight and 100 open tasks block future additions but allow same-day 
  await assert.rejects(reserveDay(crm,'marita',due,'',run),/insufficient room/)
  assert.equal(await reserveDay(crm,'marita',due,'2099-02-02T10:00:00Z',run),42)
  total=99
+ await assert.rejects(reserveDay(crm,"marita",due,"",run,2),/insufficient room/)
  assert.equal(await reserveDay(crm,'marita',due,'',run),42)
 })
 test('all three drafts include a greeting in each language',()=>{

@@ -49,7 +49,7 @@ export async function createWorklistFollowup(
   crm: Crm,
   lookup: (rep: SdrKey, id: string) => Promise<WorkspaceTask | null>,
   directory = '/app/data/workspace-tasks',
-  guard: <T>(run:()=>Promise<T>)=>Promise<T> = run=>run,
+  guard: <T>(run:()=>Promise<T>)=>Promise<T> = run=>run(),
 ) {
   const { taskId, contactId, companyId, type, due } = input
   const target = Date.parse(due)
