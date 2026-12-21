@@ -1,5 +1,3 @@
-import * as capacityCrm from '@/lib/hubspot'
-import { reserveDay } from '@/lib/day-capacity'
 import type { NextRequest } from "next/server";
 import { z } from "zod";
 import { contactCompanyId, crmId, cursor, ownerKey, taskApi, taskJson } from "@/lib/workspace-task-api";
@@ -56,11 +54,9 @@ export function POST(req:NextRequest) {
     const scope = repScope(req,actor,data.action);
     if (!scope || scope.preview) return taskJson({error:"Select a rep and switch to live mode."},403);
     auditDelegation(actor,scope,data.action,req);
-    if(data.action==="nextCall"){
-      const target=await currentTarget(scope.owner,data,workspaceTasks.get)
-      return taskJson(await reserveDay(capacityCrm,scope.owner,data.due,'',()=>workspaceTasks.nextCall(scope.owner,target)))
-    }
+    if(data.action==="nextCall")return taskJson(await workspaceTasks.nextCall(scope.owner,
+      await currentTarget(scope.owner,data,workspaceTasks.get)));
     return taskJson(data.action==="complete" ? await workspaceTasks.complete(scope.owner,data.taskId,data.expectedDue)
-      : await reserveDay(capacityCrm,scope.owner,data.due,data.expectedDue,()=>workspaceTasks.reschedule(scope.owner,data.taskId,data.expectedDue,data.due)));
+      : await workspaceTasks.reschedule(scope.owner,data.taskId,data.expectedDue,data.due));
   });
 }

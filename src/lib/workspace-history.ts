@@ -11,7 +11,7 @@ const disposition=(r:HubSpotRecord)=>String(r.properties.hs_call_disposition||""
 const connected=(r:HubSpotRecord)=>CONNECTED_DISPOSITIONS.has(disposition(r));
 const failed=(r:HubSpotRecord)=>ATTEMPT_DISPOSITIONS.has(disposition(r))||
   (!disposition(r)&&["BUSY","NO_ANSWER"].includes(String(r.properties.hs_call_status)));
-export async function contactHistory(crm:Crm,t:Pick<WorkspaceTask,"companyId"|"contactId">){
+export async function contactHistory(crm:Crm,t:Pick<WorkspaceTask,"companyId"|"contactId">,includeMessages=false){
   const links=async(from:"contacts"|"companies",to:"calls"|"notes"|"emails"|"communications",id:string)=>{
     if(!id)return;
     try{
@@ -53,7 +53,7 @@ export async function contactHistory(crm:Crm,t:Pick<WorkspaceTask,"companyId"|"c
       text:fields.map(k=>clean(r.properties[k],2000)).filter(Boolean).join(" · ")
     }))};
   }
-  const [mail,messages]=await Promise.all([channel("emails"),channel("communications")]);
+  const [mail,messages]=includeMessages?await Promise.all([channel("emails"),channel("communications")]):[{complete:false,items:[]},{complete:false,items:[]}];
   const timeline=[
     ...personal.map(r=>({at:at(r),kind:"Call",text:clean(r.properties.hs_call_body,4000)||clean(r.properties.hs_call_status)})),
     ...checkedNotes.map(r=>({at:at(r),kind:"Note",text:clean(r.properties.hs_note_body,4000)})),

@@ -5,7 +5,9 @@ const pending=new Set<string>()
 export const dayKey=(ms:number)=>new Date(ms+10800000).toISOString().slice(0,10)
 
 export async function reserveDay<T>(crm:Pick<typeof import('./hubspot.ts'),'searchWorkspacePage'>,
- owner:SdrKey,due:string,previous:string,run:()=>Promise<T>,limit=100):Promise<T>{
+ owner:SdrKey,due:string,previous:string,run:()=>Promise<T>,slots=1):Promise<T>{
+ const limit=100
+ if(!Number.isFinite(Date.parse(due)))throw new FollowupTaskError("Invalid date.",400)
  const day=dayKey(Date.parse(due))
  if(day<=dayKey(Date.now()) || (previous && Number.isFinite(Date.parse(previous)) && day===dayKey(Date.parse(previous))))return run()
  const key=owner+'/'+day
@@ -19,7 +21,7 @@ export async function reserveDay<T>(crm:Pick<typeof import('./hubspot.ts'),'sear
    {propertyName:'hs_timestamp',operator:'BETWEEN',value:String(start),highValue:String(start+86400000-1)}
   ],'hs_object_id',200)
   if(!Number.isSafeInteger(result.total)||result.total<0)throw new FollowupTaskError('Could not verify daily capacity.')
-  if(result.total>=limit)throw new FollowupTaskError(day+' is full ('+limit+' tasks). Choose another day.')
+  if(result.total+slots>limit)throw new FollowupTaskError(day+' has insufficient room (limit '+limit+' tasks). Choose another day.')
   const value=await run()
   return value
  }finally{pending.delete(key)}

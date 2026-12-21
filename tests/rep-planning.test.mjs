@@ -9,7 +9,7 @@ test('KSA midnight and 100 open tasks block future additions but allow same-day 
  let total=100
  const crm={searchWorkspacePage:async()=>({total})}
  const run=async()=>42
- await assert.rejects(reserveDay(crm,'marita',due,'',run),/full/)
+ await assert.rejects(reserveDay(crm,'marita',due,'',run),/insufficient room/)
  assert.equal(await reserveDay(crm,'marita',due,'2099-02-02T10:00:00Z',run),42)
  total=99
  assert.equal(await reserveDay(crm,'marita',due,'',run),42)
@@ -23,7 +23,7 @@ test('all three drafts include a greeting in each language',()=>{
 })
 test('contact timeline sorts records and reports missing channels',async()=>{
  const crm={readAssociations:async(_,kind,id)=>new Map([[id[0],[kind]]]),batchRead:async kind=>kind==='emails'?[]:[{id:kind,properties:{hs_timestamp:kind==='notes'?'2025-01-01':'2024-01-01'}}]}
- const h=await contactHistory(crm,{contactId:'1',companyId:''})
+ const h=await contactHistory(crm,{contactId:'1',companyId:''},true)
  assert.equal(h.incomplete,true)
  assert.equal(h.timeline[0].kind,'Note')
  assert.equal(h.timeline.length,3)

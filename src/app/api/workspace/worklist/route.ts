@@ -26,6 +26,6 @@ const form = z
 export function POST(req: NextRequest) {
   return repApi(req, 'followup', async ({ owner }) => {
     const input = await currentTarget(owner,form.parse(await req.json()),getWorkspaceTask)
-    return taskJson(await reserveDay(crm,owner,input.due,'',()=>createWorklistFollowup(owner, input, crm, getWorkspaceTask)))
+    return taskJson(await createWorklistFollowup(owner, input, crm, getWorkspaceTask, undefined, run=>reserveDay(crm,owner,input.due,'',run)))
   })
 }
