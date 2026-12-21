@@ -801,3 +801,16 @@ export async function searchCompanyCandidates(query:string) {
   method:'POST',body:JSON.stringify({query,properties:['name','domain'],limit:20}),
  }));
 }
+
+export async function createWorkContactOnce(fields: {
+ firstname:string;lastname:string;jobtitle:string;country:string;email:string;phone:string
+},ownerId:string,companyId:string) {
+ const {firstname,lastname,jobtitle,country,email,phone}=fields;
+ const typeId=await primaryContactCompanyType();
+ return hubspotRequest<HubSpotRecord>('/crm/v3/objects/contacts',{
+  method:'POST',body:JSON.stringify({
+   properties:{firstname,lastname,jobtitle,country,email,phone,sdr_owner:ownerId},
+   associations:[{to:{id:companyId},types:[{associationCategory:'HUBSPOT_DEFINED',associationTypeId:typeId}]}]
+  })
+ },0);
+}

@@ -17,7 +17,7 @@ function fixture() {
     batchRead:async(kind,ids,fields)=>{
       assert.equal(kind,"contacts");
       assert.deepEqual(ids,["20"]);
-      assert.deepEqual(fields,["sdr_owner","hs_lead_status",...(task.contactOnly?["hubspot_owner_id","associatedcompanyid"]:[])]);
+      assert.deepEqual(fields,["sdr_owner","hs_lead_status","hubspot_owner_id","associatedcompanyid"]);
       return [contact];
     },
     setContactLeadStatusOnce:async(id,status)=>{
@@ -135,3 +135,16 @@ test("contact-only status refuses stale account links, restrictions and reassign
     assert.deepEqual(writes,[]);
   }
 });
+
+test('standard owner fallback requires a matching primary company and rejects a different rep', async()=>{
+ const {contact,save,writes,read}=fixture()
+ Object.assign(contact.properties,{sdr_owner:null,hubspot_owner_id:SDR_OWNERS.zein.ownerId,associatedcompanyid:'30'})
+ await assert.rejects(read(),/Zein/)
+ await assert.rejects(save(),/Zein/)
+ contact.properties.hubspot_owner_id=SDR_OWNERS.daniel.ownerId
+ contact.properties.associatedcompanyid='31'
+ await assert.rejects(save())
+ assert.equal(writes.length,0)
+ contact.properties.associatedcompanyid='30'
+ assert.equal((await save()).verified,true)
+})

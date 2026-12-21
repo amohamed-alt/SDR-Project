@@ -1,4 +1,5 @@
 'use client'
+import { Planning } from './Planning'
 import dynamic from 'next/dynamic'
 import type { ComponentProps } from 'react'
 import type { OpenOnlineTask } from '@/lib/demo-reply'
@@ -1273,6 +1274,7 @@ export default function Desk({ session }: { session: WorkSession }) {
               </div>
             </header>
             <div className="content">
+              {(page === "Worklist" || page === "Contacts" || page === "Upcoming") && <Planning key={ns} session={session} today={today} partial={!!partial} days={all.filter(t=>t.raw.status!=="COMPLETED").map(t=>t.day||"")} openDay={day=>{go("Worklist");setAllDates(true);setAdvanced({...blankFilters,from:day,to:day})}} />}
               {!demo && !readOnly && isList && (
                 <div className={common.app + ' ' + panels.tools + ' desk-utilities'}>
                   {page === 'Worklist' && !allOpen && !attention && (

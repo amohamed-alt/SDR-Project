@@ -1,3 +1,4 @@
+import { reserveDay } from '@/lib/day-capacity'
 import type { NextRequest } from 'next/server'
 import { z } from 'zod'
 import { repApi } from '@/lib/workspace-delegation'
@@ -25,6 +26,6 @@ const form = z
 export function POST(req: NextRequest) {
   return repApi(req, 'followup', async ({ owner }) => {
     const input = await currentTarget(owner,form.parse(await req.json()),getWorkspaceTask)
-    return taskJson(await createWorklistFollowup(owner, input, crm, getWorkspaceTask))
+    return taskJson(await reserveDay(crm,owner,input.due,'',()=>createWorklistFollowup(owner, input, crm, getWorkspaceTask)))
   })
 }
