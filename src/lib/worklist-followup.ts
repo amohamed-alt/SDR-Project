@@ -49,6 +49,7 @@ export async function createWorklistFollowup(
   crm: Crm,
   lookup: (rep: SdrKey, id: string) => Promise<WorkspaceTask | null>,
   directory = '/app/data/workspace-tasks',
+  guard: <T>(run:()=>Promise<T>)=>Promise<T> = run=>run(),
 ) {
   const { taskId, contactId, companyId, type, due } = input
   const target = Date.parse(due)
@@ -114,7 +115,7 @@ export async function createWorklistFollowup(
       : {}),
   }
   const key = ['worklist', owner, contactId, companyId, type, due].join(':')
-  const result = await createJournaledTask({
+  const result = await guard(()=>createJournaledTask({
     directory,
     key,
     lockKey: companyId ? 'company:' + companyId : 'contact:' + contactId,
@@ -194,6 +195,6 @@ export async function createWorklistFollowup(
         )
       return row
     },
-  })
+  }))
   return { created: true, taskId: result.task.id, reused: result.reused }
 }

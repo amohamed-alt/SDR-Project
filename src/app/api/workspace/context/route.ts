@@ -14,6 +14,6 @@ export function GET(req:NextRequest){
     const task=await getWorkspaceTask(owner,crmId.parse(req.nextUrl.searchParams.get("taskId")));
     if(!task||!hasWorkContact(task)||task.contactId!==req.nextUrl.searchParams.get("contactId")||
         task.companyId!==req.nextUrl.searchParams.get("companyId"))return taskJson({error:"Task changed"},409);
-    return taskJson(await contactHistory(crm,task));
+    return taskJson(await contactHistory(crm,task,true));
   });
 }

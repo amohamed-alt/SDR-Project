@@ -494,6 +494,14 @@ export default function Profile({
                 </div>
                 {history && (
                   <>
+                    {history.timeline && <details>
+                      <summary>Contact timeline ({history.timeline.length})</summary>
+                      {history.incomplete && <p>Some records are unavailable. Check HubSpot for the complete history.</p>}
+                      {history.timeline.map((entry,index)=><article key={index}>
+                        <strong>{entry.kind}</strong> · {entry.at?new Date(entry.at).toLocaleString():'Unknown date'}
+                        <p dir="auto" style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{entry.text}</p>
+                      </article>)}
+                    </details>}
                     <div>
                       <Phone />
                       <span>

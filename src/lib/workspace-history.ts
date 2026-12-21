@@ -11,8 +11,8 @@ const disposition=(r:HubSpotRecord)=>String(r.properties.hs_call_disposition||""
 const connected=(r:HubSpotRecord)=>CONNECTED_DISPOSITIONS.has(disposition(r));
 const failed=(r:HubSpotRecord)=>ATTEMPT_DISPOSITIONS.has(disposition(r))||
   (!disposition(r)&&["BUSY","NO_ANSWER"].includes(String(r.properties.hs_call_status)));
-export async function contactHistory(crm:Crm,t:Pick<WorkspaceTask,"companyId"|"contactId">){
-  const links=async(from:"contacts"|"companies",to:"calls"|"notes",id:string)=>{
+export async function contactHistory(crm:Crm,t:Pick<WorkspaceTask,"companyId"|"contactId">,includeMessages=false){
+  const links=async(from:"contacts"|"companies",to:"calls"|"notes"|"emails"|"communications",id:string)=>{
     if(!id)return;
     try{
       const map=await crm.readAssociations(from,to,[id],{complete:true,allowMissingSources:true});
@@ -43,7 +43,24 @@ export async function contactHistory(crm:Crm,t:Pick<WorkspaceTask,"companyId"|"c
   const notesChecked=!!notes&&checkedNotes.length===notes.length;
   const last=personal.length===people?.length?personal[0]:undefined;
   const note=notesChecked?checkedNotes[0]:undefined;
-  return {contact:status(people,personal),company:status(accounts,company),count:personal.length,
+  async function channel(kind:"emails"|"communications"){
+    const ids=await links("contacts",kind,t.contactId);
+    const fields=kind==="emails"?["hs_email_subject","hs_email_text"]:["hs_communication_channel_type","hs_communication_body"];
+    const records=ids?.length&&ids.length<=500?await crm.batchRead(kind,ids,["hs_timestamp",...fields]).catch(()=>[]):[];
+    const items=rows(ids,records);
+    return {complete:ids?.length===items.length,items:items.map(r=>({
+      at:at(r),kind:kind==="emails"?"Email":clean(r.properties.hs_communication_channel_type)||"Message",
+      text:fields.map(k=>clean(r.properties[k],2000)).filter(Boolean).join(" · ")
+    }))};
+  }
+  const [mail,messages]=includeMessages?await Promise.all([channel("emails"),channel("communications")]):[{complete:false,items:[]},{complete:false,items:[]}];
+  const timeline=[
+    ...personal.map(r=>({at:at(r),kind:"Call",text:clean(r.properties.hs_call_body,4000)||clean(r.properties.hs_call_status)})),
+    ...checkedNotes.map(r=>({at:at(r),kind:"Note",text:clean(r.properties.hs_note_body,4000)})),
+    ...mail.items,...messages.items
+  ].sort((a,b)=>b.at-a.at);
+  const incomplete=!notesChecked||personal.length!==people?.length||!mail.complete||!messages.complete;
+  return {timeline,incomplete,contact:status(people,personal),company:status(accounts,company),count:personal.length,
     lastCall:last?{at:at(last),note:clean(last.properties.hs_call_body,4000),outcome:connected(last)?"Connected":disposition(last)===WRONG_NUMBER_DISPOSITION?"Wrong number":failed(last)?"Unanswered":"Unconfirmed"}:null,
     lastNote:note?{at:at(note),note:clean(note.properties.hs_note_body)}:null,
     notesChecked};

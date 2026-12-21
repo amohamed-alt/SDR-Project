@@ -1,5 +1,6 @@
 'use client'
 
+import {repTemplates} from '@/lib/rep-templates'
 import { useEffect, useRef, useState } from 'react'
 import {
   ArrowRight,
@@ -871,6 +872,24 @@ function OutreachDialog({ session, task: original, channel, close, onLogged, onR
                     <span>To</span> <bdi dir="ltr">{destination}</bdi>
                   </div>
                 )}
+                {email && task.owner==='marita' && <label className={s.to}>Email templates
+                  <select value="" disabled={locked||hasReceipt} onChange={e=>{
+                    const item=repTemplates(task.firstName||'',task.company||'',lang==='ar').find(t=>t.label===e.target.value)
+                    if(!item)return
+                    let body=item.body
+                    if(item.label==='Share profile'){
+                      const link=window.prompt('Paste the public HTTPS profile link')
+                      if(!link||!/^https:\/\/[^\s]+$/i.test(link))return
+                      body+=link
+                    }
+                    if(!window.confirm('Replace the subject and email draft?'))return
+                    edit('subject',item.subject)
+                    edit('email',body)
+                  }}>
+                    <option value="">Choose a draft</option>
+                    {repTemplates('','',false).map(t=><option key={t.label}>{t.label}</option>)}
+                  </select>
+                </label>}
                 {email && (
                   <label className={s.to}>
                     <span>Subject</span>
