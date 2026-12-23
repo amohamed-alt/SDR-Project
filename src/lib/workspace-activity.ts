@@ -1,7 +1,8 @@
 import { supportsTaskCall } from "./workspace-call-source.ts";
 import { hasWorkContact } from "./work-contact.ts";
 import {privateBriefText} from "./private-brief.ts";
-import {recordTrial} from "./workspace-trials.ts";
+import {recordedCallMatcher,recordTrial} from "./workspace-trials.ts";
+import {recordedCalls} from "./trial-sequence.ts";
 import {z} from "zod";
 import type {WorkspaceTask} from "./workspace-task-types.ts";
 import {SDR_OWNERS,type SdrKey} from "./sdr-owners.ts";
@@ -14,7 +15,7 @@ import {callComment,callCommentBody} from "./workspace-call-comment-text.ts";
 const id=z.string().regex(/^[1-9]\d{0,19}$/);
 const shared={taskId:id,contactId:id,companyId:id.or(z.literal("")),confirm:z.literal(true)};
 export const logInput=z.discriminatedUnion("channel",[
-  z.strictObject({...shared,channel:z.literal("call"),comment:callComment.optional(),attempt:z.number().int().min(1).max(3).optional(),outcome:z.enum(["connected","busy","no_answer","voicemail","wrong_number"])}),
+  z.strictObject({...shared,channel:z.literal("call"),comment:callComment.optional(),attempt:z.number().int().positive().optional(),outcome:z.enum(["connected","busy","no_answer","voicemail","wrong_number"])}),
   z.strictObject({...shared,channel:z.enum(["whatsapp","linkedin"]),body:z.string().trim().min(1).max(5000).refine(t=>!privateBriefText(t)),
     consent:z.boolean().optional()}),
 ]);
@@ -138,16 +139,19 @@ async function writeActivity(owner:SdrKey,input:Input,{crm,lookup,directory,now=
   // Preserve the original idempotency key for call one. Retries use a
   // separate slot only after a confirmed earlier attempt. The latest receipt
   // maps a re-delivery to the original slot, even after the page was closed.
-  const last=task.trials?.lastAttempt??0, count=task.trials?.attempts??0;
+  const last=task.trials?.lastCallAt??task.trials?.lastAttempt??0, count=recordedCalls(task.trials);
+  const callback=input.channel==="call"&&task.trials?.connected===true;
   const dial=input.channel==="call"?receipt(task):null;
+  const newDial=!!dial&&dial>last+15_000&&dial<=now()&&now()-dial<=30*60_000;
   const attempt=input.channel!=="call"?1:verified&&count
-    ? count+Number(verified.time>last+15000) : input.attempt??1;
-  if(input.channel==="call"&&attempt>1&&(attempt>3||attempt>count+1||!task.trials||
-      (attempt>count&&(task.trials.connected||task.trials.replied||task.trials.wrong||task.trials.exhausted||
-      (!verified&&(!dial||dial<=last+15000)))))) {
+    ? count+Number(newDial) : input.attempt??1;
+  if(callback&&newDial&&attempt<=count)
+    throw new FollowupTaskError("Call history changed. Refresh before logging this follow-up.",409);
+  if(input.channel==="call"&&attempt>1&&((!callback&&attempt>3)||attempt>count+1||!task.trials||
+      (attempt>count&&(task.trials.replied||task.trials.wrong||task.trials.exhausted||!newDial)))) {
     throw new FollowupTaskError("Start a new call in Maqsam before logging another attempt.",409);
   }
-  if(attempt===3&&input.channel==="call"&&["busy","no_answer","voicemail"].includes(input.outcome)){
+  if(!callback&&attempt===3&&input.channel==="call"&&["busy","no_answer","voicemail"].includes(input.outcome)){
     values.hs_call_title="Outbound call · SDR workspace · All trials done";
   }
   const key=[owner,input.taskId,input.channel].join("/")+(attempt>1?"/"+attempt:"");
@@ -161,6 +165,10 @@ async function writeActivity(owner:SdrKey,input:Input,{crm,lookup,directory,now=
     directory:directory||"/app/data/workspace-activities",
     payload:{values,company:input.companyId,contact:input.contactId,...(verified && {time:verified.time})},
     async check(){
+      // An existing slot can only be replayed through its original journal.
+      // A copied follow-up or a native call has no local create to replay.
+      if(callback&&attempt<=count)
+        throw new FollowupTaskError("This call is already in the timeline. Start a new call for a follow-up.",409);
       const contactOnly=task.contactOnly===true;
       const [defs,contactLink,companyLink,companyIds,contactCompanies,history,taskContacts]=await Promise.all([
         crm.getPropertyDefinitions(type,fields),crm.activityLink(type,"contacts"),
@@ -194,13 +202,15 @@ async function writeActivity(owner:SdrKey,input:Input,{crm,lookup,directory,now=
       // For longer calls the native log may carry the start time, well before
       // the rep confirms an outcome. Include the entire accepted dial window.
       const start=verified?Math.min(verified.started,verified.time):input.channel==="call"?receipt(task):null;
-      for (const {properties:p} of recent) {
+      const earlier=callback&&newDial?await recordedCallMatcher(task,directory):undefined;
+      for (const {id,properties:p} of recent) {
         const at=timestamp(p.hs_timestamp);
         const length=verified ? Number(p.hs_call_duration??0) : 0;
         if (verified && p.hs_call_direction!=="INBOUND" && (!Number.isFinite(at)||!Number.isFinite(length)||length<0)) {
           throw new FollowupTaskError("Activity history is incomplete. Check HubSpot.");
         }
         const duringDial=start!==null&&at+length>=start-1_000&&at<=now()+1_000;
+        if(earlier && dial && !duringDial && at+length<dial-1_000 && earlier(id,at))continue;
         if (!Number.isFinite(at)||(!duringDial&&Math.abs(now()-at)>15*60_000)) continue;
         if (input.channel==="call"?p.hs_call_direction!=="INBOUND":
             p.hs_communication_channel_type===values.hs_communication_channel_type) {
@@ -209,6 +219,11 @@ async function writeActivity(owner:SdrKey,input:Input,{crm,lookup,directory,now=
       }
       const fresh=await lookup(owner,input.taskId);
       assertTask(owner,input,fresh);
+      if(input.channel==="call"&&(callback||fresh.trials?.connected)&&(
+          recordedCalls(fresh.trials)!==count||fresh.trials?.lastCallAt!==task.trials?.lastCallAt||
+          fresh.trials?.wrong||fresh.trials?.replied||fresh.trials?.exhausted||fresh.trials?.evidenceUnavailable||
+          receipt(fresh)!==dial))
+        throw new FollowupTaskError("Call history changed. Check the contact timeline before logging.",409);
       if(fresh.phone!==task.phone||fresh.linkedin!==task.linkedin)throw new FollowupTaskError("Contact details changed. Refresh first.");
       if (verified) {
         const latest=await crm.activityIds("contacts",input.contactId,"calls");

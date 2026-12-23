@@ -228,10 +228,12 @@ export async function dialWorkspaceTaskDetailed(
   // displayed identities to the fresh CRM read before reserving any dial.
   if (!task || task.id !== input.taskId || task.owner !== owner || !hasWorkContact(task) ||
       task.contactId !== input.contactId || task.companyId !== input.companyId) return {code:"ownership"};
+  // Follow-ups can inherit a connected call. A deliberate new dial still
+  // needs an open, unrestricted task and a fresh reservation below.
   if (!supportsTaskCall(task) || reviewTaskNote(task) || task.workspaceStop ||
       !["NOT_STARTED", "IN_PROGRESS", "WAITING", "DEFERRED"].includes(task.status) ||
       task.doNotContact !== false || task.workspaceChannels?.call ||
-      task.trials?.wrong || task.trials?.replied || task.trials?.exhausted || task.trials?.connected || task.trials?.evidenceUnavailable) return {code:"task"};
+      task.trials?.wrong || task.trials?.replied || task.trials?.exhausted || task.trials?.evidenceUnavailable) return {code:"task"};
   const phone = maqsamPhone(task.phone, task.country);
   if (!phone || phone !== input.phone) return {code:"phone"};
 

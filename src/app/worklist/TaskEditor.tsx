@@ -351,7 +351,6 @@ export function TaskEditor({
           {existing
             ? 'Only the due date and time change. This task stays open with its notes. No new task is created.'
             : 'This creates a separate task with the note above. The current task stays open.'}
-          {existing?.raw.trials?.connected && ' A connected call is already logged. Choose New follow-up for another call.'}
         </div>
         {failure && (
           <div role="alert" className="problem">

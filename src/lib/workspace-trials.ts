@@ -105,6 +105,13 @@ async function eventsIn(dirs:string[]) {
  }
  return events;
 }
+// Only previously confirmed CRM call IDs for this exact task and number can
+// be excluded from the recent-activity check during an intentional callback.
+export async function recordedCallMatcher(task:Task,directory?:string){
+ const history=await sources(task,directory);
+ const events=await eventsIn(history.map(t=>folder(t,directory)));
+ return (id:string,at:number)=>events.get(digest("call:"+id))?.at===at;
+}
 async function historyFor(task:Task,directory?:string){
  const history=await sources(task,directory);
  const [local,shared]=await Promise.all([eventsIn(history.map(t=>folder(t,directory))),

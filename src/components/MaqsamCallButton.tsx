@@ -18,7 +18,7 @@ type Props = {
   disabled?: boolean;
   managerMode?: ManagerMode;
   onPending?: (value:boolean)=>void;
-  onAccepted?: ()=>void;
+  onAccepted?: (restoredAt?:number)=>void;
   onOwnershipChange?: ()=>void;
 };
 
@@ -110,7 +110,7 @@ function CallAction({ owner, taskId, contactId, companyId, phone, disabled, clas
   const [seconds, setSeconds] = useState(0);
   const [pending, setPending] = useState(false);
   const requesting = useRef(false);
-  const resumeCheck = useEffectEvent(() => onAccepted?.());
+  const resumeCheck = useEffectEvent((until:number) => onAccepted?.(until - maxPause * 1000));
   useEffect(() => {
     if (simulate || !phone) return;
     let current = true;
@@ -121,7 +121,7 @@ function CallAction({ owner, taskId, contactId, companyId, phone, disabled, clas
       if (!saved) return;
       setState(saved);
       setSeconds(remaining(saved.until));
-      if (accepted(saved)) resumeCheck();
+      if (accepted(saved)) resumeCheck(saved.until);
     });
     return () => { current = false; };
   }, [owner, taskId, simulate, phone]);
@@ -168,7 +168,7 @@ function CallAction({ owner, taskId, contactId, companyId, phone, disabled, clas
       if (pause && key) remember(key, receipt);
       setState(receipt);
       setSeconds(remaining(receipt.until));
-      if (accepted(receipt)) onAccepted?.();
+      if (accepted(receipt)) onAccepted?.(code==="recent"?receipt.until - maxPause * 1000:undefined);
       if (code === "ownership") onOwnershipChange?.();
     } catch {
       // A lost response may still have initiated the call. Never auto-retry or fall back to tel:.

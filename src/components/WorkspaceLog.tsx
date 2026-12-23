@@ -1,6 +1,7 @@
 "use client";
 import {useEffect,useEffectEvent,useRef,useState} from "react";
 import { supportsTaskCall } from "@/lib/workspace-call-source";
+import {recordedCalls} from "@/lib/trial-sequence";
 import {hasTaskContact} from "@/lib/work-contact";
 import {privateBriefText} from "@/lib/private-brief";
 import {CheckCircle2,BookCheck,Copy} from "lucide-react";
@@ -90,8 +91,9 @@ export function WorkspaceLog({task,channel,body,consent,disabled,lock,logged,mar
     if(!call&&(!expiresAt||expiresAt<=Date.now())){report("Confirmation expired. Check the conversation and HubSpot timeline before continuing.");return;}
     pending.current=true;
     lock(true);report("");
+    const previous=recordedCalls(task.trials);
     const payload={taskId:task.id,companyId:task.companyId,contactId:task.contactId,channel,confirm:true,
-      ...(call?{outcome,...(comment?.dirty?{comment:comment.text.trim()}:{}),...(task.trials?.attempts?{attempt:task.trials.attempts+1}:{})}:{body:sentText,consent,handoff})};
+      ...(call?{outcome,...(comment?.dirty?{comment:comment.text.trim()}:{}),...(previous?{attempt:previous+1}:{})}:{body:sentText,consent,handoff})};
     try{
       const r=await fetch("/api/workspace/activity",{method:"POST",headers:{"Content-Type":"application/json",...repHeaders(task.owner,managerMode),
         ...(callOpening?{"x-workspace-call-trigger":callOpening}:{})},body:JSON.stringify(payload)});

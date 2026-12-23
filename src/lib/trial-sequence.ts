@@ -8,14 +8,22 @@ export function summarizeTrials(events:TrialEvent[]){
  const ordered=[...events].sort((a,b)=>a.at-b.at);
  const failed=ordered.filter(e=>["no_answer","busy","voicemail"].includes(e.kind));
  const has=(kind:string)=>ordered.some(e=>e.kind===kind);
- const connected=has("connected");
+ const connections=ordered.filter(e=>e.kind==="connected");
+ const connected=connections.length>0;
  const replyAt=ordered.filter(e=>e.kind==="reply").at(-1)?.at;
  const resumed=ordered.filter(e=>e.kind==="resume").at(-1)?.at;
  const replied=replyAt!==undefined&&(resumed===undefined||replyAt>=resumed);
  const wrong=has("wrong_number");
  const attempts=failed.length;
- return {...(replied?{replyAt}:{}),attempts,lastAttempt:failed.at(-1)?.at??0,connected,replied,wrong,exhausted:attempts>=3&&!connected&&!wrong&&!replied,
+ // Failed attempts drive the cold sequence. A scheduled callback also needs
+ // to account for each conversation, including history copied to a new task.
+ const lastAttempt=failed.at(-1)?.at??0;
+ const history=connected?{callCount:attempts+connections.length,lastCallAt:Math.max(lastAttempt,connections.at(-1)!.at)}:{};
+ return {...(replied?{replyAt}:{}),...history,attempts,lastAttempt,connected,replied,wrong,exhausted:attempts>=3&&!connected&&!wrong&&!replied,
   email:has("email"),whatsapp:has("whatsapp"),linkedin:has("linkedin")};
+}
+export function recordedCalls(trials?:Trials){
+ return trials?.callCount??((trials?.attempts??0)+Number(!!trials?.connected));
 }
 // A pause is shared. The original number, receipts and attempt counters are not.
 export function reflectTrials(rows:WorkspaceTask[],active:WorkspaceTask,next:Trials){
