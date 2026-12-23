@@ -10,13 +10,29 @@ import s from "./WorkspaceLog.module.css";
 
 type ReadBack={body:string;consent:boolean;handoff:string;expiresAt:number};
 type Props={task:WorkspaceTask;mode?:ManagerMode;ticket:ReturnTicket;active?:PendingMessage;busy:boolean;
- lock:(value:boolean)=>void;done:(result:"logged"|"cancelled"|"cleared",reused?:boolean)=>void};
+ lock:(value:boolean)=>void;done:(result:"logged"|"cancelled"|"cleared",reused?:boolean,commentSaved?:boolean)=>void;
+ onCommentDirty?:(dirty:boolean)=>void};
 
-export function ReturnedMessage({task,mode,ticket,active,busy,lock,done}:Props){
+export function ReturnedMessage({task,mode,ticket,active,busy,lock,done,onCommentDirty}:Props){
  const {channel,receipt,expiresAt}=ticket;
  const label=channel==="whatsapp"?"WhatsApp":"LinkedIn";
  const [value,set]=useState<"expired"|"checking"|"offline"|"changed"|ReadBack>(()=>active??(receipt?"checking":"expired"));
  const [revision,retry]=useState(0);
+ // The internal note is local to this confirmation. Never include it in a
+ // sender URL, clipboard payload, recoverable handoff or browser storage.
+ const [note,setNote]=useState("");
+ const [messageLogged,setMessageLogged]=useState(false);
+ const dirty=!!note.trim();
+ useEffect(()=>{
+   if(!dirty)return;
+   const warn=(event:BeforeUnloadEvent)=>{event.preventDefault();event.returnValue=true};
+   window.addEventListener("beforeunload",warn);
+   return ()=>window.removeEventListener("beforeunload",warn);
+ },[dirty]);
+ function discard(result:"cancelled"|"cleared"){
+   if(dirty&&!window.confirm("Discard this unsaved internal comment? Cancel to keep editing."))return;
+   done(result);
+ }
  const {owner,id,contactId,companyId}=task;
  useEffect(()=>{
    if(!active&&!receipt){
@@ -47,20 +63,28 @@ export function ReturnedMessage({task,mode,ticket,active,busy,lock,done}:Props){
  },[revision,active,id,owner,contactId,companyId,mode,channel,receipt,expiresAt]);
 
  return <section data-message-review={task.id} tabIndex={-1} aria-label={"Review "+label+" message"} className={s.handoff}>
-   <strong>{label} was opened · send unconfirmed</strong>
+   <strong>{messageLogged?"WhatsApp logged · internal comment pending":label+" was opened · send unconfirmed"}</strong>
    {typeof value==="object"?<>
-     <small>{channel==="linkedin"
+     {!messageLogged&&<small>{channel==="linkedin"
        ? "Send a message or an invitation with a note on LinkedIn. If you used Connect without a note, choose “Not sent”."
-       : "Send the message in WhatsApp first. If you only opened the chat, choose “Not sent”."}</small>
+       : "Send the message in WhatsApp first. If you only opened the chat, choose “Not sent”."}</small>}
      {active?.temporary&&<small role="status">Keep this tab open. This draft can’t be restored after a refresh.</small>}
      <WorkspaceLog channel={channel} task={task} managerMode={mode} body={value.body} consent={value.consent}
         handoff={value.handoff} expiresAt={expiresAt} reviewing={!active||active.copyFailed} copyFailed={active?.copyFailed} logged={false} lock={lock} disabled={busy}
-        mark={(_,reused)=>done("logged",reused)} cancel={()=>done("cancelled")}/>
+        internalComment={channel==="whatsapp"&&mode!=="simulate"?{
+          text:note,change:text=>{setNote(text);onCommentDirty?.(!!text.trim())},
+          retry:messageLogged,partial:()=>setMessageLogged(true)
+        }:undefined}
+        mark={(_,reused,saved)=>done("logged",reused,saved)} cancel={()=>discard("cancelled")}/>
    </>:value==="checking"?<small role="status">Checking the recipient and permissions…</small>:<>
       <p role="alert" className={ui.warning}>{value==="offline"?"Can’t verify this draft right now.":value==="changed"?"The record or permission could not be confirmed.":"This draft is unavailable or has expired."} Check {label} and the HubSpot timeline before doing anything else.</p>
+      {dirty&&<label className={s.comment}>Internal comment
+        <textarea aria-label="Internal comment" readOnly dir="auto" rows={2} value={note}/>
+        <small>Check Activity → Contact timeline. If this comment is missing, copy it to Notes before clearing this reminder.</small>
+      </label>}
       <div className={ui.row}>
        {value==="offline"&&<button className={ui.secondary} type="button" disabled={busy} onClick={()=>{set("checking");retry(r=>r+1)}}>Retry review</button>}
-       <button type="button" className={ui.light} disabled={busy} onClick={()=>done("cleared")}>I checked · clear reminder</button>
+       <button type="button" className={ui.light} disabled={busy} onClick={()=>discard("cleared")}>I checked · clear reminder</button>
       </div>
       <small>Clearing the reminder never records an activity. Refresh before continuing if the contact changed.</small>
    </>}

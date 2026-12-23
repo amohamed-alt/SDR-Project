@@ -142,6 +142,9 @@ for (const type of ['CALL', 'TODO']) test(type + ' saves a call comment and a ne
   expect(posts[1]).toMatchObject({ taskId: task.id, type: 'Call', contactId: task.contactId })
   expect(posts[1]).not.toHaveProperty('note')
   await expect(page.getByText('Follow-up saved in HubSpot')).toBeVisible()
+  const outreach = page.getByRole('dialog', { name: /Outreach for/ })
+  await expect(outreach.getByRole('button', { name: /Complete/ })).toBeEnabled()
+  await expect(outreach.getByText('Call comment saved in HubSpot.')).toBeVisible()
   expect(posts[1]).not.toHaveProperty('action', 'complete')
 })
 

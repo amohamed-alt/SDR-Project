@@ -1,6 +1,7 @@
 'use client'
 
 import {repTemplates} from '@/lib/rep-templates'
+import { WhatsAppHistory } from './WhatsAppHistory'
 import { useEffect, useRef, useState } from 'react'
 import {
   ArrowRight,
@@ -89,6 +90,8 @@ type Props = {
   }
   next?: () => void
   followUp?: () => void
+  editingFollowUp?: boolean
+  followUpSaved?: string
 }
 type OpenMessage = ReturnTicket & { active?: PendingMessage }
 type Draft = { text: DraftSet; source?: Generation; edited?: boolean; held?: Channel[]; changes?: Channel[] }
@@ -293,7 +296,7 @@ function PracticeCall({ complete }: { complete: () => void }) {
   )
 }
 
-function OutreachDialog({ session, task: original, channel, close, onLogged, onReceipt, onQueueChange, flow, next, followUp, prep, seed, companyStatus }: Props) {
+function OutreachDialog({ session, task: original, channel, close, onLogged, onReceipt, onQueueChange, flow, next, followUp, editingFollowUp, followUpSaved, prep, seed, companyStatus }: Props) {
   const [verifiedPhone, setVerifiedPhone] = useState('')
   const [assignmentChanged, setAssignmentChanged] = useState(false)
   const opened = verifiedPhone ? { ...original, phone: verifiedPhone } : original
@@ -329,6 +332,8 @@ function OutreachDialog({ session, task: original, channel, close, onLogged, onR
   const [replace, setReplace] = useState<false | 'angle' | 'research' | 'prepared'>(false)
   const [logged, setLogged] = useState<Channel[]>([])
   const [replayed, setReplayed] = useState<Channel[]>([])
+  const [whatsAppDirty, setWhatsAppDirty] = useState(false)
+  const [whatsAppNote, setWhatsAppNote] = useState(false)
   const [dialedAt, setDialed] = useState(0)
   const comment = useCallComment()
   const editor = useRef<HTMLDivElement>(null)
@@ -414,6 +419,7 @@ function OutreachDialog({ session, task: original, channel, close, onLogged, onR
   const canGenerate = session.ai && !session.guest && (task.contactOnly ? contactPrep : !!task.company) && !waiting && !hasReceipt
   const canLeave = () => {
     if (busy || submittingRef.current) return false
+    if (whatsAppDirty && !window.confirm('Leave without saving this WhatsApp comment? Cancel to keep editing.')) return false
     if (comment.dirty) return window.confirm('Discard your unsaved call comment? Cancel to keep editing.')
     if (waiting) return window.confirm('The call is not confirmed in HubSpot yet. Stop checking and close?')
     const unsaved = (!pending && !logged.length && !receipt && extras.personalized) ||
@@ -466,16 +472,17 @@ function OutreachDialog({ session, task: original, channel, close, onLogged, onR
   // Native dialog keeps the tab order inside the active review, including
   // the nested Gmail verification and send dialog.
   useEffect(() => {
+    if (editingFollowUp) return
     const node = dialog.current!
     const old = document.body.style.overflow
     document.body.style.overflow = 'hidden'
     node.showModal()
     return () => {
-      controller.current?.abort()
       node.close()
       document.body.style.overflow = old
     }
-  }, [])
+  }, [editingFollowUp])
+  useEffect(() => () => controller.current?.abort(), [])
 
   useEffect(() => {
     if (call) editor.current?.querySelector('textarea')?.focus({ preventScroll: true })
@@ -575,8 +582,10 @@ function OutreachDialog({ session, task: original, channel, close, onLogged, onR
     }
   }
 
-  function completeReview(result: 'logged' | 'cancelled' | 'cleared', reused?: boolean) {
+  function completeReview(result: 'logged' | 'cancelled' | 'cleared', reused?: boolean, commentSaved?: boolean) {
     if (!pending) return
+    setWhatsAppDirty(false)
+    if (pending.channel === 'whatsapp' && result === 'logged') setWhatsAppNote(!!commentSaved)
     clearReview(task, mode, pending.channel)
     setCurrent(pending.channel)
     setReviews((list) => list.slice(1))
@@ -700,6 +709,10 @@ function OutreachDialog({ session, task: original, channel, close, onLogged, onR
               )
             })}
           </div>
+          {step === 'whatsapp' && !demo && !session.preview && !assignmentBlocked &&
+            session.owner === task.owner && hasWorkContact(task) && (
+              <WhatsAppHistory task={task} session={session} logged={loggedHere} />
+            )}
           {/* Keep the same field mounted while the dial receipt and HubSpot status change. */}
           {editableCall && (
             <div className={s.callEditor} ref={editor}>
@@ -766,7 +779,8 @@ function OutreachDialog({ session, task: original, channel, close, onLogged, onR
           {call && !session.preview && loggedHere && (
             <div className={sharedTools.app + ' ' + s.operations}>
               <SyncedComment task={task} comment={comment} mode={mode} disabled={locked} lock={lockCall} />
-              {followUp && !paused && (
+              {followUpSaved && <p className={s.success} role="status">{followUpSaved}</p>}
+              {followUp && !followUpSaved && !paused && (
                 <>
                   <button type="button" className={sharedTools.secondary} disabled={locked || comment.dirty} onClick={followUp}>
                     Schedule follow-up
@@ -800,12 +814,15 @@ function OutreachDialog({ session, task: original, channel, close, onLogged, onR
                 busy={busy}
                 lock={lock}
                 done={completeReview}
+                onCommentDirty={setWhatsAppDirty}
               />
             </div>
           ) : alreadyTouched ? (
             <p className={s.success} role="status">
               <CheckCircle2 size={18} />
-              {loggedHere && !replayed.includes(step)
+              {step === 'whatsapp' && whatsAppNote
+                ? 'WhatsApp and internal comment saved in HubSpot. The task stays open.'
+                : loggedHere && !replayed.includes(step)
                 ? channelNames[step] + ' logged in HubSpot. The task stays open.'
                 : channelNames[step] + ' already recorded. Check the timeline before contacting again.'}
             </p>

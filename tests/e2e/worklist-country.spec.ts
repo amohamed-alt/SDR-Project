@@ -69,6 +69,127 @@ async function filterByCountry(page: Page, alias: string, label: string, count: 
   await dialog.getByRole("button",{name:"Show "+count+(count===1?" task":" tasks"),exact:true}).click();
 }
 
+// One tab and one storage area across role changes. The fake CRM returns a
+// fresh queue after every write so navigation assertions cover the reload.
+async function callbackQueue(page: Page, baseURL: string) {
+  const origin = new URL(baseURL).origin;
+  const writes: Record<string, unknown>[] = [];
+  const future = "2026-12-16T10:00:00.000Z";
+  let owner = "daniel";
+  let rows = [
+    task("100", "Cedar Lab", "Sam", "KSA", "2026-12-15T07:00:00.000Z", true),
+    first[1],
+    task("102", "Hill Office", "Maya", "Egypt", "2026-12-15T09:00:00.000Z", true),
+    task("103", "Palm Studio", "Nora", "Saudi Arabia", future),
+    task("104", "Olive Lab", "Ali", "Egypt", future),
+  ];
+  await page.clock.setFixedTime(new Date("2026-12-15T10:00:00Z"));
+  await page.setViewportSize({width: 1440, height: 940});
+  await page.context().route("**/*", route => {
+    const req = route.request(), url = new URL(req.url());
+    if (url.origin !== origin) return route.abort();
+    const path = url.pathname;
+    if (!path.startsWith("/api/")) return route.continue();
+    const reply = (json: object) => route.fulfill({json});
+    if (req.method() === "GET") {
+      if (path.endsWith("/session")) return reply({actor: owner, demo: false, ai: false});
+      if (path.endsWith("/tasks")) return reply({
+        owner, tasks: rows.map(row => ({...row, owner})), after: null, total: rows.length,
+      });
+      if (path.endsWith("/context")) return reply({contact:"none",company:"none",count:0,notesChecked:true});
+      if (path.endsWith("/requests")) return reply({items: []});
+    } else {
+      const body = req.postDataJSON();
+      writes.push({path, ...body});
+      const source = rows.find(row => row.id === body.taskId);
+      if (source && path === "/api/workspace/worklist") {
+        rows.push({...source, id: "109", due: body.due});
+        return reply({created: true, taskId: "109"});
+      }
+      if (source && path === "/api/workspace/tasks" && body.action === "reschedule") {
+        rows = rows.map(row => row === source ? {...row, due: body.due} : row);
+        return reply({rescheduled: true, taskId: source.id, due: body.due});
+      }
+    }
+    return route.fulfill({status: 503, json: {}});
+  });
+  await page.goto("/worklist");
+  await expect(view(page, "Maya")).toBeVisible();
+  await filterByCountry(page, "KSA", "Saudi Arabia", 2);
+  await expect(view(page, "Sam")).toBeVisible();
+  await expect(view(page, "Maya")).toHaveCount(0);
+  return {writes, switchTo: async (rep: string) => { owner = rep; await page.reload(); }};
+}
+
+test("Country follows the rep through queue views and reloads until explicitly cleared", async ({page, baseURL}) => {
+  const {writes, switchTo} = await callbackQueue(page, baseURL!);
+  await button(page, "Follow-ups").click();
+  await expect(view(page, "Omar")).toBeVisible();
+  await expect(view(page, "Maya")).toHaveCount(0);
+  await button(page, "Upcoming").click();
+  await expect(view(page, "Nora")).toBeVisible();
+  await expect(view(page, "Ali")).toHaveCount(0);
+  await button(page, "Worklist").click();
+  await page.reload();
+  await expect(view(page, "Sam")).toBeVisible();
+  await expect(view(page, "Maya")).toHaveCount(0);
+  await switchTo("marita");
+  await expect(view(page, "Maya")).toBeVisible();
+  await expect(button(page, "Remove Country")).toHaveCount(0);
+  await switchTo("daniel");
+  await expect(button(page, "Remove Country")).toBeVisible();
+  await expect(view(page, "Maya")).toHaveCount(0);
+  await button(page, "Clear filters").click();
+  await expect(view(page, "Maya")).toBeVisible();
+  await page.reload();
+  await expect(view(page, "Maya")).toBeVisible();
+  await expect(button(page, "Remove Country")).toHaveCount(0);
+  expect(writes).toEqual([]);
+});
+
+test("creating a future follow-up keeps the original row selected on the filtered Follow-ups view", async ({page, baseURL}) => {
+  const {writes} = await callbackQueue(page, baseURL!);
+  await button(page, "Follow-ups").click();
+  await view(page, "Omar").click();
+  await button(page, "Schedule follow-up").click();
+  const editor = page.getByRole("dialog", {name: "New follow-up"});
+  await editor.getByRole("button", {name: "Tomorrow", exact:true}).click();
+  await editor.getByRole("button", {name: "Create in HubSpot"}).click();
+  await expect(editor).toHaveCount(0);
+  await expect(page.locator("#tw-109")).toBeVisible();
+  await expect(page.getByRole("heading", {name: "Follow-ups", exact: true})).toBeVisible();
+  await expect(page.locator("#tw-101")).toHaveClass(/\bactive\b/);
+  await expect(button(page, "Remove Country")).toBeVisible();
+  await expect(view(page, "Maya")).toHaveCount(0);
+  await expect(view(page, "Omar")).toHaveCount(2);
+  await button(page, "Upcoming").click();
+  await expect(page.getByRole("heading", {name: "Upcoming", exact: true})).toBeVisible();
+  await expect(page.locator("#tw-101")).toHaveCount(0);
+  await expect(page.locator("#tw-109").getByRole("button", {name: "View Omar"})).toBeVisible();
+  await expect(view(page, "Ali")).toHaveCount(0);
+  expect(writes).toMatchObject([{path: "/api/workspace/worklist", taskId: "101", confirm: true}]);
+});
+
+test("moving the current task to tomorrow selects the next matching row and keeps Country", async ({page, baseURL}) => {
+  const {writes} = await callbackQueue(page, baseURL!);
+  await view(page, "Sam").click();
+  await button(page, "Options for Sam").click();
+  await button(page, "Reschedule").click();
+  const editor = page.getByRole("dialog", {name: "Reschedule task"});
+  await editor.getByRole("button", {name: "Tomorrow", exact:true}).click();
+  await editor.getByRole("button", {name: "Reschedule in HubSpot"}).click();
+  await expect(editor).toHaveCount(0);
+  await expect(view(page, "Sam")).toHaveCount(0);
+  await expect(page.getByRole("heading", {name: "My worklist", exact:true})).toBeVisible();
+  await expect(page.locator("#tw-101")).toHaveClass(/\bactive\b/);
+  await expect(button(page, "Remove Country")).toBeVisible();
+  await expect(view(page, "Maya")).toHaveCount(0);
+  await button(page, "Upcoming").click();
+  await expect(view(page, "Sam")).toBeVisible();
+  await expect(view(page, "Ali")).toHaveCount(0);
+  expect(writes).toMatchObject([{path: "/api/workspace/tasks", action: "reschedule", taskId: "100", confirm: true}]);
+});
+
 test("a rate-limited page retries its own stable cursor only",async({page})=>{
   const {reads,posts,unexpected}=await worklist(page,"retry");
   expect(reads).toEqual(["daniel/all/stable/first","daniel/all/stable/102","daniel/all/stable/102"]);

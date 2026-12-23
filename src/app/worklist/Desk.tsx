@@ -147,6 +147,17 @@ function planSchedule(plan: Plan) {
   return { dueAt: when.toISOString(), sampleId: String(now) }
 }
 
+function savedCountries(key: string): string[] {
+  try {
+    const value: unknown = JSON.parse(localStorage.getItem(key) || '[]')
+    if (Array.isArray(value) && value.length <= 300 &&
+      value.every(v => typeof v === 'string' && v.trim() && v.length <= 128)) return value
+  } catch { /* Storage unavailable or invalid previous setting. */ }
+  return []
+}
+
+type ScheduleNotice = { text: string; id: string; day: string; time: string }
+
 export default function Desk({ session }: { session: WorkSession }) {
   const {
     data,
@@ -174,6 +185,8 @@ export default function Desk({ session }: { session: WorkSession }) {
     readOnly = session.preview && !demo
   const owner = SDR_OWNERS[session.owner as SdrKey]?.name || session.name
   const ns = 'talentera/worklist/' + session.actor + '/' + session.owner + (session.preview ? '/preview' : '')
+  const countryKey = ns + '/country'
+  const [countries, rememberCountries] = useState(() => demo ? [] : savedCountries(countryKey))
   const [stars, setStars] = useState(() => (demo ? [] : loadStars(ns)))
   const [attention, setAttention] = useState(() => {
     const query = new URLSearchParams(window.location.search)
@@ -191,9 +204,10 @@ export default function Desk({ session }: { session: WorkSession }) {
     [drawer, detail] = useState(false)
   const [tab, chooseTab] = useState<(typeof tabs)[number]>('All tasks'),
     [filter, filterBy] = useState<(typeof filters)[number]>('All tasks')
-  const [advanced, setAdvanced] = useState<Filters>(() =>
-    session.initialScope === 'today' ? { ...blankFilters, from: today, to: today } : blankFilters,
-  )
+  const [advanced, setAdvanced] = useState<Filters>(() => ({
+    ...blankFilters, country: attention ? [] : countries,
+    ...(session.initialScope === 'today' ? { from: today, to: today } : {}),
+  }))
   const [allDates, setAllDates] = useState(session.initialScope === 'all')
   const [grid, setGrid] = useState(false),
     [sort, sortBy] = useState(4),
@@ -206,12 +220,13 @@ export default function Desk({ session }: { session: WorkSession }) {
   const [run, engage] = useState<Cursor & {
     t: Task
     k: Kind
+    followUpSaved?: string
     seed?: ComponentProps<typeof Outreach>['seed']
   } | null>(null)
   const [muted, seen] = useState(''),
     [reduced, motionOff] = useState(false),
     [compact, dense] = useState(false)
-  const [toast, msg] = useState(''),
+  const [toast, msg] = useState<string | ScheduleNotice>(''),
     [notes, record] = useState<Record<string, string[]>>({})
   const [noteDrafts] = useState(createNoteDrafts)
   const [logged, log] = useState<SessionActivity[]>([]),
@@ -332,6 +347,13 @@ export default function Desk({ session }: { session: WorkSession }) {
   const refine = (field: Facet) => dialog({ kind: 'filters', field })
   function applyFilters(v: Filters) {
     filterLane(undefined)
+    rememberCountries(v.country)
+    if (!demo) {
+      try {
+        if (v.country.length) localStorage.setItem(countryKey, JSON.stringify(v.country))
+        else localStorage.removeItem(countryKey)
+      } catch { /* The in-memory selection still works. */ }
+    }
     setAdvanced(v)
     if (page === 'Worklist' && (v.from || v.to || v.undated)) setAllDates(true)
     limit(50)
@@ -434,7 +456,7 @@ export default function Desk({ session }: { session: WorkSession }) {
     setSelected('')
     chooseTab('All tasks')
     filterBy('All tasks')
-    setAdvanced(blankFilters)
+    setAdvanced({ ...blankFilters, country: n === 'Contacts' ? [] : countries })
     setAllDates(false)
     sortBy(n === 'Worklist' ? 4 : 0)
     setTrigger('All signals')
@@ -445,6 +467,8 @@ export default function Desk({ session }: { session: WorkSession }) {
   }
   function jump(t: Task) {
     go(t.day > today ? 'Upcoming' : 'Worklist')
+    // Explicit searches and notifications should open even outside a saved country.
+    if (!matchesFilters(t, { ...blankFilters, country: countries })) setAdvanced(blankFilters)
     choose(t)
   }
   function star(pid: string) {
@@ -646,10 +670,19 @@ export default function Desk({ session }: { session: WorkSession }) {
           }
           setData((old) => ({ ...old, tasks: [...old.tasks.filter((o) => o.id !== change.id), change] }))
         }
-        go(plan.day > today ? 'Upcoming' : 'Worklist')
-        setSelected(result.taskId)
-        detail(true)
-        msg((create ? 'Follow-up saved' : 'Task rescheduled') + (demo ? ' in preview' : ' in HubSpot'))
+        // Creating the future task leaves the current task and review open.
+        const moved = { ...t, day: plan.day, time: plan.time, raw: { ...t.raw, due: dueAt } }
+        if (!create && task?.id === t.id && !attention && (
+          (!allOpen && !inView(page, moved, stars)) ||
+          (filter !== 'All tasks' && !inView(filter, moved, stars)) ||
+          !matchesFilters(moved, advanced) || (lane && plan.day > today)
+        )) chooseFollowing(t)
+        const text = (create ? 'Follow-up saved' : 'Task rescheduled') + (demo ? ' in preview' : ' in HubSpot')
+        if (run && create && t.id === run.t.id) {
+          engage({ ...run, followUpSaved: text + ' · ' + niceDate(plan.day) + ' ' + niceTime(plan.time) + ' KSA' })
+        } else {
+          msg({ text, id: result.taskId, day: plan.day, time: plan.time })
+        }
       }
       dialog(null)
       if (!demo) refresh()
@@ -743,12 +776,12 @@ export default function Desk({ session }: { session: WorkSession }) {
   }, [])
   useEffect(() => {
     if (!toast) return
-    const timer = setTimeout(() => msg(''), 3800)
+    const timer = setTimeout(() => msg(''), typeof toast === 'string' ? 3800 : 8500)
     return () => clearTimeout(timer)
   }, [toast])
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || run || document.querySelector('dialog[open],.twApp .pop')) return
+      if (e.defaultPrevented || (run && !modal) || document.querySelector('dialog[open],.twApp .pop')) return
       if (e.key === 'Escape') {
         if (modal) close()
         else if (menu) mobile(false)
@@ -1275,7 +1308,7 @@ export default function Desk({ session }: { session: WorkSession }) {
               </div>
             </header>
             <div className="content">
-              {(page === "Worklist" || page === "Contacts" || page === "Upcoming") && <Planning key={ns} session={session} today={today} partial={!!partial} days={all.filter(t=>t.raw.status!=="COMPLETED").map(t=>t.day||"")} openDay={day=>{go("Worklist");setAllDates(true);setAdvanced({...blankFilters,from:day,to:day})}} />}
+              {(page === "Worklist" || page === "Contacts" || page === "Upcoming") && <Planning key={ns} session={session} today={today} partial={!!partial} days={all.filter(t=>t.raw.status!=="COMPLETED").map(t=>t.day||"")} openDay={day=>{go("Worklist");setAllDates(true);setAdvanced({...blankFilters,country:countries,from:day,to:day})}} />}
               {!demo && !readOnly && isList && (
                 <div className={common.app + ' ' + panels.tools + ' desk-utilities'}>
                   {page === 'Worklist' && !allOpen && !attention && (
@@ -1567,6 +1600,10 @@ export default function Desk({ session }: { session: WorkSession }) {
                             </>
                           )}
                         </Pop>
+                        <button onClick={() => refine('country')} className={advanced.country.length ? 'facet-quick chosen' : undefined}>
+                          <Globe2 size={14} />
+                          Country
+                        </button>
                         <button onClick={() => refine('reason')}>
                           <Layers size={14} />
                           Task type
@@ -1843,7 +1880,7 @@ export default function Desk({ session }: { session: WorkSession }) {
                     enter={(scope) => {
                       go(scope === 'overdue' ? 'Overdue' : 'Worklist')
                       if (scope === 'all') setAllDates(true)
-                      if (scope === 'today') setAdvanced({ ...blankFilters, from: today, to: today })
+                      if (scope === 'today') setAdvanced({ ...blankFilters, country: countries, from: today, to: today })
                     }}
                   />
                 </div>
@@ -2068,7 +2105,20 @@ export default function Desk({ session }: { session: WorkSession }) {
                 exit={{ opacity: 0, y: 10, x: '-50%' }}
               >
                 <CircleCheck size={17} />
-                {toast}
+                {typeof toast === 'string' ? toast : (
+                  <>
+                    <span>{toast.text} · {niceDate(toast.day)} {niceTime(toast.time)} KSA</span>
+                    <button type="button" onClick={() => {
+                      const saved = rowsById.get(toast.id)
+                      if (saved && saved.day === toast.day) jump(saved)
+                      else {
+                        go(toast.day > today ? 'Upcoming' : 'Worklist')
+                        setSelected(toast.id)
+                      }
+                      msg('')
+                    }}>View task</button>
+                  </>
+                )}
                 <button aria-label="Dismiss" onClick={() => msg('')}>
                   <X size={14} />
                 </button>
@@ -2088,11 +2138,12 @@ export default function Desk({ session }: { session: WorkSession }) {
             prep={prep?.active ? prep : undefined}
             channel={run.k}
             close={() => engage(null)}
+            editingFollowUp={typeof modal === 'object' && modal?.kind === 'editor'}
+            followUpSaved={run.followUpSaved}
             followUp={
               readOnly || demo
                 ? undefined
                 : () => {
-                    engage(null)
                     editor(undefined, run.t)
                   }
             }
