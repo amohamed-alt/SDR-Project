@@ -31,6 +31,7 @@ export type Login = {
   performanceOnly?: boolean
   managerName?: string
   googleExtra?: boolean
+  googleViewer?: boolean
   googleTalentera?: boolean
   googleEvalufy?: boolean
   pinsPaused?: boolean
@@ -140,6 +141,8 @@ export default function Gate({ children }: { children: (session: WorkSession) =>
   const [owner, setOwner] = useState<SdrKey>()
   const [area, setArea] = useState<Area>()
   const [mode, setMode] = useState<ManagerMode>()
+  const [practiceUntil, setPracticeUntil] = useState<number>()
+  const returnToPerformance = useCallback(() => setPracticeUntil(undefined), [])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [retry, setRetry] = useState(0)
@@ -149,6 +152,7 @@ export default function Gate({ children }: { children: (session: WorkSession) =>
 
   const apply = useCallback((state: Login, requested?: SdrKey) => {
     const reportsOnly = state.performanceOnly || state.managerName === 'Bassam'
+    if (!isBassamViewer(state)) setPracticeUntil(undefined)
     if (lastActor.current !== state.actor || reportsOnly) {
       setMode(undefined)
       setArea(undefined)
@@ -213,6 +217,7 @@ export default function Gate({ children }: { children: (session: WorkSession) =>
         }
       } catch {
         if (active && current === epoch.current) {
+          setPracticeUntil(undefined)
           setLogin(undefined)
           setMode(undefined)
           setError('Could not verify this workspace session. Check the connection and retry.')
@@ -286,12 +291,14 @@ export default function Gate({ children }: { children: (session: WorkSession) =>
   }, [])
   const chooseOwner = useCallback(() => manage('Worklist'), [manage])
   const restricted = login?.performanceOnly || login?.managerName === 'Bassam'
+  const bassam = isBassamViewer(login)
+  const inPractice = bassam && practiceUntil !== undefined
   const session = useMemo<WorkSession | undefined>(() => {
-    if (login?.guestExpiresAt)
+    if (login?.guestExpiresAt || inPractice)
       return {
         actor: 'demo',
         owner: 'marita',
-        name: 'Guest',
+        name: inPractice ? 'Bassam' : 'Guest',
         preview: true,
         guest: true,
         headers: {},
@@ -342,7 +349,7 @@ export default function Gate({ children }: { children: (session: WorkSession) =>
       headers: repHeaders(actor),
       logout,
     }
-  }, [entered, local, login, mode, owner, restricted, logout, chooseOwner, manage, target])
+  }, [entered, local, login, mode, owner, restricted, inPractice, logout, chooseOwner, manage, target])
 
   const feedback = (error || gmail) && (
     <div className={`${styles.banner} ${error ? '' : styles.success}`} role={error ? 'alert' : 'status'}>
@@ -357,6 +364,9 @@ export default function Gate({ children }: { children: (session: WorkSession) =>
         {feedback}
         {session.guest && login?.guestExpiresAt && (
           <GuestStrip expiresAt={login.guestExpiresAt} exit={logout} />
+        )}
+        {inPractice && (
+          <GuestStrip expiresAt={practiceUntil} exit={returnToPerformance} backToPerformance />
         )}
         <Fragment key={session.actor + ':' + session.owner + ':' + session.preview}>
           {children(session)}
@@ -472,6 +482,9 @@ export default function Gate({ children }: { children: (session: WorkSession) =>
                 )}
                 <p className={styles.hint}>
                   Use your primary Google email. Your profile photo appears when available.
+                  {as === 'manager' && login.googleViewer && (
+                    <span>Performance viewers can try SDR mode with sample tasks.</span>
+                  )}
                   {as === 'daniel' && !login.googleEvalufy && (
                     <span>
                       {login.googleTalentera
@@ -548,6 +561,7 @@ export default function Gate({ children }: { children: (session: WorkSession) =>
       <Management
         login={login}
         logout={logout}
+        trySdr={bassam ? () => setPracticeUntil(Date.now() + 20 * 60_000) : undefined}
         initialArea={area}
         initialOwner={owner}
         open={(rep, scope) => {
@@ -567,13 +581,22 @@ export default function Gate({ children }: { children: (session: WorkSession) =>
   )
 }
 
-function GuestStrip({ expiresAt, exit }: { expiresAt: number; exit: () => void }) {
+function isBassamViewer(login?: Login) {
+  return login?.actor === 'manager' && login.managerName === 'Bassam' && !login.demo && !login.guestExpiresAt
+}
+
+function GuestStrip({ expiresAt, exit, backToPerformance }: {
+  expiresAt: number
+  exit: () => void
+  backToPerformance?: boolean
+}) {
   const [minutes, setMinutes] = useState(() => Math.max(1, Math.ceil((expiresAt - Date.now()) / 60_000)))
   useEffect(() => {
     const tick = () => {
       const remaining = expiresAt - Date.now()
-      if (remaining <= 0) window.location.replace('/worklist?guest=expired')
-      else setMinutes(Math.ceil(remaining / 60_000))
+      if (remaining > 0) setMinutes(Math.ceil(remaining / 60_000))
+      else if (backToPerformance) exit()
+      else window.location.replace('/worklist?guest=expired')
     }
     const timer = window.setInterval(tick, 1000)
     document.addEventListener('visibilitychange', tick)
@@ -581,12 +604,12 @@ function GuestStrip({ expiresAt, exit }: { expiresAt: number; exit: () => void }
       window.clearInterval(timer)
       document.removeEventListener('visibilitychange', tick)
     }
-  }, [expiresAt])
+  }, [expiresAt, backToPerformance, exit])
   return (
     <div className={styles.guestStrip}>
       <span>Simulation · Sample data · {minutes} min left</span>
       <button type="button" onClick={exit} aria-label="Exit simulation">
-        Exit
+        {backToPerformance ? 'Performance' : 'Exit'}
       </button>
     </div>
   )

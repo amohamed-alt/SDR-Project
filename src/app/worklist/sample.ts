@@ -108,7 +108,7 @@ export function sample() {
       links: [
         {
           channel: i < 3 ? 'linkedin' : 'company_careers',
-          url: i < 3 ? 'https://www.linkedin.com/company/example/jobs/' : 'https://example.org/careers',
+          url: i < 3 ? 'https://example.org/jobs/social' : 'https://example.org/careers',
         },
         {
           channel: email

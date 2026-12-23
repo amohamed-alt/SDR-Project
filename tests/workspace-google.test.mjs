@@ -26,6 +26,7 @@ const aliases = registerHooks({ resolve(id, context, next) {
 const { GET: start } = await import("../src/app/api/workspace/google/route.ts");
 const { GET: finish } = await import("../src/app/api/google/callback/route.ts");
 const { GET: details, POST: changeSession } = await import("../src/app/api/workspace/session/route.ts");
+const { POST: reportPresence } = await import("../src/app/api/workspace/team-presence/route.ts");
 const { GET: startGuest } = await import("../src/app/api/workspace/guest/google/route.ts");
 const { POST: endGuest } = await import("../src/app/api/workspace/guest/route.ts");
 const { proxy } = await import("../src/proxy.ts");
@@ -327,10 +328,21 @@ for (const actor of Object.keys(expected)) {
   });
 }
 
-test("Bassam signs in through Manager for reporting only", async t => {
+test("Bassam keeps reporting-only permissions while trying the sample worklist", async t => {
   const exchange=setup(t);
+  const previousKey=process.env.GOOGLE_TOKEN_ENCRYPTION_KEY;
+  process.env.GOOGLE_TOKEN_ENCRYPTION_KEY=randomBytes(32).toString("hex");
+  t.after(()=>{
+    if(previousKey===undefined)delete process.env.GOOGLE_TOKEN_ENCRYPTION_KEY;
+    else process.env.GOOGLE_TOKEN_ENCRYPTION_KEY=previousKey;
+  });
   const address="second-manager@talentera.com";
+  const anonymous = () => details(new NextRequest(origin + "/api/workspace/session")).json();
+  assert.equal((await anonymous()).googleViewer,false);
   process.env.BASSAM_GOOGLE_EMAIL=address;
+  const info=await anonymous();
+  assert.equal(info.googleViewer,true);
+  assert.ok(!JSON.stringify(info).includes(address));
   exchange.claims={email:address.toUpperCase(),hd:"talentera.com"};
   assert.equal((await start(request("bassam"))).status,403);
   assert.equal((await respond(await flow("daniel",exchange))).cookies.get(SESSION),undefined);
@@ -345,7 +357,21 @@ test("Bassam signs in through Manager for reporting only", async t => {
   assert.equal(workspaceActor(req),null);
   assert.equal(outreachActor(req),null);
   assert.equal(workspaceManagerName(req),"Bassam");
+  assert.equal((await details(req).json()).performanceOnly,true);
+  const presencePath="/api/workspace/team-presence";
+  for (const [area,expectedArea] of [["Simulation","Simulation"],["Assign","Performance"]]) {
+    const pulse=new NextRequest(origin+presencePath,{
+      method:"POST",headers:{cookie:SESSION+"="+session.value,origin,host:new URL(origin).host,"content-type":"application/json","sec-fetch-site":"same-origin"},
+      body:JSON.stringify({area,elapsedMs:0}),
+    });
+    assert.equal(proxy(pulse).status,200);
+    assert.equal((await reportPresence(pulse)).status,200);
+    assert.deepEqual(teamSnapshot().visits.map(v=>[v.label,v.role,v.area]),[["Bassam","Viewer",expectedArea]]);
+  }
   const visit=path=>proxy(new NextRequest(origin+path,{headers:req.headers}));
+  assert.equal(visit(presencePath).status,403);
+  for(const endpoint of ["google/gmail","workspace/call","workspace/tasks","workspace/draft"])
+    assert.equal(proxy(new NextRequest(origin+"/api/"+endpoint,{method:"POST",headers:req.headers})).status,403);
   assert.equal(visit("/worklist?signin=manager&login=success").status,200);
   assert.equal(visit("/api/dashboard?profile=summary").status,200);
   assert.equal(visit("/api/workspace/tasks").status,403);
