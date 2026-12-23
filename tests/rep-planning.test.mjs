@@ -29,3 +29,34 @@ test('contact timeline sorts records and reports missing channels',async()=>{
  assert.equal(h.timeline[0].kind,'Note')
  assert.equal(h.timeline.length,3)
 })
+test('WhatsApp history counts the contact only and distinguishes a partial read from zero calls',async()=>{
+ let ids=['1','2']
+ const crm={
+  async readAssociations(from,kind,[id]){
+   const links=kind==='calls'?(from==='contacts'?ids:['1','3']):kind==='communications'?['4']:[]
+   return new Map([[id,links]])
+  },
+  async batchRead(kind,keys){
+   return keys.filter(k=>k!=='missing').map(id=>({id,properties:{
+    hs_timestamp:'2026-01-0'+id,
+    ...kind==='communications'?{hs_communication_channel_type:'WHATS_APP',hs_communication_body:'Prior introduction'}:
+     id==='2'?{hs_call_status:'NO_ANSWER'}:{hs_call_disposition:'f240bbac-87c9-4f6e-bf70-924b57d47db7',hs_call_body:'Private note '+id},
+   }}))
+  },
+ }
+ const read=()=>contactHistory(crm,{contactId:'11',companyId:'22'},true)
+ const h=await read()
+ assert.equal(h.callsComplete,true)
+ assert.equal(h.count,2)
+ assert.equal(h.connectedCount,1)
+ assert.deepEqual(h.timeline.map(t=>t.outcome||t.kind),['WHATS_APP','Unanswered','Connected'])
+ assert.equal(h.timeline[2].text,'Private note 1')
+ ids=['missing']
+ const partial=await read()
+ assert.equal(partial.callsComplete,false)
+ assert.equal(partial.incomplete,true)
+ ids=[]
+ const empty=await read()
+ assert.equal(empty.callsComplete,true)
+ assert.equal(empty.count,0)
+})

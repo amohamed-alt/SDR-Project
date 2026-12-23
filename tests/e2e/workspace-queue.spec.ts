@@ -138,6 +138,10 @@ for(const confirm of [true,false])test("a reschedule keeps the expected due time
   await dialog.getByRole("button",{name:"Reschedule in HubSpot"}).click();
   if(confirm){
     await expect(dialog).toHaveCount(0);
+    await expect(page.getByRole("heading",{name:"My worklist",exact:true})).toBeVisible();
+    await expect(button(page,"View Saud")).toHaveCount(0);
+    await expect(button(page,"View Hani")).toBeVisible();
+    await button(page,"Upcoming").click();
     await expect(page.getByRole("heading",{name:"Upcoming",exact:true})).toBeVisible();
     await expect(button(page,"View Saud")).toBeVisible();
     await expect(button(page,"View Hani")).toHaveCount(0);

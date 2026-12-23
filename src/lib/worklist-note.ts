@@ -1,4 +1,4 @@
-import { createJournaledTask, FollowupTaskError } from "./rm-task-journal.ts";
+import { createJournaledTask, FollowupTaskError, taskIntentExists } from "./rm-task-journal.ts";
 import { contactOwnerProblem } from "./ownership-rules.ts";
 import { hasWorkContact } from "./work-contact.ts";
 import { hasCompanyTransition } from "./workspace-trials.ts";
@@ -6,9 +6,10 @@ import { SDR_OWNERS, type SdrKey } from "./sdr-owners.ts";
 import type { WorkspaceTask } from "./workspace-task-types.ts";
 
 type Crm = Pick<typeof import("./hubspot.ts"),
-  "getPropertyDefinitions" | "activityLink" | "activityIds" | "batchRead" | "createActivityOnce" | "readActivity">;
+  "getPropertyDefinitions" | "activityLink" | "activityIds" | "batchRead" | "createActivityOnce" | "readActivity"> &
+  Partial<Pick<typeof import("./hubspot.ts"), "HubSpotApiError">>;
 type Lookup = (owner: SdrKey, taskId: string) => Promise<WorkspaceTask | null>;
-type Note = { taskId: string; contactId: string; companyId: string; body: string; confirm: true };
+type Note = { taskId: string; contactId: string; companyId: string; body: string; confirm: true; whatsappActivityId?: string };
 const fields = ["hs_note_body", "hubspot_owner_id", "hs_timestamp"];
 
 // HubSpot note bodies support rich text. Only our own line breaks may be markup.
@@ -24,7 +25,12 @@ export async function saveWorklistNote(
   if (input.confirm !== true || !input.body.trim() || input.body.length > 4000)
     throw new FollowupTaskError("Confirm a note of up to 4,000 characters.", 400);
   const ownerId = SDR_OWNERS[owner].ownerId;
-  const body = noteHtml(input.body);
+  // A communication ID comes only from the verified activity receipt. Keeping
+  // it in the note lets us find the exact note after a lost create response.
+  const activityId = input.whatsappActivityId;
+  if (activityId !== undefined && !/^[1-9]\d{0,19}$/.test(activityId))
+    throw new FollowupTaskError("Verify the WhatsApp activity before saving.", 409);
+  const body = noteHtml(activityId ? "WhatsApp · Internal comment · #" + activityId + "\n" + input.body : input.body);
   const task = await lookup(owner, taskId);
   if (!task || task.id !== taskId || task.owner !== owner || task.contactId !== contactId ||
       task.companyId !== companyId || !hasWorkContact(task) ||
@@ -51,8 +57,12 @@ export async function saveWorklistNote(
   // A double-click, reopened tab or lost response must not create two notes.
   // The journal persists hashes and a record ID, never the text.
   const payload = { ownerId, taskId, contactId, companyId, body };
+  const key = activityId ? "whatsapp-note/" + activityId : JSON.stringify(payload);
+  let recovered: string | undefined;
   const journal = await createJournaledTask({
-    directory, key: JSON.stringify(payload), lockKey: contactId, payload,
+    directory, key, lockKey: contactId, payload,
+    recoverAfterCheck: activityId ? () => recovered : undefined,
+    releaseOnRejectedPost: activityId ? crm.HubSpotApiError : undefined,
     async check() {
       const [defs, contactLink, companyLink] = await Promise.all([
         crm.getPropertyDefinitions("notes", fields), crm.activityLink("notes", "contacts"),
@@ -67,6 +77,14 @@ export async function saveWorklistNote(
       if (!fresh || fresh.owner !== owner || fresh.id !== taskId || fresh.contactId !== contactId ||
           fresh.companyId !== companyId || !hasWorkContact(fresh) || fresh.status !== task.status)
         throw new FollowupTaskError("The task changed. Refresh before saving.");
+      if (activityId && await taskIntentExists(directory,key)) {
+        const ids = await crm.activityIds("contacts",contactId,"notes");
+        const rows = ids.length ? await crm.batchRead("notes",ids,fields) : [];
+        const matches = rows.filter(row => !row.archived && row.properties.hubspot_owner_id === ownerId &&
+          row.properties.hs_note_body?.replace(/<br\s*\/?>/gi, "<br>") === body);
+        if (matches.length === 1 && ids.length === rows.length && ids.every(id => rows.some(row => row.id === id)))
+          recovered = matches[0].id;
+      }
     },
     create: () => crm.createActivityOnce("notes", {
       hs_note_body: body, hubspot_owner_id: ownerId, hs_timestamp: new Date().toISOString(),

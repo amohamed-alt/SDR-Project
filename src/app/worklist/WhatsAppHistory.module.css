@@ -1,0 +1,42 @@
+.panel {
+  position: relative;
+  margin: 10px 0;
+  border-radius: 12px;
+  background: #f5faf7;
+  border: 1px solid #dbeae3;
+  color: #184e3a;
+  font-size: 13px;
+}
+.panel summary {
+  padding: 10px 44px 10px 12px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px 8px;
+  align-items: center;
+  cursor: pointer;
+}
+.panel summary strong::after { content: ' ▸'; }
+.panel details[open] summary strong::after { content: ' ▾'; }
+.panel summary span { margin-inline-start: auto; color: #3e6154; font-size: 12px; }
+.panel .reload {
+  position: absolute;
+  top: 2px;
+  right: 4px;
+  width: 32px;
+  height: 32px;
+  display: grid;
+  place-items: center;
+}
+.panel button { border: 0; color: #086541; background: transparent; font-weight: 600; }
+.panel button:hover { background: #e2f4ea; border-radius: 8px; }
+.log {
+  padding: 0 12px 8px;
+  max-height: min(32dvh, 280px);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.log article { padding-top: 8px; margin-top: 8px; border-top: 1px solid #dbeae3; }
+.log article > div { display: flex; gap: 4px; flex-wrap: wrap; justify-content: space-between; }
+.log time, .log small { color: #506b61; font-size: 12px; }
+.panel p { margin: 5px 0; white-space: pre-wrap; overflow-wrap: anywhere; color: #263f36; line-height: 1.5; }
+.panel details > p { padding: 0 12px 8px; }

@@ -6,7 +6,7 @@ import {recordedCalls} from "./trial-sequence.ts";
 import {z} from "zod";
 import type {WorkspaceTask} from "./workspace-task-types.ts";
 import {SDR_OWNERS,type SdrKey} from "./sdr-owners.ts";
-import {createJournaledTask,FollowupTaskError} from "./rm-task-journal.ts";
+import {createJournaledTask,FollowupTaskError,taskIntentExists} from "./rm-task-journal.ts";
 import {acceptedDialReceipt,acceptedDialTime} from "./maqsam-dial.ts";
 import {maqsamPhone} from "./maqsam-phone.ts";
 import {trackConfirmation} from "./quality-receipts.ts";
@@ -20,8 +20,10 @@ export const logInput=z.discriminatedUnion("channel",[
     consent:z.boolean().optional()}),
 ]);
 type Input=z.infer<typeof logInput>;
-type Crm=Pick<typeof import("./hubspot.ts"),"activityIds"|"activityLink"|"readActivity"|"batchRead"|"getPropertyDefinitions"|"createActivityOnce">;
+type Crm=Pick<typeof import("./hubspot.ts"),"activityIds"|"activityLink"|"readActivity"|"batchRead"|"getPropertyDefinitions"|"createActivityOnce"> &
+  Partial<Pick<typeof import("./hubspot.ts"),"HubSpotApiError">>;
 type Context={crm:Crm; lookup:(owner:SdrKey,id:string)=>Promise<WorkspaceTask|null>; directory?:string; now?:()=>number;
+  whatsappConfirmation?:{handoff:string;comment:string};
   receipt?:typeof acceptedDialTime};
 const verifiedResult=z.strictObject({
   time:z.number().int().positive(),outcome:z.enum(["no_answer","busy","connected"]),
@@ -122,7 +124,7 @@ export async function logActivity(owner:SdrKey,input:Input,ctx:Context) {
 
 // Manual reports and verified calls share the same per-task journal and
 // contact lock. An accepted dial by itself never establishes a call outcome.
-async function writeActivity(owner:SdrKey,input:Input,{crm,lookup,directory,now=Date.now,receipt=acceptedDialTime}:Context,verified?:Evidence) {
+async function writeActivity(owner:SdrKey,input:Input,{crm,lookup,directory,now=Date.now,receipt=acceptedDialTime,whatsappConfirmation}:Context,verified?:Evidence) {
   const task=await lookup(owner,input.taskId);
   assertTask(owner,input,task);
   if(!verified && (task.trials?.replied||task.trials?.wrong||task.trials?.exhausted) &&
@@ -155,15 +157,25 @@ async function writeActivity(owner:SdrKey,input:Input,{crm,lookup,directory,now=
     values.hs_call_title="Outbound call · SDR workspace · All trials done";
   }
   const key=[owner,input.taskId,input.channel].join("/")+(attempt>1?"/"+attempt:"");
+  const journalDir=directory||"/app/data/workspace-activities";
+  const confirmation=input.channel==="whatsapp"?whatsappConfirmation:undefined;
+  if(confirmation&&(!hasWorkContact(task)||task.trials?.whatsapp&&!await taskIntentExists(journalDir,key)))
+    throw new FollowupTaskError("This WhatsApp activity cannot be verified. Review the contact timeline.",409);
   // Only a validated, explicit send confirmation gets a marker. Opening a link
   // is not evidence of a send. The normal CRM journal remains authoritative.
   if(input.channel!=="call")await trackConfirmation(key,owner,input.channel,now(),directory)
     .catch(()=>console.warn("Message confirmation monitor unavailable"));
   let links:{id:string;typeId:number}[]=[];
+  let recovered:string|undefined;
   const journal=await createJournaledTask({
     key, lockKey:[owner,input.contactId,input.channel].join("/"),
-    directory:directory||"/app/data/workspace-activities",
-    payload:{values,company:input.companyId,contact:input.contactId,...(verified && {time:verified.time})},
+    directory:journalDir,
+    // The journal persists a fingerprint only. Bind comment retries to this
+    // exact confirmation, never a different message or a second handoff.
+    payload:{values,company:input.companyId,contact:input.contactId,...(verified && {time:verified.time}),
+      ...(confirmation&&{confirmation})},
+    recoverAfterCheck:confirmation?()=>recovered:undefined,
+    releaseOnRejectedPost:confirmation?crm.HubSpotApiError:undefined,
     async check(){
       // An existing slot can only be replayed through its original journal.
       // A copied follow-up or a native call has no local create to replay.
@@ -199,6 +211,18 @@ async function writeActivity(owner:SdrKey,input:Input,{crm,lookup,directory,now=
       const active=new Set(recent.filter(r=>!r.archived).map(r=>r.id));
       if (active.size!==new Set(history).size || history.some(id=>!active.has(id)) ||
           (verified && recent.length!==active.size)) throw new FollowupTaskError("Activity history is incomplete. Check HubSpot.");
+      // A lost POST response can only be reconciled from a unique CRM match
+      // after the signed handoff. An unconfirmed intent never permits a new POST.
+      if(confirmation&&await taskIntentExists(journalDir,key)){
+        const opened=Number(confirmation.handoff.split(".")[0]);
+        const candidates=recent.filter(row=>!row.archived&&timestamp(row.properties.hs_timestamp)>=opened&&
+          timestamp(row.properties.hs_timestamp)<=now()+1000&&
+          Object.entries(values).every(([name,value])=>row.properties[name]===value));
+        if(candidates.length===1)recovered=candidates[0].id;
+        return;
+      }
+      if(confirmation&&task.trials?.whatsapp)
+        throw new FollowupTaskError("WhatsApp already logged. Check the contact timeline.",409);
       // For longer calls the native log may carry the start time, well before
       // the rep confirms an outcome. Include the entire accepted dial window.
       const start=verified?Math.min(verified.started,verified.time):input.channel==="call"?receipt(task):null;
@@ -219,6 +243,8 @@ async function writeActivity(owner:SdrKey,input:Input,{crm,lookup,directory,now=
       }
       const fresh=await lookup(owner,input.taskId);
       assertTask(owner,input,fresh);
+      if(confirmation&&(!hasWorkContact(fresh)||fresh.trials?.whatsapp))
+        throw new FollowupTaskError("WhatsApp history changed. Refresh before logging.",409);
       if(input.channel==="call"&&(callback||fresh.trials?.connected)&&(
           recordedCalls(fresh.trials)!==count||fresh.trials?.lastCallAt!==task.trials?.lastCallAt||
           fresh.trials?.wrong||fresh.trials?.replied||fresh.trials?.exhausted||fresh.trials?.evidenceUnavailable||

@@ -11,6 +11,7 @@ const disposition=(r:HubSpotRecord)=>String(r.properties.hs_call_disposition||""
 const connected=(r:HubSpotRecord)=>CONNECTED_DISPOSITIONS.has(disposition(r));
 const failed=(r:HubSpotRecord)=>ATTEMPT_DISPOSITIONS.has(disposition(r))||
   (!disposition(r)&&["BUSY","NO_ANSWER"].includes(String(r.properties.hs_call_status)));
+const outcome=(r:HubSpotRecord)=>connected(r)?"Connected":disposition(r)===WRONG_NUMBER_DISPOSITION?"Wrong number":failed(r)?"Unanswered":"Unconfirmed";
 export async function contactHistory(crm:Crm,t:Pick<WorkspaceTask,"companyId"|"contactId">,includeMessages=false){
   const links=async(from:"contacts"|"companies",to:"calls"|"notes"|"emails"|"communications",id:string)=>{
     if(!id)return;
@@ -55,13 +56,14 @@ export async function contactHistory(crm:Crm,t:Pick<WorkspaceTask,"companyId"|"c
   }
   const [mail,messages]=includeMessages?await Promise.all([channel("emails"),channel("communications")]):[{complete:false,items:[]},{complete:false,items:[]}];
   const timeline=[
-    ...personal.map(r=>({at:at(r),kind:"Call",text:clean(r.properties.hs_call_body,4000)||clean(r.properties.hs_call_status)})),
+    ...personal.map(r=>({at:at(r),kind:"Call",outcome:outcome(r),text:clean(r.properties.hs_call_body,4000)||clean(r.properties.hs_call_status)})),
     ...checkedNotes.map(r=>({at:at(r),kind:"Note",text:clean(r.properties.hs_note_body,4000)})),
     ...mail.items,...messages.items
   ].sort((a,b)=>b.at-a.at);
   const incomplete=!notesChecked||personal.length!==people?.length||!mail.complete||!messages.complete;
   return {timeline,incomplete,contact:status(people,personal),company:status(accounts,company),count:personal.length,
-    lastCall:last?{at:at(last),note:clean(last.properties.hs_call_body,4000),outcome:connected(last)?"Connected":disposition(last)===WRONG_NUMBER_DISPOSITION?"Wrong number":failed(last)?"Unanswered":"Unconfirmed"}:null,
+    callsComplete:people?.length===personal.length,connectedCount:personal.filter(connected).length,
+    lastCall:last?{at:at(last),note:clean(last.properties.hs_call_body,4000),outcome:outcome(last)}:null,
     lastNote:note?{at:at(note),note:clean(note.properties.hs_note_body)}:null,
     notesChecked};
 }

@@ -19,3 +19,8 @@
   padding:9px 11px;line-height:1.55;font:inherit;text-align:start
 }
 .comment.comment textarea:focus-visible{outline:2px solid #178561;outline-offset:2px}
+.internalNote{display:grid;gap:7px;min-width:0;padding-bottom:10px;border-bottom:1px solid var(--line)}
+.internalNote .comment textarea{margin:0;min-height:58px;padding-block:7px}
+.internalNote .comment span{flex-wrap:wrap;gap:3px 8px}
+.internalNote button[aria-pressed]{min-height:31px;line-height:1.25}
+.internalNote textarea:read-only{background:#f4f7f6}
