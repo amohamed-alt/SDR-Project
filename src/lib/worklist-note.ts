@@ -6,7 +6,8 @@ import { SDR_OWNERS, type SdrKey } from "./sdr-owners.ts";
 import type { WorkspaceTask } from "./workspace-task-types.ts";
 
 type Crm = Pick<typeof import("./hubspot.ts"),
-  "getPropertyDefinitions" | "activityLink" | "activityIds" | "batchRead" | "createActivityOnce" | "readActivity">;
+  "getPropertyDefinitions" | "activityLink" | "activityIds" | "batchRead" | "createActivityOnce" | "readActivity"> &
+  Partial<Pick<typeof import("./hubspot.ts"), "HubSpotApiError">>;
 type Lookup = (owner: SdrKey, taskId: string) => Promise<WorkspaceTask | null>;
 type Note = { taskId: string; contactId: string; companyId: string; body: string; confirm: true; whatsappActivityId?: string };
 const fields = ["hs_note_body", "hubspot_owner_id", "hs_timestamp"];
@@ -61,6 +62,7 @@ export async function saveWorklistNote(
   const journal = await createJournaledTask({
     directory, key, lockKey: contactId, payload,
     recoverAfterCheck: activityId ? () => recovered : undefined,
+    releaseOnRejectedPost: activityId ? crm.HubSpotApiError : undefined,
     async check() {
       const [defs, contactLink, companyLink] = await Promise.all([
         crm.getPropertyDefinitions("notes", fields), crm.activityLink("notes", "contacts"),

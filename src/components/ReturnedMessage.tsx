@@ -76,6 +76,12 @@ export function ReturnedMessage({task,mode,ticket,active,busy,lock,done,onCommen
           retry:messageLogged,partial:()=>setMessageLogged(true)
         }:undefined}
         mark={(_,reused,saved)=>done("logged",reused,saved)} cancel={()=>discard("cancelled")}/>
+     {messageLogged&&<>
+       <small>Refresh Contact history and check the comment. If it’s missing, copy it to Notes before leaving. Do not resend the message.</small>
+       <button className={ui.light} type="button" disabled={busy} onClick={()=>{
+         if(window.confirm("WhatsApp is already logged. Have you checked or copied the comment? Continue without retrying the note?"))done("logged",true,false)
+       }}>I checked the comment · Continue</button>
+     </>}
    </>:value==="checking"?<small role="status">Checking the recipient and permissions…</small>:<>
       <p role="alert" className={ui.warning}>{value==="offline"?"Can’t verify this draft right now.":value==="changed"?"The record or permission could not be confirmed.":"This draft is unavailable or has expired."} Check {label} and the HubSpot timeline before doing anything else.</p>
       {dirty&&<label className={s.comment}>Internal comment

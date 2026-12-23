@@ -21,6 +21,7 @@ const mock={
 };
 for(const method of ["activityIds","activityLink","getPropertyDefinitions","batchRead","readActivity","createActivityOnce"])
   mock.hubspot+="export const "+method+"=(...a)=>state."+method+"(...a);";
+mock.hubspot+="export class HubSpotApiError extends Error {constructor(status){super('HubSpot rejected the request');this.status=status;}}";
 mock["workspace-hooks"]=mock["workspace-tasks"]=mock.hubspot;
 const aliases=registerHooks({resolve(id,ctx,next){
   if(id.startsWith("@/lib/")){
@@ -30,7 +31,7 @@ const aliases=registerHooks({resolve(id,ctx,next){
   }
   return next(id,ctx);
 }});
-const {state}=await import("@/lib/hubspot");
+const {state,HubSpotApiError}=await import("@/lib/hubspot");
 const {POST}=await import("../src/app/api/workspace/activity/route.ts");
 aliases.deregister();
 
@@ -129,6 +130,32 @@ for(const kind of ["communications","notes"])test("lost "+kind+" CRM response is
   const retry=await (await send()).json();
   assert.equal(retry.commentSaved,true);
   assert.deepEqual(records.map(r=>r.type),["communications","notes"]);
+});
+for(const kind of ["communications","notes"])test("a rate-limited "+kind+" POST can be retried without repeating a successful write",async t=>{
+  const {send,records}=await setup(t);
+  const create=state.createActivityOnce;
+  state.createActivityOnce=async(...args)=>{
+    if(args[0]===kind)throw new HubSpotApiError(429);
+    return create(...args);
+  };
+  assert.equal((await send()).ok,false);
+  assert.equal(records.length,kind==="notes"?1:0);
+  state.createActivityOnce=create;
+  assert.equal((await (await send()).json()).commentSaved,true);
+  assert.deepEqual(records.map(r=>r.type),["communications","notes"]);
+});
+test("an uncertain note POST with no readable match stays protected from a second POST",async t=>{
+  const {send,records}=await setup(t);
+  const create=state.createActivityOnce;
+  let writes=0;
+  state.createActivityOnce=async(...args)=>{
+    if(args[0]==="notes"){writes++;throw new HubSpotApiError(504)}
+    return create(...args);
+  };
+  assert.equal((await (await send()).json()).commentSaved,false);
+  assert.equal((await (await send()).json()).commentSaved,false);
+  assert.equal(writes,1);
+  assert.equal(records.length,1);
 });
 test("a rejected note can be retried after the verified message without logging it again",async t=>{
   const {send,records}=await setup(t);

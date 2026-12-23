@@ -20,7 +20,8 @@ export const logInput=z.discriminatedUnion("channel",[
     consent:z.boolean().optional()}),
 ]);
 type Input=z.infer<typeof logInput>;
-type Crm=Pick<typeof import("./hubspot.ts"),"activityIds"|"activityLink"|"readActivity"|"batchRead"|"getPropertyDefinitions"|"createActivityOnce">;
+type Crm=Pick<typeof import("./hubspot.ts"),"activityIds"|"activityLink"|"readActivity"|"batchRead"|"getPropertyDefinitions"|"createActivityOnce"> &
+  Partial<Pick<typeof import("./hubspot.ts"),"HubSpotApiError">>;
 type Context={crm:Crm; lookup:(owner:SdrKey,id:string)=>Promise<WorkspaceTask|null>; directory?:string; now?:()=>number;
   whatsappConfirmation?:{handoff:string;comment:string};
   receipt?:typeof acceptedDialTime};
@@ -174,6 +175,7 @@ async function writeActivity(owner:SdrKey,input:Input,{crm,lookup,directory,now=
     payload:{values,company:input.companyId,contact:input.contactId,...(verified && {time:verified.time}),
       ...(confirmation&&{confirmation})},
     recoverAfterCheck:confirmation?()=>recovered:undefined,
+    releaseOnRejectedPost:confirmation?crm.HubSpotApiError:undefined,
     async check(){
       // An existing slot can only be replayed through its original journal.
       // A copied follow-up or a native call has no local create to replay.

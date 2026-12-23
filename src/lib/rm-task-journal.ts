@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { access, mkdir, readFile, rename, rmdir, writeFile } from 'node:fs/promises';
+import { access, mkdir, readFile, rename, rmdir, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 export class FollowupTaskError extends Error {
@@ -31,6 +31,9 @@ export async function createJournaledTask<T extends { id: string }>(input: {
   // Optional read-only reconciliation of a timed-out POST. A missing match
   // never permits a second create. The caller must still verify the record.
   recoverAfterCheck?: () => string | undefined;
+  // Opt in only for direct, single-attempt HubSpot POSTs. A timeout,
+  // ambiguous response or verification failure must keep the intent.
+  releaseOnRejectedPost?: typeof import("./hubspot.ts").HubSpotApiError;
   create: () => Promise<T>;
   verify: (id: string) => Promise<T>;
 }) {
@@ -75,7 +78,17 @@ export async function createJournaledTask<T extends { id: string }>(input: {
     await input.check();
     entry = { version: 1, fingerprint, startedAt: new Date().toISOString() };
     await save(entry);
-    const task = await input.create();
+    let task: T;
+    try {
+      task = await input.create();
+    } catch (error) {
+      const ApiError = input.releaseOnRejectedPost;
+      if (ApiError && error instanceof ApiError && [400, 401, 403, 422, 429].includes(error.status)) {
+        // Under the same lock, only remove this new, definitively rejected intent.
+        await unlink(file);
+      }
+      throw error;
+    }
     if (!/^\d+$/.test(task.id)) throw new FollowupTaskError('HubSpot did not return a task ID. Review the meeting before retrying.', 502);
     entry.taskId = task.id;
     await save(entry);

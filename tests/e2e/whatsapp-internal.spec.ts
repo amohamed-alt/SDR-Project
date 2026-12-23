@@ -113,6 +113,25 @@ test('WhatsApp saves a separate internal comment and retries the same log withou
   expect(external).toHaveLength(1)
 })
 
+test('the rep can check a partial save and continue without a second WhatsApp or note request', async ({ page, baseURL }) => {
+  const { note, logs, button, dialog, handoffs } = await review(page, baseURL!)
+  await note.fill(internal)
+  await button('Log WhatsApp in HubSpot').click()
+  const checked = button('I checked the comment · Continue')
+  await expect(checked).toBeVisible()
+  await expect(dialog.getByText(/Refresh Contact history and check/)).toBeVisible()
+  page.once('dialog', prompt => prompt.dismiss())
+  await checked.click()
+  await expect(note).toHaveValue(internal)
+  page.once('dialog', prompt => prompt.accept())
+  await checked.click()
+  await expect(dialog.getByText(/WhatsApp already recorded/)).toBeVisible()
+  await expect(note).toHaveCount(0)
+  await expect(dialog.getByRole('button', { name: 'Next task' })).toBeEnabled()
+  expect(logs).toHaveLength(1)
+  expect(handoffs).toHaveLength(1)
+})
+
 test('discarding a WhatsApp review with a private comment needs confirmation and records nothing', async ({ page, baseURL }) => {
   const { note, logs, button } = await review(page, baseURL!)
   await note.fill(internal)
