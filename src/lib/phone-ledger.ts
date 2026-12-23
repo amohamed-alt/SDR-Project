@@ -3,7 +3,8 @@ import {mkdirSync,readFileSync,renameSync,rmdirSync,writeFileSync} from "node:fs
 import {join} from "node:path";
 import {z} from "zod";
 import {openWorkspace,sealWorkspace} from "./workspace-sealed.ts";
-import {defaultLimits,maxDailyCredits,personProfile,phonePrice,type PhoneBudget,type PhoneSettings} from "./phone-lookup.ts";
+import {defaultLimits,maxDailyCredits,personProfile,phonePrice,type PhoneBudget,type PhoneSettings,type ProfileOptions} from "./phone-lookup.ts";
+import {apolloMatch,signalStart} from "./phone-providers.ts";
 import {FollowupTaskError} from "./rm-task-journal.ts";
 import {lemlistPhone,type PhoneProvider} from "./lemlist-phone.ts";
 import type {NumberOwner} from "./workspace-numbers.ts";
@@ -20,6 +21,7 @@ const entry=z.object({
   status:z.enum(["reserved","pending","found","empty","review"]),started:z.number().int(),day:z.string(),
   job:z.string().optional(),phone:z.string().optional(),balance:z.number().int().optional(),
   person:z.object({firstName:z.string(),lastName:z.string(),title:z.string()}).optional(),
+  source:z.enum(["SignalHire","Apollo"]).optional(),company:z.string().optional(),domain:z.string().optional(),
 });
 type Entry=z.infer<typeof entry>;
 const ledger=z.object({
@@ -40,24 +42,29 @@ function usage(data:Ledger,owner:NumberOwner,now:number):PhoneBudget{
   const limit=data.limits[owner],today=day(now);
   let used=0,reserved=0;
   for(const row of Object.values(data.entries)){
-    if(row.owner!==owner||row.day!==today||row.status==="empty")continue;
+    if(row.source||row.owner!==owner||row.day!==today||row.status==="empty")continue;
     if(row.status==="found")used+=phonePrice;
     else reserved+=phonePrice;
   }
   return {enabled:!!data.key&&!data.paused,used,reserved,limit,remaining:Math.max(0,limit-used-reserved)};
 }
 
-function inspect(data:Ledger,{owner,companyId,profile}:PhoneScope){
+type Source=Entry["source"];
+const entryKey=(profile:string,source?:Source)=>hash(source?source+"/"+profile:profile);
+function inspect(data:Ledger,{owner,companyId,profile}:PhoneScope,source?:Source){
   if(!profile||personProfile(profile)!==profile)throw new FollowupTaskError("Enter a LinkedIn person profile.",400);
-  const row=data.entries[hash(profile)];
-  if(row&&(row.owner!==owner||row.companyId!==companyId))
-    throw new FollowupTaskError("This profile belongs to another account or SDR. Ask Abdullah to review the company.");
-  return row;
+  for(const vendor of [undefined,"SignalHire","Apollo"] as const){
+    const row=data.entries[entryKey(profile,vendor)];
+    if(row&&(row.owner!==owner||row.companyId!==companyId))
+      throw new FollowupTaskError("This profile belongs to another account or SDR. Ask Abdullah to review the company.");
+  }
+  return data.entries[entryKey(profile,source)];
 }
 
 // One short, local critical section protects reservations across tabs and workers.
 // Provider calls are made outside the lock. Losing a response never frees a slot.
-export function createPhoneLedger(dir=phoneDirectory(),provider:PhoneProvider=lemlistPhone,clock=Date.now){
+export function createPhoneLedger(dir=phoneDirectory(),provider:PhoneProvider=lemlistPhone,clock=Date.now,
+  services={apolloMatch,signalStart}){
   const path=join(dir,"state.enc"),lock=join(dir,"state.lock");
   function read():Ledger{
     try{return ledger.parse(openWorkspace(context,readFileSync(/* turbopackIgnore: true */ path,"utf8")));}
@@ -106,20 +113,78 @@ export function createPhoneLedger(dir=phoneDirectory(),provider:PhoneProvider=le
   function briefMatches(){
     const data=read();
     if(!data.version)return null;
-    return Object.values(data.entries).flatMap(e=>e.status==="found"&&e.phone?
+    return Object.values(data.entries).flatMap(e=>!e.source&&e.status==="found"&&e.phone?
       [{owner:e.owner,started:e.started,phone:e.phone}]:[]);
   }
-  function cached(scope:PhoneScope){
-    const row=inspect(read(),scope);
+  function active(data:Ledger,scope:PhoneScope,source?:Source){
+    const row=inspect(data,scope,source);
     if(!row)return undefined;
     const age=clock()-row.started;
     if(row.status==="empty"&&age>=7*dayMs||row.status==="found"&&age>=90*dayMs)return undefined;
     if(row.status==="reserved"&&age>90_000)return {...row,status:"review" as const};
     return row;
   }
+  function current(data:Ledger,scope:PhoneScope){
+    const lem=active(data,scope),signal=active(data,scope,"SignalHire");
+    return lem&&lem.status!=="empty"?lem:signal??lem;
+  }
+  function cached(scope:PhoneScope){return current(read(),scope);}
+  function options(scope:PhoneScope,data=read()):ProfileOptions{
+    const a=active(data,scope,"Apollo"),s=active(data,scope,"SignalHire"),today=day(clock());
+    const enabled=(key?:string)=>!!key?.trim()&&!data.paused&&process.env.DEMO_MODE!=="true";
+    // Provider units differ. Derive each daily request cap from the manager's
+    // phone slots, counting even a matched profile with no usable number.
+    const remaining=(source:Source)=>Math.max(0,data.limits[scope.owner]/phonePrice-
+      Object.values(data.entries).filter(e=>e.owner===scope.owner&&e.day===today&&
+        (e.source===source||(source==="SignalHire"&&!e.source&&e.status!=="empty"))).length);
+    return {
+      apollo:{enabled:enabled(process.env.APOLLO_API_KEY),remaining:remaining("Apollo"),
+        state:a?.status==="pending"||a?.status==="reserved"?"busy":a?.status,
+        ...(a?.status==="found"&&a.person&&{match:{person:a.person,company:a.company||"",domain:a.domain||""}})},
+      signalHire:{enabled:enabled(process.env.SIGNALHIRE_API_KEY),remaining:remaining("SignalHire"),empty:s?.status==="empty"},
+      lemlistEmpty:active(data,scope)?.status==="empty",
+    };
+  }
+  async function enrich(scope:PhoneScope,source:NonNullable<Source>){
+    // Reserve under the same cross-worker lock as lemlist. Never retry an
+    // ambiguous vendor response or silently fall through to a paid service.
+    const key=entryKey(scope.profile,source);
+    const token=change(data=>{
+      const prior=current(data,scope);
+      if((prior&&prior.status!=="empty")||active(data,scope,source))return;
+      const opt=options(scope,data);
+      const choice=source==="Apollo"?opt.apollo:opt.signalHire;
+      if(!choice.enabled)throw new FollowupTaskError("Provider unavailable. Check the connection in settings.",503);
+      if(!choice.remaining)throw new FollowupTaskError("Daily lookup limit reached. Saved results are available.",429);
+      const now=clock(),id=randomUUID();
+      for(const [k,e] of Object.entries(data.entries)){
+        if(e.source&&((e.status==="empty"&&now-e.started>=7*dayMs)||(e.status==="found"&&now-e.started>=90*dayMs)))delete data.entries[k];
+      }
+      data.entries[key]={owner:scope.owner,companyId:scope.companyId,id,source,started:now,day:day(now),status:"reserved"};
+      return id;
+    });
+    if(!token)return;
+    const result=await (source==="Apollo"
+      ?services.apolloMatch(scope.profile).then(m=>m?{status:"found" as const,...m}:{status:"empty" as const})
+      :services.signalStart(scope.profile)).catch(()=>({status:"review" as const}));
+    const rejected=change(data=>{
+      const row=inspect(data,scope,source);
+      if(row?.id!==token||row.status!=="reserved")throw stale();
+      if(result.status==="rejected"){delete data.entries[key];return true;}
+      row.status=result.status;
+      if(result.status==="found"){
+        row.person=result.person;row.company=result.company;row.domain=result.domain;
+        if("phone" in result)row.phone=result.phone;
+      }
+      return false;
+    });
+    if(rejected)throw new FollowupTaskError("SignalHire declined the lookup. Check the connection or available credits.",502);
+  }
   async function start(scope:PhoneScope){
-    const prior=cached(scope);
-    if(prior)return prior;
+    const data=read();
+    const prior=active(data,scope)??active(data,scope,"SignalHire");
+    if(prior?.source==="SignalHire"&&prior.status!=="empty")return prior;
+    if(prior&&!prior.source)return prior;
     const before=read();
     if(!before.key||before.paused)throw new FollowupTaskError("Paid lookups are off. Ask Abdullah to check lemlist.",403);
     const balance=await provider.balance(before.key);
@@ -130,8 +195,9 @@ export function createPhoneLedger(dir=phoneDirectory(),provider:PhoneProvider=le
       for(const [id,e] of Object.entries(data.entries)){
         if((e.status==="empty"&&now-e.started>=7*dayMs)||(e.status==="found"&&now-e.started>=90*dayMs))delete data.entries[id];
       }
-      if(inspect(data,scope))throw busy();
-      if(usage(data,scope.owner,now).remaining<phonePrice)throw new FollowupTaskError("Daily phone credits reached. Saved results are still available.",429);
+      const other=active(data,scope,"SignalHire");
+      if(inspect(data,scope)||(other&&other.status!=="empty"))throw busy();
+      if(!options(scope,data).signalHire.remaining)throw new FollowupTaskError("Daily phone credits reached. Saved results are still available.",429);
       const row:Entry={owner:scope.owner,companyId:scope.companyId,id:randomUUID(),started:now,day:day(now),status:"reserved",balance};
       data.entries[hash(scope.profile)]=row;
       return row;
@@ -172,6 +238,6 @@ export function createPhoneLedger(dir=phoneDirectory(),provider:PhoneProvider=le
       return e;
     });
   }
-  return {settings,configure,budget,cached,start,poll,briefMatches};
+  return {settings,configure,budget,cached,start,poll,briefMatches,options,enrich};
 }
 export type PhoneLedger=ReturnType<typeof createPhoneLedger>;

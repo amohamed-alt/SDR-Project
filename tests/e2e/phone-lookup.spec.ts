@@ -53,6 +53,54 @@ async function prepare(page:Page,manager=false){
   if(!manager)await button(page,"View Saud").click();
   return actions;
 }
+test("select one vendor, review a contact, then create a verified task or keep an open one",async({page})=>{
+  await page.setViewportSize({width:390,height:844});
+  await prepare(page);
+  const calls:string[]=[];
+  const identity={firstName:"Sam",lastName:"Demo",title:"HR manager"};
+  const options={apollo:{enabled:true,remaining:5},signalHire:{enabled:true,remaining:5,empty:false},lemlistEmpty:false};
+  await page.route("**/api/workspace/phones",async route=>{
+    const {action,...payload}=route.request().postDataJSON();calls.push(action);
+    const base={profile:payload.profile,budget:usage,options};
+    if(action==="check")return route.fulfill({json:{...base,status:"ready"}});
+    if(action==="apollo"){
+      expect(payload.confirmProfileCredit).toBe(true);
+      return route.fulfill({json:{...base,status:"ready",options:{...options,apollo:{...options.apollo,
+        state:"found",match:{person:identity,company:task.company,domain:"example.org"}}}}});
+    }
+    const phone="+12025550120";
+    if(action==="signal"){
+      expect(payload.confirmCost).toBe(1);
+      return route.fulfill({json:{...base,status:"found",phone,lookupId:"example",person:identity,source:"SignalHire"}});
+    }
+    expect(action).toBe("create");expect(payload.lookupId).toBe("example");
+    return route.fulfill({json:{...base,status:"created",phone,contactId:"444"}});
+  });
+  await page.route("**/api/workspace/phones/task",async route=>{
+    calls.push("task");
+    expect(route.request().postDataJSON()).toEqual({taskId:task.id,companyId:task.companyId,contactId:task.contactId,
+      profile,targetId:"444",confirm:true});
+    return route.fulfill({json:{verified:true,taskId:"545",reused:true}});
+  });
+  await button(page,"Contact tools").click();await button(page,"Find phone from LinkedIn").click();
+  const popup=page.getByRole("dialog",{name:"Find phone from LinkedIn"});
+  await expect(button(page,"Bayt data · Awaiting access")).toBeDisabled();
+  await expect(button(page,"Find phone · 1 credit")).toBeEnabled();
+  await popup.getByLabel("LinkedIn profile URL").fill(profile);
+  await button(page,"Check saved results · Free").click();
+  await button(page,"Apollo · Match profile · May use credit").click();
+  await expect(popup).toContainText("Apollo · Profile match");
+  expect(await popup.evaluate(el=>el.scrollWidth<=el.clientWidth+1)).toBeTruthy();
+  await button(page,"Find phone · 1 credit").click();
+  await expect(popup).toContainText("Phone found by SignalHire");
+  await button(page,"Create contact in HubSpot").click();
+  const push=button(page,"Create call task in HubSpot");
+  await expect(push).toBeVisible();
+  expect(calls).toEqual(["check","check","apollo","signal","create"]);
+  await push.click();await expect(popup).toContainText("Open task kept · HubSpot verified");
+  await expect(push).toHaveCount(0);
+  expect(calls).toEqual(["check","check","apollo","signal","create","task"]);
+});
 for(const width of [1440,390])test("free preview, single phone request and contact review at "+width,async({page})=>{
   await page.setViewportSize({width,height:860});
   const actions=await prepare(page);

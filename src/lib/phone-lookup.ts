@@ -8,9 +8,16 @@ export const defaultLimits:PhoneLimits={marita:maxDailyCredits,daniel:maxDailyCr
 export type PhoneBudget={enabled:boolean;limit:number;used:number;reserved:number;remaining:number};
 export type PhoneSettings={connected:boolean;paused:boolean;balance?:number;usage:Record<NumberOwner,PhoneBudget>};
 export type ProfileDetails={firstName:string;lastName:string;title:string};
+export type ProfileOptions={
+  apollo:{enabled:boolean;remaining:number;state?:"found"|"empty"|"review"|"busy";
+    match?:{person:ProfileDetails;company:string;domain:string}};
+  signalHire:{enabled:boolean;remaining:number;empty:boolean};
+  lemlistEmpty:boolean;
+};
 export type PhoneAnswer={
   status:"ready"|"pending"|"empty"|"found"|"existing"|"created"|"updated"|"review";
   budget:PhoneBudget; profile:string; phone?:string; person?:ProfileDetails;
+  options?:ProfileOptions;source?:"lemlist"|"SignalHire";
   contactUrl?:string; contactId?:string; cached?:boolean; canFill?:boolean; warning?:string; lookupId?:string;
 };
 

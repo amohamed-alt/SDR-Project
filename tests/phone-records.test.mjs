@@ -12,6 +12,15 @@ const owner=SDR_OWNERS.daniel.ownerId;
 const base={profile,taskId:"11",contactId:"21",companyId:"31"};
 const phone="+966500000000";
 const sdr={firstName:"Sam",lastName:"Tester",title:"People manager"};
+test("profile matching and phone enrichment require distinct confirmations, CRM wins over either provider",async t=>{
+  assert.equal(phoneInput.safeParse({...base,action:"apollo"}).success,false);
+  assert.equal(phoneInput.safeParse({...base,action:"signal",confirmCost:20}).success,false);
+  const x=await fixture(t);
+  Object.assign(x.person.properties,{gtm_linkedin_url:profile,phone});
+  assert.equal((await x.do("signal",{confirmCost:1})).status,"existing");
+  assert.equal((await x.do("apollo",{confirmProfileCredit:true})).status,"existing");
+  assert.equal(x.starts,0);
+});
 async function fixture(t){
   const dir=await mkdtemp(join(tmpdir(),"sdr-company-contacts-"));
   t.after(()=>rm(dir,{recursive:true,force:true}));
