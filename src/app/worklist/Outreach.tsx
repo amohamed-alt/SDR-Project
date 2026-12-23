@@ -128,8 +128,6 @@ function unavailable(task: WorkspaceTask, channel: Channel) {
   if (channelBlocked(task, channel)) return 'This channel is restricted by the contact’s preferences.'
   if (channel === 'call' && !supportsTaskCall(task))
     return 'Verify the contact and company for this task in HubSpot before calling.'
-  if (channel === 'call' && task.trials?.connected)
-    return 'A connected call has already been recorded for this task.'
   if ((channel === 'whatsapp' || channel === 'call') && !maqsamPhone(task.phone, task.country))
     return 'Add a valid international phone number in HubSpot first.'
   if (
@@ -491,7 +489,7 @@ function OutreachDialog({ session, task: original, channel, close, onLogged, onR
   function recordCall(outcome?: string, reused?: boolean) {
     if (reused || !outcome) setCallStop('review')
     else if (outcome === 'wrong_number') setCallStop('wrong')
-    else if (['busy', 'voicemail', 'no_answer'].includes(outcome) && (task.trials?.attempts ?? 0) >= 2)
+    else if (!task.trials?.connected && ['busy', 'voicemail', 'no_answer'].includes(outcome) && (task.trials?.attempts ?? 0) >= 2)
       setCallStop('exhausted')
     record('call', reused)
   }
@@ -726,7 +724,11 @@ function OutreachDialog({ session, task: original, channel, close, onLogged, onR
                 className={sharedTools.primary + ' ' + s.dial}
                 disabled={locked || waiting || internal}
                 onPending={(pending) => { if (pending) prep?.dialing(); lock(pending) }}
-                onAccepted={() => setDialed(Date.now())}
+                onAccepted={(restoredAt) => {
+                  // Restoring a cooldown must not reopen an already logged call.
+                  if (restoredAt !== undefined && restoredAt <= (task.trials?.lastCallAt ?? 0) + 15_000) return
+                  setDialed(Date.now())
+                }}
                 onOwnershipChange={() => {
                   setAssignmentChanged(true)
                   onQueueChange?.()
@@ -825,7 +827,10 @@ function OutreachDialog({ session, task: original, channel, close, onLogged, onR
             )
           ) : (
             <>
-              {call && (task.trials?.attempts === 1 || task.trials?.attempts === 2) && (
+              {call && task.trials?.connected && (
+                <p className={s.note}>Follow-up · Previously connected. Check the last call note before dialing.</p>
+              )}
+              {call && !task.trials?.connected && (task.trials?.attempts === 1 || task.trials?.attempts === 2) && (
                 <p className={s.note}>
                   {task.trials.attempts === 1
                     ? '2nd call · Check previous messages first. Try one short question about their hiring priorities.'

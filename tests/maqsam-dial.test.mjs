@@ -129,6 +129,58 @@ test("Cooldown reports the real remaining seconds and survives A → B → A wit
   assert.equal(recentDialTask("marita",input.phone,start,"101",env),task.id);
 });
 
+test("an open follow-up can dial after a connection without reusing that call or bypassing cooldown",async t=>{
+  const {getTrials,recordTrial,copyTrials}=await import("../src/lib/workspace-trials.ts");
+  const {callStatus}=await import("../src/lib/workspace-call-status.ts");
+  const {SDR_OWNERS}=await import("../src/lib/sdr-owners.ts");
+  const start=Date.now();
+  let now=start;
+  t.mock.method(Date,"now",()=>now);
+  const {deps,env,requests}=mock(t,()=>Response.json({message:"success",call:{referenceId:"call-"+requests.length}}));
+  const root=env.SDR_WORKSPACE_DIR;
+  assert.equal(await dialWorkspaceTask(input,deps),"accepted");
+  await recordTrial(task,{id:"900",kind:"connected",at:start},root);
+  const followup={...task,id:"43",kind:"followup",status:"IN_PROGRESS",subject:"FOLLOW-UP | Test"};
+  await copyTrials(task,followup.id,root);
+  const lookup=async()=>({...followup,trials:await getTrials(followup,root)});
+  assert.equal((await lookup()).trials.connected,true);
+  const dial=()=>dialWorkspaceTaskDetailed({...input,taskId:followup.id},{...deps,lookup});
+  now+=89_999;
+  assert.deepEqual(await dial(),{code:"recent",prior:"same-number",retryAfterSeconds:1});
+  assert.equal(acceptedDialReceipt(followup,env),null);
+  now+=1;
+  assert.equal((await dial()).code,"accepted");
+  assert.deepEqual(acceptedDialReceipt(followup,env),{time:now,referenceId:"call-2"});
+  assert.deepEqual(acceptedDialReceipt(task,env),{time:start,referenceId:"call-1"});
+  const old={id:"900",properties:{hs_timestamp:String(start),hs_call_direction:"OUTBOUND",
+    hs_call_to_number:input.phone,hs_call_status:"COMPLETED",hubspot_owner_id:SDR_OWNERS.marita.ownerId}};
+  const crm={activityIds:async()=>["900"],batchRead:async()=>[old]};
+  assert.deepEqual(await callStatus(task.owner,followup.id,{lookup,crm,receipt:row=>acceptedDialTime(row,env),
+    includeActivityId:true}),{status:"pending"});
+  assert.equal(requests.length,2);
+});
+
+test("a new dial on the same connected task supersedes old receipts while preserving hard stops",async t=>{
+  let now=Date.now();
+  t.mock.method(Date,"now",()=>now);
+  const {deps,env,requests}=mock(t,()=>requests.length===1?ok():new Response(null,{status:502}));
+  assert.equal(await dialWorkspaceTask(input,deps),"accepted");
+  const dial=(patch={})=>dialWorkspaceTaskDetailed(input,{...deps,lookup:async()=>({
+    ...task,status:"IN_PROGRESS",trials:{connected:true},...patch,
+  })});
+  assert.deepEqual(await dial(),{code:"recent",prior:"accepted",retryAfterSeconds:90});
+  now+=90_000;
+  for(const patch of [{doNotContact:true},{status:"COMPLETED"},{workspaceStop:{}},{workspaceChannels:{call:{}}},
+    ...["replied","wrong","exhausted","evidenceUnavailable"].map(key=>({trials:{connected:true,[key]:true}}))]){
+    assert.equal((await dial(patch)).code,"task");
+  }
+  assert.equal(requests.length,1);
+  assert.deepEqual(await dial(),{code:"uncertain",retryAfterSeconds:90});
+  assert.equal(acceptedDialReceipt(task,env),null);
+  assert.deepEqual(await dial(),{code:"recent",prior:"uncertain",retryAfterSeconds:90});
+  assert.equal(requests.length,2);
+});
+
 test("Blocked requests distinguish an unresolved dial for the same destination from a different number",async t=>{
   let now=Date.now();
   t.mock.method(Date,"now",()=>now);

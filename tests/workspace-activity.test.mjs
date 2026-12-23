@@ -4,7 +4,7 @@ import {mkdtemp,readFile,rm,writeFile} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {activityReadiness,logActivity,logInput,logVerifiedCall} from "../src/lib/workspace-activity.ts";
-import {getTrials} from "../src/lib/workspace-trials.ts";
+import {copyTrials,getTrials,recordTrial} from "../src/lib/workspace-trials.ts";
 import {dialWorkspaceTask} from "../src/lib/maqsam-dial.ts";
 
 const base={taskId:"11",contactId:"22",companyId:"33",confirm:true};
@@ -63,6 +63,66 @@ test("each successive call needs new evidence and the third unsuccessful call ma
  assert.equal(x.count(),3);
  assert.match(records.at(-1).properties.hs_call_title,/All trials done/);
  assert.equal((await getTrials(x.t1,x.directory)).exhausted,true);
+});
+test("each confirmed callback gets its own activity, even inside the recent window, and retries stay idempotent",async t=>{
+ const x=await setup(t),records=[];
+ const create=x.crm.createActivityOnce,ids=x.crm.activityIds;
+ x.crm.createActivityOnce=async(...args)=>{
+   const row=await create(...args);
+   row.id=String(301+records.length);
+   records.push(row);
+   return row;
+ };
+ x.crm.activityIds=async(from,id,to)=>to==="calls"?records.map(r=>r.id):ids(from,id,to);
+ x.crm.batchRead=async()=>records;
+ x.crm.readActivity=async(type,id)=>records.find(r=>r.id===id);
+ let now=time;
+ const lookup=async()=>({...x.t1,trials:await getTrials(x.t1,x.directory)});
+ const submit=(input,dial)=>logActivity("marita",logInput.parse(input),{
+   lookup,crm:x.crm,directory:x.directory,now:()=>now,receipt:()=>dial,
+ });
+ const first={...call,outcome:"connected",comment:"Call back after lunch"};
+ await submit(first,now-5000);
+ assert.equal((await submit(first,now-5000)).reused,true);
+ now+=120000;
+ await assert.rejects(submit(first,now-5000),/history changed/);
+ await assert.rejects(submit({...call,attempt:2},null),/new call/);
+ await assert.rejects(submit({...call,attempt:2},time-5000),/new call/);
+ await assert.rejects(submit({...call,attempt:4},now-5000),/new call/);
+ const unknown={...records[0],id:"999"};
+ records.push(unknown);
+ await assert.rejects(submit({...call,attempt:2},now-5000),/recent activity/);
+ records.pop();
+ for(const [i,outcome] of ["busy","no_answer","voicemail","connected"].entries()){
+   const attempt=i+2,comment="Callback "+attempt;
+   const input={...call,outcome,attempt,comment};
+   assert.equal((await submit(input,now-5000)).reused,false);
+   assert.equal((await submit(input,now-5000)).reused,true);
+   const {trials}=await lookup();
+   assert.equal(trials.callCount,attempt);
+   assert.equal(trials.lastCallAt,now);
+   assert.equal(trials.attempts,Math.min(i+1,3));
+   assert.equal(trials.exhausted,false);
+   assert.equal(records.at(-1).properties.hs_call_body,comment);
+   assert.doesNotMatch(records.at(-1).properties.hs_call_title,/All trials/);
+   now+=120000;
+ }
+ assert.equal(records[0].properties.hs_call_body,first.comment);
+ assert.equal(x.count(),5);
+});
+test("a copied connection cannot be re-logged, but a provider-confirmed callback can be reconciled exactly once",async t=>{
+ const x=await setup(t);
+ const original={...x.t1,id:"555"};
+ await recordTrial(original,{id:"999",kind:"connected",at:accepted-86400000},x.directory);
+ await copyTrials(original,x.t1.id,x.directory);
+ const lookup=async()=>({...x.t1,trials:await getTrials(x.t1,x.directory)});
+ await assert.rejects(logActivity("marita",call,{crm:x.crm,lookup,directory:x.directory,receipt:()=>null}),/already in the timeline/);
+ assert.equal(x.count(),0);
+ const next=()=>x.reconcile(final,undefined,{lookup});
+ assert.equal((await next()).reused,false);
+ assert.equal((await next()).reused,true);
+ assert.equal(x.count(),1);
+ assert.equal((await lookup()).trials.callCount,2);
 });
 test("CRM readiness distinguishes unsupported fields and links without writing",async t=>{
  const x=await setup(t);
