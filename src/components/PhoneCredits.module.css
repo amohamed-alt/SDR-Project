@@ -19,6 +19,12 @@
 .panel h2,.panel p{margin:0}
 .panel a{justify-self:start}
 .panel .full{grid-column:1/-1}
+.sources{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:.84em}
+.sources button:disabled{display:inline-flex;align-items:center;gap:6px;border:1px solid #dde4e1;background:#f3f5f4;color:#65736e;border-radius:8px;padding:6px 9px;cursor:not-allowed}
+.providers{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(204px,100%),1fr));gap:12px}
+.providers>div,.task{display:grid;gap:7px;font-size:.94em}
+.task{border-top:1px solid var(--line);padding-top:14px}
+.panel .providers button,.panel .task button{white-space:normal;height:auto;min-height:42px;padding:8px}
 @media(max-width:580px){
   .limits,.person{grid-template-columns:1fr}
   .panel{gap:12px}

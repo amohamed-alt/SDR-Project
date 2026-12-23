@@ -25,6 +25,8 @@ export const phoneInput=z.discriminatedUnion("action",[
   z.strictObject({...input,action:z.literal("check")}),
   z.strictObject({...input,action:z.literal("poll")}),
   z.strictObject({...input,action:z.literal("find"),confirmCost:z.literal(phonePrice)}),
+  z.strictObject({...input,action:z.literal("signal"),confirmCost:z.literal(1)}),
+  z.strictObject({...input,action:z.literal("apollo"),confirmProfileCredit:z.literal(true)}),
   z.strictObject({...input,...receipt,action:z.literal("create"),firstName:name,lastName:name,
     title:z.string().trim().max(120).regex(/^[^<>@\p{Cc}]*$/u)}),
   z.strictObject({...input,...receipt,action:z.literal("fill"),existingId:id}),
@@ -58,7 +60,7 @@ export async function checkPhoneSchema(crm:Pick<Crm,"getPropertyDefinitions"|"li
   if(!valid||!both||primary!==1)throw new FollowupTaskError("Review HubSpot contact fields and the primary company association before using credits.",503);
   return primary;
 }
-function eligible(t:WorkspaceTask|null,scope:PhoneScope,r:Request):asserts t is WorkspaceTask{
+export function eligible(t:WorkspaceTask|null,scope:PhoneScope,r:Request):asserts t is WorkspaceTask{
   if(!t||t.owner!==scope.owner||t.id!==r.taskId||t.contactId!==r.contactId||t.companyId!==r.companyId||
     t.doNotContact!==false||t.workspaceChannels?.call||t.ownershipConflict||!t.ats?.linked||!t.company.trim()||t.trials?.replied||
     !["NOT_STARTED","IN_PROGRESS","WAITING","DEFERRED"].includes(t.status))throw denied();
@@ -69,7 +71,7 @@ const samePhone=(row:HubSpotRecord,phone:string,country:string)=>["phone","mobil
 
 // Search the portal as well as the current company. Never return a contact
 // from another portfolio or silently attach a matching number to a new name.
-async function inspect(crm:Crm,task:WorkspaceTask,scope:PhoneScope,phone?:string){
+export async function inspect(crm:Crm,task:WorkspaceTask,scope:PhoneScope,phone?:string){
   const {companyId,owner,profile}=scope;
   const [known,companyLinks,account]=await Promise.all([
     crm.availablePropertyNames("contacts"),
@@ -123,24 +125,33 @@ export async function phoneRequest(rep:string,r:Request,ctx:Context):Promise<Pho
   const scope={owner:rep,companyId:r.companyId,profile:r.profile};
   const task=await lookup(rep,r.taskId);
   eligible(task,scope,r);
-  const answer=(data:Omit<PhoneAnswer,"budget"|"profile">):PhoneAnswer=>({...data,budget:ledger.budget(rep),profile:r.profile});
+  const answer=(data:Omit<PhoneAnswer,"budget"|"profile">):PhoneAnswer=>({...data,budget:ledger.budget(rep),profile:r.profile,
+    options:ledger.options?.(scope),source:saved?.source==="SignalHire"?"SignalHire":"lemlist"});
   const saving=r.action==="create"||r.action==="fill";
   let saved=ledger.cached(scope);
   let cached=saved?.status==="found"||saved?.status==="empty";
   if(r.action==="poll"&&!saved)throw new FollowupTaskError("Check this profile before trying again.");
-  if(!saved&&!saving){
+  const phoneLookup=r.action==="find"||r.action==="signal";
+  if((!saved||saved.status==="empty")&&!saving){
     const {existing,phone}=await inspect(crm,task,scope);
     if(existing&&phone)return answer({status:"existing",person:detail(existing),phone,contactId:existing.id,
       contactUrl:hubspotRecordUrl("contact",existing.id)});
-    if(r.action!=="find")return answer({status:"ready",...(existing&&{person:detail(existing),contactId:existing.id})});
-    await checkPhoneSchema(crm);
-    const latest=await lookup(rep,r.taskId);
-    eligible(latest,scope,r);
-    if(latest.company!==task.company)throw denied();
-    saved=await ledger.start(scope);cached=false;
+    if(phoneLookup||r.action==="apollo"){
+      if(phoneLookup)await checkPhoneSchema(crm);
+      const latest=await lookup(rep,r.taskId);
+      eligible(latest,scope,r);
+      if(latest.company!==task.company)throw denied();
+      if(r.action==="find")saved=await ledger.start(scope);
+      else {
+        await ledger.enrich(scope,r.action==="signal"?"SignalHire":"Apollo");
+        saved=ledger.cached(scope);
+      }
+      cached=false;
+    }
+    if(!saved)return answer({status:"ready",...(existing&&{person:detail(existing),contactId:existing.id})});
   }
   if(!saved)throw new FollowupTaskError("Check the saved phone result before continuing.");
-  if(saved.status==="pending"&&!saving&&r.action!=="find")saved=await ledger.poll(scope);
+  if(saved.status==="pending"&&!saving&&!phoneLookup)saved=await ledger.poll(scope);
   if(!saved)throw incomplete();
   if(saved.status==="reserved"||saved.status==="pending")return answer({status:"pending"});
   if(saved.status==="empty"||saved.status==="review")return answer({status:saved.status,cached});
@@ -151,7 +162,7 @@ export async function phoneRequest(rep:string,r:Request,ctx:Context):Promise<Pho
   if(existing&&review.phone)return answer({status:"existing",person:detail(existing),phone:review.phone,
     contactId:existing.id,contactUrl:hubspotRecordUrl("contact",existing.id)});
   if(!saving){
-    const target=existing?detail(existing):saved.person;
+    const target=existing?detail(existing):saved.person?.firstName?saved.person:ledger.options?.(scope)?.apollo.match?.person??saved.person;
     return answer({status:"found",phone,cached,lookupId,person:target,...(existing&&{
       contactId:existing.id,contactUrl:hubspotRecordUrl("contact",existing.id),canFill:review.canFill,
       ...(!review.canFill&&{warning:"Existing number needs review. Compare it in HubSpot before changing it."}),

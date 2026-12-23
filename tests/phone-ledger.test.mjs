@@ -11,6 +11,61 @@ const key="mock-phone-service-credential";
 const profile=personProfile("https://uk.linkedin.com/in/Some-Profile/en/?trk=123");
 const config={action:"connect",key,price:20,limits:{marita:100,daniel:100}};
 const subject=(i,owner="daniel")=>({owner,profile:profile+"-"+i,companyId:"45"});
+async function linked(t){
+  const {dir,mock,state}=await fixture(t);
+  for(const k of ["APOLLO_API_KEY","SIGNALHIRE_API_KEY"]){
+    const prior=process.env[k];process.env[k]="test-only";
+    t.after(()=>{if(prior===undefined)delete process.env[k];else process.env[k]=prior;});
+  }
+  const identity={person:result.person,company:"Demo",domain:"example.org"};
+  const calls=[];
+  const providers={
+    apolloMatch:async()=>{calls.push("Apollo");return identity;},
+    signalStart:async()=>{calls.push("SignalHire");return {...identity,...result};},
+  };
+  const open=()=>createPhoneLedger(dir,mock,()=>state.time,providers);
+  return {calls,ledger:open(),open,providers,state,mock};
+}
+test("Apollo and SignalHire are explicit, encrypted, scoped and once-only across tabs and providers",async t=>{
+  const {calls,ledger,open,state}=await linked(t),s=subject(65);
+  assert.equal(ledger.options(s).apollo.remaining,5);
+  assert.deepEqual(calls,[]);
+  await Promise.all([ledger.enrich(s,"Apollo"),open().enrich(s,"Apollo")]);
+  assert.equal(open().options(s).apollo.match.person.firstName,"Sam");
+  assert.equal(ledger.cached(s),undefined);
+  await Promise.all([ledger.enrich(s,"SignalHire"),open().enrich(s,"SignalHire")]);
+  assert.equal((await ledger.start(s)).phone,result.phone);
+  assert.equal(state.starts,0);
+  assert.deepEqual(calls,["Apollo","SignalHire"]);
+  assert.throws(()=>open().options({...s,owner:"marita"}));
+  assert.throws(()=>ledger.cached({...s,companyId:"100"}));
+  assert.equal(open().options(s).signalHire.remaining,4);
+  assert.equal(ledger.budget(s.owner).used,0);
+  assert.deepEqual(ledger.briefMatches(),[]);
+});
+test("SignalHire shares the phone cap with lemlist and keeps no-phone results without automatic fallback",async t=>{
+  const {ledger,calls,providers,state}=await linked(t);
+  providers.signalStart=async()=>{calls.push("empty");return {status:"empty"};};
+  const s=subject(0);
+  await ledger.enrich(s,"SignalHire");await ledger.enrich(s,"SignalHire");
+  assert.equal(ledger.cached(s).status,"empty");
+  assert.deepEqual(calls,["empty"]);assert.equal(state.starts,0);
+  await ledger.start(s);await ledger.poll(s);
+  assert.equal(ledger.cached(s).phone,result.phone);
+  assert.equal(ledger.options(s).signalHire.remaining,3);
+  for(let i=1;i<=3;i++)await ledger.enrich(subject(i),"SignalHire");
+  await assert.rejects(ledger.start(subject(9)),/Daily/);
+  await assert.rejects(ledger.enrich(subject(9),"SignalHire"),/Daily/);
+  assert.equal(ledger.options(subject(9,"marita")).signalHire.remaining,5);
+});
+test("ambiguous charges stay reserved, without fallback even on a new worker",async t=>{
+  const {ledger,calls,open,providers,state}=await linked(t),s=subject(82);
+  providers.signalStart=async()=>{calls.push("signal");throw Error("lost");};
+  await ledger.enrich(s,"SignalHire");
+  assert.equal((await open().start(s)).status,"review");
+  await ledger.enrich(s,"SignalHire");
+  assert.deepEqual(calls,["signal"]);assert.equal(state.starts,0);
+});
 const result={status:"found",phone:"+966500000000",person:{firstName:"Sam",lastName:"Tester",title:"HR"},overPrice:false};
 const env=(t)=>{
   for(const [k,v] of Object.entries({DEMO_MODE:"false",GOOGLE_TOKEN_ENCRYPTION_KEY:randomBytes(32).toString("hex")})){
