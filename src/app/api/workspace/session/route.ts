@@ -20,6 +20,7 @@ function sessionInfo(actor:WorkspaceActor|null,managerName:"Abdullah"|"Bassam"|n
     googleEvalufy:!demo&&pinsPaused()&&evalufySignInConfigured(),
     googleTalentera:!demo&&pinsPaused()&&talenteraSignInConfigured(),
     googleExtra:!demo&&pinsPaused()&&!!pinnedGoogleEmail("zein")&&!!pinnedGoogleEmail("ursula"),
+    googleViewer:!demo&&pinsPaused()&&!!pinnedGoogleEmail("bassam")&&googleSignInConfigured(),
     ...(actor==="manager"&&!demo?{managerName,...(managerName==="Abdullah"?{access:workspaceAccess(),googleReady:googleSignInConfigured()}:{})}:{})};
 }
 function signedIn(req:NextRequest,session:string,body:unknown) {

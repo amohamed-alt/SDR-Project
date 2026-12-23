@@ -1,7 +1,7 @@
 'use client'
 import { Planning } from './Planning'
 import dynamic from 'next/dynamic'
-import type { ComponentProps } from 'react'
+import type { ComponentProps, SyntheticEvent } from 'react'
 import type { OpenOnlineTask } from '@/lib/demo-reply'
 import type { ReceiptUpdate } from '@/lib/mail-repair'
 import { tabReviews } from '@/lib/channel-review'
@@ -999,22 +999,23 @@ export default function Desk({ session }: { session: WorkSession }) {
     (menu ? 'menu-open ' : '') +
     (compact ? 'compact ' : '') +
     (reduced ? 'reduce' : '')
+  const blockSampleLink = session.guest
+    ? (event: SyntheticEvent) => {
+        if (!(event.target instanceof Element && event.target.closest('a'))) return
+        event.preventDefault()
+        event.stopPropagation()
+        msg('Links are disabled in simulation.')
+      }
+    : undefined
   return (
     <MotionConfig reducedMotion={reduced ? 'always' : 'user'}>
       <div
         className="twApp"
         id="tw-portal"
-        onClickCapture={
-          session.guest
-            ? (e) => {
-                if (e.target instanceof Element && e.target.closest('a')) {
-                  e.preventDefault()
-                  e.stopPropagation()
-                  msg('Links are disabled in simulation.')
-                }
-              }
-            : undefined
-        }
+        onClickCapture={blockSampleLink}
+        onAuxClickCapture={blockSampleLink}
+        onContextMenuCapture={blockSampleLink}
+        onDragStartCapture={blockSampleLink}
       >
         {(session.teamPulse || session.guest) && (
           <TeamPulse area={session.guest ? 'Simulation' : run ? 'Outreach' : 'Worklist'} />

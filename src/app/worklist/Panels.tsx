@@ -1,6 +1,6 @@
 'use client'
 import { useState, useEffect, type ReactNode } from 'react'
-import { CalendarDays, RefreshCw, LogOut } from 'lucide-react'
+import { CalendarDays, RefreshCw, LogOut, Play } from 'lucide-react'
 import { SDR_OWNERS, type SdrKey } from '@/lib/sdr-owners'
 import type { MorningStatus } from '@/lib/morning-schedule'
 import type { DashboardData } from '@/lib/types'
@@ -235,6 +235,7 @@ export function Reports({
 export function Management({
   login,
   logout,
+  trySdr,
   initialOwner,
   initialArea,
   open,
@@ -242,6 +243,7 @@ export function Management({
 }: {
   login: Login
   logout: () => void
+  trySdr?: () => void
   initialOwner?: SdrKey
   initialArea?: Area
   open: (rep: SdrKey, scope?: WorkspaceScope) => void
@@ -303,6 +305,13 @@ export function Management({
           </nav>
         )}
         <div className={styles.inline}>
+          {viewer && trySdr && (
+            <button type="button" className={styles.primary} onClick={trySdr}
+              title="20 minutes of sample tasks. No real calls, messages or CRM updates.">
+              <Play size={15} aria-hidden />
+              Try SDR mode
+            </button>
+          )}
           {!viewer && <WorkspaceScheduler actor="manager" managerName="Abdullah" />}
           <button className={styles.light} onClick={reload}>
             <RefreshCw size={15} />

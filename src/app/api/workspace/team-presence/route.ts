@@ -22,7 +22,7 @@ export async function POST(req:NextRequest){
   const sessionId=req.cookies.get(SESSION)?.value||"";
   try{
     if(guest)recordPresence({label:guest.email,role:"Guest",sessionId:guest.sessionId},"Simulation",data.elapsedMs);
-    else if(manager)recordPresence({label:manager,role:manager==="Bassam"?"Viewer":"Manager",sessionId},manager==="Bassam"?"Performance":data.area,data.elapsedMs);
+    else if(manager)recordPresence({label:manager,role:manager==="Bassam"?"Viewer":"Manager",sessionId},manager==="Bassam"&&data.area!=="Simulation"?"Performance":data.area,data.elapsedMs);
     else if(actor&&actor!=="manager")recordPresence({label:SDR_OWNERS[actor].name,role:"SDR",sessionId},data.area,data.elapsedMs);
     else return denied();
     return reply({ok:true});
